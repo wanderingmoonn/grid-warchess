@@ -25,12 +25,19 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
-import { applySpellBuffs, type SpellBuffs } from '../spell-statuses.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { registerStatus } from '../../statuses.ts';
+import {
+  applySpellState,
+  ZHU_XIE_STATUS,
+  WAN_ZU_STATUS,
+  PO_SUI_STATUS,
+} from '../spell-statuses.ts';
 import { distToUnit, coversTile } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
+import type { AbilityApi } from '../../ability-hooks.ts';
 import { isCultivatorUnit } from '../identity.ts';
+import { boardIdOf } from '../../board.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -54,10 +61,21 @@ export interface RewriteParams extends Record<string, unknown> {
   radius?: number;
 }
 
-/** 一元复始要清掉的 custom 键：全部是"法术挂上去的效果" */
+/**
+ * 一元复始要清掉的 custom 键：全部是"法术挂上去的效果"。
+ *
+ * ── `spellBuff` / `shield` 已删（2026-12-04 T3 第 7 步）──────────
+ *
+ * 这两个键的数值早搬进 `statusData` 了（每门法术一条状态、护盾一条 `spell-shield`）。
+ * 留着它们是"清一个已经不存在的键"——无害，但会让下一个人以为
+ * 法术加成还写在 `custom` 里，照着去找，然后写出一套新的旧写法。
+ *
+ * 状态本身由上面那句 `self.status = {}` 清干净，数据跟着 `self.statusData = {}`
+ * 一起清，**不需要在这里列**。
+ *
+ * 其余几个键（`erode` / `pendingStrike` / …）都还有人在读写，不能动。
+ */
 const PURGE_KEYS = [
-  'spellBuff',
-  'shield',
   'revive',
   'erode',
   'convertIn',
@@ -104,7 +122,7 @@ export const ZHU_XIE_BI_YI_ROUNDS = 3;
 const ZHU_XIE_BI_YI: SpellRow = {
   id: 'zhu-xie-bi-yi',
   name: '诸邪辟易',
-  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（麻痹、定身、熔甲一律挂不上）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
+  summary: `接下来 ${ZHU_XIE_BI_YI_ROUNDS} 回合**免疫减益**（中毒、灼烧、减速、诅咒、麻痹、定身、熔甲……所有负面状态一律挂不上；增益不受影响）；耗 ${ZHU_XIE_BI_YI_COST} 灵力。`,
   effect: 'rewrite',
   cost: ZHU_XIE_BI_YI_COST,
   range: 0,
@@ -205,8 +223,7 @@ const FA_XIANG_TIAN_DI: SpellRow = {
   id: 'fa-xiang-tian-di',
   name: '法相天地',
   summary:
-    '身形放大到 **2×2**（一直保持）：所有覆盖判定、阻挡、命中都按四格算；' +
-    '放大时如果多出来的格子站不住（**允许卡住**），就一直动不了，直到四格都空出来；' +
+    '身形永久放大至 2×2，覆盖、阻挡与受击均按四格结算；若扩展格受阻则原地滞留直至四格空出。' +
     `耗 ${FA_XIANG_TIAN_DI_COST} 灵力。`,
   effect: 'rewrite',
   cost: FA_XIANG_TIAN_DI_COST,
@@ -282,7 +299,8 @@ export function giantStuckOf(u: Unit): boolean {
  */
 export function refreshGiantStuck(
   state: GameState,
-  api: { canStandAt: (s: GameState, x: number, y: number, type: string, opts?: { ignoreUnits?: boolean }) => boolean },
+  // 直接引用接口自己的签名：以后加参数不用回来改这份抄写的类型
+  api: Pick<AbilityApi, 'canStandAt'>,
   u: Unit,
 ): boolean {
   const n = 2;
@@ -291,7 +309,7 @@ export function refreshGiantStuck(
     for (let dx = 0; dx < n && !stuck; dx++) {
       const x = u.x + dx;
       const y = u.y + dy;
-      if (!api.canStandAt(state, x, y, u.type, { ignoreUnits: true })) {
+      if (!api.canStandAt(state, boardIdOf(u), x, y, u.type, { ignoreUnits: true })) {
         stuck = true;
         break;
       }
@@ -313,97 +331,163 @@ export const EQUALITY_STATUS = 'spell-equality';
 /** 绝地天通：挂给施法者，敌方产兵时据此挡下修士 */
 export const SEAL_STATUS = 'spell-seal';
 
-registerStatus({ id: WHITE_STATUS, name: '天下皆白', summary: '在术中的世界里，除施法者外人人打得都更疼' });
-registerStatus({ id: EQUALITY_STATUS, name: '平等图腾', summary: '境界取视野内敌方最高，会自我强化' });
-registerStatus({ id: SEAL_STATUS, name: '绝地天通', summary: '敌方无法再生产修士' });
+/*
+ * 这三条的性质都得一条条看，不能按"法术大多是 debuff"一把抓。
+ */
+registerStatus({
+  id: WHITE_STATUS,
+  name: '天下皆白',
+  summary: '在术中的世界里，除施法者外人人打得都更疼',
+  /* 混合体：对别人是 debuff，对施法者是 buff → neutral */
+  polarity: 'neutral',
+  tier: 2,
+  from: 'cultivation',
+  order: 750,
+});
+registerStatus({
+  id: EQUALITY_STATUS,
+  name: '平等图腾',
+  summary: '境界取视野内敌方最高，会自我强化',
+  /* 纯增益：拿敌人的最高境界抬高自己 */
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  order: 720,
+});
+registerStatus({
+  id: SEAL_STATUS,
+  name: '绝地天通',
+  summary: '敌方无法再生产修士',
+  /*
+   * **归 `buff`，不是 debuff**（用户 2026-12-04 定）。
+   *
+   * 这条挂在**施法者自己身上**，效果是"对敌方全体生效"。
+   * 判断归属看的是"它挂在谁身上、对那个人是好是坏"——
+   * 对施法者来说这是一件好事（封死对方补充），所以是增益。
+   *
+   * 归成 debuff 会出两个问题：
+   *   ① 净化会把自己的增益清掉（净化只清 debuff）；
+   *   ② 玩家会困惑"我给自己加的东西，为什么算负面"。
+   */
+  polarity: 'buff',
+  tier: 2,
+  from: 'cultivation',
+  /* 封印的是对方的招募，不影响本回合手感，放在增益那一段 */
+  order: 725,
+});
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('rewrite', (c) => {
-  const p = spellCustom<RewriteParams>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
-  const id = (c.skill as { id?: string } | undefined)?.id ?? '';
+registerSkill({
+  id: 'rewrite',
+  run: (c) => {
+    const p = spellCustom<RewriteParams>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
+    const id = (c.skill as { id?: string } | undefined)?.id ?? '';
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
-
-  if (p.mode === 'dao') {
-    self.custom = { ...(self.custom ?? {}), daoAll: true };
-    c.result.log = `${name}参悟${skillName}：从此学法术不再受流派限制`;
-    return;
-  }
-
-  if (p.mode === 'giant') {
-    self.custom = { ...(self.custom ?? {}), footprint: 2 };
-    const stuck = refreshGiantStuck(s, c.api, self);
-    c.result.log = stuck
-      ? `${name}施放${skillName}：法相撑开四格，但身边站不下——**卡住了**，四格空出来之前无法移动`
-      : `${name}施放${skillName}：法相撑开四格`;
-    return;
-  }
-
-  if (p.mode === 'white' || p.mode === 'seal') {
-    const key = p.mode === 'white' ? WHITE_STATUS : SEAL_STATUS;
-    self.status = { ...(self.status ?? {}), [key]: Number(p.rounds ?? 1) };
-    c.result.log =
-      p.mode === 'white'
-        ? `${name}施放${skillName}：天下皆白，唯你独黑——此后 ${p.rounds} 回合，别人的伤害随回合数暴涨`
-        : `${name}施放${skillName}：天地断绝，此后 ${p.rounds} 回合敌方无法再生产修士`;
-    return;
-  }
-
-  if (p.mode === 'equality') {
-    /*
-     * 只挂在**友方修士**身上，且**只管标记**。
-     *
-     * 真正的境界换算放在 `hooks.onTurnStart`：那里能反复迭代到"不再变"为止
-     * （境界涨→视野大→看到更强的敌人→再涨），也就是作者要的那个连锁反应。
-     * 在施法这一拍就迭代完是不对的——视野会随之后的位置变化而变化。
-     */
-    const radius = Number(p.radius ?? 3);
-    let marked = 0;
-    for (const u of s.units) {
-      if (u.hp <= 0 || u.owner !== self.owner) continue;
-      if (distToUnit(c.view, { x: self.x, y: self.y }, u) > radius) continue;
-      // 只有修士有境界；法器、建筑不该被这个图腾影响
-      if (!isCultivatorUnit(s, u)) continue;
-      u.status = { ...(u.status ?? {}), [EQUALITY_STATUS]: Number(p.rounds ?? 1) };
-      marked += 1;
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
     }
-    c.result.log = `${name}施放${skillName}：${marked} 名同伴的境界开始随视野内的强敌浮动`;
-    return;
-  }
 
-  if (p.mode === 'purge') {
-    const before = Object.keys(self.status ?? {}).length;
-    self.status = {};
-    const custom = { ...(self.custom ?? {}) };
-    for (const k of PURGE_KEYS) delete custom[k];
-    self.custom = custom;
-    c.result.log = `${name}施放${skillName}：身上的状态与加成尽数化去（清掉 ${before} 个状态）`;
-    return;
-  }
+    if (p.mode === 'dao') {
+      self.custom = { ...(self.custom ?? {}), daoAll: true };
+      c.result.log = `${name}参悟${skillName}：从此学法术不再受流派限制`;
+      return;
+    }
 
-  /*
-   * 其余三条都是"挂一段加成"，区别只在挂什么。
-   * 数值直接从技能 id 推，而不是再传一份参数：这三条各自的含义写在
-   * 数据行的 summary 里，实现和文案指同一个地方，改一处就够。
-   */
-  const buffs: SpellBuffs =
-    id === 'zhu-xie-bi-yi'
-      ? { ignoresDebuff: true }
-      : id === 'wan-zu-zhi-jie'
-        ? { legion: true }
-        : { range: 99, attacksMul: 2 };
-  applySpellBuffs(self, Number(p.rounds ?? 1), buffs);
+    if (p.mode === 'giant') {
+      self.custom = { ...(self.custom ?? {}), footprint: 2 };
+      const stuck = refreshGiantStuck(s, c.api, self);
+      c.result.log = stuck
+        ? `${name}施放${skillName}：法相撑开四格，但身边站不下——**卡住了**，四格空出来之前无法移动`
+        : `${name}施放${skillName}：法相撑开四格`;
+      return;
+    }
 
-  const what =
-    id === 'zhu-xie-bi-yi' ? '免疫减益' : id === 'wan-zu-zhi-jie' ? '攻击力按兵种种类加成' : '射程拉满、攻击次数 ×2';
-  c.result.log = `${name}施放${skillName}：${what}，持续 ${p.rounds} 回合（耗 ${cost} 灵力）`;
+    if (p.mode === 'white' || p.mode === 'seal') {
+      const key = p.mode === 'white' ? WHITE_STATUS : SEAL_STATUS;
+      self.status = { ...(self.status ?? {}), [key]: Number(p.rounds ?? 1) };
+      c.result.log =
+        p.mode === 'white'
+          ? `${name}施放${skillName}：天下皆白，唯你独黑——此后 ${p.rounds} 回合，别人的伤害随回合数暴涨`
+          : `${name}施放${skillName}：天地断绝，此后 ${p.rounds} 回合敌方无法再生产修士`;
+      return;
+    }
+
+    if (p.mode === 'equality') {
+      /*
+       * 只挂在**友方修士**身上，且**只管标记**。
+       *
+       * 真正的境界换算放在 `hooks.onTurnStart`：那里能反复迭代到"不再变"为止
+       * （境界涨→视野大→看到更强的敌人→再涨），也就是作者要的那个连锁反应。
+       * 在施法这一拍就迭代完是不对的——视野会随之后的位置变化而变化。
+       */
+      const radius = Number(p.radius ?? 3);
+      let marked = 0;
+      for (const u of s.units) {
+        if (u.hp <= 0 || u.owner !== self.owner) continue;
+        if (distToUnit(c.state, { x: self.x, y: self.y }, u) > radius) continue;
+        // 只有修士有境界；法器、建筑不该被这个图腾影响
+        if (!isCultivatorUnit(s, u)) continue;
+        u.status = { ...(u.status ?? {}), [EQUALITY_STATUS]: Number(p.rounds ?? 1) };
+        marked += 1;
+      }
+      c.result.log = `${name}施放${skillName}：${marked} 名同伴的境界开始随视野内的强敌浮动`;
+      return;
+    }
+
+    if (p.mode === 'purge') {
+      const before = Object.keys(self.status ?? {}).length;
+      /*
+       * 化遁术**故意清一切**，和净化不同（2026-12-04 第 10 步确认）：
+       * 它的文案就是"身上的状态与加成尽数化去"，连增益一起化掉是设计。
+       * 净化只清负面，它不清——两者不是同一件事。
+       */
+      self.status = {};
+      // 数据也跟着清：状态没了数据留着不会出错，但会一直堆在存档里
+      self.statusData = {};
+      const custom = { ...(self.custom ?? {}) };
+      for (const k of PURGE_KEYS) delete custom[k];
+      self.custom = custom;
+      c.result.log = `${name}施放${skillName}：身上的状态与加成尽数化去（清掉 ${before} 个状态）`;
+      return;
+    }
+
+    /*
+     * 其余三条都是"挂一段加成"，区别只在挂什么。
+     * 数值直接从技能 id 推，而不是再传一份参数：这三条各自的含义写在
+     * 数据行的 summary 里，实现和文案指同一个地方，改一处就够。
+     */
+    /*
+     * 2026-12-04 第 6 步：改成"每门法术挂自己那条状态"。
+     *
+     * 以前这三条共用一个 `spell-buff` 槽，面板上全是「术法加持」。
+     * 现在各挂各的，状态名就是法术名。
+     */
+    const rounds = Number(p.rounds ?? 1);
+    if (id === 'zhu-xie-bi-yi') {
+      applySpellState(s, self, ZHU_XIE_STATUS, rounds);
+    } else if (id === 'wan-zu-zhi-jie') {
+      applySpellState(s, self, WAN_ZU_STATUS, rounds);
+    } else {
+      // 破碎虚空：射程拉满（99）+ 攻击次数 ×2
+      applySpellState(s, self, PO_SUI_STATUS, rounds, { range: 99 });
+    }
+    /*
+     * **不再**同时写老的单槽 `spell-buff`。
+     *
+     * 第一版写了（想着"旧存档还能读到"），结果体术的 ×3 被算了两次：
+     * 新状态里的 `atkMul` 算一次、老槽里的又算一次。
+     * 加成只能有一个来源——这里就是新状态。
+     */
+
+    const what =
+      id === 'zhu-xie-bi-yi' ? '免疫减益' : id === 'wan-zu-zhi-jie' ? '攻击力按兵种种类加成' : '射程拉满、攻击次数 ×2';
+    c.result.log = `${name}施放${skillName}：${what}，持续 ${p.rounds} 回合（耗 ${cost} 灵力）`;
+  },
 });

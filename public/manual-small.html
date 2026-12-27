@@ -8,7 +8,7 @@
   顺带让 @media (max-width: 860px) 在真机上第一次真正生效（原来视口按 980 算，永远不触发）。
 -->
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>时代与回旋镖 · 扩展规则（小型）</title>
+<title>时代与回旋镖 · 扩展规则</title>
 <style>
   :root {
     --bg: #f5f2ea;
@@ -21,6 +21,42 @@
     --a: #2f6ea8;
     --b: #b8433a;
     --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -61,12 +97,22 @@
     border-left: 2px solid transparent;
   }
   nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
   .pack-diagram {
     margin: 10px 0 18px; padding: 10px 6px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
     overflow-x: auto;
   }
   .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   nav a.sub { padding-left: 22px; font-size: 12px; }
   nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
   /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
@@ -147,15 +193,15 @@
   .formula .c { color: var(--faint); }
 
   .callout {
-    background: #fbf7ea;
-    border: 1px solid #e7dcc0;
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
     border-radius: 10px;
     padding: 12px 15px;
     margin: 14px 0 18px;
     font-size: 14px;
-    color: #5d4c28;
+    color: var(--callout-text);
   }
-  .callout b { color: #4a3b1c; }
+  .callout b { color: var(--callout-strong); }
 
   table {
     width: 100%;
@@ -179,11 +225,11 @@
   }
   td {
     padding: 6px 9px;
-    border-bottom: 1px solid #efece4;
+    border-bottom: 1px solid var(--row-line);
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
-  tbody tr:nth-child(even) { background: #fcfbf8; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
@@ -263,7 +309,7 @@
     background: var(--panel);
   }
   /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
-  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: #fcfbf8; }
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
   /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
   .scroll-x.tall thead th:first-child { z-index: 4; }
   /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
@@ -300,8 +346,8 @@
     max-width: 320px;
     padding: 8px 11px;
     border-radius: 8px;
-    background: #2b2823;
-    color: #f3efe6;
+    background: var(--tip-bg);
+    color: var(--tip-text);
     font-size: 12px;
     line-height: 1.65;
     box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
@@ -362,6 +408,23 @@
     nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
   }
   @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
     body { background: #fff; font-size: 11pt; }
     .layout { display: block; max-width: none; padding: 0; }
     nav { display: none; }
@@ -372,6 +435,20 @@
     a { color: inherit; text-decoration: none; }
   }
 </style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
 </head>
 <body>
 <div class="layout">
@@ -379,28 +456,28 @@
     <div class="nav-title">目录</div>
     
     <a href="#small-intro">1. 扩展怎么用</a>
-    <a href="#exp-war-economy">2. 战争经济</a>
-    <a href="#exp-veterans">3. 老兵不死</a>
-    <a href="#exp-trench">4. 堑壕战</a>
-    <a href="#exp-blitz">5. 闪电战</a>
-    <a href="#exp-conscription">6. 大征兵</a>
-    <a href="#exp-night-raid">7. 大雾来了</a>
-    <a href="#exp-blackout">8. 浓雾蔽野</a>
-    <a href="#exp-scorched-earth">9. 死亡枕藉</a>
-    <a href="#exp-fortress">10. 固若金汤</a>
-    <a href="#exp-bloodbath">11. 血战</a>
-    <a href="#exp-turn-order-comp">12. 先后手补偿</a>
-    <a href="#exp-last-stand">13. 哀兵必胜</a>
-    <a href="#exp-height-terrain">14. 地形高差</a>
-    <a href="#exp-action-points">15. 行动点</a>
-    <a href="#exp-high-mobility">16. 高机动性</a>
+    <a href="#exp-tactics">2. 战术与规则机制</a>
+      <a class="subrule-link" href="#exp-war-economy">战争经济</a>
+      <a class="subrule-link" href="#exp-veterans">老兵不死</a>
+      <a class="subrule-link" href="#exp-trench">堑壕战</a>
+      <a class="subrule-link" href="#exp-blitz">闪电战</a>
+      <a class="subrule-link" href="#exp-conscription">大征兵</a>
+      <a class="subrule-link" href="#exp-fortress">固若金汤</a>
+      <a class="subrule-link" href="#exp-bloodbath">血战</a>
+      <a class="subrule-link" href="#exp-turn-order-comp">先后手补偿</a>
+      <a class="subrule-link" href="#exp-scorched-earth">死亡枕藉</a>
+      <a class="subrule-link" href="#exp-last-stand">哀兵必胜</a>
+      <a class="subrule-link" href="#exp-action-points">行动点</a>
+      <a class="subrule-link" href="#exp-high-mobility">高机动性</a>
+    <a href="#exp-night-raid">3. 大雾来了</a>
+    <a href="#exp-blackout">4. 浓雾蔽野</a>
   
   </nav>
 
   <main>
     <header class="page-head">
-      <h1>时代与回旋镖 · 扩展规则（小型）</h1>
-      <p>只改规则、不带兵种的那批扩展，合成一册。本文件由 npm run manual 从配置自动生成。</p>
+      <h1>时代与回旋镖 · 扩展规则</h1>
+      <p>只改规则、不带兵种的小型扩展，合成一册。</p>
     </header>
 
 
@@ -412,7 +489,7 @@
     <table>
       <thead><tr><th>扩展</th><th>效果</th><th>附带兵种</th></tr></thead>
       <tbody>
-        <tr><td class="name">战争经济</td><td>每消灭一个对方单位，立刻获得 15 金币。</td><td class="traits">—</td></tr><tr><td class="name">老兵不死</td><td>单位每击杀一个敌人永久 +1 攻击力，越打越硬；自己回合开始时，站在<b>己方城市地块</b>上的单位回复 8% 最大生命。</td><td class="traits">—</td></tr><tr><td class="name">堑壕战</td><td>站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。</td><td class="traits">—</td></tr><tr><td class="name">闪电战</td><td><b>陆地</b>上移动力 3 以上的单位移动 +2、造价 +10%。水军与空军不吃这一套——它们的速度归各自的扩展管，再加一档会让&quot;最快的船/最快的飞机&quot;直接甩开陆地。</td><td class="traits">—</td></tr><tr><td class="name">大征兵</td><td>所有时代的战斗单位造价 −20%，但双方起始金币 −50%。人多，但穷。</td><td class="traits">—</td></tr><tr><td class="name">大雾来了</td><td>大雾一起，所有单位视野 −1。撞上了才知道对面是谁。</td><td class="traits">—</td></tr><tr><td class="name">浓雾蔽野</td><td>基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的&quot;旧情报&quot;，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。</td><td class="traits">—</td></tr><tr><td class="name">死亡枕藉</td><td>单位阵亡时，对它四周相邻的地面单位各造成它最大生命 20% 的伤害（按护甲结算）——砸不到空中的东西。</td><td class="traits">—</td></tr><tr><td class="name">固若金汤</td><td>所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。</td><td class="traits">—</td></tr><tr><td class="name">血战<span class="c">（默认开）</span></td><td>第 50 回合起（三/四人局按人数等比顺延）：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。</td><td class="traits">—</td></tr><tr><td class="name">先后手补偿<span class="c">（默认开）</span></td><td>后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。</td><td class="traits">—</td></tr><tr><td class="name">哀兵必胜</td><td>先丢掉一座城的一方，全军攻击 +10%——野战、反击、攻城都算。城没了，气还在。</td><td class="traits">—</td></tr><tr><td class="name">地形高差<span class="c">（默认开）</span></td><td>每类地形有自己的高度与脾气：站得高看得远（俯射 +1 格、视野 +1），仰攻吃亏，往高处走每层多花 1 点移动力；熔岩会烧人、沼泽会陷脚、沙丘看得远但没掩体、浅流是唯一两边都能走的水（陆军涉水、水军贴滩）。带 7 种新地形与 6 种等高线地貌（高原、峡谷、火山群、沼泽、群岛、大川）。</td><td class="traits">—</td></tr><tr><td class="name">行动点</td><td>移动、攻击、上下船、释放技能统一成&quot;行动&quot;，每次从单位自己的行动点（E）里扣：移动/上下船 20E、攻击每段 40/段数 E、技能 60E；池子按兵种分档：骑兵/车 120、远程 110、其余 100。E 不够就走不动、也打不出第二下；技能与保底那一击拦不住，会记成透支，下回合先扣回去。</td><td class="traits">—</td></tr><tr><td class="name">高机动性</td><td>全场的移动力、射程、视野一律 ×1.5：移动向上取整（2 → 3），视野向上取整（2 → 3），射程向下取整（3 → 4、5 → 7），近战仍然是射程 1。改的是&quot;一回合能覆盖多大一片战场&quot;，不是某支兵的强弱——大家都变快，强弱对比几乎不动，但接敌距离、绕后回合数、攻城前的视野盲区全都会变。</td><td class="traits">—</td></tr>
+        <tr><td class="name">战术与规则机制</td><td>提供 12 项可自由组合的战局变体（战争经济、老兵不死、堑壕战、闪电战、大征兵、固若金汤、血战、先后手补偿、哀兵必胜、死亡枕藉、行动点、高机动性），既可整包启用，也可在下方逐条勾选。</td><td class="traits">—</td></tr><tr><td class="name">大雾来了</td><td>大雾一起，所有单位视野 −1。撞上了才知道对面是谁。</td><td class="traits">—</td></tr><tr><td class="name">浓雾蔽野</td><td>锁死战争迷雾并遮蔽未探索区域：未踏足的格子连地形与城池一并隐藏；探索后保留暗化地形记忆与敌城旧情报，且无法查看对手金币。</td><td class="traits">—</td></tr>
       </tbody>
     </table>
       <div class="callout">
@@ -421,87 +498,65 @@
       <p>带兵种的扩展（时代兵备、奇想系列）不在这本册子里——它们按系列合成两本合册，规则书入口会按你这局开了什么列出来。</p>
     </section>
     
-    <section id="exp-war-economy">
-      <h2><span class="sec-num">02</span>战争经济</h2>
-      <p>每消灭一个对方单位，立刻获得 15 金币。</p>
+    <section id="exp-tactics">
+      <h2><span class="sec-num">02</span>战术与规则机制</h2>
+      <p>提供 12 项可自由组合的战局变体（战争经济、老兵不死、堑壕战、闪电战、大征兵、固若金汤、血战、先后手补偿、哀兵必胜、死亡枕藉、行动点、高机动性），既可整包启用，也可在下方逐条勾选。</p>
 
-    </section>
-    <section id="exp-veterans">
-      <h2><span class="sec-num">03</span>老兵不死</h2>
-      <p>单位每击杀一个敌人永久 +1 攻击力，越打越硬；自己回合开始时，站在<b>己方城市地块</b>上的单位回复 8% 最大生命。</p>
+      <div class="subrule" id="exp-war-economy">
+        <h3>战争经济</h3>
+        <p>每消灭一个对方单位，立刻获得 15 金币。</p>
 
-    </section>
-    <section id="exp-trench">
-      <h2><span class="sec-num">04</span>堑壕战</h2>
-      <p>站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。</p>
+      </div>
+      <div class="subrule" id="exp-veterans">
+        <h3>老兵不死</h3>
+        <p>单位每击杀一个敌人永久 +1 攻击力；己方回合开始时，位于己方城市地块上的单位回复 8% 最大生命。</p>
 
-    </section>
-    <section id="exp-blitz">
-      <h2><span class="sec-num">05</span>闪电战</h2>
-      <p><b>陆地</b>上移动力 3 以上的单位移动 +2、造价 +10%。水军与空军不吃这一套——它们的速度归各自的扩展管，再加一档会让&quot;最快的船/最快的飞机&quot;直接甩开陆地。</p>
+      </div>
+      <div class="subrule" id="exp-trench">
+        <h3>堑壕战</h3>
+        <p>站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。</p>
 
-    </section>
-    <section id="exp-conscription">
-      <h2><span class="sec-num">06</span>大征兵</h2>
-      <p>所有时代的战斗单位造价 −20%，但双方起始金币 −50%。人多，但穷。</p>
+      </div>
+      <div class="subrule" id="exp-blitz">
+        <h3>闪电战</h3>
+        <p>陆地移动力 ≥3 的单位移动 +2、造价 +10%（不影响水军与空军）。</p>
 
-    </section>
-    <section id="exp-night-raid">
-      <h2><span class="sec-num">07</span>大雾来了</h2>
-      <p>大雾一起，所有单位视野 −1。撞上了才知道对面是谁。</p>
+      </div>
+      <div class="subrule" id="exp-conscription">
+        <h3>大征兵</h3>
+        <p>所有时代的战斗单位造价 −20%，但双方起始金币 −50%。人多，但穷。</p>
 
-    </section>
-    <section id="exp-blackout">
-      <h2><span class="sec-num">08</span>浓雾蔽野</h2>
-      <p>基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的&quot;旧情报&quot;，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。</p>
-      <p>原来那套雾只遮<b>单位</b>：地形、河流、敌城的位置永远是公开的，等于一张免费的地图。
-        开「浓雾蔽野」之后这一层也没了：</p>
-      <ul>
-        <li>视野外的格子连地形都不画，只剩一片暗面；</li>
-        <li>对方城市要侦察到（四格里有任意一格可见）才会出现在图上；</li>
-        <li>顶栏的迷雾开关<b>锁定为开</b>，不能关——能一键关掉的话，这个扩展就只是个大号的显示选项。</li>
-        <li><b>对面的钱袋也看不见了</b>：HUD 上对方金币只显示成一个「?」。这一条和"地形要侦察"是一回事——
-          知道对面还剩多少钱，等于知道他还能不能再买一队兵，那是免费的战略情报。</li>
-        <li><b>点雾里的格子也问不出东西</b>：侧栏只写「未探明」；
-          走过的地方按<b>记忆里的地形</b>显示（会标出来，因为对面可能已经在那儿架了桥）。
-          天气、灵气浓度这类<b>活数据</b>一律不报——不然点一圈就等于把对面读了一遍。</li>
-      </ul>
-    </section>
-    <section id="exp-scorched-earth">
-      <h2><span class="sec-num">09</span>死亡枕藉</h2>
-      <p>单位阵亡时，对它四周相邻的地面单位各造成它最大生命 20% 的伤害（按护甲结算）——砸不到空中的东西。</p>
+      </div>
+      <div class="subrule" id="exp-fortress">
+        <h3>固若金汤</h3>
+        <p>所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。</p>
 
-    </section>
-    <section id="exp-fortress">
-      <h2><span class="sec-num">10</span>固若金汤</h2>
-      <p>所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。</p>
+      </div>
+      <div class="subrule" id="exp-bloodbath">
+        <h3>血战</h3>
+        <p>第 50 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。</p>
+        <p><b>「血战」默认开启。</b>第 50 回合起城市不再回血、升级恢复原价、全军移动与视野各 +1。</p>
+      </div>
+      <div class="subrule" id="exp-turn-order-comp">
+        <h3>先后手补偿</h3>
+        <p>后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。</p>
 
-    </section>
-    <section id="exp-bloodbath">
-      <h2><span class="sec-num">11</span>血战</h2>
-      <p>第 50 回合起（三/四人局按人数等比顺延）：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。</p>
-      <p><b>「血战」默认开启。</b>第 50 回合起城市不再回血、升级恢复原价、全军移动与视野各 +1。</p>
-    </section>
-    <section id="exp-turn-order-comp">
-      <h2><span class="sec-num">12</span>先后手补偿</h2>
-      <p>后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。</p>
+      </div>
+      <div class="subrule" id="exp-scorched-earth">
+        <h3>死亡枕藉</h3>
+        <p>单位阵亡时，对它四周相邻的地面单位各造成它最大生命 20% 的伤害（按护甲结算）——砸不到空中的东西。</p>
 
-    </section>
-    <section id="exp-last-stand">
-      <h2><span class="sec-num">13</span>哀兵必胜</h2>
-      <p>先丢掉一座城的一方，全军攻击 +10%——野战、反击、攻城都算。城没了，气还在。</p>
-      <p><b>凡是改伤害的扩展，都会写在单位详情的第一行。</b>「哀兵必胜」（丢过首城的一方全军伤害 ×1.1）
+      </div>
+      <div class="subrule" id="exp-last-stand">
+        <h3>哀兵必胜</h3>
+        <p>先丢掉一座城的一方，全军攻击 +10%——野战、反击、攻城都算。城没了，气还在。</p>
+        <p><b>凡是改伤害的扩展，都会写在单位详情的第一行。</b>「哀兵必胜」（丢过首城的一方全军伤害 ×1.1）
         会直接标在面板顶上——不写出来，玩家只会看到"我这一下打了 16"，永远不知道为什么不是 15。</p>
-    </section>
-    <section id="exp-height-terrain">
-      <h2><span class="sec-num">14</span>地形高差</h2>
-      <p>每类地形有自己的高度与脾气：站得高看得远（俯射 +1 格、视野 +1），仰攻吃亏，往高处走每层多花 1 点移动力；熔岩会烧人、沼泽会陷脚、沙丘看得远但没掩体、浅流是唯一两边都能走的水（陆军涉水、水军贴滩）。带 7 种新地形与 6 种等高线地貌（高原、峡谷、火山群、沼泽、群岛、大川）。</p>
-
-    </section>
-    <section id="exp-action-points">
-      <h2><span class="sec-num">15</span>行动点</h2>
-      <p>移动、攻击、上下船、释放技能统一成&quot;行动&quot;，每次从单位自己的行动点（E）里扣：移动/上下船 20E、攻击每段 40/段数 E、技能 60E；池子按兵种分档：骑兵/车 120、远程 110、其余 100。E 不够就走不动、也打不出第二下；技能与保底那一击拦不住，会记成透支，下回合先扣回去。</p>
-      <p>三类行动一张价目表。所有数字都在 <code>src/core/action-points.ts</code> 顶上那张表里
+      </div>
+      <div class="subrule" id="exp-action-points">
+        <h3>行动点</h3>
+        <p>移动、攻击、上下船、释放技能统一成&quot;行动&quot;，每次从单位自己的行动点（E）里扣：移动/上下船 20E、攻击每段 40/段数 E、技能 60E；池子按兵种分档：骑兵/车 120、远程 110、其余 100。E 不够就走不动、也打不出第二下；技能与保底那一击拦不住，会记成透支，下回合先扣回去。</p>
+        <p>三类行动一张价目表。所有数字都在 <code>src/core/action-points.ts</code> 顶上那张表里
         （<code>AP_BY_TIER</code> / <code>AP_COST</code> / <code>AP_CLASS_MOD</code>）——改价不用碰规则引擎，
         规则引擎也一行都不认识"行动点"这三个字。</p>
       <ul>
@@ -521,15 +576,37 @@
         这两处扩展没有否决位。所以 E 见底时仍然打得出一击、放得出技能，代价是<b>透支</b>——
         超出的部分下回合先从池里扣（只滚一回合，不滚雪球）。移动和"还能打几下"是真拦住的：
         E 不够就走不动，够打一次就不给第二次。</p>
-    </section>
-    <section id="exp-high-mobility">
-      <h2><span class="sec-num">16</span>高机动性</h2>
-      <p>全场的移动力、射程、视野一律 ×1.5：移动向上取整（2 → 3），视野向上取整（2 → 3），射程向下取整（3 → 4、5 → 7），近战仍然是射程 1。改的是&quot;一回合能覆盖多大一片战场&quot;，不是某支兵的强弱——大家都变快，强弱对比几乎不动，但接敌距离、绕后回合数、攻城前的视野盲区全都会变。</p>
+      </div>
+      <div class="subrule" id="exp-high-mobility">
+        <h3>高机动性</h3>
+        <p>全场移动力、射程与视野均 ×1.5：移动与视野向上取整，射程向下取整，近战射程保持 1。大幅拉大单回合交火与机动半径。</p>
 
+      </div>
+    </section>
+    <section id="exp-night-raid">
+      <h2><span class="sec-num">03</span>大雾来了</h2>
+      <p>大雾一起，所有单位视野 −1。撞上了才知道对面是谁。</p>
+
+    </section>
+    <section id="exp-blackout">
+      <h2><span class="sec-num">04</span>浓雾蔽野</h2>
+      <p>锁死战争迷雾并遮蔽未探索区域：未踏足的格子连地形与城池一并隐藏；探索后保留暗化地形记忆与敌城旧情报，且无法查看对手金币。</p>
+      <p>原来那套雾只遮<b>单位</b>：地形、河流、敌城的位置永远是公开的，等于一张免费的地图。
+        开「浓雾蔽野」之后这一层也没了：</p>
+      <ul>
+        <li>视野外的格子连地形都不画，只剩一片暗面；</li>
+        <li>对方城市要侦察到（四格里有任意一格可见）才会出现在图上；</li>
+        <li>顶栏的迷雾开关<b>锁定为开</b>，不能关——能一键关掉的话，这个扩展就只是个大号的显示选项。</li>
+        <li><b>对面的钱袋也看不见了</b>：HUD 上对方金币只显示成一个「?」。这一条和"地形要侦察"是一回事——
+          知道对面还剩多少钱，等于知道他还能不能再买一队兵，那是免费的战略情报。</li>
+        <li><b>点雾里的格子也问不出东西</b>：侧栏只写「未探明」；
+          走过的地方按<b>记忆里的地形</b>显示（会标出来，因为对面可能已经在那儿架了桥）。
+          天气、灵气浓度这类<b>活数据</b>一律不报——不然点一圈就等于把对面读了一遍。</li>
+      </ul>
     </section>
 
     <footer>
-      时代与回旋镖 · 扩展规则（小型） · 由 build-manual.ts 生成，数值直接取自配置，改完请重跑 <code>npm run manual</code>。
+      时代与回旋镖 · 扩展规则 · 由 build-manual.ts 生成，数值直接取自配置，改完请重跑 <code>npm run manual</code>。
     </footer>
   </main>
 </div>

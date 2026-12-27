@@ -25,7 +25,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import type { GameState, Unit } from '../../types.ts';
 import {
   defineSpellSkill,
@@ -43,9 +43,8 @@ const TIAN_YAN_SI_JIU: SpellRow = {
   id: 'tian-yan-si-jiu',
   name: '天衍四九',
   summary:
-    '第一次施放：**存一个棋盘快照**（五十之数，人遁其一）。之后再施放一次，全盘回到那一刻；' +
-    '你倒下时若存档点还在，也会自动回档。**只回滚棋盘**——城市、灵石、击杀数与回合数照旧，' +
-    `战报会写明这几回合被抹去；耗 ${TIAN_YAN_SI_JIU_COST} 灵力。`,
+    '首次施放记录棋盘快照，再次施放或自身阵亡时全盘回滚至该时刻（城市、灵石、击杀与回合数保留）；' +
+    `耗 ${TIAN_YAN_SI_JIU_COST} 灵力。`,
   effect: 'tianyan',
   cost: TIAN_YAN_SI_JIU_COST,
   range: 0,
@@ -76,7 +75,8 @@ export function restoreFromTianyan(
 ): number {
   const save = s.tianyan;
   if (!save) return 0;
-  const wiped = Math.max(0, s.turn - save.turn);
+  // 2026-12-18 第 8 节（C8）：按「自己的回合数」（seatTurn[owner]）算抹去了几手
+  const wiped = Math.max(0, (s.seatTurn?.[save.owner] ?? 0) - save.turn);
 
   // 只换棋盘：账目（`s.fallen`、击杀、金币、turn）原样留着
   s.units = JSON.parse(JSON.stringify(save.units)) as Unit[];
@@ -97,27 +97,30 @@ export function restoreFromTianyan(
   return wiped;
 }
 
-registerSkillEffect('tianyan', (c) => {
-  const p = spellCustom<Record<string, unknown>>(c);
-  const s = c.state;
-  const self = c.self;
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
+registerSkill({
+  id: 'tianyan',
+  run: (c) => {
+    const p = spellCustom<Record<string, unknown>>(c);
+    const s = c.state;
+    const self = c.self;
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
 
-  if (!paySpellCost(c, Number(p.spellCost))) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${p.spellCost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, Number(p.spellCost))) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${p.spellCost} 点）`;
+      return;
+    }
 
-  if (s.tianyan) {
-    const wiped = restoreFromTianyan(s, (owner, text) =>
-      c.api.pushLog(s, owner as never, text, true),
-    );
-    c.result.log = `${name}施放${skillName}：回到存点（抹去 ${wiped} 回合的棋盘变化）`;
-    return;
-  }
+    if (s.tianyan) {
+      const wiped = restoreFromTianyan(s, (owner, text) =>
+        c.api.pushLog(s, owner as never, text, true),
+      );
+      c.result.log = `${name}施放${skillName}：回到存点（抹去 ${wiped} 回合的棋盘变化）`;
+      return;
+    }
 
-  s.tianyan = { owner: self.owner, caster: self.id, turn: s.turn, units: snapshotUnits(s) };
-  c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.turn} 回合，耗 ${p.spellCost} 灵力）`;
+    s.tianyan = { owner: self.owner, caster: self.id, turn: s.seatTurn?.[self.owner] ?? 0, units: snapshotUnits(s) };
+    c.result.log = `${name}施放${skillName}：留了一条退路（存点于第 ${s.seatTurn?.[self.owner] ?? 0} 回合，耗 ${p.spellCost} 灵力）`;
+  },
 });

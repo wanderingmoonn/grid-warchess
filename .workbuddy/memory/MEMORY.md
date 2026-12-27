@@ -1,84 +1,80 @@
-# 项目长期笔记（只留指针与"别再踩"；细节都在 docs/）
+# 项目长期笔记（索引：只留指针和"别再踩"；细节都在 docs/ 和 .workbuddy/memory/ 的日志里）
 
-## 0. 跟我说话的方式（**每个新窗口先读这一段**，用户 2026-11-27 明确要求）
+> 本文件只做"总入口 + 规则"，正文尽量压到 3 千字内；进度一律看 `docs/ROADMAP.md`。
 
-- **不要用太多术语**；**不要不加解释地直接用变量名/函数名跟我交流**（第一次出现必须一句话说清"它是干什么的"）。
-- **语言要直白**，像跟人解释一样；宁可多一句"这是什么意思"，也不要甩一个词。
-- 拿不准就用**日常类比 + 具体数字**，不要用"口径/收敛/链路"这类词堆句子。
-- 原话：**"不要用太多术语，不要不加解释的使用变量名和我交流，语言要直白，不然我看不懂。"**
+## 总规矩（用户原话要求，每个新窗口先读）
 
-## 现在在哪（**2026-11-29 00:30，最新**）
+- **说话方式**（2026-11-27）：不要用太多术语，不要不加解释地用变量名/函数名（第一次出现要一句话说清），语言直白，多用具体数字和日常类比。
+- **文档只写步骤 / 进度 / 验收**（2026-12-03）：不要让读者抓不到重点；背景依据单独写，别混进进度表。
+- **进度只看 `docs/ROADMAP.md`**（2026-12-04）。`PLAN-*` / `PROGRESS-*` / `*-HANDOVER` 只查"怎么做"，不写进度。
+- **改文案要顺手提交**（2026-12-06）：纯文本改动（关卡 say/card、旁白、提示语）跑完 `test:rules` 直接 commit + push，不等用户说提交；代码改动照旧。
+- **收尾三条**（AGENTS.md）：改完就 commit → 推到对应分支 → **发布必须等用户明说"发/上线"**。先看 `git branch --show-current`。
+- **v4（`src/core/v4/`）是别人负责的**：代码和文档都不许动（2026-12-02 教训：别为"数字好看"越界）。
+- **重构期不 push、不在 main 上做**（AGENTS.md 二·五）；一次只做一个模块，做完停下等人验收。
+- **测试只盯规则，不钉数值和文案**（AGENTS.md 二·二）：标题要能读成一句规则；钉具体数字/整句文案的测试是错的。
 
-**阶段 5 已收尾，现在在 `docs/PLAN-V4-PHASE6-2026-11-29.md`（新窗口专用）。**
-阶段 6 只有两件事，按顺序做：**① 船（v4 乱造船浪费钱）② 战斗力评定（不升代、低等级打高等级）**。
+## 分支现状（2026-12-21 更新）
 
-**阶段 5 的成果一句话**：把"遭遇/转身"这条链修通了，并查清了 24×24 打不动的真因。
-（`S-002` 绿、`S-001` 绿、`V-1-01` 仍红；架桥链路从"永远架不出"到 **T108 铺出 2 格**；
-24×24 在**平坦图**上打城 69 次、在**横河图**上一次都没过河。）
+- **当前操作分支 `liuks-branch`**（= origin/liuks-branch）：已合入 main v0.9.210（含 BGM/动画/主线）+ 地形重构 R1 + 世界规则重构 R2 + **R3 物品层（0 + A~K 全完成，`npm run ci` exit 0）**；`docs/ROADMAP.md` 的 R3 行已删（做完的线不留）。
+- `Space-Age`、`The-Age-of-Cultivation`、`Feat/containment` 等均已包含在 `liuks-branch`；旧分支已删，找回按 hash。
+- **下一步（新窗口）= ① UI 调整 + 修积攒的 bug（用户自己排）；② 收容扩展 R4 无兵种收容物** → `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` §5。R4 的活样本：R2 的 `subRules`+`probe-rule`、R3 的 `probe-item`/`silt-probe`。
+- 物品层细节：`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §三~§五 做法、**§七·五 收尾坑清单**（克隆要摘 `itemTable`、`#g:` 兼容别删、同类只生效一件、加 `Expansion.items` 要重生成手册、`picked` 是旧账别再写、服用按钮在背包页、三家验收物位置）。
 
-### 阶段 5 查出来的三件大事（别再重查）
+## 当前状态（2026-12-18 核对）
 
-1. **24×24 随机图里有"单格通道"**（31/31 张图的 A→B 最窄处普遍 1~3 格）。
-   **24×24 只用标准图**：`docs/STANDARD-MAPS-24.md`（919 开阔 / 902 横河 / 918 海战 / 915 / 922 / 917）。
-   **随机图只看"有没有崩"，不当基准。**
-2. **`world.foeCombat` 和 `actFor` 的 `s` 不是同一个对象**（前者是 `view` 的克隆），
-   所以"能打谁"必须问引擎（`attackableTargets` / `canSeeTile`，吃 `s`）。
-3. **架桥卡点**：决定层每手都对；卡在战术层"走不动" + 约束层"没人给工兵让路"。
-   现在靠 `planYield` 的 `need.chains`（链 = `[桥头, …, 工兵]`）把洞一路送到工兵脚下。
+- **席位与回合线**：`docs/PLAN-SEAT-TURN-2026-12-18.md`——排法 A 的 0/1/1b/2/3.2/3.3/3.5 + 第八节都做完（`round`/`seatTurn`、7 席、收容物认领独立席位、默认胜负改「或」、C6 窗口模型）；**下一步第 4 步「动态席位」**。交接看该文档第十一节。
+- 存档 **v18**（v15→v16 清污染、v17 丹药→items、v18 `#g:` 兵种→基础兵种+items）；旧存档兼容只许写在 `src/core/save-migrate.ts`（规矩见 `docs/SAVE-COMPAT.md`、AGENTS.md 五·五）。
+- **物品层 R3（2026-12-21 收尾，A~K 全绿）**：`Unit.items` + `Expansion.items`（`ItemDef`：`slot/activate/visible/mods/group/rank/onUse/useProblem/unitForm/onDropOnDeath/consume/left`）；远征 3 格 / 修真丹药·藏书·法器 / 装甲模块全部并表，`#g:` 派生兵种已删；上帝模式有「物品增删」页签；单位侧栏改页签「详情｜背包 / 装备」；规则书有物品表；`DeployUnit.items?` 白名单。收尾坑 → `docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §七·五。
+- 主线：第 1~4 章已做完（第 4 章 `10f535bf` 现已在本机各分支）。故事和玩法是用户自己定的，**下一章先问用户，别自己编**。
+- 扩展包：修真 35/35 美术画完（`docs/ART-AUDIT-CULTIVATION-2026-12-12.md`，第三节=16 条通用美术规则，动手画前先读）；黑暗动乱 0/27（`docs/ART-AUDIT-DARK-TURMOIL-2026-12-13.md`）；**收容 6 单位 SCP 原作形象美术**（main v0.9.198，2026-12-20 合入）。
+- **地形重构 R1（2026-12-20 完成）**：`docs/PLAN-TERRAIN-REFACTOR-2026-12-20.md` A~G；定义归扩展（`TerrainDef.owner` 扩展 id）、`passage` 四值代替 `passable`/`navigable`（已删）、`TerrainDef.hooks`（onEnter/onTurnStart/onLeave）、兜底 void、验收地形 `silt-probe`。
+- **世界规则重构 R2（2026-12-20 完成，等实机验收）**：`docs/PLAN-WORLD-RULE-REFACTOR-2026-12-20.md` A~F；`Expansion.subRules`、`tactics` 包（12 子条目）、`TOGGLE_RULE` Action、`AbilityApi.setRuleOn`、`onRuleEnabled` 钩子、验收子条目 `probe-rule`。
+- 技能重构暂缓（`docs/PLAN-SKILL-REFACTOR.md` 备查）；平衡现阶段不做。
+- **肉鸽 2.0 中立单位（2026-12-19 已看过，用户定：保持现状）**：原靠 `seats.hidden` 让 C 席不占回合，第 4 步改 `seats.passive`，现改成三态 **`SeatState`**（`active` / `passive` / `dormant`）——`seats.state: { C: 'passive' }`；`dormant` 是预留态（平时 passive、被打转 active）。详 `.workbuddy/memory/2026-12-19.md`。
+- 各条线的细节和历史：`.workbuddy/memory/2026-12-*.md` 日志 + `docs/`。
 
-## 阶段 6 的两个已知根因（已读代码定位，别再猜）
+## 已定下的设计口径（别再重查）
 
-### 船：采购完全没区分水陆军
-
-`world.affordableCombat()`（world.ts:1121）和 `tactics.recruitAction()` 都**不看 `domain`**。
-**只有两处过滤了水军**：`constrain.bestPerCell`（升级比价用）和 `worthRefs`（挑参照兵用）。
-所以"看到水就买船"这条从来没修过。
-
-### 不升代：`left` 折现窗口太短
-
-`decide.econCandidates` 用 `left = world.developLeft().left`，
-而 `developLeft` = **双方非废墟城最小步数 ÷ 当代战斗兵移动力众数**。
-实测 `D-1-01` 上是 **8**（16 步 / 2 速），而一局打 100 手。
-`left=8` 时三笔收益（军队/经济/存活）全折现成几乎 0 → **任何升级都值不回来**。
-
-## 硬规矩（都踩过）
-
-- **每轮改动先给回放**（`scripts/v4-duel-replay.ts`，产物在 `replays/v4/`，该目录 gitignore）。
-  用户 2026-11-28 明确要求："每次发现一个问题不好，我还是看一下回放吧。"
-- **读数读真实入口**（`currentView(s, me).con`），**不要重建 `decide`/`constrain`**——
-  重建的输入和真实运行不一致（`buildBand` 那次"队被撤了"的假象就是重建骗出来的）。
-- **公用尺子不能加例外**：给 `stepToward` 加"允许退步"直接翻红三道题
-  （`S-002` 城伤 90→41、`S-015` 经济 44→40、`D-1-01` 丢城）。修现象要修在那一处。
-- **累计量，不要终局快照**：终局兵力 / 终局金币是坏统计量（输的一方"造过但全战死"看起来像没造）。
-- 跑批 `npm run exams:all -- --diff`（40 题 × 空壳/v1/v3/v4）；
-  单题：`node --experimental-strip-types scripts/exam-grade.ts --exam exams/X --me-ai v4 --foe-ai auto`
-  —— **`--foe-ai auto` 不能省**。
-- 改一处跑一批；净负就回退并登记。判据必须能数，**不许打分**。
-- 空壳必须红、人手答案必须绿；一道题**四颗种子同结论**才算立住。
-- **`S-xxx` 是旧题**，太综合；判断看 `E/P/T/D/X` 新题。字母 = 这题红了该去哪层修。
+- **上帝模式** = 普通战役 + 一组能力 `config.god.*`（`place` / `freeMount` / `fogView` / `knob`）；`me()` 返回 `null`；占位用 `state.current`。细节 → `docs/PLAN-GOD-REFACTOR-2026-12-14.md`。
+- **气温**只认高度：`terrainHeightOf` × −3.4°C/层，不封顶、不留例外；`TUNING.heightTemp = -34` 是唯一旋钮；高山=3 层（不是 ∞）。
+- **战力评级**（第二个永恒难题，2026-12-11 改向）→ `docs/DESIGN-COMBAT-MOMENTUM-2026-12-11.md`：队伍不存在、用血当单位、算"这一回合的势头"；不许出现"总战力"、账本不许加总。旧文档只查"为什么不能那样做"。
+- **状态系统并表已完成**：核心状态 18→1（只剩减速），35 条归扩展；细节 `docs/STATUS-UNIFY-HANDOVER.md`。还剩 T2 魔攻魔抗污染核心（`docs/TODO-MAGIC-IN-CORE.md`）、T3 `putStatus` 签名缺 `state`。
+- **AI 通过率不是难度尺子**：AI 过了不代表简单，没过不代表难（用户 2026-12-07/08 两条原话）；难度只看"这关要求玩家做什么决策"。**不许拿 `scripts/level-clear.ts` 通过率当验收标准**。
+- 星球/地形/太空/阶段 5 各线已收尾 → 详见各 `docs/*.md`；太空 AI 不会玩（没接 `aiGoals`/`unitAi`），这条"先不管"。
 
 ## 引擎事实（别再记错）
 
-- **攻击会同时置 `moved`** → 同一回合不能"先打再走"；"先走再打"合法。
-- `RECRUIT` 只拒：非我城 / 废墟 / 本回合刚打下 / 时代白名单 / 钱不够 / **产兵格占满**。
-- **城格是产兵格**（2×2 = 4 个）；浅滩 `s` 对陆军可通行（走一格算两格、地形防御 −1）。
-- **桥不占位**（引擎 `blockedAnchor` 对桥返回 false）→ "这格有没有人"必须用 `rules.occupantAt`。
-- **考题是快照、实战是现算**：40 题的兵种来自各自 `exams/*/snap.json` 里写死的单位，
-  **不吃 `config.ts` 的当前数值**。所以改平衡不影响考题红绿，但**实战读数不可比**。
-- `DEFAULT_CONFIG.expansionIds` 含 `height-terrain`（地形高差进默认，2026-11-28 合并 main 后）。
+- 攻击同时置 `moved` → 不能"先打再走"，"先走再打"合法。
+- 一座城 2×2=4 个产兵格，一回合最多造 3~4 个兵；浅滩对陆军可通行。
+- 桥不占位 → "这格有没有人"用 `rules.occupantAt`。
+- 可见性：`state.fog` 有没有雾；`config.seeAll` 允许看全图；"能不能看见"和"能不能打着"是两件事（开火要过 `canSeeTile`）。
+- 考题是快照（`exams/*/snap.json` 写死兵种，不吃 `config.ts`），所以改平衡不影响考题红绿、实战读数不可比。
+- `DEFAULT_CONFIG.expansionIds = ['tactics', 'bloodbath', 'turn-order-comp']`（R2-C 起 = 「战术与规则机制」整包 + 只勾血战/先后手补偿两条；`resolveExpansionSelection` 分清「整包 / 包+部分子条目 / 子条目单开」）；`height-terrain` 已并进本体。
+- **加关卡/加字段的坑**：`validateLevel` 是白名单（`LevelDef` 加字段必须同步改 `level.ts` 的返回对象）；换关卡兵种要一起查 `deploy` 和 `goals`（否则第一手白送胜利）；不挂 `aiProfile` ≠ 敌人不动（看 `seats.ai`）。
+- **天气方向**（2026-12-14 踩过）：`BoardView.glyph` 是屏幕上的字、朝向是死的；风向这类要指向世界的东西必须走 `arrows`。
+- 24×24 标准图只用标准图（`docs/STANDARD-MAPS-24.md`）；`world.foeCombat` 是克隆对象，别和 `actFor` 的 `s` 混。
 
-## 已经定的口径（别重新发明）
+## 常用命令
 
-- **链路分工**：**枚举属于服务层，选择属于决定层，价格与可行性属于计划层**；
-  入口（`ai-v4.ts`）只剩"排序 + 派动作"。
-- **每金 vs 每格**：钱是瓶颈 → 按每金；格子是瓶颈 → 按每格。同一条规则两处用（守城 / 升级）。
-- **可见性**：`state.fog` = 有没有雾；`config.seeAll` = 允许 AI 看全图（**正向语义**）；
-  v4 判据在 `ai-v4.ts` 的 `seeAllOf`。**能不能"看见"和能不能"打着"是两件事**（开火过 `canSeeTile`）。
-- **记忆只回答"这里最近有没有人"，不能回答"人在哪一格"**（旧位置算距离更错）。
-- 不为 `S` 题调 AI；不写"永久收入比"；**不把投影摊成逐动作打分**（v3 的死法）。
+```bash
+npm run ci                  # 类型 + 规则 + AI + 冒烟 + 规则书 + 构建（一轮最多一次）
+npm run verify:ai           # 动 AI 后的收尾验证
+npm run manual              # 重生成规则书；必须和代码同一次提交（ci 有 diff 闸）
+node --experimental-strip-types scripts/ui-shot.ts angled   # 斜俯视棋盘截图（.tmp/shots/）
+```
+- 改规则内核/合并别人分支/发版前才跑 `ci`；只改 CSS 跑 `test:css` + `test:contrast`；只改 `src/ui/*.ts` 跑 `test:ui`；只改 `src/core/*.ts` 跑 `test:rules`。同一条命令一轮只跑一次。
+- 改动前先量动作变化率（`npm run probe:agreement`），变化 < 5% 就别跑胜率 A/B。
 
-## 子系统的入口（不在这里重复）
+## 别再做的事（血泪）
 
-阶段 5 存档 `docs/PLAN-V4-PHASE5-2026-11-27.md`；标准图 `docs/STANDARD-MAPS-24.md`；
-关卡 `STATUS-LEVEL-MODE`；黑暗动乱 `DESIGN-DARK-TURMOIL`；单兵 AI `DESIGN-UNIT-AI`；
-代码地图 `V4-CODE-MAP`（第 0 节是纪律）。平衡：现阶段不做，数值等内容补齐后统一调。
+- 别用绝对词描述规则（"打不到/免疫/一定"——先去读判定函数，把同格、2×2、层级、地形这些例外找全）。
+- 别为了测试整齐去批量删老测试；改到哪条、它挡住了合理改动，就顺手改成守规则。
+- 美术/设计类改动属于"方案"：先出对照图等用户拍板再写代码。
+- 给用户展示棋盘版本默认用「B 台阶」，对照时再补「C 连续缓坡」。
+- 检索代码默认跳过 `scripts/baselines/`（冻结的历史 AI 快照，约 10 万行）。
+- 别碰 `_publish/`（发布产物）；`npm run manual` 产物要一起提交。
+- 老回放永远修不好（按今天规则重跑），别许诺。
+- 新规则先量触发率（< 1 次/局无效，当场删）；连续两次中性就换层。
+- **批量改注释要先确认是"只删标记"**：2026-12-21 用正则清 `R3 物品层 · X 步` 标签时，差点把不含这个标签的 `（2026-12-17）：` 括号也吃了；正则只锚定要删的标签，改完 `git diff` 抽三行看，再跑 `tsc`。
+- **`Expansion.items` 一非空，规则书那册就多一节 `pack-items`**：加物品后 `npm run manual` 必须一起提交（ci 的 diff 闸会红）。
+- **`state.itemTable` 里的物品定义带函数**（`onUse`/`useProblem`）：任何 `structuredClone(state)` 前要摘表、克隆后 `itemTableFor` 重拼；新代码往 `state` 上加新克隆点别忘了。

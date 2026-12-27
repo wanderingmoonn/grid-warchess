@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-const root = path.resolve(process.argv[2] || '_publish');
+const root = path.resolve(process.argv[2] || (fs.existsSync('dist') ? 'dist' : '_publish'));
 const EXTS = new Set(['.js', '.css', '.html', '.json', '.svg', '.txt', '.md']);
 
 let done = 0;

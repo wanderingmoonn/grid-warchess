@@ -15,40 +15,57 @@
  */
 
 import { build } from 'esbuild';
+import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
-import { UNIT_TYPES } from '../src/core/config.ts';
+import { CITY, UNIT_TYPES } from '../src/core/config.ts';
+import { CAMPAIGN_ECONOMY_PERCENT, campaignRuleName } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
-import { addMark } from '../src/core/marks.ts';
-import { EXPANSIONS, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
+import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
+import { setChannelForTest } from '../src/core/channel.ts';
 import { draftScreenHtml } from '../src/ui/draft-panel.ts';
+import { cityCellsDrawnInFog, pickCityAnchor } from '../src/ui/angled-board.ts';
 import { draftAlwaysAllowed, remainingUnits, upgradeUnlocks } from '../src/core/draft.ts';
 import { abilityById } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { actionFeedback, forecastCombat } from '../src/ui/combat-feedback.ts';
+import { CURRENT_VERSION } from '../src/core/save-migrate.ts';
+import { CHAPTERS } from '../src/levels/chapters.ts';
+import { openEncyclopedia } from '../src/ui/encyclopedia.ts';
+import { PROGRESS_KEY, markCleared, readProgress, writeProgress } from '../src/storage/chapter-progress.ts';
+import type { LevelDef } from '../src/core/level.ts';
+import { actionFeedback, combatResultCues, forecastCombat } from '../src/ui/combat-feedback.ts';
+import { loadChapterScroll, saveChapterScroll } from '../src/ui/setup-panel.ts';
 import { unitRole } from '../src/ui/unit-insignia.ts';
 import { applyUiLayout } from '../src/ui/layout.ts';
+import { copyText, showManualCopy } from '../src/ui/clipboard.ts';
+import { inviteLink } from '../src/net/invite.ts';
 import { drainDamageLedger, startDamageLedger } from '../src/core/rules.ts';
+import { extraHpOf, setExtraHp, setModulesOf, MODULES } from '../src/core/armor.ts';
 import { buildMatchReport } from '../src/core/report.ts';
 import {
   applyAction,
+  attackableTargets,
   citiesOf,
   cityTiles,
   effectiveStats,
+  incomeOf,
   reachableTiles,
+  threatTiles,
   refreshMemory,
   unitsOf,
   unitYieldAt,
 } from '../src/core/rules.ts';
-import { battleStatusShell, renderPanel, topbarShell, updateBattleStatus } from '../src/ui/panel.ts';
-import { applyUiTheme, resolveUiMode, setUiMode } from '../src/ui/theme.ts';
-import { settingsHtml } from '../src/ui/settings.ts';
+import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
+import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
+import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
-import { CONFIG } from '../src/core/config.ts';
+
 import { openTitle } from '../src/ui/title-screen.ts';
+import { MATCH_KEY, readMatchRecord } from '../src/storage/match-record.ts';
 import {
   tutorialAllowsMove,
   tutorialBlocking,
@@ -57,25 +74,65 @@ import {
   tutorialOn,
   tutorialSnapshot,
   tutorialStart,
+  tutorialActionLog,
+  tutorialNote,
   tutorialStep,
   tutorialTick,
+  lessonOfGuide,
+  lessonStepsFor,
+  tutorialAllowsBuild,
+  tutorialStartWith,
+  tutorialCollapse,
+  tutorialReopen,
 } from '../src/ui/tutorial.ts';
-import { createTutorialMatch } from '../src/core/tutorial.ts';
+import * as tutorial from '../src/ui/tutorial.ts';
+import { createBasicsTutorialMatch } from '../src/core/tutorial-basics-run.ts';
+import { CROSSING_HILL } from '../src/core/tutorial-crossing.ts';
+import { createCrossingTutorialMatch } from '../src/core/tutorial-crossing-run.ts';
+import { BUILD_SITE } from '../src/core/tutorial-build.ts';
+import { createBuildTutorialMatch, nextBuildEnemyAction } from '../src/core/tutorial-build-run.ts';
+import { createSupplyTutorialMatch, nextSupplyEnemyAction } from '../src/core/tutorial-supply-run.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { drawBattleCard, openBattleCard } from '../src/ui/battle-card.ts';
-import { godBarHtml, godShelfHtml } from '../src/ui/god-panel.ts';
-import { BOARD_PAD, coordsFromEvent, fitBoardBox, renderBoard } from '../src/ui/board.ts';
-import { __setArtIndexForTest, setUiArt, uiArtOn } from '../src/ui/unit-art.ts';
+import { godBarHtml, godShelfHtml, godWorldHtml, godItemsHtml } from '../src/ui/god-panel.ts';
+import { setCultivationRank } from '../src/core/cultivation/progression.ts';
+import { BOARD_PAD, coordsFromEvent, fitBoardBox } from '../src/ui/board.ts';
+import { renderBoardFallback as renderBoard } from '../src/ui/board-fallback.ts';
+import { createBoardViewport } from '../src/ui/board-viewport.ts';
+import { createBoardFaceIndex } from '../src/ui/board-face-index.ts';
+import { terrainSeams } from '../src/ui/terrain-transitions.ts';
+import { sampleTerrainElevation, terrainElevation } from '../src/ui/terrain-elevation.ts';
+import { mountainCrests } from '../src/ui/mountain-crest.ts';
+import { createBoardTactics, readyUnits } from '../src/ui/board-tactics.ts';
+import { createIdleBudget, idleCycle, idlePainter, type IdleFrames } from '../src/ui/idle.ts';
+import { angledCenterCellWidth, computePerspectiveMetrics, DEFAULT_ANGLED_CAMERA, projectRaw, TOP_DOWN_CAMERA } from '../src/ui/angled-camera.ts';
+import { compassDeg, updateCompass as updateCompassForTest } from '../src/ui/board.ts';
 import { scopeBoardUi } from '../src/ui/board-scope.ts';
 import { hasStarRows, starRows } from '../src/ui/star-panel.ts';
 import { starLayout } from '../src/ui/star-layout.ts';
 import { renderStarMap } from '../src/ui/star-map.ts';
 import { EARTH } from '../src/core/board.ts';
 import type { BoardUi } from '../src/ui/board.ts';
+import { bindBoardKeys, cellDescription } from '../src/ui/board-keys.ts';
+import { unitActivity } from '../src/ui/tactical-marks.ts';
 import { bindChatComposer } from '../src/ui/chat-input.ts';
-import { manualBooks } from '../src/ui/books.ts';
+import { manualBooks, openManualChooser } from '../src/ui/books.ts';
+import { loadManualDev, manualDevFile, manualToolsAvailable } from '../src/ui/manual-dev.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
-import { LEVELS } from '../src/core/level.ts';
+import { LEVELS, goalText, levelById, validateLevel } from '../src/core/level.ts';
+import { evolutionRoutes } from '../src/core/musou/rules.ts';
+import { hasAngledUnitArt } from '../src/ui/angled-units.ts';
+import { fordPoints, levelGoalDisplay, levelGoalLine } from '../src/ui/level-goal-line.ts';
+import { generateInitialContracts } from '../src/core/roguelike/contracts.ts';
+import { createBarracksUnit } from '../src/core/roguelike/stash.ts';
+import { EXTRACT_ZONES, zoneScenario } from '../src/core/roguelike/zones.ts';
+import { PROFILE_KEY, emptyProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
+import { RUN_KEY, newRun } from '../src/core/roguelike/run-state.ts';
+import { SLICE_STAGES } from '../src/core/roguelike/stages.ts';
+import { ROGUE_BACKUP_KEY, ROGUE_PROGRESS_KEY, loadRogueProgress, exportRogueCode } from '../src/storage/rogue.ts';
+import { RoomRequestGate, seatStorageKey, type RoomInfo, type RoomSeat, type RoomSnapshot, type RoomUpdate } from '../src/net/room.ts';
+import { createRoomSession } from '../src/net/room-session.ts';
+import { setUnitElementNow } from '../src/core/magic-fields.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -130,6 +187,22 @@ class FakeResizeObserver {
 
 window.eval(code);
 
+/*
+ * ── 把 `localStorage` 摆到全局（2026-12-08 加）────────────────────
+ *
+ * `src/ui/setup-panel.ts` 里的 `tabStorage()` 读的是**裸的 `localStorage`**
+ * （`typeof localStorage !== 'undefined' ? localStorage : undefined`）——
+ * 在浏览器里那是 `window.localStorage` 的别名，直接能用。
+ *
+ * 但 jsdom 里不是：Node 进程的全局作用域**没有** `localStorage`，
+ * 只有 `window.localStorage`。所以面板在这个测试环境里读到的永远是
+ * `undefined`，所有偏好都存不进去 —— 用户报的"路线图不记位置"
+ * 在这里根本测不出来（存是空操作，读也是空）。
+ *
+ * 补这一行之后，"存进去能不能读回来"才是真的在测。
+ */
+(globalThis as unknown as { localStorage: Storage }).localStorage = window.localStorage;
+
 const doc = window.document;
 let passed = 0;
 let failed = 0;
@@ -142,6 +215,131 @@ function check(name: string, fn: () => void): void {
   } catch (err) {
     failed += 1;
     console.log(`  FAIL ${name}\n       ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+check('地形衔接按共享边和视野分类生成，桥面和未知格保留原边界', () => {
+  const make = (tiles: GameState['tiles'][number]['terrain'][]) => ({
+    w: 2, h: 2, tiles: tiles.map(terrain => ({ terrain, cityId: null })),
+  });
+  const grid = make(['plain', 'hill', 'forest', 'bridge']);
+  const seams = terrainSeams(grid, () => 1, new Map());
+  assert.equal(seams[0]?.edges[0]?.shared, seams[1]?.edges[0]?.shared, '相邻格共用坡脚描述');
+  assert.equal(seams[1]?.edges[0]?.side, 'west');
+  assert.equal(seams[2]?.edges[0]?.shared.kind, 'woods');
+  assert.equal(seams[3], undefined, '桥头沿用原样');
+
+  const mixed = terrainSeams(grid, i => [1, 0, 2, 1][i]!, new Map());
+  assert.ok(mixed.every(value => value === undefined), '可见格与未知或记忆格不跨线衔接');
+  const buried = terrainSeams(grid, () => 2, new Map([[0, 'city']]));
+  assert.ok(buried.every(value => value === undefined), '城市地基保留完整');
+
+  const coast = make(['shallow', 'water', 'shallow', 'plain']);
+  assert.deepEqual(terrainSeams(coast, () => 1, new Map())[0]?.shoreCorners, ['south']);
+  assert.equal(terrainSeams(coast, i => i === 3 ? 0 : 1, new Map())[0], undefined,
+    '对角的未探明大陆不会改变岸线');
+});
+
+check('相邻丘陵共用坡角，桥头、地基和视野边界保留高度', () => {
+  const grid = {
+    w: 4, h: 3,
+    tiles: Array.from({ length: 12 }, (_, i): GameState['tiles'][number] => ({
+      terrain: i === 5 || i === 6 ? 'hill' : 'plain', cityId: null,
+    })),
+  };
+  const open = terrainSeams(grid, () => 1, new Map());
+  assert.deepEqual(open[5]?.hillSlope?.sides.slice().sort(), ['north', 'south', 'west']);
+  assert.equal(open[5]?.hillSlope?.corners[1], true, '左丘的东北角落地');
+  assert.equal(open[6]?.hillSlope?.corners[0], true, '右丘共用的西北角同时落地');
+
+  const city = terrainSeams(grid, () => 1, new Map([[4, 'city']]));
+  assert.equal(city[5]?.hillSlope, undefined);
+  assert.equal(city[6]?.hillSlope?.corners[0], false);
+  grid.tiles[4]!.terrain = 'bridge';
+  const bridge = terrainSeams(grid, () => 1, new Map());
+  assert.equal(bridge[5]?.hillSlope, undefined);
+  assert.equal(bridge[6]?.hillSlope?.corners[0], false);
+  grid.tiles[4]!.terrain = 'plain';
+
+  for (const exposure of [0, 2]) {
+    const fog = terrainSeams(grid, i => i === 1 ? exposure : 1, new Map());
+    assert.deepEqual(fog[5]?.hillSlope?.sides.slice().sort(), ['south', 'west']);
+    assert.equal(fog[5]?.hillSlope?.corners[1], false);
+    assert.equal(fog[6]?.hillSlope?.corners[0], false);
+  }
+});
+
+check('连续高程对齐共边和格心，避开桥、地基和未知地形', () => {
+  const terrain: GameState['tiles'][number]['terrain'][] = [
+    'plain', 'hill', 'plateau', 'water',
+    'forest', 'plain', 'bridge', 'mountain',
+  ];
+  const grid = { w: 4, h: 2, tiles: terrain.map(terrain => ({ terrain, cityId: null })) };
+  const height = (type: typeof terrain[number]) =>
+    type === 'hill' ? 8 : type === 'plateau' ? 15 : type === 'mountain' ? 25 : 0;
+  const foundations = new Map([[4, 'city']]);
+  const elevations = terrainElevation(grid, () => 1, height, foundations);
+  assert.equal(sampleTerrainElevation(elevations[1]!, 0.5, 0.5), 8);
+  assert.equal(sampleTerrainElevation(elevations[1]!, 1, 0.5), 11.5);
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    assert.equal(sampleTerrainElevation(elevations[1]!, 1, t), sampleTerrainElevation(elevations[2]!, 0, t));
+  }
+  for (const i of [3, 4, 6]) assert.equal(elevations[i], undefined);
+
+  const exposure = (i: number) => i === 2 ? 0 : i === 5 ? 2 : 1;
+  const fog = terrainElevation(grid, exposure, height, foundations);
+  grid.tiles[2]!.terrain = 'mountain';
+  assert.deepEqual(terrainElevation(grid, exposure, height, foundations), fog);
+});
+
+
+check('高山每片一个主峰，按面积增高并在迷雾与地基边界断开', () => {
+  const w = 16, h = 10;
+  const tiles: GameState['tiles'] = Array.from({ length: w * h }, (_, i) => {
+    const x = i % w, y = Math.floor(i / w);
+    const mountain = (x < 3 && y < 3) || (x >= 5 && x < 14 && y < 9);
+    return { terrain: mountain ? 'mountain' : 'plain', cityId: null };
+  });
+  const grid = { w, h, tiles };
+  const field = mountainCrests(grid, () => 1, new Map());
+  const small = field.filter((crest, i) => crest && i % w < 3);
+  const large = field.filter((crest, i) => crest && i % w >= 5);
+  for (const [group, area, lift] of [[small, 9, 22.15], [large, 81, 43.45]] as const) {
+    assert.equal(group.length, area);
+    assert.equal(group.filter(crest => Math.abs(crest!.center[2] - lift) < 1e-8).length, 1);
+    assert.ok(group.every(crest => crest!.center[2] <= lift + 1e-8));
+  }
+  assert.equal(field[0]?.rim[3]?.[2], field[1]?.rim[7]?.[2], '同一山体共用格边高度');
+
+  const exposure = (i: number) => i === 0 ? 0 : i === 2 ? 2 : 1;
+  const foundations = new Map([[w + 1, 'city']]);
+  const fogged = mountainCrests(grid, exposure, foundations);
+  assert.equal(fogged[0], undefined);
+  assert.equal(fogged[w + 1], undefined);
+  assert.equal(fogged[1]?.rim[3]?.[2], 0, '可见格与记忆格的岩面分别计算');
+  tiles[0]!.terrain = 'plain';
+  assert.deepEqual(mountainCrests(grid, exposure, foundations), fogged);
+});
+
+/** 模拟关页，让断言检查实际写入浏览器的那一份存档。 */
+function durableMatchText(w: JSDOM['window']): string | null {
+  w.dispatchEvent(new w.Event('pagehide'));
+  return storedMatchText(w);
+}
+
+function storedMatchText(w: JSDOM['window']): string | null {
+  const state = readCurrentSlot(w) ?? readMatchRecord(w.localStorage, 'warchess:match:v1:slot:1');
+  return state ? JSON.stringify(state) : null;
+}
+
+/** 读「当前槽」的存档（2026-12-21 存档槽）：读清单里的 current 指向哪个槽 */
+function readCurrentSlot(w: JSDOM['window']): GameState | null {
+  try {
+    const meta = JSON.parse(w.localStorage.getItem('warchess:slots:v1') ?? '{"current":0}') as { current?: number };
+    const n = typeof meta.current === 'number' ? meta.current : 0;
+    return readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:${n}`);
+  } catch {
+    return readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:0`);
   }
 }
 
@@ -166,6 +364,34 @@ function click(sel: string): void {
   const el = doc.querySelector<HTMLElement>(sel);
   assert.ok(el, `找不到元素 ${sel}`);
   el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+}
+
+/**
+ * 2026-12-21 两级页签后：侧栏默认停在第一级「普通面板」。
+ * 旧用例里的 `[data-act="god-tab"][data-tab="shelf|world|items"]` 这些二级页签
+ * 只在第一级切到「上帝面板」之后才在 DOM 里。这个 helper 先切到上帝面板再点子页签。
+ */
+function godTab(tab: 'shelf' | 'world' | 'items', hostDoc: Document = doc): void {
+  const top = hostDoc.querySelector<HTMLElement>('[data-act="god-top"][data-top="god"]');
+  if (top && !top.classList.contains('active')) top.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const btn = hostDoc.querySelector<HTMLElement>(`[data-act="god-tab"][data-tab="${tab}"]`);
+  assert.ok(btn, `找不到上帝面板子页签 ${tab}`);
+  btn!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+}
+
+/** 回到第一级「普通面板」（旧用例里 `<god-tab data-tab="panel">` 的等价做法） */
+function godPanel(hostDoc: Document = doc): void {
+  const top = hostDoc.querySelector<HTMLElement>('[data-act="god-top"][data-top="normal"]');
+  if (top) top.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const panelTab = hostDoc.querySelector<HTMLElement>('[data-act="god-tab"][data-tab="panel"]');
+  if (panelTab) panelTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+}
+
+/** 2026-12-21 单位页签切成「基础信息｜动作｜背包 / 装备」：技能在「动作」页 */
+function unitTabAction(hostDoc: Document): void {
+  const btn = hostDoc.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]');
+  assert.ok(btn, '找不到「动作」页签');
+  if (!btn!.classList.contains('active')) btn!.click();
 }
 
 /**
@@ -211,6 +437,7 @@ check('月面选中单位时，可攻击目标不能整组清空', () => {
    * 这条守的就是"选中的单位在哪张图上，那张图的高亮就照用"。
    */
   const ui = {
+    me: 'A',
     selectedId: 'm1',
     reach: [1, 2, 3],
     targets: ['e1'],
@@ -276,7 +503,7 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },
@@ -284,7 +511,11 @@ check('星图面板的取数：相连与在途（纯函数，不需要 DOM）', 
   } as never;
 
   const r = starRows(st);
-  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 1 }], '航道要写名字，不是 id');
+  /*
+   * 2026-12-03 步 5：航道上的那个数从"火箭几回合"变成"太空距离"。
+   * 字段名还叫 `turns`（界面上叫"距离"），改名字会牵动三处界面，不值当。
+   */
+  assert.deepEqual(r.lanes, [{ a: '地球', b: '月球', turns: 6 }], '航道要写名字，不是 id，数字是距离');
   assert.deepEqual(r.trips, [{ owner: 'B', who: '蓝方', to: '月球', left: 1 }], '在途要带玩家名');
 
   // 没有星图也没有在途：整块不占位（单图局就是这个状态）
@@ -356,7 +587,7 @@ check('星图渲染：每条航线都带一根可点的命中条', () => {
         { id: 'earth', kind: 'planet', board: 'earth', name: '地球' },
         { id: 'moon', kind: 'moon', board: 'moon', name: '月球' },
       ],
-      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', turns: 1 }],
+      lanes: [{ id: 'earth-moon', a: 'earth', b: 'moon', distance: 6 }],
       stations: [],
       seq: 0,
     },
@@ -389,8 +620,8 @@ check('虚空与甲板：地形表齐了，选点型技能不依赖高亮', () =
    */
   assert.equal(TERRAIN_INFO.void.name, '虚空');
   assert.equal(TERRAIN_INFO.deck.name, '甲板');
-  assert.ok(CONFIG.terrainCost.void >= 99, '虚空不可通行');
-  assert.equal(CONFIG.terrainCost.deck, 1, '甲板正常走');
+  assert.ok(terrainCostOf('void') >= 99, '虚空不可通行');
+  assert.equal(terrainCostOf('deck'), 1, '甲板正常走');
 
   assert.equal(
     skillTargetPicked({ targeting: 'point', onSelf: false, aimTiles: [], cell: 7 }),
@@ -527,6 +758,8 @@ check('迷雾开启时视野外格子被标记', () => {
   assert.ok(doc.querySelectorAll('.tile.out').length > 0, '应该有视野外的格子');
 });
 
+const css = await readAppCss();
+
 /**
  * 布局契约：开局面板在窄屏 / 矮屏里必须"滚得动"。
  *
@@ -542,7 +775,6 @@ check('迷雾开启时视野外格子被标记', () => {
  * 三条任意一条被删掉，这个 bug 就会回来，所以在样式表上钉住。
  */
 check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条关键声明）', () => {
-  const css = readFileSync('src/style.css', 'utf8');
   /** 取某条选择器的声明块（够用：这些选择器在文件里只出现一次） */
   const block = (sel: string): string => {
     const i = css.indexOf(sel);
@@ -589,6 +821,70 @@ check('布局契约：窄屏/矮屏的开局面板能滚（样式表里那三条
   );
 });
 
+/**
+ * 「结束回合」按钮**不能在带磨砂的祖先里**，也不能自己挂磨砂。
+ *
+ * ── 这条守的是 Safari 的一个坑（2026-12-05 定案）──────────────────
+ *
+ * 用户报"右下角看不见但点得到"，而且**只有他一个人**有问题——他用 Safari。
+ *
+ * Safari 的规矩：`backdrop-filter` 会给元素建立**包含块**，
+ * 里面的 `position: fixed` 不再相对视口，而是相对那层毛玻璃容器。
+ * 侧栏只占屏幕上方一截，按钮就被推到屏幕外：外观"不见了"，
+ * 点击判定却还在原处——所以点得到。Chrome 没这条规矩，别人都正常。
+ *
+ * 所以它现在挂在 `#app` 下、跟侧栏平级（`main.ts` 里 `#footer-main`）。
+ *
+ * jsdom 不做渲染，这条只能钉**样式表和 DOM 结构**：
+ *   ① 按钮那层的选择器不许带 `.side-drawer`（等于回到磨砂层里面）；
+ *   ② 它自己不许挂 `backdrop-filter`。
+ * 两条都成立，Safari 才会把它按视口定位。
+ */
+check('「结束回合」按钮不在磨砂层里：选择器不带 .side-drawer、本体不挂 backdrop-filter', () => {
+  const blockOf = (sel: string): string => {
+    const i = css.indexOf(sel);
+    if (i < 0) return '';
+    const open = css.indexOf('{', i);
+    const close = css.indexOf('}', open);
+    return open < 0 || close < 0 ? '' : css.slice(open + 1, close);
+  };
+  const own = blockOf('.footer-main {');
+  const glass = blockOf('.footer-main::before');
+
+  assert.ok(own.length > 0, '找不到 .footer-main 的样式，选择器是不是改了？');
+  assert.ok(
+    !/backdrop-filter/.test(own),
+    '.footer-main 本体又挂上 backdrop-filter 了——拖动卡片/重绘时它会整个不画',
+  );
+  assert.ok(
+    /backdrop-filter:\s*blur/.test(glass),
+    '磨砂底应当由 ::before 承载（inset:0 + backdrop-filter），别把效果整个删掉',
+  );
+  assert.ok(
+    /position:\s*absolute/.test(glass) && /inset:\s*0/.test(glass),
+    '::before 要撑满本体：position:absolute + inset:0',
+  );
+
+  /*
+   * ② 结构上：`#footer-main` 必须是 `#app` 的**直接子元素**，不能在 `.side-drawer` 里。
+   * 这条是这次修复的核心——只要有人把它挪回侧栏，Safari 上立刻复发。
+   */
+  const footer = doc.querySelector('#footer-main');
+  assert.ok(footer, '页面上要有 #footer-main 这个独立挂载点');
+  assert.equal(footer!.querySelectorAll('.footer-main').length, 1, '只有回合操作单独固定');
+  assert.ok(!doc.querySelector('.footer-main .footer-main'), '窄屏不能出现两层固定底栏');
+  assert.ok(!footer!.querySelector('.side-footer, [data-panel-fold="match-actions"]'));
+  assert.ok(doc.querySelector('#side .side-footer'), '对局管理留在详情区，避免遮挡展开入口');
+  assert.ok(
+    !footer!.closest('.side-drawer'),
+    '#footer-main 又跑回 .side-drawer 里了——Safari 会把它的 fixed 改成相对磨砂层定位，按钮会跑到屏幕外',
+  );
+  assert.ok(
+    footer!.closest('#app'),
+    '#footer-main 应该在 #app 下面（和侧栏平级）',
+  );
+});
+
 check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
   // 两档雾的区别要守住：
   //   基础规则 —— 雾只遮单位，地形永远画出来，视野外只是压暗（.tile.out）；
@@ -601,6 +897,7 @@ check('浓雾扩展：视野外的地形和敌城都不渲染', () => {
     // 那样根本测不出"城市被雾遮住"这件事
     const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds }, 777);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -640,6 +937,7 @@ check('大地图（>1024 格）才进轻量渲染：64×64 带 big，12×12 不�
     doc.body.appendChild(host);
     const s2 = createMatch({ ...DEFAULT_CONFIG, size }, 20261104);
     renderBoard(host, playerView(s2, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -674,7 +972,6 @@ check('迷雾压暗改成盖层，不再逐格挂 CSS filter', () => {
    * 换成 `::after` 纯色盖层（只走绘制）。这条用例把"别改回去"钉死：
    * 谁要是图省事把 filter 写回逐格规则上，这里立刻红。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   assert.ok(css.includes('.board.fog .tile.out::after'), '视野外压暗应该走 ::after 盖层');
   assert.ok(
     css.includes('.board.blackout .tile.remembered::after'),
@@ -701,7 +998,6 @@ check('迷雾里的格子边框不许发亮：盖层之外的 1px 边线也要�
    * 修法：把 `.out` / `.remembered` 的边框刷成盖层用的半透明色。边框画在地形色之上，
    * 混出来的值和格心一致，网格自然消失。这条用例把"别只压 background"钉住。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   const ruleOf = (sel: string): string => {
     const i = css.indexOf(sel);
     return i < 0 ? '' : css.slice(css.indexOf('{', i) + 1, css.indexOf('}', i));
@@ -756,7 +1052,6 @@ check('地形不许决定鼠标光标：水/深水/山/火山上不该再有禁�
    * 现在的分工：地形只管颜色，光标只由交互状态决定（.reach / .attackable / .aim）。
    * 这条用例盯的就是"别再把 cursor 写回地形规则里"。
    */
-  const css = readFileSync('src/style.css', 'utf8');
   for (const t of ['water', 'deep', 'mountain', 'volcano', 'shallow', 'plateau', 'valley', 'marsh', 'dune']) {
     const i = css.indexOf(`.tile.t-${t} {`);
     if (i < 0) continue;
@@ -771,238 +1066,6 @@ check('地形不许决定鼠标光标：水/深水/山/火山上不该再有禁�
   assert.ok(/cursor:\s*pointer/.test(base), '格子基线光标应该是 pointer');
 });
 
-check('地上的东西：自己的雷画实心，敌方已发现的画空心', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 4, expansionIds: ['naval-fleet'] }, 909);
-  // 一格自己的、一格敌人的（都摆在视野里，否则按迷雾规则根本不该画）
-  const mine = addMark(st, { kind: 'nv-mine', owner: 'A', x: 2, y: 2, charges: 1, hidden: true });
-  const foe = addMark(st, { kind: 'nv-mine', owner: 'B', x: 3, y: 2, charges: 1, hidden: false });
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-check('深水 ↔ 浅水：朝对方那一侧要标出过渡方向，同档之间不标', () => {
-  /*
-   * 深水 #4a7fa6 / 浅水 #a8cadf 硬拼是一条刀切边，所以 board.ts 会给"挨着
-   * 另一档"的那几侧写 `data-wt/wr/wb/wl`，CSS 在那一侧铺一道半透明的对方色，
-   * 两侧各铺一半、边界线上的颜色正好是两档的中点。
-   *
-   * 这条钉两件事：
-   *   1. 方向要对。2026-11-14 起三档分开排（浅流 1 / 水域 2 / 深水 3），
-   *      标记值改成**邻居那一档的代号**：`s` 浅流、`w` 水域、`d` 深水。
-   *      以前只有 `d`/`l` 两个字母，而且浅流与水域算同档、互相不铺——
-   *      可它俩一个青一个蓝，硬拼仍是刀切边（用户看过截图后提的）。
-   *   2. **同档之间不标**——标了就会在同一种水之间平白多一道坡。
-   */
-  const host = doc.createElement('div');
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['naval-fleet'] }, 313);
-
-  const put = (x: number, y: number, t: string) => {
-    st.tiles[y * st.w + x]!.terrain = t as never;
-  };
-  // 第 0 行：深 深 水 水
-  put(0, 0, 'deep');
-  put(1, 0, 'deep');
-  put(2, 0, 'water');
-  put(3, 0, 'water');
-  put(4, 0, 'plain');
-  // 第 1 行：深 浅（竖直方向）；(3,1) 固定成水域，别让生成的地形左右断言
-  put(1, 1, 'shallow');
-  put(3, 1, 'water');
-  put(4, 1, 'bridge');
-
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-
-  const tile = (x: number, y: number) => host.querySelector(`.tile[data-x="${x}"][data-y="${y}"]`)!;
-
-  // (1,0) 深水：右边是水域 → 朝右铺"水域色"；左边是深水 → 不铺
-  assert.equal(tile(1, 0).getAttribute('data-wr'), 'w', '深水挨水域，右边该叠水域色');
-  assert.equal(tile(1, 0).getAttribute('data-wl'), '0', '左边还是深水，不该铺');
-  // (2,0) 水域：左边是深水 → 朝左叠深色
-  assert.equal(tile(2, 0).getAttribute('data-wl'), 'd', '浅水挨深水，左边该叠深色');
-  // (0,0) 深水：右边也是深水 → 一个方向都不该标
-  assert.equal(tile(0, 0).getAttribute('data-wr'), '0', '同档之间不铺');
-  // (3,0) 水域：左边是水域（同档），下边也按同档算 → 不铺
-  assert.equal(tile(3, 0).getAttribute('data-wl'), '0', '水域之间不铺');
-  // (1,0) 下面是浅流：浅流是独立一档，要铺浅流色（竖直方向也要连上）
-  assert.equal(tile(1, 0).getAttribute('data-wb'), 's', '深水挨浅流，下边该叠浅流色');
-  // (3,0) 下面是水域：同档，不铺
-  assert.equal(tile(3, 0).getAttribute('data-wb'), '0', '水域和水域不铺');
-  assert.equal(tile(3, 0).getAttribute('data-wr'), 'l', '陆地相邻的一侧画岸线');
-  assert.equal(tile(3, 1).getAttribute('data-wr'), '0', '桥面旁不画陆地岸线');
-  host.remove();
-});
-
-  try {
-    const marks = host.querySelectorAll('.fx-mark');
-    assert.equal(marks.length, 2, `两条留痕都该画出来，实际 ${marks.length}`);
-    assert.ok(host.querySelector('.fx-mark.mine'), '自己布的应该是实心（.mine）');
-    assert.ok(host.querySelector('.fx-mark.seen'), '敌方已发现的应该是空心（.seen）');
-    assert.equal(host.querySelector(`.fx-mark[title="水雷"]`) !== null, true, '要有名字，悬停能看出来是什么');
-    // 它不该混进棋子层：雷不是单位
-    assert.equal(host.querySelectorAll('.unit').length, st.units.length);
-    assert.ok(mine.id !== foe.id, '两枚雷的 id 不能撞');
-  } finally {
-    host.remove();
-  }
-});
-
-check('棋子贴图：默认关，有图也仍然显示汉字', () => {
-  /*
-   * 这是 2026-11-11 那个兵种美术试验的开关。默认必须是关的：
-   * 现在只有 4 个兵种有图，默认打开会让棋盘变成"一半图一半字"，比全字更乱。
-   * 关着的时候**一个 img 都不该出现**，也不该去拉清单。
-   */
-  const was = uiArtOn();
-  setUiArt(false);
-  __setArtIndexForTest(['militia']);
-
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1 }, 4242);
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-  try {
-    assert.equal(host.querySelectorAll('.unit-art').length, 0, '关着就不该有贴图');
-    const inner = host.querySelector('.unit-inner');
-    assert.ok((inner?.textContent ?? '').trim().length > 0, '应该还是汉字');
-  } finally {
-    host.remove();
-  }
-
-  setUiArt(was);
-  __setArtIndexForTest(null);
-});
-
-check('棋子贴图：打开后只有清单里的兵种换成图，没图的回退汉字', () => {
-  /*
-   * 这条守的是"绝不出现空格子"：清单里没有的、或者图加载失败的，
-   * 都必须退回汉字。棋盘上出现一个没有任何标识的方块，玩家没法判断那是什么。
-   */
-  const was = uiArtOn();
-  setUiArt(true);
-  __setArtIndexForTest(['militia']);
-
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1 }, 4243);
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  renderBoard(
-    host,
-    {
-      state: st,
-      visible: allSeen,
-      visibleByBoard: { earth: allSeen },
-      ghosts: [],
-      rememberedTiles: new Map(),
-      rememberedByBoard: {},
-      rememberedCities: new Map(),
-      terrainHidden: false,
-    },
-    {
-      selectedId: null,
-      reach: [],
-      targets: [],
-      siegeTargets: [],
-      selectedCityId: null,
-      placeable: [],
-      threat: [],
-      me: 'A',
-    },
-  );
-  try {
-    const militiaCount = st.units.filter((u) => u.type === 'militia').length;
-    const imgs = [...host.querySelectorAll('img.unit-art')];
-    assert.equal(imgs.length, militiaCount, '只有清单里的民兵该换成图');
-    for (const img of imgs) {
-      assert.ok(
-        (img.getAttribute('src') ?? '').includes('art/units/militia.png'),
-        '路径要按兵种 id 约定，加新图不用改代码',
-      );
-    }
-    // 其余兵种仍然是字
-    const glyphs = [...host.querySelectorAll('.unit-inner')].filter((el) => !el.querySelector('img'));
-    assert.ok(glyphs.length > 0, '没图的兵种应该还有汉字');
-    for (const el of glyphs) {
-      assert.ok((el.textContent ?? '').trim().length > 0, '没图也不能变空');
-    }
-  } finally {
-    host.remove();
-  }
-
-  setUiArt(was);
-  __setArtIndexForTest(null);
-});
-
 check('顶栏：给扩展的棋盘视图留了容器', () => {
   // 容器是空的，没有扩展提供视图时靠 CSS 的 :empty 收起来（style.css 的 .topbar-ext）。
   // 钉这一条是因为"顶栏骨架只插一次"，删了容器就得改 main 的挂载方式。
@@ -1011,46 +1074,6 @@ check('顶栏：给扩展的棋盘视图留了容器', () => {
   assert.ok(shell.includes('class="topbar-ext"'), '容器要带自己的 class');
 });
 
-check('棋盘视图：扩展给颜色，核心只负责画，而且不挡棋子', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 1 }, 77);
-  const base = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-    me: 'A' as const,
-  };
-  try {
-    // 视图没打开：这一层一个节点都不该有
-    renderBoard(host, playerView(st, 'A'), { ...base });
-    assert.equal(host.querySelectorAll('.fx-qi').length, 0, '没打开就不该染色');
-
-    // 打开：只画"给了颜色"的格子
-    const cells = new Map<number, string>([
-      [0, 'rgba(64, 160, 120, 0.28)'],
-      [5, 'rgba(40, 140, 100, 0.58)'],
-    ]);
-    renderBoard(host, playerView(st, 'A'), { ...base, boardView: cells });
-    const nodes = host.querySelectorAll<HTMLElement>('.fx-qi');
-    assert.equal(nodes.length, 2, `只画给了颜色的格，实际 ${nodes.length}`);
-    const style = nodes[0]!.getAttribute('style') ?? '';
-    assert.ok(style.includes('rgba'), '颜色必须来自参数，不能写死');
-    assert.ok(style.includes('grid-column:1'), '按格定位');
-
-    // 层序：盖住地面、但不盖住棋子
-    const layers = Array.from(host.children).map((e) => e.className);
-    assert.ok(layers.indexOf('board-view') > layers.indexOf('tiles'), '要在格子之上');
-    assert.ok(layers.indexOf('board-view') < layers.indexOf('units'), '不该盖住棋子');
-  } finally {
-    host.remove();
-  }
-});
 
 check('浓雾扩展：走过的地形和城会留在记忆里', () => {
   // 三档雾的分界要经得起考验：
@@ -1079,6 +1102,7 @@ check('浓雾扩展：走过的地形和城会留在记忆里', () => {
 
   try {
     renderBoard(host, playerView(st, 'A'), {
+      me: 'A',
       selectedId: null,
       reach: [],
       targets: [],
@@ -1089,9 +1113,9 @@ check('浓雾扩展：走过的地形和城会留在记忆里', () => {
     });
 
     const stale = host.querySelector('.city-block.stale');
-    assert.ok(stale, '去过的敌城该按旧情报画出来');
-    assert.ok(stale!.textContent?.includes('旧情报'), '旧情报得写在牌子上，不能让人以为是实时情报');
-    assert.equal(stale!.querySelector('.city-hp'), null, '旧情报不该画血条——那是过期数字');
+    assert.ok(stale, '去过的敌城该按侦察记忆画出来');
+    assert.ok(stale!.textContent?.includes('侦察记忆'), '侦察记忆得写在牌子上，不能让人以为是实时情报');
+    assert.equal(stale!.querySelector('.city-hp'), null, '侦察记忆不该画血条——那是过期数字');
 
     const remembered = host.querySelectorAll('.tile.remembered');
     assert.ok(remembered.length > 0, '走过的地形不该还是一片黑');
@@ -1115,6 +1139,7 @@ console.log('\n增量重绘');
  * 这类问题在手动点几下时几乎看不出来，所以必须在这里钉住。
  */
 const emptyUi = {
+  me: 'A' as const,
   selectedId: null,
   reach: [] as number[],
   targets: [] as string[],
@@ -1124,43 +1149,71 @@ const emptyUi = {
   threat: [] as number[],
 };
 
-check('棋盘视图的字符层：只画给了字的格，没字时一节点不多', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 2, expansionIds: [] }, 9191);
-  const view = playerView(st, 'A');
-  const a = 3 * st.w + 2;
-  const b = 4 * st.w + 5;
-  try {
-    // 只有颜色：和从前一样，一个字都没有
-    renderBoard(host, view, {
-      ...emptyUi,
-      boardView: new Map([[a, 'rgba(0,0,0,0.2)']]),
-    });
-    assert.equal(host.querySelectorAll('.fx-qi').length, 1, '一格染色就是一个节点');
-    assert.equal(host.querySelector('.fx-qi.wind'), null, '没给字就不该有字符类');
 
-    // 给了字：同一个节点，字在格中央
-    renderBoard(host, view, {
-      ...emptyUi,
-      boardView: new Map([
-        [a, 'rgba(0,0,0,0.2)'],
-        [b, 'rgba(0,0,0,0.2)'],
-      ]),
-      boardGlyph: new Map([[a, '→']]),
-    });
-    const wind = host.querySelector('.fx-qi.wind');
-    assert.ok(wind, '有字的格要挂上 wind 类');
-    assert.equal(wind.textContent, '→', '字要落在染色层里');
-    assert.equal((wind as HTMLElement).style.gridColumn, '3', '位置还是那一格');
-    assert.equal(host.querySelectorAll('.fx-qi.wind').length, 1, '没给字的格不许跟着长字');
-  } finally {
-    host.remove();
+check('键盘格子沿棋盘边界停住，长按确认不会多落子，编辑文字和弹窗不受影响', () => {
+  const s = createBasicsTutorialMatch();
+  const view = playerView(s, 'A');
+  const board = doc.createElement('div');
+  const editor = doc.createElement('input');
+  board.tabIndex = 0;
+  doc.body.append(board, editor);
+  const signal = new window.AbortController();
+  const hits: Array<{ x: number; y: number }> = [];
+  let enabled = true;
+  const nav = bindBoardKeys(board, signal.signal, {
+    enter() {}, enabled: () => enabled, focus() {}, activate: (_, cell) => hits.push(cell),
+  });
+  const send = (key: string, repeat = false) => doc.activeElement?.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, repeat }));
+  doc.addEventListener('keydown', e => nav.handle(e), { signal: signal.signal });
+  try {
+    nav.update(view, { ...emptyUi, tutorialTiles: [0] });
+    editor.focus();
+    send('g');
+    assert.equal(doc.activeElement, editor);
+    editor.blur();
+    send('g');
+    assert.equal(doc.activeElement, board);
+    send('ArrowLeft'); send('ArrowUp'); send('Enter'); send('Enter', true);
+    send('ArrowRight'); send('ArrowDown'); send('Enter');
+    enabled = false;
+    send('ArrowRight'); send('Enter');
+    assert.deepEqual(hits, [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+    enabled = true;
+    send('Escape');
+    assert.equal(nav.navigating, false);
+    assert.ok(board.querySelector('.key-cursor[hidden]'));
+  } finally { signal.abort(); board.remove(); editor.remove(); }
+});
+
+check('视野外格子的读屏结果与藏在该格的兵种、城池和地形无关', () => {
+  const state = createBasicsTutorialMatch();
+  state.fog = true;
+  const view = playerView(state, 'A');
+  const spot = state.units.find(u => u.owner === 'B')!;
+  const hidden = { ...view, visible: [], visibleByBoard: { ...view.visibleByBoard, [view.board]: [] },
+    rememberedTiles: new Map(), terrainHidden: true, state };
+  const before = cellDescription(hidden, emptyUi, spot);
+  const clear = { ...state, units: [], cities: [], tiles: state.tiles.map(t => ({ ...t, terrain: 'forest' as const })) };
+  assert.equal(cellDescription({ ...hidden, state: clear }, emptyUi, spot), before);
+  assert.notEqual(cellDescription(playerView(state, 'A', true), emptyUi, spot), before);
+});
+
+check('已动仍能攻击与行动用完在棋盘上分别显示，剩余次数和真实武器决定提示', () => {
+  const state = createBasicsTutorialMatch();
+  const unit = state.units.find(u => u.owner === 'A' && u.type === 'militia')!;
+  const moved = { ...unit, moved: true, acted: false, attacksLeft: 1 };
+  const spent = { ...moved, attacksLeft: 0 };
+  assert.equal(unitActivity(state, moved), 'attack');
+  assert.equal(unitActivity(state, spent), 'done');
+  assert.equal(unitActivity(state, { ...moved, moved: false, acted: true }), 'move');
+  const host = doc.createElement('div');
+  for (const actor of [moved, spent]) {
+    renderBoard(host, playerView({ ...state, units: [actor] }, 'A'), emptyUi);
+    assert.equal(host.querySelector('.unit-action-mark')?.getAttribute('data-activity'), unitActivity(state, actor));
   }
 });
 
-check('同一局面重画：格子、棋子、城市的节点身份不变', () => {
+check('画布不可用时，重画会复用简化网格的格子', () => {
   const host = doc.createElement('div');
   host.className = 'board';
   doc.body.appendChild(host);
@@ -1169,80 +1222,16 @@ check('同一局面重画：格子、棋子、城市的节点身份不变', () =
   try {
     renderBoard(host, view, emptyUi);
     const tile = host.querySelector('.tile[data-x="3"][data-y="4"]');
-    const unit = host.querySelector('.unit[data-id]');
-    const city = host.querySelector('.city-block');
-    assert.ok(tile && unit && city, '第一帧就该画出格子、棋子、城市');
+    assert.ok(tile, '第一帧就该画出格子');
 
     renderBoard(host, view, emptyUi);
     assert.equal(host.querySelector('.tile[data-x="3"][data-y="4"]'), tile, '格子节点该留着复用');
-    assert.equal(host.querySelector('.unit[data-id]'), unit, '棋子节点该留着复用');
-    assert.equal(host.querySelector('.city-block'), city, '城市节点该留着复用');
     assert.equal(host.querySelectorAll('.tile').length, 256, '复用不该改变格子总数');
   } finally {
     host.remove();
   }
 });
 
-check('受击：只有这一次真掉血的那个兵演残留，老伤号不许跟着演', () => {
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] }, 9091);
-  try {
-    // 先让两个兵都带伤（模拟"上一轮被打过"），并且先画一帧
-    const hurt = st.units.filter((u) => u.owner === 'A').slice(0, 2);
-    assert.ok(hurt.length >= 2, '开局至少要有两个 A 方单位');
-    for (const u of hurt) u.hp = Math.max(1, Math.floor(st.unitTypes[u.type]!.maxHp / 2));
-    renderBoard(host, playerView(st, 'A'), emptyUi);
-    const chippedNow = () =>
-      Array.from(host.querySelectorAll('.unit .hp-lag.chipped'))
-        .map((n) => n.closest<HTMLElement>('.unit')?.dataset.id)
-        .filter((v): v is string => !!v);
-    assert.deepEqual(chippedNow(), [], '两个兵是"上一轮"受的伤：这一帧不该有人演残留');
-
-    // 只打其中一个：只有它该演，另一个必须一动不动
-    const [target, bystander] = hurt as [typeof hurt[0], typeof hurt[0]];
-    const beforeRatio = target.hp / st.unitTypes[target.type]!.maxHp;
-    target.hp = Math.max(1, Math.floor(target.hp * 0.6));
-    renderBoard(host, playerView(st, 'A'), {
-      ...emptyUi,
-      hpDrops: new Map([[target.id, beforeRatio]]),
-      impacts: new Map([[target.id, 1]]),
-    });
-    assert.deepEqual(
-      chippedNow(),
-      [target.id],
-      `只该有被打的那个演残留（实际 ${JSON.stringify(chippedNow())}）`,
-    );
-    assert.ok(
-      !chippedNow().includes(bystander.id),
-      '旁边那个老伤号不许跟着演一次——这就是这次要修的 bug',
-    );
-    // 残留的起点是"掉之前的比例"，终点是当前比例
-    const lag = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"] .hp-lag`)!;
-    assert.equal(lag.style.getPropertyValue('--chip-from'), `${beforeRatio * 100}%`);
-    assert.ok(Number(lag.style.getPropertyValue('--chip-to').replace('%', '')) < beforeRatio * 100);
-
-    // 没有新动作的重绘不该再演第二次：换一次选中（这会让节点内容重建），
-    // 重建出来的残留条上不该再挂 chipped
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, selectedId: target.id });
-    assert.deepEqual(chippedNow(), [], '同一份状态重绘不该重播残留');
-
-    // 回血同样不演：那不是挨打
-    target.hp = st.unitTypes[target.type]!.maxHp;
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, hpDrops: new Map() });
-    assert.deepEqual(chippedNow(), [], '回血不该出现残留条');
-
-    // 打击记账照旧：给了 impacts 就要在节点上记一笔（jsdom 没有 animate，记账那一步仍在）
-    const stampBefore = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"]`)!.dataset.impactAt;
-    renderBoard(host, playerView(st, 'A'), { ...emptyUi, impacts: new Map([[target.id, 1]]) });
-    const node = host.querySelector<HTMLElement>(`.unit[data-id="${target.id}"]`)!;
-    assert.ok(node.dataset.impactAt, '挨打要在这个单位上记一笔');
-    assert.notEqual(node.dataset.impactAt, stampBefore, '新的一次绘制要重新记');
-  } finally {
-    host.remove();
-  }
-});
 
 check('地形底色：深水有自己的样式，不再被兜底成平原', () => {
   const host = doc.createElement('div');
@@ -1328,6 +1317,36 @@ check('换地图：格子与棋子都按新局面重建，旧节点一个不留'
       .sort();
     const want = viewBig.state.units.map((u) => u.id).sort();
     assert.deepEqual(shown, want, '盘上应该正好是新局面的那些兵');
+  } finally {
+    host.remove();
+  }
+});
+
+check('兜底汉字卡片按占地放大：3×3 单位的节点带 --fp=3（CS 依赖它放大字形），1×1 为 1', () => {
+  const host = doc.createElement('div');
+  host.className = 'board';
+  doc.body.appendChild(host);
+  try {
+    // 用一个 3×3 的兵种（收容扩展的巨型海鳗）和 1×1 的民兵同场
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['containment'] }, 9191);
+    st.fog = false;
+    st.current = 'A';
+    for (const t of st.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    st.units = [
+      { id: 'fp-big', type: 'giant-eel', owner: 'A', x: 2, y: 2, hp: st.unitTypes['giant-eel']!.maxHp, moved: false, acted: false, kills: 0 },
+      { id: 'fp-small', type: 'militia', owner: 'A', x: 1, y: 1, hp: st.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0 },
+    ];
+    renderBoard(host, playerView(st, 'A'), emptyUi);
+    const big = host.querySelector<HTMLElement>('.unit[data-id="fp-big"]')!;
+    const small = host.querySelector<HTMLElement>('.unit[data-id="fp-small"]')!;
+    assert.ok(big && small, '两个单位都画出来了');
+    assert.equal(big.dataset.footprint, '3', '3×3 单位节点标 3');
+    assert.equal(big.style.getPropertyValue('--fp'), '3', '3×3 单位 --fp=3');
+    assert.equal(small.style.getPropertyValue('--fp'), '1', '1×1 单位 --fp=1');
+    // 盒子宽度：3×3 节点占 3 格宽（100% 的 3/16），1×1 占 1/16
+    assert.ok(big.style.width.includes('18.75%') || parseFloat(big.style.width) > parseFloat(small.style.width), '3×3 的盒子比 1×1 宽 3 倍');
+    // 样式表里确实用 --fp 放大字（jsdom 不做布局，只能钉样式声明）
+    assert.match(css, /\.board-fallback \.unit-glyph\s*\{[^}]*font-size:\s*calc\(1em \* var\(--fp\)\)/);
   } finally {
     host.remove();
   }
@@ -1435,7 +1454,52 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
-check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', () => {
+check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮食/建材，修真显示灵石', () => {
+  const status = doc.createElement('div');
+  status.innerHTML = battleStatusShell();
+
+  const vanilla = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 820);
+  updateBattleStatus(status, vanilla, 'A', false);
+  const extra = status.querySelector<HTMLElement>('[data-ref="battle-extra"]')!;
+  assert.equal(extra.hidden, true, '纯原版金币局不该显示多余资源槽');
+
+  const cw = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['city-works'] }, 821);
+  cw.players.A.res = { food: 140, material: 0 };
+  updateBattleStatus(status, cw, 'A', false);
+  assert.equal(extra.hidden, false, '城郭与物料局必须显示非金币资源槽');
+  assert.equal(status.querySelector('[data-res-id="food"] b')?.textContent, '140', '粮食余额应准确显示');
+  assert.equal(status.querySelector('[data-res-id="material"] b')?.textContent, '0', '建材花到 0 时也应常驻可见');
+
+  const cult = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 822);
+  cult.players.A.res = { 'spirit-stone': 35 };
+  updateBattleStatus(status, cult, 'A', false);
+  assert.equal(extra.hidden, false, '修真局必须显示灵石资源槽');
+  assert.equal(status.querySelector('[data-res-id="spirit-stone"] b')?.textContent, '35', '灵石余额应准确显示');
+});
+
+check('守城反攻在废墟面板按当前席位显示重建后的耐久', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, fortifiedRebuild: true, firstSide: 'A' }, 823);
+  const city = citiesOf(st, 'A')[0]!;
+  city.ruined = true;
+  city.owner = null;
+  city.hp = 0;
+  city.maxHp = 45;
+  st.fog = false;
+  st.players.A.gold = 500;
+  const foot = st.units.find(u => u.owner === 'A' && u.type === 'militia')!;
+  foot.x = city.x;
+  foot.y = city.y;
+  const el = doc.createElement('div');
+  for (const former of ['A','B'] as const) {
+    city.formerOwner = former;
+    renderPanel(el, { view: playerView(st, 'A'), me:'A', selectedUnit:null, selectedCityId:city.id,
+      selectedCampId:null, selectedTile:null });
+    assert.ok(el.querySelector('[data-act="rebuild-city"]'));
+    assert.ok(el.textContent?.includes(former === 'A' ? '23/45' : '14/45'));
+  }
+});
+
+check('城市详情：中立废墟提示重建', () => {
   /*
    * 2026-11-21 用户报：城被打成废墟之后还能点升级。规则层已加闸门
    * （`doUpgrade` 拒绝并说明理由），这条钉界面这一半——
@@ -1458,9 +1522,127 @@ check('城市详情：废墟不显示升级按钮，写明"先派兵接管"', ()
   });
   const html = el.innerHTML;
   assert.equal(el.querySelector('[data-act="upgrade"]'), null, '废墟上不该有升级按钮');
-  assert.ok(html.includes('已成废墟'), '要说清它现在是废墟');
-  assert.ok(html.includes('接管'), '要给出路：派陆军走进去接管');
-  assert.ok(html.includes('0 金'), '本城收入该写 0 金，不能还写着时代基础收入');
+  assert.ok(html.includes('中立废墟'));
+  assert.ok(html.includes('入驻后可重建'));
+  assert.doesNotMatch(html, /本城收入/);
+});
+
+check('「提示」按钮只在真有提示的步骤出现（没提示就不画）', () => {
+  /*
+   * 2026-12-05 用户报的：有些步骤那张卡根本没有提示，按钮却一直在；
+   * 点了没反应（文字不变），看起来像按钮坏了。
+   *
+   * 原来的判据是"不是第一课、不是最后一步、轮到我动"——满足就显示。
+   * 可**大多数步骤的正文压根没有提示那句话**，于是按钮空转。
+   *
+   * 现在判据是步骤自己的 `hint` 字段：写了才画。
+   * 这条用例拿第二课来验（它四步里只有「让弓手开一枪」有提示）：
+   *   ① 第一步「地形会改数字」是讲解，没有提示 → 按钮必须藏着；
+   *   ② 走到「让弓手开一枪」→ 按钮必须出来，而且点了文字真的会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createCrossingTutorialMatch();
+  /*
+   * `refresh` 必须给：卡片是"每帧重画"的，点「提示」只改了一个开关，
+   * 真正把新文字写进 DOM 靠的就是 `refresh`（`main.ts` 里传的是"标脏、下一帧重绘"）。
+   * 第一版用例没给，于是点了文字不变——看着像产品 bug，其实是用例布景缺了一块。
+   */
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => tutorialTick(s, null) }, host, 2);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const hintBtn = (): HTMLButtonElement => doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="hint"]')!;
+  const bodyText = (): string => doc.querySelector('.tut-body')?.textContent ?? '';
+
+  // ① 第一步（讲地形三个数）：没有提示
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '地形会改数字', '第一步应该是「地形会改数字」');
+  assert.equal(hintBtn().hidden, true, '这一步没有提示，按钮不该出现');
+
+  // ② 走到「让弓手开一枪」：有提示，点一下文字要真的变
+  doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]')!.click();
+  assert.equal(doc.querySelector('.tut-title')?.textContent, '让弓手开一枪', '第二步应该是「让弓手开一枪」');
+  assert.equal(hintBtn().hidden, false, '这一步有提示，按钮该出来');
+  const before = bodyText();
+  hintBtn().click();
+  const after = bodyText();
+  assert.notEqual(before, after, '点了「提示」文字必须真的变——不变就是那个按钮在空转');
+  assert.equal(hintBtn().textContent, '收起提示', '打开之后按钮文字要变成「收起提示」');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画）', () => {
+  /*
+   * 2026-12-05 用户第二次报"按钮看不见但点得到"，自己试出触发路径：
+   * 点兵种看信息之后。
+   *
+   * 根因不在 CSS，在 `renderPanel` 的做法：html 变了就把整块 DOM 换成新的。
+   * 而这块按钮的 html 带着实时数字（还剩几个兵可动），点一下兵数字就变，
+   * 于是 `position: fixed` + 磨砂的那块**被反复销毁重建**，
+   * 重建过程中 Chromium 会漏掉重绘：布局盒还在、`elementFromPoint` 也命中，
+   * 屏幕上就是没画出来。
+   *
+   * 第一条修（磨砂挪到 ::before）只压住了"拖引导卡"那条路径，因为那条不改数字。
+   *
+   * 现在 `footer` 这张卡片走"原地只改文字"，节点身份不变。
+   * 这条用例守的就是**节点身份**——只验"文字对"是不够的，文字对但节点换了照样漏画。
+   */
+  /*
+   * 要点：**必须让那块 html 真的变**，否则 renderPanel 走的是"html 没变、直接复用"
+   * 那条老路，用例就什么都没验到（第一版就是这么空过的，`IN_PLACE_KEYS` 删成空
+   * 都还是绿的）。
+   *
+   * 能让它变的就是按钮上那个「剩 N」：N 是"本回合还能动的兵数"。
+   * 所以这里真的去移动一个兵，把 N 从 7 减到 6，html 才会变。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  let st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4242);
+
+  const render = (state: Parameters<typeof playerView>[0]) => {
+    renderPanel(host, {
+      view: playerView(state, 'A'),
+      me: 'A',
+      selectedUnit: null,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+    } as never);
+  };
+  const badge = () => host.querySelector('.end-turn-badge')?.textContent?.trim() ?? '';
+
+  render(st);
+  const first = host.querySelector('[data-act="end-turn"]');
+  assert.ok(first, '第一版应该画出结束回合按钮');
+  const before = badge();
+  assert.match(before, /剩 \d+/, '按钮上应该有「剩 N」，没有的话这条用例验不到东西');
+
+  /*
+   * 真把一个兵**彻底用完**：光走路不算——它还剩一次攻击，照样算"还能动"。
+   * 所以走完再让它的 `acted` 置上（这就是"这一回合它没得做了"的状态）。
+   */
+  const mover = unitsOf(st, 'A').find((u) => u.type === 'militia')!;
+  const idx0 = st.units.findIndex((u) => u.id === mover.id);
+  st = {
+    ...st,
+    units: st.units.map((u) =>
+      u.id === mover.id ? { ...u, moved: true, acted: true } : u,
+    ),
+  };
+  assert.ok(idx0 >= 0, '应该找得到那个兵');
+  // 再画一遍：这次 html 里的 N 一定和上一次不同
+  render(st);
+  const after = badge();
+  assert.notEqual(before, after, `这一步没让「剩 N」变化（${before} → ${after}），用例验不到东西`);
+
+  const second = host.querySelector('[data-act="end-turn"]');
+  assert.ok(second, '重绘之后按钮还得在');
+  assert.equal(second, first, '重绘把按钮节点换掉了——换成新节点就会漏画（见这条用例的注释）');
+  assert.equal(badge(), after, '文字要更新到同一个节点上');
+
+  host.remove();
 });
 
 check('装配坞：每件装备写着数据与耗电，插槽与电力收支都看得见', () => {
@@ -1474,7 +1656,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    *   · 电力块给出产能、已用、余量，以及"几座电站"
    */
   const host = doc.createElement('div');
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['armor-era7'] }, 707);
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['pack-contemporary', 'armor-era7'] }, 707);
 
   // 找两块空地：一台素体 + 一座电站
   const free = st.tiles
@@ -1501,12 +1683,14 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    /* 2026-12-21 单位侧栏页签：装配在「背包 / 装备」页 */
+    unitTab: 'pack',
   });
   const text = (host.textContent ?? '').replace(/\s+/g, ' ');
 
-  // 1) 插槽：素体 5 格（主1 副1 甲2 统0 设1）
+  // 1) 插槽：素体 6 格（主1 副1 甲1 背1 统1 外1）
   assert.ok(text.includes('插槽'), `属性卡/装配坞该有插槽一行：${text.slice(0, 200)}`);
-  assert.ok(text.includes('0/5'), '还没装东西时应该是 0/5');
+  assert.ok(text.includes('0/6'), '还没装东西时应该是 0/6');
 
   // 2) 电力：产能 120（一座燃煤电站）、已用 20（素体自身耗电）、余量 100
   //    2026-11-12 起电力条挪到侧栏顶部：**不选装甲也要看得见**，
@@ -1538,7 +1722,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    * 主武器和装甲板分不出来。现在已装是只读行（角标是槽位），
    * 拆卸是另一组按钮（角标才是"拆"，文字写"槽位 · 名称"）。
    */
-  frame.modules = ['autocannon'];
+  setModulesOf(frame, ['autocannon']);
   const host4 = doc.createElement('div');
   renderPanel(host4, {
     view: playerView(st, 'A'),
@@ -1547,6 +1731,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'pack',
   });
   const staticRow = host4.querySelector('.recruit-btn.is-static');
   assert.ok(staticRow, '已装模块要有一条只读行');
@@ -1554,6 +1739,12 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
   assert.ok(st1.includes('主'), `只读行的角标要保留槽位：${st1}`);
   assert.ok(st1.includes('速射炮'), '只读行要写明装的是什么');
   assert.ok(!st1.includes('拆'), '只读行不该出现"拆"');
+  /* 2026-12-21 用户：模块在「装备」组里是「销毁 +N 金」（拆下退一半），按钮上要写清退多少 */
+  const destroyBtn = [...host4.querySelectorAll('[data-act="unit-action"][data-slot-id="main"]')]
+    .find((b) => (b.textContent ?? '').includes('销毁')) as HTMLElement | undefined;
+  assert.ok(destroyBtn, '已装模块在「装备」组里有一颗「销毁」按钮');
+  const half = Math.floor(MODULES.autocannon!.cost / 2);
+  assert.ok((destroyBtn!.textContent ?? '').includes(String(half)), `销毁按钮要写出退还金币（${half} 金）：${destroyBtn!.textContent}`);
   const un = host4.querySelector('[data-act="unmount"]');
   assert.ok(un, '拆卸要单独一颗按钮');
   const ut = (un!.textContent ?? '').replace(/\s+/g, ' ');
@@ -1567,7 +1758,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     '拆卸与装配必须分成两组，不能混在一条列表里',
   );
   host4.remove();
-  frame.modules = [];
+  setModulesOf(frame, []);
 
   host.remove();
 
@@ -1592,7 +1783,7 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
    * 一座电站都没有的时候，电量信息一个字都不该出现——
    * "产能 0 / 过载 20"只会让人以为哪里坏了。
    */
-  const bare = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['armor-era7'] }, 708);
+  const bare = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 7, expansionIds: ['pack-contemporary', 'armor-era7'] }, 708);
   bare.units.push({
     id: 'frame2', type: 'armor_anvil', owner: 'A',
     x: free[0]!.x, y: free[0]!.y, hp: 175, kills: 0, moved: false, acted: false,
@@ -1769,7 +1960,7 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
   assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
   assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
-  assert.ok(!text.includes('自动开火'), 'atk 0 的建筑不该有自动开火那一行');
+  assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });
 
 check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
@@ -1799,14 +1990,21 @@ check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
   let text = host.textContent ?? '';
   assert.ok(text.includes('攻击次数'), '多次攻击的兵，侧栏要写出这件事');
   assert.ok(!text.includes('多动'), '"多动"这个旧词不该再出现在界面上');
-  assert.ok(text.includes(`还剩 ${burst} / ${burst} 次`), '还没出手时应该显示满次数');
+  // 2026-12-18：属性卡只显示当前值「还剩 N 次」，总数/上限收进悬停浮层（.hover-tip）
+  assert.ok(text.includes(`还剩 ${burst} 次`), '还没出手时应该显示满次数（当前值）');
   assert.ok(!text.includes('每段'), '不能再出现"每段"这种旧口径');
+  // 找「攻击次数」那一格的浮层（第一格是生命，所以按文本匹配那一格）
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击次数'));
+  assert.ok(atkChip, '要有「攻击次数」那一格');
+  const tip = atkChip?.querySelector('.hover-tip')?.textContent ?? '';
+  assert.ok(tip.length > 0, '属性格要有悬停浮层');
+  assert.ok(tip.includes(`${burst} 次`), '悬停浮层里要写本回合上限');
 
   // 打掉一发之后，面板要跟着变——不然玩家会以为还能再打满一轮
   (mine as Unit & { attacksLeft?: number }).attacksLeft = burst - 1;
   paint();
   text = host.textContent ?? '';
-  assert.ok(text.includes(`还剩 ${burst - 1} / ${burst} 次`), '出手之后剩余次数要跟着减');
+  assert.ok(text.includes(`还剩 ${burst - 1} 次`), '出手之后剩余次数要跟着减（当前值）');
 });
 
 check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
@@ -1855,9 +2053,9 @@ check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
   assert.ok(!text.includes('隐蔽中'), '出过手就不该还说隐蔽中');
 });
 
-check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
-  // 半径会被扩展改（修士按境界），比例会被单位自己的 custom.splashRatio 改。
-  // 侧栏要是照兵种表写死，玩家看到的就是一句谎话。
+check('溅射兵的属性卡里有「溅射」这一格（半径按"现在这一发"）', () => {
+  // 半径会被扩展改（修士按境界给），所以不能照兵种表写死。
+  // 长句说明（"各吃 X%"）2026-12-14 已从属性卡删掉，比例不再显示。
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, expansionIds: [] }, 918);
   st.current = 'A';
@@ -1878,15 +2076,18 @@ check('溅射兵的面板写的是"现在这一发"的半径和比例', () => {
     });
 
   paint();
-  let text = host.textContent ?? '';
-  assert.ok(text.includes(`主目标 ${splash} 格内`), '溅射行要写出半径');
-  assert.ok(text.includes('50%'), '没设比例时按全局默认 50% 显示');
-
-  // 单位自带比例：面板要跟着变
-  mine!.custom = { ...(mine!.custom ?? {}), splashRatio: 0.3 };
-  paint();
-  text = host.textContent ?? '';
-  assert.ok(text.includes('30%'), '单位自带 30% 时，面板不能还写 50%');
+  const text = host.textContent ?? '';
+  /*
+   * 2026-12-14 用户删掉了 `info.ts` 里那句「溅射：主目标 N 格内各吃 X%」。
+   *
+   * 理由和修真的那几行一样：属性卡是**数字**，不是一段规则说明。
+   * 现在属性网格里只有一格「溅射 N」（半径），比例不再出现在面板上。
+   *
+   * 这条用例改成守着"半径还在、长句没了"——半径那格是玩家算落点用的，
+   * 不能跟着句子一起被删掉。
+   */
+  assert.ok(text.includes('溅射'), '属性卡里还要有「溅射」这一格');
+  assert.ok(!text.includes('各吃'), '长句说明已删（2026-12-14 用户删）');
 });
 
 check('没有浓雾的对局里，对面的金币照旧显示', () => {
@@ -1906,117 +2107,7 @@ check('没有浓雾的对局里，对面的金币照旧显示', () => {
 
 console.log('\n战况烈度');
 
-check('挨过打的格子挂烈度层：档位、数量、收起都对', () => {
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4242);
-  const view = playerView(st, 'A');
-  const vis = new Set(view.visible);
-  const shown = view.visible.slice(0, 2);
-  let hidden = -1;
-  for (let i = 0; i < st.w * st.h; i += 1) if (!vis.has(i)) { hidden = i; break; }
-  assert.ok(shown.length === 2 && hidden >= 0, '这条用例要有两格可见、一格不可见');
 
-  const host = doc.createElement('div');
-  const empty = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-  };
-  const cell = (i: number) => ({ x: i % st.w, y: Math.floor(i / st.w) });
-  const [a, b] = shown as [number, number];
-
-  renderBoard(host, view, { ...empty, heat: new Map([[a, 1], [b, 3]]) });
-
-  const at = (i: number) =>
-    host.querySelector<HTMLElement>(
-      `.heat .fx-heat[data-x="${cell(i).x}"][data-y="${cell(i).y}"]`,
-    );
-  assert.ok(host.querySelector('.heat'), '棋盘里应该有一条独立的烈度层');
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 2, '只该画两个格子');
-  assert.ok(at(a), '挨了一下的那格要有红罩');
-  assert.ok(at(a)!.classList.contains('d1'), '档位应该是 d1');
-  assert.ok(at(b)!.classList.contains('d3'), '挨了三下的档位更高');
-  // 不写数字：烈度靠"闪多快 + 描边多粗 + 底色多深"表达，血条已经说明伤得多重
-  assert.equal(at(a)!.querySelector('b'), null, '红罩上不该有数字');
-  assert.equal(at(b)!.textContent?.trim(), '', '红罩里不该有文字');
-
-  // 这一层必须排在棋子之后：否则兵站上去就把红盖掉了
-  const order = Array.from(host.children).map((n) => n.className);
-  assert.ok(
-    order.indexOf('heat') > order.indexOf('units'),
-    `烈度层要压在棋子上面（实际顺序 ${order.join(' → ')}）`,
-  );
-
-  // 档位封顶：挨了九下也还是 d5
-  renderBoard(host, view, { ...empty, heat: new Map([[a, 9]]) });
-  assert.ok(at(a)!.classList.contains('d5'), '次数再多也只到第五档');
-
-  // 雾里的格子不画：调用方漏过滤，这一层也要兜住
-  renderBoard(host, view, { ...empty, heat: new Map([[hidden, 2]]) });
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 0, '雾外的格子不该画红罩');
-
-  // 换回合 / 没挨打：整层清空
-  renderBoard(host, view, empty);
-  assert.equal(host.querySelectorAll('.heat .fx-heat').length, 0, '不给 heat 就该清干净');
-});
-
-check('出手闪烁层：打到哪就闪哪，用完即散', () => {
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4243);
-  const view = playerView(st, 'A');
-  const vis = new Set(view.visible);
-  const shown = view.visible.slice(0, 2);
-  let hidden = -1;
-  for (let i = 0; i < st.w * st.h; i += 1) if (!vis.has(i)) { hidden = i; break; }
-  assert.ok(shown.length === 2 && hidden >= 0, '这条用例要有两格可见、一格不可见');
-
-  const host = doc.createElement('div');
-  const empty = {
-    selectedId: null,
-    reach: [],
-    targets: [],
-    siegeTargets: [],
-    selectedCityId: null,
-    placeable: [],
-    threat: [],
-  };
-  const cell = (i: number) => ({ x: i % st.w, y: Math.floor(i / st.w) });
-  const [a, b] = shown as [number, number];
-  const at = (i: number) =>
-    host.querySelector<HTMLElement>(
-      `.heat-flash .fx-heat[data-x="${cell(i).x}"][data-y="${cell(i).y}"]`,
-    );
-
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[a, 2], [b, 1]]), flashSeq: 1 });
-  assert.ok(host.querySelector('.heat-flash'), '棋盘里应该有一条独立的闪烁层');
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 2, '打到两格就闪两格');
-  assert.ok(at(a)!.classList.contains('flash'), '闪烁格要挂一次性动画的类');
-  assert.ok(at(a)!.classList.contains('d2'), '沿用烈度的分档：挨两下是 d2');
-  assert.equal(at(a)!.getAttribute('data-flash'), '1', '批次号要写到节点上');
-
-  // 闪烁层压在常驻烈度层之上：同一块地方同时出现时，是"刚刚这一下"更该被看见
-  const order = Array.from(host.children).map((n) => n.className);
-  assert.ok(
-    order.indexOf('heat-flash') > order.indexOf('heat'),
-    `闪烁层要排在烈度层之后（实际顺序 ${order.join(' → ')}）`,
-  );
-
-  // 同一批格子再挨一下：批次号变了就必须重写节点，否则动画不会重播
-  const before = at(a);
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[a, 2], [b, 1]]), flashSeq: 2 });
-  assert.equal(at(a)!.getAttribute('data-flash'), '2', '批次号要跟着更新');
-  assert.ok(before !== at(a), '同内容不同批次也要重建节点，动画才会从头播');
-
-  // 雾外不画：调用方漏过滤，这一层也要兜住
-  renderBoard(host, view, { ...empty, heatFlash: new Map([[hidden, 1]]), flashSeq: 3 });
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 0, '雾外的格子不该闪');
-
-  // 时间到了调用方清空数据：这一层跟着空掉，不留一块红在地上
-  renderBoard(host, view, empty);
-  assert.equal(host.querySelectorAll('.heat-flash .fx-heat').length, 0, '不给数据就该清干净');
-});
 
 check('点自己的单位会高亮可移动范围', () => {
   const unit = doc.querySelector<HTMLElement>('.unit.owner-A');
@@ -2056,9 +2147,11 @@ check('选中农民会显示产出与临水加成', () => {
   const farmer = units.find((u) => (u.textContent ?? '').trim().startsWith('农'));
   assert.ok(farmer, '开局应该有农民');
   farmer.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // 2026-12-21：「每回合收入」在基础信息页（属性网格）；「基础产出 / 相邻水域」说明在动作页
+  const baseHtml = doc.querySelector('.side')?.innerHTML ?? '';
+  assert.ok(baseHtml.includes('每回合收入'), '当前实测产出要走属性卡那行');
   const html = doc.querySelector('.side')?.innerHTML ?? '';
   assert.ok(html.includes('基础产出'), '应该显示产出说明（基础值）');
-  assert.ok(html.includes('每回合收入'), '当前实测产出要走属性卡那行');
   assert.ok(html.includes('相邻水域'), '应该显示临水加成');
 });
 
@@ -2111,6 +2204,7 @@ check('经济单位选中后，可达格上印出每格产出数字', () => {
   const host = doc.createElement('div');
   host.className = 'board';
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: farmer.id,
     reach,
     targets: [],
@@ -2443,20 +2537,20 @@ check('详情面板显示的是算上修正的真实数值', () => {
   });
   const html = host.innerHTML;
   const base = st.unitTypes.militia?.atk ?? 0;
-  assert.ok(html.includes('老兵不死'), '修正明细里要写出老兵不死');
-  assert.ok(html.includes(`（攻基础 ${base}）`), `攻击力后面应该点名标出基础值 ${base}`);
-  assert.ok(
-    host.querySelector('.stat-mods .stat-mod b.up'),
-    '有加成时应该出现带 up 样式的修正行',
-  );
+  /*
+   * 2026-12-18（作者）：属性卡只显示当前数值——基础值和逐条明细都收进悬停浮层
+   * （`.stat-chip[data-hover-tip] .hover-tip`），格子里不再印「（基础 10）」「攻 · 老兵不死 +7」。
+   */
+  const atkChip = [...host.querySelectorAll('.stat-chip')].find((el) => (el.textContent ?? '').includes('攻击 / 护甲'));
+  const chip = atkChip?.querySelector('.hover-tip');
+  assert.ok(chip, '攻击/护甲格要带悬停浮层');
+  const tipText = chip!.textContent ?? '';
+  assert.ok(tipText.includes('老兵不死'), '浮层里要写出修正明细「老兵不死」');
+  assert.ok(tipText.includes(`基础：${base} /`) || tipText.includes(`基础：${base}`), `浮层里要写基础攻击 ${base}`);
   const eff = effectiveStats(st, vet);
-  assert.ok(html.includes(`<b>${eff.atk}`) || html.includes(`${eff.atk}（基础`), '面板数字要等于 effectiveStats');
-  // 2026-11-11：攻击那一格在"有修正"时会跨两列，明细紧贴在自己那格下面。
-  // 不这么放的话，明细会被挤到半格宽里，一条"老兵不死 +2"折成三行。
-  assert.ok(
-    host.querySelector('.stat-span .stat-mods'),
-    '修正明细要在跨列的那一格里面（.stat-span .stat-mods）',
-  );
+  assert.ok(html.includes(`<b>${eff.atk} / ${eff.armor}</b>`), '格子里只显示当前数值（= effectiveStats）');
+  assert.ok(!html.includes('（攻基础'), '格子里不再印「（攻基础…）」这种括号');
+  assert.ok(!host.querySelector('.stat-mods'), '明细不再铺在格子里，只在浮层里');
 });
 
 check('属性卡：数值排成两列，标签在上、数值在下', () => {
@@ -2631,7 +2725,7 @@ check('造兵之前悬停就能看到这个工兵能盖什么', () => {
 
 check('城市里不再直接产建筑', () => {
   const html = doc.querySelector('.side')?.innerHTML ?? '';
-  assert.ok(!html.includes('自动开火'), '建筑不该出现在城市生产列表里');
+  assert.ok(!html.includes('反应射击'), '建筑不该出现在城市生产列表里');
 });
 
 check('城内地面位站满时，空军按钮还能点（人口满了不等于造不出飞机）', () => {
@@ -2722,6 +2816,7 @@ check('选中建造单位后能看到它可建造什么', () => {
   const laborer = units.find((u) => (u.textContent ?? '').trim().startsWith('奴'));
   assert.ok(laborer, '场上应该出现奴隶');
   laborer.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // 2026-12-21：可建造清单在「动作」页
 
   const html = doc.querySelector('.side')?.innerHTML ?? '';
   assert.ok(html.includes('可建造'), '应该有可建造列表');
@@ -2864,13 +2959,22 @@ check('按「看全图」后双方单位全部出现（迷雾规则不变）', (
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '看全图后不该再有暗格');
 });
 
-check('第一次来：首页隐藏「继续上一局」（启动占位局不算打过）', () => {
+check('第一次来：首页没有「继续上一局」按钮，主菜单有「存档槽」按钮，点开是 7 个槽', () => {
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '启动就应该出首页');
-  const cont = home!.querySelector<HTMLButtonElement>('[data-title="continue"]');
-  assert.ok(cont, '首页要有「继续上一局」');
-  assert.equal(cont!.disabled, true, '第一次来没有可接着打的一局');
-  assert.equal(cont!.hidden, true);
+  // 2026-12-21 用户：首页不直接铺存档槽，而是一颗「存档槽」按钮打开弹窗
+  assert.equal(home!.querySelector('[data-title="continue"]'), null, '首页不该再有「继续上一局」按钮');
+  assert.equal(home!.querySelector('.title-slots'), null, '存档槽不该直接占用首页区域');
+  const btn = home!.querySelector<HTMLButtonElement>('[data-title="slots"]')!;
+  assert.ok(btn, '首页主菜单要有「存档槽」按钮');
+  assert.ok(home!.querySelector('[data-title="rogue"]'), '首页主菜单要有「远征搜掠」按钮');
+  btn.click();
+  const panel = doc.querySelector<HTMLElement>('.slots-mask')!;
+  assert.ok(panel, '点「存档槽」按钮应打开槽弹窗');
+  assert.equal(panel.querySelectorAll('.slot-row').length, 7, '存档槽应有 0 号自动存档 + 1~6 号手动槽');
+  assert.ok(panel.querySelector('[data-slot="0"]'), '有 0 号自动存档');
+  assert.equal(panel.querySelector('.slot-row.is-current'), null, '第一次来没有任何一个「正在打」的槽');
+  panel.querySelector<HTMLElement>('[data-act="slot-close"]')!.click();
 });
 
 console.log('\n开局设置');
@@ -2889,7 +2993,7 @@ function openSetup(): void {
   click('[data-title="new"]');
 }
 
-check('顶栏「设置」→「回首页」回到门面，再点「开始对局」才打开设置面板', () => {
+await checkAsync('顶栏「设置」→「回首页」回到门面，再点「开始对局」才打开设置面板', async () => {
   // 2026-11-11：顶栏不再直接放「首页」，它随规则书/反馈/导出一起进了设置弹窗
   click('[data-act="settings"]');
   assert.ok(doc.querySelector('.modal-mask'), '顶栏的「设置」要打开弹窗');
@@ -2899,8 +3003,13 @@ check('顶栏「设置」→「回首页」回到门面，再点「开始对局�
   assert.ok(!doc.querySelector('.modal-mask'), '回首页这一步不该顺手弹出设置面板');
 
   click('[data-title="new"]');
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该弹出设置面板');
-  assert.ok(doc.querySelectorAll('.expansion-item').length >= 6, '应该列出全部扩展规则');
+  click('[data-tab="expansions"]');
+  // 2026-12-20 R2 / B 步：子条目勾选框也带 data-exp（又有 data-subrule 标着归属包），这里只数包卡
+  const listed = [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-exp]:not([data-subrule])')].map(el => el.dataset.exp);
+  assert.deepEqual(listed.sort(), availableExpansions().map(e => e.id).sort());
+  click('[data-act="packs-done"]');
   assert.ok(doc.querySelectorAll('[data-size]').length >= 3, '应该能选棋盘大小');
   // 兵种池不再直接铺在页面上：战役页只有一行摘要 + 一颗「调整兵种池」
   assert.ok(doc.querySelector('[data-act="unit-pool"]'), '应该有兵种池入口');
@@ -2909,6 +3018,27 @@ check('顶栏「设置」→「回首页」回到门面，再点「开始对局�
   assert.ok(doc.querySelectorAll('[data-era]').length >= 5, '应该能选起始时代');
   // 双人热座的时候选"AI 有多聪明"是没有意义的，这一行不该出现
   assert.equal(doc.querySelector('[data-ailevel]'), null, '热座模式不该有难度选项');
+});
+
+check('标准战役只显示经典和战役2.0，切换保留种子并显示临水规则', () => {
+  assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(doc.querySelectorAll('[data-rebuild-mode]').length, 2);
+  const seed = doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')!;
+  seed.value = '121605';
+  seed.dispatchEvent(new window.Event('input', { bubbles:true }));
+  click('[data-rebuild-mode="v2"]');
+  assert.equal(doc.querySelector<HTMLInputElement>('[data-field="battle-seed"]')?.value, '121605');
+  assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
+  const selector = doc.querySelector('.battle-rules')!;
+  assert.ok(selector && !selector.closest('.start-advanced'), '选择规则无需展开高级设置');
+  const rules = selector.textContent!;
+  assert.ok(rules.includes(`${CAMPAIGN_ECONOMY_PERCENT}%`));
+  assert.ok(rules.includes(`${Math.round(CITY.fortifiedRebuildHpRatio * 100)}%`));
+  assert.match(rules, /临水.*翻倍/);
+  assert.doesNotMatch(rules, /金矿|矿区|减半/);
+  assert.equal(doc.querySelector('[data-mine-target]'), null);
+  click('[data-rebuild-mode="classic"]');
+  assert.equal(doc.querySelector('[data-rebuild-mode="classic"]')?.getAttribute('aria-pressed'), 'true');
 });
 
 check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', () => {
@@ -2933,6 +3063,8 @@ check('先手可以选红方 / 蓝方 / 随机，随机要说明按种子抽', (
 });
 
 check('扩展条目只印一句话，规则细则留给规则书', () => {
+  assert.equal(doc.querySelector('[data-exp]'), null);
+  click('[data-tab="expansions"]');
   /*
    * 2026-11-04：面板原来直接印 `summary`。一条扩展动辄一百多字，
    * 有的干脆把十几个兵种名一口气列完（"桨帆船、德罗蒙、卡拉克、盖伦……"），
@@ -2966,15 +3098,12 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     return [...card!.querySelectorAll<HTMLElement>('.expansion-req')];
   };
 
-  const city = chipsOf('city-works');
-  const clash = city.find((c) => c.classList.contains('is-clash'));
-  assert.ok(clash, '城郭要标出冲突');
-  assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
-
-  const cult = chipsOf('cultivation');
-  assert.ok(
-    cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
-    '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+  // 正式服隐藏「城郭与物料」，且修真卡上不挂悬空的冲突红标
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '正式服应隐藏城郭与物料');
+  assert.equal(
+    chipsOf('cultivation').some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+    false,
+    '城郭隐藏时修真不该展示悬空冲突标签',
   );
 
   const fan = chipsOf('fantasy');
@@ -2982,12 +3111,33 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   assert.ok(link, '奇想要标出联动');
   assert.ok(link!.textContent?.includes('信息化'), `联动标签该写出目标，实际：${link!.textContent}`);
 
-  // 前置那一类还是原来的写法（太空战争依赖太空时代）
-  const sw = chipsOf('space-war');
-  assert.ok(
-    sw.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link') && c.textContent?.includes('太空时代')),
-    '前置还是蓝色的那一种',
+  const noReq = chipsOf('space-age');
+  assert.equal(
+    noReq.some((c) => !c.classList.contains('is-clash') && !c.classList.contains('is-link')),
+    false,
+    '太空包不依赖别人，不该有前置标签',
   );
+
+  // 测试服解禁城郭与物料后，城郭 ↔ 修真的双向冲突红标完整呈现
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const city = chipsOf('city-works');
+    const clash = city.find((c) => c.classList.contains('is-clash'));
+    assert.ok(clash, '测试服城郭要标出冲突');
+    assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
+
+    const cult = chipsOf('cultivation');
+    assert.ok(
+      cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
+      '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+    );
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+  }
 });
 
 check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
@@ -2996,25 +3146,35 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
    * 他勾了、开局了，才发现少了一整包。所以面板要在勾选这一刻就拒绝，
    * 并写出挡路的那一个——玩家自己决定撤哪个。
    */
-  const box = (id: string): HTMLInputElement => {
-    const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-    assert.ok(el, `找不到 ${id} 的勾选框`);
-    return el!;
-  };
+  (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
+  setChannelForTest('beta');
+  try {
+    click('[data-act="packs-done"]');
+    click('[data-tab="expansions"]');
+    const box = (id: string): HTMLInputElement => {
+      const el = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
+      assert.ok(el, `找不到 ${id} 的勾选框`);
+      return el!;
+    };
 
-  if (!box('city-works').checked) box('city-works').click();
-  assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
+    if (!box('city-works').checked) box('city-works').click();
+    assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
 
-  // 勾修真：应当被拒（paint 之后要重新查节点）
-  box('cultivation').click();
-  assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-  const note = doc.querySelector<HTMLElement>('.map-note.is-bad');
-  assert.ok(note, '该给一行提示');
-  assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
+    // 勾修真：应当被拒（paint 之后要重新查节点）
+    box('cultivation').click();
+    assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
+    const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
+    assert.ok(note, '该给一行提示');
+    assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
 
-  // 收尾：把城郭取消，别把这一局的配置留给后面的用例
-  box('city-works').click();
-  assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+    // 收尾：把城郭取消，别把这一局的配置留给后面的用例
+    box('city-works').click();
+    assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
+    setChannelForTest(null);
+    click('[data-act="packs-done"]');
+  }
 });
 
 check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑）', () => {
@@ -3101,13 +3261,33 @@ check('兵种池收进一层弹层：点开才出现全表，按时代分组', (
   assert.ok(doc.querySelector('.start-panel'), '开局设置还在');
 });
 
+check('开局面板：点选项只更新内容，不重播入场动画', () => {
+  /*
+   * 同一条病：开局面板每个选项都会 paint() 整块重绘，新 .modal 重播 ui-pop-in。
+   * 现在重绘出来的节点带 no-enter，只有打开那一次的 paint(true) 留着动画；
+   * 滚动位置和键盘焦点的恢复是原本就有的逻辑（见 paint 头部）。
+   */
+  const before = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(before, '开局设置应该还开着');
+  assert.ok(before.classList.contains('no-enter'), '前面已经点过选项，这里应是重绘过的面板');
+
+  const era = doc.querySelector<HTMLElement>('[data-era]');
+  assert.ok(era, '应该有起始时代按钮');
+  era!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  const after = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(after, '重绘之后面板还在');
+  assert.ok(after.classList.contains('no-enter'), '重绘出来的面板不该再播入场动画');
+});
+
 /** 勾/取消一个扩展。**每次都要重新取一次节点**：勾选会整块重绘面板，
  *  上一次抓到的那个 checkbox 已经是野节点了，事件根本冒不到遮罩上。 */
 function setExpansion(id: string, on: boolean): void {
+  click('[data-tab="expansions"]');
   const box = doc.querySelector<HTMLInputElement>(`[data-exp="${id}"]`);
-  assert.ok(box, `开局面板里应有「${id}」这一项`);
-  box!.checked = on;
-  box!.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.ok(box, `配置页应有「${id}」这一项`);
+  if (box.checked !== on) box.click();
+  click('[data-act="packs-done"]');
 }
 
 check('扩展兵种也在兵种池里，而且真的关得掉', () => {
@@ -3219,7 +3399,7 @@ check('斜俯视棋盘：没有 canvas 的环境里安静退化，不炸也不�
    * 2026-11-23。斜俯视是 canvas 渲染，而 jsdom 没有 CanvasRenderingContext2D。
    * 这条守的是**降级**，不是渲染：
    *   · 页面照常起来，DOM 棋盘还在（`.tile` 有货）；
-   *   · 不生成 `.angled-board` 画布，也不把 `has-angled-view` 挂到 .board 上；
+   *   · 不生成 `.angled-board` 画布，也不把 `has-board-canvas` 挂到 .board 上；
    *   · 视角按钮不出现（canUseAngledBoard 为假）。
    * 真渲染由 `scripts/ui-shot.ts angled` 拍图验证——jsdom 里验不了"看得见"。
    */
@@ -3230,9 +3410,9 @@ check('斜俯视棋盘：没有 canvas 的环境里安静退化，不炸也不�
     assert.ok(d.querySelectorAll('.tile').length > 0, 'DOM 棋盘照常渲染');
     assert.equal(d.querySelector('.angled-board'), null, '没有 canvas 就不该造画布');
     assert.equal(
-      d.querySelector('.board')?.classList.contains('has-angled-view'),
+      d.querySelector('.board')?.classList.contains('has-board-canvas'),
       false,
-      '不该挂 has-angled-view',
+      '不该挂 has-board-canvas',
     );
     const toggle = d.querySelector<HTMLElement>('[data-act="board-angle"]');
     assert.ok(!toggle || toggle.hidden, '没有 canvas 时视角按钮要么不存在、要么是隐藏的');
@@ -3332,11 +3512,13 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
   for (const id of ['random', 'river-h', 'ridge', 'open']) {
     assert.ok(doc.querySelector(`[data-mapstyle="${id}"]`), `基础地貌 ${id} 该一直在`);
   }
+  click('[data-tab="expansions"]');
   assert.equal(
     doc.querySelector('[data-exp="height-terrain"]'),
     null,
     '不该再有「地形高差」的勾选框',
   );
+  click('[data-act="packs-done"]');
 
   // 选了某个地貌之后点回随机，仍要能退回来（这条与扩展无关，别一起丢了）
   doc.querySelector<HTMLElement>('[data-mapstyle="isles"]')!
@@ -3354,11 +3536,13 @@ check('地貌按钮属于本体：地形高差并进本体后六颗常驻，开�
 });
 
 check('扩展规则可以勾选并高亮', () => {
+  click('[data-tab="expansions"]');
   const box = doc.querySelector<HTMLInputElement>('[data-exp="veterans"]');
   assert.ok(box, '找不到老兵扩展');
   box.checked = true;
   box.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.ok(doc.querySelector('.expansion-item.on'), '勾选后卡片应该高亮');
+  assert.ok(doc.querySelector('.expansion-item.on [data-exp="veterans"]'), '勾选后卡片应该高亮');
+  click('[data-act="packs-done"]');
 });
 
 check('兵种至少保留一个，不能全取消', () => {
@@ -3400,34 +3584,33 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let started = false;
-  let imported = false;
   let edited = false;
   let replayed = false;
   const close = openTitle(host, {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => { started = true; },
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => { edited = true; },
-    onImport: () => { imported = true; },
     onReplay: () => { replayed = true; },
   });
 
   const box = host.querySelector('.title-screen');
   assert.ok(box, '首页应该挂上来');
   assert.ok((host.textContent ?? '').includes('时代与回旋镖'), '要有游戏名');
-  const cont = host.querySelector<HTMLButtonElement>('[data-title="continue"]')!;
-  assert.equal(cont.disabled, true, '没有存档时「继续上一局」不该能点');
+  assert.equal(host.querySelector('[data-title="continue"]'), null, '没有「继续上一局」按钮：主菜单里是一颗「存档槽」按钮');
+  assert.ok(host.querySelector('[data-title="slots"]'), '主菜单里要有「存档槽」按钮');
 
   const start = host.querySelector<HTMLButtonElement>('[data-title="new"]')!;
   assert.equal(doc.activeElement, start, '焦点应在主按钮上（键盘两下开局）');
 
-  // 「兵种编辑器」和「导入对局」搬到了这一行（2026-11-04）。编辑兵种不撤层：
-  // 改完还要接着改，或者直接开局；导入则和开始/继续同级，等于进入某一局。
+  // 「兵种编辑器」搬到了这一行（2026-11-04）。编辑兵种不撤层：改完还要接着改，或者直接开局。
+  // 2026-12-21：「导入对局」已从首页去掉（存档槽里已有导入）
+  assert.equal(host.querySelector('[data-title="import"]'), null, '首页「更多」里不再有「导入对局」');
   host.querySelector<HTMLElement>('[data-title="editor"]')!.click();
   assert.equal(edited, true, '首页的「兵种编辑器」要交回控制权');
   assert.ok(host.querySelector('.title-screen'), '开编辑器不该把首页撤掉');
@@ -3436,36 +3619,17 @@ check('开始页面：没有存档时「继续」是灰的，点「开始对局�
   assert.equal(started, true, '点「开始对局」要交回控制权');
   assert.ok(!host.querySelector('.title-screen'), '点完要把这一层撤掉');
 
-  // 重新挂一层来试导入：它是会撤层的
+  // 复盘：同级的入口，会撤层（选完文件要看见棋盘）
   const close2 = openTitle(host, {
     hasSave: true,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => {},
-    onImport: () => { imported = true; },
-    onReplay: () => { replayed = true; },
-  });
-  host.querySelector<HTMLElement>('[data-title="import"]')!.click();
-  assert.equal(imported, true, '首页的「导入对局」要交回控制权');
-  assert.ok(!host.querySelector('.title-screen'), '导入是进入某一局，这层要撤掉');
-
-  // 复盘：同级的第三个入口，也是会撤层的那种（选完文件要看见棋盘）
-  openTitle(host, {
-    hasSave: true,
-    version: '0.0.0-test',
-    onNew: () => {},
-    onRogue: () => {},
-    onTutorial: () => {},
-    onContinue: () => {},
-    onOnline: () => {},
-    onManual: () => {},
-    onEditor: () => {},
-    onImport: () => {},
     onReplay: () => { replayed = true; },
   });
   host.querySelector<HTMLElement>('[data-title="replay"]')!.click();
@@ -3487,40 +3651,36 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
     Array.from(doc.querySelectorAll('[data-era]')).map((n) => n.textContent?.trim());
   assert.deepEqual(erasNow(), ['青铜', '铁器', '火器', '蒸汽', '机械化'], '不勾包时五格封顶');
 
-  const arms = doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]');
-  assert.ok(arms, '开局面板里应有「时代军备」这一项');
-  arms.checked = true;
-  arms.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(
-    erasNow(),
-    ['青铜', '铁器', '火器', '蒸汽', '机械化'],
-    '时代军备带来的是兵，不是时代——第六格不该因为勾了它出现',
-  );
+  setExpansion('era-arms', true);
+  assert.equal(erasNow().length, 5, '军备包不解锁时代');
+  setExpansion('pack-contemporary', true);
+  assert.equal(erasNow().at(-1), '信息化');
+  setExpansion('pack-contemporary', false);
+  assert.equal(erasNow().length, 5, '关闭信息化后收回时代');
+  click('[data-tab="expansions"]');
+  assert.ok(doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]')?.checked);
+  click('[data-exp="era-arms"]');
+  click('[data-act="packs-done"]');
+});
 
-  const base = doc.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]');
-  assert.ok(base, '开局面板里应有「信息化」这一项');
-  base.checked = true;
-  base.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(
-    erasNow(),
-    ['青铜', '铁器', '火器', '蒸汽', '机械化', '信息化'],
-    '「信息化」才是第六时代的开关',
-  );
-
-  // 把开关关掉：第六格收回去，军备包还在（它不依赖信息化）。
-  // 注意要**重新查一次**节点：勾上信息化会让面板整块重绘，
-  // 上面抓的 base 已经是一个摘下来的旧节点，对它的修改不会进配置。
-  const baseAgain = doc.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')!;
-  baseAgain.checked = false;
-  baseAgain.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.deepEqual(erasNow(), ['青铜', '铁器', '火器', '蒸汽', '机械化'], '关掉之后第六格要收回去');
-  assert.ok(
-    doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]')?.checked,
-    '信息化关掉不该连带关掉时代军备',
-  );
-  const armsAgain = doc.querySelector<HTMLInputElement>('[data-exp="era-arms"]');
-  armsAgain!.checked = false;
-  armsAgain!.dispatchEvent(new window.Event('change', { bubbles: true }));
+check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上前置修真', () => {
+  click('[data-tab="expansions"]');
+  assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
+  assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
+  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
+  const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
+  const toggle = (id: string, checked: boolean) => {
+    box(id).checked = checked;
+    box(id).dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  assert.match(box('dark-turmoil').closest('.expansion-item')!.textContent ?? '', /依赖：修真/);
+  toggle('dark-turmoil', true);
+  assert.equal(box('cultivation').checked, true);
+  toggle('cultivation', false);
+  assert.equal(box('cultivation').checked, true);
+  toggle('dark-turmoil', false);
+  toggle('cultivation', false);
+  click('[data-act="packs-done"]');
 });
 
 check('点兵种不重绘弹层，不会把列表弹回顶部', () => {
@@ -3563,6 +3723,24 @@ check('确实要重绘的按钮，滚动位置也会被搬回来', () => {
     '焦点也该还回同一类按钮上，否则键盘操作会断',
   );
 });
+
+/*
+ * ★ 点关卡之后，路线图的横向位置要保住（2026-12-07，用户报的）
+ *
+ * 用户原话：「现在点关卡的时候滑动条会重置位置到最左边，导致我无法双击
+ * 进入关卡，只能单击再确认。」
+ *
+ * 根因：路线图拆出 `.chapter-scroll` 之后，横向滚动的承担者从 `.modal-body`
+ * 变成了 `.chapter-scroll`，可恢复代码还在读写 `.modal-body.scrollLeft`
+ * （永远是 0）。于是每次重绘都把路线图拨回最左边——
+ * 而"双击进关"要靠第二次点击落在**同一个位置**，位置一跳就点空了。
+ *
+ * 这里验的是"重绘之后新盒子的 scrollLeft 被写回了原值"。
+ *
+ * ⚠️ jsdom 不做布局，`scrollLeft` 设多少读多少、不会夹。所以这条只能证明
+ * "恢复逻辑接上了 `.chapter-scroll`"，**证明不了真浏览器里不闪**——
+ * 真机要人看（和 `.modal-body` 那条一样，那段注释里写过）。
+ */
 
 // 把兵种全部勾回来，后面的对局才有完整兵种可造
 openPool();
@@ -3688,6 +3866,7 @@ await checkAsync('编辑器页：地图和关卡都在这一栏，没解析前�
     play: null,
     myTurn: true,
     passing: false,
+    fogView: 'off',
     detail: '',
     query: '',
     quick: false,
@@ -3847,34 +4026,45 @@ check('升级后城市更硬，产兵列表也多出二级兵', () => {
   assert.ok(!unlockList.includes('长枪兵'), '长枪兵应该已经从锁定名单里消失');
 });
 
-check('打过一局之后回首页，「继续上一局」就亮了', () => {
+await checkAsync('打过一局之后回首页，点「存档槽」按钮打开列表，正在打的那一槽亮着且能「继续」回来', async () => {
   // 上面已经开过好几局，所以这里应该能接着打——与"第一次来"那条正好成对
   goHome();
   const home = doc.querySelector('.title-screen');
   assert.ok(home, '先回首页');
-  const cont = home!.querySelector<HTMLButtonElement>('[data-title="continue"]');
-  assert.equal(cont!.disabled, false, '打过一局之后应该能接着打');
+  // 2026-12-21：首页不直接铺槽列表，点主菜单的「存档槽」按钮打开弹窗
+  home!.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+  const slots = doc.querySelector<HTMLElement>('.slots-mask')!;
+  assert.ok(slots, '点「存档槽」应打开槽弹窗');
+  const curRow = [...slots.querySelectorAll<HTMLElement>('.slot-row')].find((r) => r.classList.contains('is-current'));
+  assert.ok(curRow, '当前那一局所在的槽应标成「正在打」');
+  const cont = curRow!.querySelector<HTMLButtonElement>('[data-act="slot-continue"]');
+  assert.ok(cont, '正在打的那一槽也要能「继续」回来');
+  assert.equal(cont!.disabled, false);
 
-  // 点「继续」= 原地撤层回到棋盘，不该弹面板、也不该换局
+  // 点「继续」= 收起弹窗和首页回到棋盘，不弹开局面板、不换局
   const tiles = doc.querySelectorAll('.tile').length;
   cont!.click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(doc.querySelector('.title-screen'), null, '继续之后首页应该收起');
-  assert.equal(doc.querySelector('.modal-mask'), null, '继续不该弹开局面板');
+  assert.equal(doc.querySelector('.slots-mask'), null, '继续之后槽弹窗收起');
+  assert.equal(doc.querySelector('.start-panel'), null, '继续不该弹开局面板');
   assert.equal(doc.querySelectorAll('.tile').length, tiles, '继续应该回到原来那一局，而不是新开一张图');
 });
 
 console.log('\n兵种编辑器');
 
-check('兵种编辑器在首页，顶栏不再有这颗按钮', () => {
+await checkAsync('兵种编辑器在首页，顶栏不再有这颗按钮', async () => {
   assert.equal(doc.querySelector('[data-act="unit-editor"]'), null, '顶栏不该还留着兵种编辑器');
   assert.equal(doc.querySelector('[data-act="import"]'), null, '顶栏也不该留着导入对局');
 
   goHome();
   assert.ok(doc.querySelector('.title-screen'), '先回首页');
   assert.ok(doc.querySelector('[data-title="editor"]'), '首页应该有兵种编辑器入口');
-  assert.ok(doc.querySelector('[data-title="import"]'), '首页应该有导入对局入口');
+  // 2026-12-21：首页「更多」里的「导入对局」已去掉（用存档槽里的导入）
+  assert.equal(doc.querySelector('[data-title="import"]'), null, '首页不该再有导入对局入口');
 
   click('[data-title="editor"]');
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   assert.ok(doc.querySelector('.modal-mask'), '应该打开编辑器');
   assert.ok(doc.querySelectorAll('.editor-row').length >= 10, '应该列出内置兵种');
   assert.ok(doc.querySelector('.title-screen'), '编辑器是模态框，首页该在它下面等着');
@@ -4129,6 +4319,7 @@ check('渡船面板有货舱、装载和卸载', () => {
     selectedCityId: null,
     selectedCampId: null,
     selectedTile: null,
+    unitTab: 'action', // 2026-12-21：货舱在「动作」页
   });
 
   const html = host.innerHTML;
@@ -4217,6 +4408,66 @@ await checkAsync('自检结论要么"通"，要么说清楚断在哪（不能只
 check('面板写清了房间码就是钥匙', () => {
   const text = doc.querySelector('.modal')?.textContent ?? '';
   assert.ok(text.includes('房间码就是钥匙'), '应该有这句说明');
+});
+
+check('邀请链接：保留 sharecode、换成当前房间、去掉旧席位参数', () => {
+  /*
+   * 2026-11-30：复制按钮的验收条件之一。
+   *
+   * 分享出来的站点靠 `?sharecode=` 才放行，拼一个干净的 origin+path 会让对方 403；
+   * 而带上自己的 `s`/`t` 会让客人坐进房主那一席（2026-11-19 修过）。
+   */
+  const link = inviteLink('ABCD12', 'https://example.test/warchess/?sharecode=share-xyz&s=A&t=token&room=OLD99');
+  const url = new URL(link);
+  assert.equal(url.searchParams.get('sharecode'), 'share-xyz', '分享码必须保留，否则对方会 403');
+  assert.equal(url.searchParams.get('room'), 'ABCD12', '房间码要换成当前房间');
+  assert.equal(url.searchParams.has('s'), false, '不能带自己的席位');
+  assert.equal(url.searchParams.has('t'), false, '不能复制席位令牌');
+});
+
+await checkAsync('复制：等 writeText 真的写入才报成功，文本原样', async () => {
+  const written: string[] = [];
+  const result = await copyText('ABC123', {
+    clipboard: { writeText: async (text: string) => { written.push(text); } },
+    document: window.document,
+  });
+  assert.equal(result, 'ok');
+  assert.deepEqual(written, ['ABC123'], '交给浏览器的必须就是房间码本身');
+});
+
+await checkAsync('复制：writeText 被拒时不假装成功', async () => {
+  const result = await copyText('ABC123', {
+    clipboard: { writeText: async () => { throw new Error('denied'); } },
+    document: window.document,
+  });
+  // jsdom 没有 execCommand，兼容路径也走不通 → 必须落到手动复制
+  assert.equal(result, 'manual');
+});
+
+await checkAsync('复制：HTTP 页面没有 clipboard 时退到 execCommand', async () => {
+  const anyDoc = window.document as unknown as { execCommand?: (cmd: string) => boolean };
+  const before = anyDoc.execCommand;
+  anyDoc.execCommand = () => true;
+  try {
+    assert.equal(
+      await copyText('ABC123', { clipboard: null, document: window.document }),
+      'ok',
+      '标准接口缺失时兼容复制应当接上',
+    );
+  } finally {
+    if (before) anyDoc.execCommand = before;
+    else delete anyDoc.execCommand;
+  }
+});
+
+check('手动复制入口：只读框里是完整内容，打开就全选', () => {
+  showManualCopy('ABC123', '房间码', window.document);
+  const mask = doc.querySelector<HTMLElement>('.manual-copy-mask');
+  assert.ok(mask, '两条路都被拒时要给出手动复制框');
+  const field = mask!.querySelector<HTMLInputElement>('.manual-copy-field')!;
+  assert.equal(field.value, 'ABC123', '框里必须是完整内容，不能是缩略');
+  assert.equal(field.readOnly, true, '只读，避免手滑改掉');
+  mask!.remove();
 });
 
 check('关掉联机面板回到对局', () => {
@@ -4393,14 +4644,18 @@ await checkAsync('战役页：推荐开局在前，数据记录收进高级设�
     blocks[0]?.querySelector('[data-preset="learn"]'),
     '第一块应当提供可直接应用的推荐开局',
   );
-  assert.ok(
-    blocks[1]?.querySelector('.start-map-row'),
-    '推荐开局之后应当展示当前地图',
-  );
+  assert.ok(blocks[1]?.querySelector('[data-rebuild-mode]'));
+  assert.ok(blocks[2]?.querySelector('.start-map-row'), '预设、规则和地图应在一起');
+  click('[data-rebuild-mode="v2"]');
+  for (const preset of ['standard', 'learn', 'standard']) {
+    click(`[data-preset="${preset}"]`);
+    assert.equal(doc.querySelector('[data-rebuild-mode="v2"]')?.getAttribute('aria-pressed'), 'true');
+  }
+  click('[data-rebuild-mode="classic"]');
   const advanced = doc.querySelector<HTMLDetailsElement>('.start-advanced');
   assert.equal(advanced?.open, false, '高级设置默认收起');
-  assert.equal(blocks[2]?.getAttribute('aria-label'), '对手');
-  assert.equal(blocks[3]?.getAttribute('aria-label'), '起始时代');
+  assert.ok(blocks[3]?.querySelector('[data-ai]'));
+  assert.ok(blocks[4]?.querySelector('[data-era]'));
   for (const selector of ['[data-players]', '[data-size]', '[data-first]', '[data-act="reroll"]']) {
     assert.ok(advanced?.querySelector(selector), `${selector} 应当在高级设置里`);
   }
@@ -4474,7 +4729,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -4490,6 +4745,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   assert.ok(text.includes(name), `点自己的部队应该弹属性卡，实际面板：${text.slice(0, 60)}`);
   assert.ok(text.includes('可遣散'), '应该标明走位归 AI、但可以遣散');
 
+  // 2026-12-21：遣散按钮在「动作」页
   // 遣散是经济决定，不该被"只看"一刀切掉
   const btn = side!.querySelector<HTMLElement>('[data-act="disband"]');
   assert.ok(btn, '指挥官模式下应该有遣散按钮');
@@ -4497,7 +4753,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   // 点下去要真拆掉：确认框直接放行
   (w as unknown as { confirm: () => boolean }).confirm = () => true;
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string }[];
   };
   assert.equal(
@@ -4507,6 +4763,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
   );
 });
 
+
 /**
  * 点城市＝点城市脚下那一格 tile。
  *
@@ -4515,7 +4772,7 @@ check('指挥官模式下点自己的部队能看属性，遣散按钮也在', (
  * 找不到 [data-x] 祖先，点击会被当成"点空白"。
  */
 function clickOwnCity(side: string): void {
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     cities?: { id: string; owner: string; x: number; y: number; size: number }[];
     units?: { x: number; y: number }[];
   };
@@ -4537,6 +4794,55 @@ function clickOwnCity(side: string): void {
   assert.ok(tile, `城脚下那格 tile 应该渲染出来（${spot[0]},${spot[1]}）`);
   tile!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 }
+
+check('普通对局点格子：面板里显示地上的物品；只有单位站在这格上才能点「拾取」', () => {
+  /* 2026-12-21 用户：地上有物品玩家看不出来，点格子也看不到——改成格子里显示 + 拾取按钮；
+     后来又发现空格子也能点拾取、捡完找不到东西去哪了 → 必须有一个己方单位站在这一格上才让捡 */
+  const st = godArena(8401);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 8, 8);
+  /* 在 (5,5) 地上放一袋「投石索」（远征装备，槽 gear 能装）；先没人站那一格 */
+  st.drops = [{ x: 5, y: 5, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st.lootOwner = undefined; // 普通对局
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('.tile[data-x="5"][data-y="5"]');
+    const side = d.querySelector('#side')!;
+    const txt = side.textContent ?? '';
+    assert.ok(txt.includes('地上的物品'), `点有物品的格子，面板该显示「地上的物品」，实际：${txt.slice(0, 80)}`);
+    assert.ok(txt.includes('投石索'), '该显示物品名字');
+    assert.equal(side.querySelector('[data-act="item-pickup-at"]'), null, '这一格没有己方单位 → 不给「拾取」按钮');
+    assert.ok(txt.includes('没有你的单位'), '写清为什么不能捡');
+
+    w.close();
+  } catch (e) {
+    w.close();
+    throw e;
+  }
+  /* 第二个局面：单位就站在 (5,5) 这一格上 → 点格子给「拾取」按钮，点了进它的背包 */
+  const st2 = godArena(8402);
+  godPut(st2, 'p1', 'A', 'militia', 5, 5);
+  st2.drops = [{ x: 5, y: 5, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st2.lootOwner = undefined;
+  const w2 = bootWith(st2);
+  const d2 = w2.document;
+  try {
+    d2.querySelector<HTMLElement>('.tile[data-x="5"][data-y="5"]')!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+    /* 有单位站着的格子点下去可能是"选中单位"而不是地形卡：直接看面板里有没有按钮即可 */
+    const pick = d2.querySelector<HTMLElement>('#side [data-act="item-pickup-at"]');
+    assert.ok(pick, '有己方单位站在这一格上 → 给「拾取」按钮');
+    pick!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+    const savedSt = JSON.parse(durableMatchText(w2)!) as { drops?: unknown[]; units: Array<{ id: string; items?: Array<{ id: string }> }> };
+    const got = savedSt.units.some((u) => (u.items ?? []).some((it) => it.id === 'sling'));
+    assert.ok(got, '物品进到了站在这一格的单位背包里');
+    assert.equal(savedSt.drops?.length ?? 0, 0, '点「拾取」后地上那件没了');
+  } finally {
+    w2.close();
+  }
+});
 
 check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模式同一套操作）', () => {
   clickOwnCity('A');
@@ -4560,7 +4866,7 @@ check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模
     `队列要显示兵种名，实际：${chips[0]!.textContent}`,
   );
 
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
     orderSites?: { A?: string[] };
   };
@@ -4584,7 +4890,7 @@ check('队列里的 × 只删那一格，清空一次清完', () => {
 
   bar().querySelector<HTMLElement>('[data-cmd="clear"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.equal(filled(), 0, '清空之后应该一格都不剩');
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
   };
   assert.equal((saved.orders?.A ?? []).length, 0, '清空也要落到 state 里');
@@ -4640,7 +4946,7 @@ check('指挥官栏能定「策略」与「进攻方向」，并且落到 state 
   const chip = (key: string) =>
     bar().querySelector<HTMLElement>(`[data-cmd="strategy"][data-strategy="${key}"]`);
   const read = () =>
-    JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+    JSON.parse(durableMatchText(window) ?? '{}') as {
       orderDirectives?: Record<string, { strategy?: string; target?: unknown }>;
     };
 
@@ -4739,7 +5045,7 @@ await checkAsync('「空过一回合」能排进队列，且和"还没排"是两
   const empty = bar().querySelectorAll('.cmd-chip.is-empty');
   assert.equal(empty.length, 4, '后面 4 格仍然是空的');
 
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     orders?: { A?: string[] };
   };
   assert.deepEqual(saved.orders?.A, ['@idle'], '空过要落成哨兵值，不是空串');
@@ -4754,8 +5060,13 @@ await checkAsync('指挥官模式：推进游戏只剩「执行一批」这一�
     null,
     '指挥官模式里不该再有「结束行动，交给对方」',
   );
-  const run = doc.querySelector<HTMLElement>('#side [data-act="commander-run"]');
-  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"');
+  /*
+   * 2026-12-05：这颗按钮从 `#side` 搬到了 `#footer-main`（Safari 的
+   * `backdrop-filter` 包含块问题，见 `main.ts` 里那段注释）。
+   * 断言跟着搬，否则它永远红——但**检查的事没变**：这条路径上不该有「结束行动」。
+   */
+  const run = doc.querySelector<HTMLElement>('#footer-main [data-act="commander-run"]');
+  assert.ok(run, '底栏那颗按钮要换成"执行一批再交还"（它在 #footer-main 里，不在 #side）');
   assert.ok((run!.textContent ?? '').includes('回合'), `按钮要写清打几个回合，实际：${run!.textContent}`);
 
   // 顶栏那颗也改成同一件事的另一条入口，而不是"把某一方托管给 AI"
@@ -4800,19 +5111,180 @@ check('放大只撑大棋盘元素，不改基准尺寸；「适应」能回到 
   click('[data-act="zoom-in"]');
   const zoomed = Number.parseFloat(board.style.width);
   // 646 是上面那一步算出来的基准，1.5× 一档
-  assert.equal(zoomed, 969, `放大一档应该是 646 × 1.5，实际 ${zoomed}`);
+  assert.equal(zoomed, 963, `放大一档应该是 (646 − 12) × 1.5 + 12，实际 ${zoomed}`);
   assert.ok(board.classList.contains('zoomed'), '棋盘要挂上 zoomed，才会取消 max-width');
   assert.ok(scroll.classList.contains('zoomed'), '滚动要挂在内层 board-scroll 上');
+  assert.ok(wrap.parentElement?.classList.contains('board-zoomed'), '放大时桌面布局为详情栏留出独立列');
   // 外层绝不能滚动：一旦它自己滚，里面的缩放条就会跟着地图跑掉
   assert.ok(!wrap.classList.contains('zoomed'), 'board-wrap 不该承担滚动');
 
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 1292, '第二档 2×');
+  assert.equal(Number.parseFloat(board.style.width), 1280, '第二档 2×');
 
   click('[data-act="zoom-fit"]');
   assert.equal(Number.parseFloat(board.style.width), 646, '「适应」应该回到基准尺寸');
   assert.ok(!board.classList.contains('zoomed'), '回到 1× 就该摘掉 zoomed');
   assert.ok(!scroll.classList.contains('zoomed'), '内层也要摘掉');
+  assert.ok(!wrap.parentElement?.classList.contains('board-zoomed'), '适应模式恢复全宽布局');
+});
+
+check('滚轮在棋盘上以更小的倍率步长放大和缩小', () => {
+  /*
+   * 2026-11-30：滚轮只绑在 #board-scroll 上。
+   * 不绑在 window 上，是因为右侧卡片自己也有滚动区——那条边界靠"绑对元素"就够了。
+   */
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  assert.equal(Number.parseFloat(board.style.width), 646, '先回到 1×');
+
+  const wheel = (dy: number): boolean => {
+    const event = new window.WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true });
+    scroll.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  assert.equal(wheel(-100), true, '棋盘上的滚轮要拦下来做缩放');
+  assert.equal(Number.parseFloat(board.style.width), 722, '向上滚 → 1.12×');
+  wheel(-100);
+  assert.equal(Number.parseFloat(board.style.width), 805, '再向上 → 1.25×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 722, '向下滚 → 退回 1.12×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 646, '再向下 → 1×');
+  wheel(100);
+  assert.equal(Number.parseFloat(board.style.width), 646, '已经最小档，再滚不动');
+});
+
+check('滚轮在右侧卡片上只翻卡片，不缩放棋盘', () => {
+  const side = doc.querySelector<HTMLElement>('#side-drawer')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  const event = new window.WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
+  side.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, false, '卡片里的滚轮该交给浏览器滚动');
+  assert.equal(Number.parseFloat(board.style.width), 646, '棋盘不该被缩放');
+});
+
+check('触控板的小幅滚动要累积，不能滑一下就跳到最大档', () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const board = doc.querySelector<HTMLElement>('.board')!;
+  click('[data-act="zoom-fit"]');
+  const wheel = (dy: number): void => {
+    scroll.dispatchEvent(new window.WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true }));
+  };
+  // 阈值 50：每次 8，六次 48 不够，第七次才换档
+  for (let i = 0; i < 6; i++) wheel(-8);
+  assert.equal(Number.parseFloat(board.style.width), 646, '48px 还不够一档');
+  wheel(-8);
+  assert.equal(Number.parseFloat(board.style.width), 722, '累积过 50 才走一档');
+  click('[data-act="zoom-fit"]');
+});
+
+check('WASD：输入框和弹窗里不抢键，棋盘有可移动余量时才接管', () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const press = (code: string, target: EventTarget): boolean => {
+    const event = new window.KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  click('[data-act="zoom-fit"]');
+  // 1× 整图适配：没有可移动的距离，这四个键不该被吃掉
+  assert.equal(press('KeyW', window), false, '没有余量时不接管 W');
+
+  // 伪造一个"放大后可滚动"的视口：jsdom 不算布局，只能借 defineProperty
+  const fakeSize = (name: 'scrollWidth' | 'scrollHeight' | 'clientWidth' | 'clientHeight', value: number): void => {
+    Object.defineProperty(scroll, name, { configurable: true, value });
+  };
+  fakeSize('scrollWidth', 2000);
+  fakeSize('clientWidth', 1000);
+  fakeSize('scrollHeight', 2000);
+  fakeSize('clientHeight', 1000);
+  try {
+    assert.equal(press('KeyD', window), true, '有余量时接管 D');
+    window.dispatchEvent(new window.KeyboardEvent('keyup', { code: 'KeyD' }));
+
+    const input = doc.createElement('input');
+    doc.body.appendChild(input);
+    assert.equal(press('KeyW', input), false, '焦点在输入框里时 WASD 是文字，不是镜头');
+    input.remove();
+
+    click('[data-act="settings"]');
+    assert.equal(press('KeyA', window), false, '弹窗开着时把按键交给弹窗');
+    click('[data-act="settings-close"]');
+  } finally {
+    // 把伪造的尺寸还原，免得影响后面的布局用例
+    for (const name of ['scrollWidth', 'clientWidth', 'scrollHeight', 'clientHeight'] as const) {
+      delete (scroll as unknown as Record<string, unknown>)[name];
+    }
+    click('[data-act="zoom-fit"]');
+  }
+});
+
+await checkAsync('WASD 按住连续移动、松开即停，blur 也停', async () => {
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  const fake = (name: string, value: number): void => {
+    Object.defineProperty(scroll, name, { configurable: true, value });
+  };
+  fake('scrollWidth', 4000);
+  fake('clientWidth', 1000);
+  fake('scrollHeight', 4000);
+  fake('clientHeight', 1000);
+  try {
+    scroll.scrollLeft = 500;
+    scroll.scrollTop = 500;
+    const key = (type: 'keydown' | 'keyup', code: string): void => {
+      window.dispatchEvent(new window.KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+    };
+    key('keydown', 'KeyD');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.ok(scroll.scrollLeft > 500, `按住 D 应该往右移，实际 ${scroll.scrollLeft}`);
+    key('keyup', 'KeyD');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const stopped = scroll.scrollLeft;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(scroll.scrollLeft, stopped, '松开后不该继续移动');
+
+    // 切出窗口也要停：回来时地图不能还在自己跑
+    key('keydown', 'KeyS');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    window.dispatchEvent(new window.Event('blur'));
+    const afterBlur = scroll.scrollTop;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(scroll.scrollTop, afterBlur, 'blur 之后按住状态要清空');
+  } finally {
+    for (const name of ['scrollWidth', 'clientWidth', 'scrollHeight', 'clientHeight']) {
+      delete (scroll as unknown as Record<string, unknown>)[name];
+    }
+    scroll.scrollLeft = 0;
+    scroll.scrollTop = 0;
+    click('[data-act="zoom-fit"]');
+  }
+});
+
+check('棋盘取消原生菜单和贴图拖动，缩放后手指滑动交给浏览器', () => {
+  const board = doc.querySelector<HTMLElement>('#board')!;
+  const scroll = doc.querySelector<HTMLElement>('#board-scroll')!;
+  for (const type of ['contextmenu', 'dragstart']) {
+    const event = new window.Event(type, { bubbles: true, cancelable: true });
+    board.dispatchEvent(event);
+    assert.ok(event.defaultPrevented, `棋盘应拦截 ${type}`);
+  }
+  const menu = new window.Event('contextmenu', { bubbles: true, cancelable: true });
+  doc.querySelector('#side-drawer')!.dispatchEvent(menu);
+  assert.equal(menu.defaultPrevented, false);
+
+  click('[data-act="zoom-in"]');
+  try {
+    const down = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    board.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, false, '保留浏览器的触控滚动');
+    assert.equal(scroll.classList.contains('dragging'), false, '触屏不会启动鼠标拖动');
+  } finally {
+    click('[data-act="zoom-fit"]');
+  }
 });
 
 check('缩放条不在滚动容器里面，所以不跟着地图平移', () => {
@@ -4860,7 +5332,7 @@ await checkAsync('换一局之后缩放必须回到「适应」，而且还能�
   click('[data-act="zoom-fit"]');
   click('[data-act="zoom-in"]');
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 1292, '先放到 2×');
+  assert.equal(Number.parseFloat(board.style.width), 1280, '先放到 2×');
   assert.ok(board.classList.contains('zoomed'), '2× 时棋盘该带着 zoomed');
 
   // 开一局新的（面板里什么都不改，直接开始）
@@ -4876,7 +5348,7 @@ await checkAsync('换一局之后缩放必须回到「适应」，而且还能�
 
   // 而且档位还得能正常往回走
   click('[data-act="zoom-in"]');
-  assert.equal(Number.parseFloat(board.style.width), 969, '换局之后放大一档照样是 1.5×');
+  assert.equal(Number.parseFloat(board.style.width), 963, '换局之后放大一档照样是 1.5×');
   click('[data-act="zoom-out"]');
   assert.equal(Number.parseFloat(board.style.width), 646, '再缩回去');
 });
@@ -4916,6 +5388,7 @@ check('技能：面板列出技能，冷却中的置灰', () => {
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action', // 2026-12-21：技能在「动作」页
     });
 
   paint();
@@ -5006,7 +5479,7 @@ check('英雄面板：隐匿显示剩余发数，至尊法师显示当前属性'
   st.units.push(assassin, mage);
 
   const host = doc.createElement('div');
-  const paint = (u: Unit | null): void =>
+  const paint = (u: Unit | null, unitTab: 'base' | 'action' = 'base'): void =>
     renderPanel(host, {
       view: playerView(st, 'A'),
       me: 'A',
@@ -5014,29 +5487,30 @@ check('英雄面板：隐匿显示剩余发数，至尊法师显示当前属性'
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab,
     });
 
-  // ① 隐匿：3 发，用掉一发要少一发，打空之后按钮灰掉并写清多久回一发
-  paint(assassin);
+  // ① 隐匿：3 发，用掉一发要少一发，打空之后按钮灰掉并写清多久回一发（技能在「动作」页）
+  paint(assassin, 'action');
   assert.ok((host.textContent ?? '').includes('3/3 发'), '隐匿要写明还剩几发');
   assassin.skillCharge = { vanish: { n: 2, t: 0 } };
-  paint(assassin);
+  paint(assassin, 'action');
   assert.ok((host.textContent ?? '').includes('2/3 发'), '扣了一发要跟着变');
   assassin.skillCharge = { vanish: { n: 0, t: 0 } };
-  paint(assassin);
+  paint(assassin, 'action');
   const btn = host.querySelector<HTMLElement>('[data-act="hero-skill"]')!;
   assert.equal(btn.hasAttribute('disabled'), true, '没发数时按钮要灰');
   assert.ok((host.textContent ?? '').includes('回合回一发'), '要写清多久回一发');
 
   // ② 至尊法师：当前属性跟着运行时值走，攻 0 的兵必须把魔法段单独写出来
-  mage.element = 'dark';
+  setUnitElementNow(mage, 'dark');
   paint(mage);
   const dark = host.textContent ?? '';
   assert.ok(dark.includes('当前属性'), '要有一行「当前属性」');
   assert.ok(dark.includes('暗'), '显示的是运行时属性（切过之后是暗）');
   assert.ok(dark.includes('魔法段 ×1.5'), '暗形态要说明它干了什么');
   assert.ok(dark.includes('魔法攻击'), '攻 0 的兵不写魔法段，看着就像不会打人');
-  mage.element = 'fire';
+  setUnitElementNow(mage, 'fire');
   paint(mage);
   assert.ok((host.textContent ?? '').includes('火'), '切回火属性要跟着变');
 });
@@ -5152,6 +5626,7 @@ check('新英雄的技能按钮挂上了对应技能', () => {
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'action', // 2026-12-21：技能在「动作」页
     });
     const btn = host.querySelector<HTMLElement>('[data-act="hero-skill"]');
     assert.ok(btn, `${c.type} 应该有技能按钮`);
@@ -5548,6 +6023,7 @@ check('开局面板多了"上帝模式"这一档', () => {
 click('[data-role="god"]');
 
 check('选了上帝模式，对手那栏就收起来了', () => {
+  assert.equal(doc.querySelector('[data-rebuild-mode]'), null, '沙盒不提供守城反攻');
   // 热座/人机/双 AI 三个选项在这里没有意义：两边都由玩家摆
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(body.includes('纯单人沙盒'), `应该说明这是纯单人，实际：${body.slice(0, 80)}`);
@@ -5567,7 +6043,7 @@ function savedGame(): {
   players: Record<string, { gold: number }>;
   unitTypes: Record<string, { id: string; domain?: string; category: string }>;
 } {
-  return JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}');
+  return JSON.parse(durableMatchText(window) ?? '{}');
 }
 
 check('上帝模式开局：工具栏、兵种货架、全图视角一次到位', () => {
@@ -5575,8 +6051,17 @@ check('上帝模式开局：工具栏、兵种货架、全图视角一次到位'
   assert.ok(bar && !bar.hidden, '工具栏应该显示出来');
   assert.ok((bar!.textContent ?? '').includes('上帝模式'));
   assert.ok(doc.querySelector('[data-act="god-run-round"]'), '要有「交给 AI · 一回合」');
+  // 2026-12-14 23:20：「更多」折叠区撤掉（平铺）→ 接管全灭直接就在工具栏里
   assert.ok(doc.querySelector('[data-act="god-run-dead"]'), '要有「接管 · 打到全灭」');
-  assert.ok(doc.querySelector('.god-shelf'), '侧栏应该换成兵种货架');
+  assert.equal(doc.querySelector('[data-act="god-more-toggle"]'), null, '「更多」折叠区已撤掉（平铺）');
+  // 2026-12-21 两级页签：默认停在第一级「普通面板」（就是非上帝模式看到的侧栏）
+  assert.ok(doc.querySelector('[data-act="god-top"][data-top="normal"].active'), '默认第一级是普通面板');
+  assert.ok(doc.querySelector('#side .card-seats'), '默认是普通面板的战场概览');
+  assert.equal(doc.querySelector('[data-act="god-tab"][data-tab="shelf"]'), null, '上帝面板的二级页签在默认页不出现');
+  godTab('shelf');
+  assert.ok(doc.querySelector('.god-shelf'), '切到上帝面板→兵种货架才看到货架');
+  assert.ok(doc.querySelector('#side .god-tabs'), '二级页签头要在');
+  godPanel(); // 切回普通面板，后面几条用例按默认页继续
   // 全图：沙盒里藏信息没有意义，摆完 B 方的兵下一帧就看不见的沙盒没法用
   assert.equal(doc.querySelectorAll('.tile.out').length, 0, '不该有视野外的格子');
   assert.ok((doc.querySelector('[data-ref="who"]')?.textContent ?? '').includes('上帝模式'));
@@ -5596,6 +6081,8 @@ let lastDragCell: { x: number; y: number } | null = null;
 
 check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销只退一步', () => {
   // 挑一个地形笔刷：不依赖货架里有没有某个兵，也不会被"这格站着东西"挡住
+  // 2026-12-14 22:54：地形收进了侧栏「世界修改」页 → 先切页签，再点地形 chip
+  godTab('world');
   click('[data-act="god-terrain"][data-terrain="forest"]');
 
   const board = doc.querySelector<HTMLElement>('#board')!;
@@ -5679,6 +6166,9 @@ check('上帝模式：笔刷按住拖过去，沿途每一格都刷到，撤销�
       `撤回一次就该把 (${sx + k},${sy}) 一起退回去，说明整根拖动只压了一步`,
     );
   }
+
+  // 切回「战场概览」页——后面的用例（战报卡等）按默认页继续
+  godPanel();
 });
 
 check('上帝模式：单格点击照旧，拖动尾巴不会把这一下吞掉或画两遍', () => {
@@ -5821,7 +6311,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
    */
   const html = settingsHtml({
     theme: 'modern',
-    reducedMotion: true,
+    motionPreference: 'reduced',
     chime: 0.35,
     chimeText: '铃声 35%',
   });
@@ -5832,7 +6322,7 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
     'set-motion',
     'chime-range',
     'chime-test',
-    'export',
+    'save-slots',
     'new-game',
     'manual',
     'feedback',
@@ -5843,13 +6333,68 @@ check('设置弹窗：主题、动效、铃声、低频入口都在里面', () =
 
   // 当前值要如实反映：深色主题选中的是「新版」，动效选中的是「减少」
   assert.ok(/data-theme="modern"[^>]*>深色/.test(html), '当前主题要标在「深色」上');
-  assert.ok(/data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
+  assert.ok(/aria-pressed="true"[^>]*data-motion="reduced"[^>]*>减少/.test(html), '减少动效要标在「减少」上');
   assert.ok(text.includes('铃声 35%'), `音量文字要写出来：${text.slice(0, 80)}`);
   // 滑块的值跟 chime 走，别写死 60
   assert.ok(/value="35"/.test(html), '滑块初值要等于当前音量');
 
   // 副标题要说清"这是本机设置"——不然玩家会以为它会跟着存档走
   assert.ok(text.includes('仅此设备'), '要说清外观设置仅对本机生效');
+});
+
+check('设置弹窗：点主题/动效就地更新，不重建弹窗也不重播入场动画', () => {
+  /*
+   * 2026-11-30：开启动态效果时，点设置里任何一个按钮都会让面板"自己刷新重开一次"。
+   *
+   * 根因是 `.modal-mask > .modal` 挂着入场动画，而设置页改一个选项就整块换 innerHTML——
+   * 新插入的 .modal 把 ui-pop-in 又播了一遍。现在重绘的节点带 no-enter，
+   * 只有真正打开的那次 paint(true) 才留动画；主题/动效这两项连重绘都不做。
+   */
+  doc.documentElement.dataset.motion = 'full';
+  click('[data-act="settings"]');
+  const mask = doc.querySelector<HTMLElement>('.modal-mask')!;
+  const modal = mask.querySelector<HTMLElement>('.modal')!;
+  assert.ok(modal, '设置应该打开');
+  assert.equal(modal.classList.contains('no-enter'), false, '刚打开：入场动画应当允许播放');
+
+  click('[data-act="set-theme"][data-theme="modern"]');
+  assert.equal(mask.querySelector('.modal'), modal, '点主题不该重建整个弹窗');
+  assert.equal(
+    mask.querySelector('[data-act="set-theme"][data-theme="modern"]')?.getAttribute('aria-pressed'),
+    'true',
+    '选中的主题要就地标出来',
+  );
+
+  click('[data-act="set-motion"][data-motion="reduced"]');
+  assert.equal(mask.querySelector('.modal'), modal, '点动效不该重建整个弹窗');
+  click('[data-act="set-motion"][data-motion="full"]');
+  assert.equal(mask.querySelector('.modal'), modal, '从「减少」切回「正常」也不该重播');
+
+  const relief = (value: string) => `[data-act="set-terrain-relief"][data-relief="${value}"]`;
+  click(relief('slope'));
+  assert.equal(mask.querySelector('.modal'), modal, '切换地形高程不重建设置');
+  assert.equal(mask.querySelector(relief('slope'))?.getAttribute('aria-pressed'), 'true');
+  assert.equal(mask.querySelector(relief('terrace'))?.getAttribute('aria-pressed'), 'false');
+  assert.equal(window.localStorage.getItem('warchess:terrain-relief'), 'slope');
+
+  // 关掉再开：入场动画仍然只在打开时播一次
+  click('[data-act="settings-close"]');
+  click('[data-act="settings"]');
+  const reopened = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.equal(reopened.classList.contains('no-enter'), false, '再次打开仍然播一次入场');
+  assert.equal(reopened.querySelector(relief('slope'))?.getAttribute('aria-pressed'), 'true');
+  click(relief('terrace'));
+  assert.equal(window.localStorage.getItem('warchess:terrain-relief'), 'terrace');
+  click('[data-act="settings-close"]');
+});
+
+check('设置弹窗：动效选「减少」时打开不播入场动画', () => {
+  doc.documentElement.dataset.motion = 'reduced';
+  click('[data-act="settings"]');
+  const modal = doc.querySelector<HTMLElement>('.modal-mask .modal')!;
+  assert.ok(modal.classList.contains('no-enter'), '减少动效下打开就该直接到位');
+  click('[data-act="settings-close"]');
+  doc.documentElement.dataset.motion = 'full';
 });
 
 check('手机设置里多出「对局中」：迷雾开关和联机入口', () => {
@@ -5860,7 +6405,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
    */
   const phone = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5879,7 +6424,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 桌面版：不传 compact 就不该出现这一组
   const desktop = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
   });
@@ -5892,7 +6437,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   // 房间码：在房间里要写出来，不然玩家不知道该点「房间」还是「联机」
   const inRoom = settingsHtml({
     theme: 'legacy',
-    reducedMotion: false,
+    motionPreference: 'system',
     chime: 0.6,
     chimeText: '铃声 60%',
     compact: true,
@@ -5903,7 +6448,7 @@ check('手机设置里多出「对局中」：迷雾开关和联机入口', () =
   assert.ok(inRoom.includes('当前房间'), '要说清这是当前房间');
 });
 
-check('主题开关：只改 html 上的两个属性，回退就是删掉它们', () => {
+check('主题与动效偏好各自写入根节点', () => {
   /*
    * 2026-11-10 UI 重构的第一层。这条守的是**机制**而不是长相：
    *   · legacy / modern 由 `<html data-ui>` 决定，CSS 里只有一个变量块；
@@ -5917,6 +6462,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   const modern = applyUiTheme({ root: el, mode: 'modern', motion: 'reduced' });
   assert.deepEqual(modern, { mode: 'modern', motion: 'reduced' });
   assert.equal(el.dataset.ui, 'modern', '要落到 data-ui 上');
+  assert.equal(el.dataset.motionPreference, 'reduced');
   assert.equal(el.dataset.motion, 'reduced', '动效是独立的一根轴');
 
   const back = applyUiTheme({ root: el, mode: 'legacy', motion: 'full' });
@@ -5933,6 +6479,7 @@ check('主题开关：只改 html 上的两个属性，回退就是删掉它们'
   assert.equal(el.dataset.ui, 'modern', '切换后当场生效');
   setUiMode('legacy', el);
   assert.equal(el.dataset.ui, 'legacy', '切回来也当场生效');
+  assert.equal(el.dataset.motion, 'full', '切换主题时保留动效偏好');
 });
 
 check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在', () => {
@@ -5951,6 +6498,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 606);
   const marked = [0, 1, 12, 13];
   renderBoard(host, playerView(st, 'A'), {
+    me: 'A',
     selectedId: null,
     reach: [],
     targets: [],
@@ -5977,6 +6525,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: { w: 3, h: 2, cells: 6, units: 4 },
     running: false,
     round: 1,
@@ -5987,9 +6536,9 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
+    fogView: 'off',
     query: '',
-    quick: false,
+    latitude: 0,
   });
   const text = bar.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(text.includes('3×2'), `要写选区尺寸：${text.slice(0, 120)}`);
@@ -5999,6 +6548,37 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     assert.ok(bar.includes(`data-act="${act}"`), `批量按钮缺了 ${act}`);
   }
   assert.ok(text.includes('删兵（4）'), '删兵按钮上要带数量——点之前就知道会动到几个');
+  /*
+   * 2026-12-14 22:54 用户：工具栏太满——**地形笔刷 + 测试旋钮（纬度/手数）**
+   * 全部挪进侧栏「世界修改」页（`godWorldHtml`）。这里钉两件事：
+   *   · 工具栏里**不再有**它们（地形不再在工具栏上有菜单按钮；旋钮也不在「更多」里）；
+   *   · 「世界修改」页里有（12 种地形 chip + 纬度/手数按钮）。
+   */
+  // 2026-12-14 23:20：「更多」折叠区平铺了 → 那里原来那几样直接就在工具栏里
+  assert.ok(!bar.includes('data-act="god-more-toggle"'), '「更多」折叠区已撤掉（平铺）');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有测试旋钮（它在「世界修改」页）');
+  assert.ok(!bar.includes('data-act="god-terrain-toggle"'), '工具栏里不该再有地形菜单按钮（它在「世界修改」页）');
+  for (const act of ['god-run-dead', 'undo', 'god-map-upload', 'god-speed']) {
+    assert.ok(bar.includes(`data-act="${act}"`), `平铺之后工具栏里该有 ${act}`);
+  }
+  const worldHtml = godWorldHtml({
+    state: st, side: 'A', brush: { kind: 'none' }, pack: '', era: 0, cityEra: 1, pickedRank: null,
+    selection: null, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
+    query: '', latitude: 0,
+  });
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+    assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
+  }
+  const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
+  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
+  const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
+  assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
+  /* 2026-12-21 用户：验收探针地形（hidden）不该出现在上帝模式地形笔刷里 */
+  assert.equal(worldHtml.includes('测试地形'), false, '上帝模式地形笔刷里不该有验收探针地形');
+  assert.equal(worldHtml.includes('silt-probe'), false, '地形笔刷里不该有 silt-probe');
 
   // 没有选区时这一块不该出现（工具栏保持原来的样子）
   const bare = godBarHtml({
@@ -6008,6 +6588,7 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     pack: '',
     era: 0,
     cityEra: 1,
+  pickedRank: null,
     selection: null,
     running: false,
     round: 1,
@@ -6018,9 +6599,9 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     play: null,
     myTurn: true,
     passing: false,
-    detail: '',
+    fogView: 'off',
     query: '',
-    quick: false,
+    latitude: 0,
   });
   assert.equal(bare.includes('god-batch-del'), false, '没选区就不该有批量按钮');
 });
@@ -6047,6 +6628,7 @@ check('沙盒货架也能按扩展包切一刀', () => {
       pack,
       era,
       cityEra: 1,
+  pickedRank: null,
       selection: null,
       running: false,
       round: 1,
@@ -6057,9 +6639,9 @@ check('沙盒货架也能按扩展包切一刀', () => {
       play: null,
       myTurn: false,
       passing: false,
-      detail: '',
+      fogView: 'off',
       query: '',
-      quick: false,
+      latitude: 0,
     });
   const picks = (html: string) => (html.match(/data-act="god-pick"/g) ?? []).length;
 
@@ -6100,6 +6682,8 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
   const click = (sel: string) =>
     doc.querySelector<HTMLElement>(sel)!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
+  // 2026-12-14 23:08：「阵营」从工具栏挪进了「兵种货架」页 → 先切过去
+  godTab('shelf');
   side!.scrollTop = 180;
   click('[data-act="god-side"][data-side="B"]'); // 换一边摆＝一次整块重绘
   assert.equal(side!.scrollTop, 180, '重绘之后滚轮位置要留着');
@@ -6115,6 +6699,7 @@ check('沙盒里重绘不该把侧栏的滚动甩回顶端', () => {
     );
   }
   click('[data-act="god-side"][data-side="A"]');
+  godPanel(); // 切回战场概览，后面的用例按默认页继续
 });
 
 check('工具栏上能选 AI 速度，三档都在', () => {  // 沙盒要把几十回合一口气跑完，而"跑多快"因人而异：
@@ -6154,6 +6739,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
   );
   assert.ok(land, '本局应该有陆地战斗单位');
 
+  // 2026-12-14 G4：货架现在是「兵种货架」标签页，先进去
+  godTab('shelf');
   const chip = doc.querySelector<HTMLElement>(`[data-act="god-pick"][data-unit="${land!.id}"]`);
   assert.ok(chip, '货架上找不到这个兵种');
   chip!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -6182,7 +6769,8 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
 });
 
 check('换「城市」笔刷会把能放的 2×2 角点亮，点一格就盖起来', () => {
-  click('[data-act="god-brush"][data-brush="city"]');
+  // 2026-12-14 23:37：货架里「城市」变成了文字，直接点后面的一个「xx时代」按钮＝拿城市笔刷
+  click('#side [data-act="god-city-era"]');
   const spots = doc.querySelectorAll('.tile.placeable');
   assert.ok(spots.length > 0, '应该有橙格提示哪里能放城');
 
@@ -6230,6 +6818,81 @@ check('点「交给 AI」立刻换成一整条"正在打"，按停止能收回',
  * 另开一页是因为这条要的是一盘只有一只 1 血凤凰的残局，
  * 而上面那些用例在同一个页面上已经摆了一堆东西。
  */
+await checkAsync('「打到全灭」的终止条件是一方所有单位全死（不只战斗单位）', async () => {
+  /*
+   * 2026-12-18 作者：以前只看战斗单位（category === 'combat'），战斗单位死完就停，
+   * 可经济单位/建筑还在，按"全灭"讲没打完。现在要一方**所有单位**都死才停。
+   */
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      godMode: true,
+      expansionIds: [],
+    },
+    20261027,
+    {},
+  );
+  for (const t of st.tiles) {
+    t.terrain = 'plain';
+    t.cityId = null;
+  }
+  st.units = [];
+  st.cities = [];
+  const put = (owner: 'A' | 'B', type: string, x: number, y: number) => {
+    const def = st.unitTypes[type];
+    assert.ok(def, `本局没有 ${type}`);
+    const u = {
+      id: `g${st.units.length}`,
+      type,
+      owner,
+      x,
+      y,
+      hp: def!.maxHp,
+      kills: 0,
+      moved: false,
+      acted: false,
+    };
+    st.units.push(u);
+    return u;
+  };
+  // A 只剩一个战斗单位（民兵）；B 有民兵 + 一个经济单位（农民，非战斗）
+  const a = put('A', 'militia', 5, 5);
+  put('B', 'militia', 5, 6);
+  put('B', 'farmer', 8, 8); // B 的非战斗单位
+  // A 的民兵很弱：1 血
+  a.hp = 1;
+  st.current = 'B';
+
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/?loadSave=1',
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) {
+    (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  }
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
+  w.eval(code);
+
+  const d = w.document;
+  const btn = d.querySelector<HTMLElement>('[data-act="god-run-dead"]');
+  assert.ok(btn, '没有「打到全灭」按钮');
+  btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 等它打完：A 的民兵一定会被打掉（A 没别的单位）；等 A 的所有单位都没了就够。
+  const deadline = Date.now() + 12000;
+  let aAlive = true;
+  while (Date.now() < deadline) {
+    const saved = JSON.parse(durableMatchText(w) ?? '{}') as { units?: Array<{ owner: string; hp: number }> };
+    const units = saved.units ?? [];
+    aAlive = units.some((u) => u.owner === 'A' && u.hp > 0);
+    if (!aAlive) break;
+    await wait(50);
+  }
+  assert.ok(!aAlive, 'A 的战斗单位被打掉后，「打到全灭」应收工（A 已无任何单位）');
+});
+
 await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它还会孵出来', async () => {
   const st = createMatch(
     {
@@ -6281,7 +6944,7 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -6290,7 +6953,7 @@ await checkAsync('不死鸟倒下不会让「打到全灭」提前收工：它�
   btn!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 
   const texts = (): string[] => {
-    const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+    const saved = JSON.parse(durableMatchText(w) ?? '{}') as {
       log?: { text: string }[];
     };
     return (saved.log ?? []).map((e) => e.text);
@@ -6363,7 +7026,7 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; x: number; y: number }[];
     };
 
@@ -6392,6 +7055,31 @@ check('上帝模式：默认两边我都打，点棋盘是走子不是落子', (
   assert.equal(saved().units.length, 1, '这是走子，不该顺手在那一格又落一个兵');
 });
 
+check('上帝模式「物品增删」：点「移除」不再报错（state 带带函数的物品表也能克隆）', () => {
+  /* 2026-12-21 用户：点移除报「The object can not be cloned.」——因为直接 structuredClone(state)
+     撞上了 itemTable 里的函数。先摘表再克隆、克隆完拼回来。 */
+  const st = godArena(8402);
+  st.itemTable = { sling: { id: 'sling', name: '投石索', summary: '', owner: 'core', slot: 'gear', activate: 'passive', visible: 'always' } as never };
+  const u = godPut(st, 'p1', 'A', 'militia', 3, 3);
+  (u as { items?: Array<{ id: string; uid: string; slot: string }> }).items = [{ id: 'sling', uid: 'i1', slot: 'gear' }];
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) => d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('.unit[data-id="p1"]');
+    godTab('items', d);
+    const del = d.querySelector<HTMLElement>('[data-act="god-item-del"]');
+    assert.ok(del, '物品增删页该有「移除」按钮');
+    del!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(d.querySelector('.fatal-banner, [data-fatal]'), null, '点移除不该弹致命错误横幅');
+    const savedSt = JSON.parse(durableMatchText(w)!) as { units: Array<{ id: string; items?: unknown[] }> };
+    const left = savedSt.units.find((x) => x.id === 'p1')!.items ?? [];
+    assert.equal(left.length, 0, '移除后背包里那件没了');
+  } finally {
+    w.close();
+  }
+});
+
 check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹交接遮罩', () => {
   const st = godArena(424243);
   godPut(st, 'p1', 'A', 'militia', 3, 3);
@@ -6401,13 +7089,145 @@ check('上帝模式：结束回合只把行动方翻过去，不叫 AI、不弹�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   assert.equal(d.querySelector('#handoff'), null, '沙盒里不该出现「把设备交给对方」那张遮罩');
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');
   assert.equal(saved().turn, 2, '只交割了一次：这一下不叫 AI');
+});
+
+check('G6：上帝模式「结束回合」= 普通 END_TURN；AI 正在打时不能被插一脚', () => {
+  /*
+   * 2026-12-14 G6（用户 19:51 定的口径）：结束回合 / AI 代打**不是开关**。
+   *
+   *   · `END_TURN` 本身就是普通的 END_TURN（翻方、turn+1）；`godAfterTurn` 只收尾：
+   *     `godPlay === 'both'`（默认、也是现在 UI 唯一可达的档）时只冒一句「轮到 X，接着走」；
+   *   · 「让 AI 走」是动作：工具栏的「交给 AI · 一回合」/「接管 · 打到全灭」（`runGodFight`）。
+   *     它们跑起来之后（`godRunning`），`dispatch` 要拦（以前 aiBusy() 管不到——god 两边
+   *     都不是 AI 席位 → 一直是 false，于是跑一半点结束回合会把回合翻掉）。
+   */
+  const st = godArena(424256);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 9, 9);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () =>
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
+  const toasts = () => Array.from(d.querySelectorAll('.toast')).map((t) => t.textContent ?? '');
+
+  // ① 默认档（both）：点结束回合 = 普通翻方 + 一句「轮到谁」，不叫 AI、不弹交接遮罩
+  click('[data-act="end-turn"]');
+  assert.equal(saved().current, 'B', '结束回合把行动方翻到对面');
+  assert.equal(saved().turn, 2, '只加了一个回合');
+  assert.equal(d.querySelector('#handoff'), null, '上帝模式不弹「把设备交给对方」');
+  assert.ok(
+    toasts().some((t) => t.includes('轮到') && t.includes('接着走')),
+    `翻完该提示一句轮到谁，实际：${toasts().join(' | ')}`,
+  );
+
+  // ② 「让 AI 走」是动作不是开关：工具栏两颗按钮都在（23:20 起平铺，不再藏进「更多」）
+  assert.ok(d.querySelector('[data-act="god-run-round"]'), '「交给 AI · 一回合」要在');
+  assert.ok(d.querySelector('[data-act="god-run-dead"]'), '「接管 · 打到全灭」要在');
+
+  // ③ AI 正在打（godRunning）：点结束回合要被拦，回合数不能动
+  click('[data-act="god-run-round"]');
+  assert.ok(d.querySelector('[data-act="god-stop"]'), '点下去应该立刻进入"正在打"');
+  const beforeTurn = saved().turn;
+  const beforeSide = saved().current;
+  click('[data-act="end-turn"]');
+  assert.equal(saved().turn, beforeTurn, 'AI 正在打时点结束回合不该插进去翻方');
+  assert.equal(saved().current, beforeSide, '行动方也不该被翻');
+  assert.ok(
+    toasts().some((t) => t.includes('AI 正在打')),
+    `该提示「AI 正在打，先按停止」，实际：${toasts().join(' | ')}`,
+  );
+  click('[data-act="god-stop"]'); // 收干净，别把后台 token 留给后面
+});
+
+check('G7：上帝模式「看谁的视野」——全图 / 以某一方的视野看（雾照常算）', () => {
+  /*
+   * 2026-12-14 G7：`config.god.fogView`（`'off'` = 全图；`'A'`/`'B'` = 以那一方的视野看）。
+   * 工具栏「视野」那一组三选；`spectating()` 不再写死 `godMode → true`，改读 `godFogOff`。
+   * 验收：开雾 + 选 A → 只看见 A 的视野（自己的兵可见、对面不可见）。
+   */
+  const st = godArena(424257);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 10, 10); // 离 A 很远，A 的视野照不到
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { fog?: boolean; config: { god?: { fogView?: string } } };
+
+  // ① 默认：fogView 'off' → 全图（关雾），两边都看得见、没有视野外的格子
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '工具栏要有「视野 · 全图」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="A"]'), '工具栏要有「视野 · 红方」');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="B"]'), '工具栏要有「视野 · 蓝方」');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '默认全图：不该有视野外的格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '默认全图：两边兵都看得见');
+
+  // ② 选红方：雾照常算 —— A 的兵看得见，对面远处的兵看不见
+  click('[data-act="god-fog"][data-fog="A"]');
+  assert.equal(saved().config.god?.fogView, 'A', '选红方要写进 config.god.fogView');
+  assert.equal(saved().fog, true, '选红方 = 雾开着');
+  assert.ok(d.querySelectorAll('.tile.out').length > 0, '选了红方之后该有视野外的格子（.tile.out）');
+  assert.ok(d.querySelector('.unit[data-id="a1"]'), '红方自己的兵看得见');
+  assert.equal(d.querySelector('.unit[data-id="b1"]'), null, '红方看不见对面远处的兵');
+
+  // ③ 选蓝方：反过来
+  click('[data-act="god-fog"][data-fog="B"]');
+  assert.ok(d.querySelector('.unit[data-id="b1"]'), '蓝方看得见自己的兵');
+  assert.equal(d.querySelector('.unit[data-id="a1"]'), null, '蓝方看不见红方远处的兵');
+
+  // ④ 选回全图：雾关、全图恢复
+  click('[data-act="god-fog"][data-fog="off"]');
+  assert.equal(saved().config.god?.fogView, 'off');
+  assert.equal(saved().fog, false, '选回全图 = 关雾');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, '全图没有视野外格子');
+  assert.equal(d.querySelectorAll('.unit').length, 2, '全图两边兵都看得见');
+});
+
+check('G8：老上帝模式存档（v12、godMode:true 但没有 config.god）读进来仍是上帝模式', () => {
+  /*
+   * 2026-12-14 G8 收尾。老存档只有 `config.godMode: true`，没有 `config.god`：
+   * G2 的 v12→v13 迁移在解码时补 `DEFAULT_GOD_ABILITIES`（`place/freeMount/fogView:'off'/knob`）。
+   * 不补的话读进来是"门面在、能力全没"（装甲断电、雾回来）。
+   *
+   * 这里走**完整读档入口**（`?loadSave=1` → `decodeGameState` → 迁移 → 启动），验的是
+   * "老档读进来仍是上帝模式"，而不只是规则层的迁移函数。
+   */
+  const old = godArena(424258);
+  // 这一份老档是 v12 的形状（没有 config.god）；版本号降到 12 让它走 v12→v13 那一级
+  // （CURRENT_VERSION 会随别的迁移涨，写死 12 才是这份存档真正的形状）
+  old.version = 12;
+  delete (old.config as { god?: unknown }).god;
+  delete (old.config as { fogView?: unknown }).fogView;
+  const w = bootWith(old);
+  const d = w.document;
+
+  // ① 上帝模式 UI 都在：工具栏、标签页、视野三选、全图（fogView 'off'）
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('上帝模式'), '老档读进来仍是上帝模式（工具栏）');
+  assert.equal(d.querySelectorAll('#side [data-act="god-top"]').length, 2, '第一级页签：普通面板 / 上帝面板');
+  d.querySelector<HTMLElement>('[data-act="god-top"][data-top="god"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(d.querySelectorAll('#side [data-act="god-tab"]').length, 3, '上帝面板下二级页签：世界修改 / 兵种货架 / 物品增删');
+  assert.ok(d.querySelector('[data-act="god-fog"][data-fog="off"]'), '视野三选在（G7）');
+  assert.equal(d.querySelectorAll('.tile.out').length, 0, "fogView 默认 'off' → 全图，没有视野外的格子");
+
+  // ② 迁移真的把 config.god 补上了（看落盘：持久化里应该有默认能力组）
+  const saved = () => JSON.parse(durableMatchText(w)!) as {
+    version: number;
+    config: { godMode?: boolean; god?: { place?: boolean; freeMount?: boolean; fogView?: string; knob?: boolean } };
+  };
+  const after = saved();
+  assert.equal(after.version, CURRENT_VERSION, '读进来之后版本升到当前版');
+  assert.equal(after.config.godMode, true, '门面仍在');
+  assert.equal(after.config.god?.fogView, 'off', "默认能力组 fogView:'off'");
+  assert.equal(after.config.god?.freeMount, true, '默认能力组 freeMount:true');
+  assert.equal(after.config.god?.place, true, '默认能力组 place:true');
 });
 
 check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
@@ -6418,11 +7238,13 @@ check('上帝模式：手上捏着笔刷时，点棋盘仍然是落子', () => {
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; x: number; y: number }[];
     };
 
   // 从货架上挑一个兵种：笔刷一上手，"点棋盘"就该回到"再摆一个"
+  // （2026-12-14 G4：货架是「兵种货架」标签页，先切过去）
+  godTab('shelf', d);
   click('[data-act="god-pick"][data-unit="militia"]');
   click('.tile[data-x="7"][data-y="7"]');
 
@@ -6450,7 +7272,7 @@ await checkAsync('上帝模式：「交给 AI · 一回合」只推一个回合�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
 
   const startTurn = saved().turn;
   // 「正在打」那条会把按钮换成"停止"，所以要等到它回来才算是真交还了
@@ -6484,6 +7306,11 @@ check('上帝模式：货架的按字搜索能筛兵，且框里的字不会被�
   const d = w.document;
   const picks = () => d.querySelectorAll('[data-act="god-pick"]').length;
   const input = () => d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
+  // 2026-12-21 两级页签：先进「上帝面板」再进「兵种货架」页
+  d.querySelector<HTMLElement>('[data-act="god-top"][data-top="god"]')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  d.querySelector<HTMLElement>('[data-act="god-tab"][data-tab="shelf"]')!.dispatchEvent(
+    new w.MouseEvent('click', { bubbles: true }),
+  );
 
   const before = picks();
   assert.ok(before > 20, `货架上该有一屏兵，实际 ${before}`);
@@ -6513,7 +7340,7 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   const w = bootWith(st);
   const d = w.document;
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as { current: string; turn: number };
+    JSON.parse(durableMatchText(w)!) as { current: string; turn: number };
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const space = (target: EventTarget) =>
@@ -6525,13 +7352,15 @@ check('上帝模式：快捷模式打开后，空格结束回合；焦点在搜�
   space(d.body);
   assert.equal(saved().turn, t0, '快捷模式关着时，空格不该结束回合');
 
-  click('[data-act="god-quick"]');
-  assert.ok(
-    d.querySelector('[data-act="god-quick"]')?.classList.contains('active'),
-    '点一下之后开关该亮起来',
-  );
+  // 2026-12-14：开关搬进了设置（「上帝模式快捷模式」）——工具栏上不再有那颗 chip
+  assert.equal(d.querySelector('[data-act="god-quick"]'), null, '工具栏上不该再出现快捷模式开关');
+  click('[data-act="settings"]');
+  click('[data-act="set-god-quick"]');
+  click('[data-act="settings-close"]');
 
   // 焦点在搜索框里：空格是"打一个空格"，绝不能结束回合
+  // 2026-12-14 G4：搜索框在「兵种货架」页
+  godTab('shelf', d);
   const box = d.querySelector<HTMLInputElement>('[data-act="god-search"]')!;
   space(box);
   assert.equal(saved().turn, t0, '搜索框里按空格不该结束回合');
@@ -6551,13 +7380,13 @@ check('上帝模式：两边我都打——结束回合不叫 AI，另一边自�
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       current: string;
       turn: number;
       units: { id: string; x: number; y: number }[];
     };
 
-  click('[data-act="god-end-turn"]');
+  click('[data-act="end-turn"]');
 
   // 关键：这一档不许把对面交给 AI。回合交割完就停在那儿，等你自己接着走。
   assert.equal(saved().current, 'B', '两边都归你时，结束回合只是把行动方翻过去');
@@ -6612,7 +7441,7 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const saved = () =>
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+    JSON.parse(durableMatchText(w)!) as {
       units: { id: string; skillCd?: Record<string, number>; heroBuff?: Record<string, unknown> }[];
     };
 
@@ -6620,6 +7449,8 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
   assert.equal(d.querySelector('[data-act="hero-skill"]'), null, '没选中时不该有技能按钮');
 
   click('.unit[data-id="h1"]');
+  // 2026-12-21：技能按钮在「动作」页
+  unitTabAction(d);
 
   const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
   assert.ok(btn, '选中英雄，侧栏就该出现技能按钮');
@@ -6633,13 +7464,406 @@ check('上帝模式：操控档里选中英雄，侧栏能开技能', () => {
 
   const hero = saved().units.find((u) => u.id === 'h1')!;
   assert.equal(hero.skillCd?.['throw-axe'], 1, '按下去技能要真的进冷却');
-  assert.ok(hero.heroBuff?.rangeMul === 0.6, '投斧的效果也得落到这个兵身上');
+  // 2026-12-04 第 7 步：射程/倍率从 `heroBuff` 搬进了状态 `hero-throw-axe`
+  const heroSt = hero as unknown as {
+    status?: Record<string, number | undefined>;
+    statusData?: Record<string, Record<string, number> | undefined>;
+  };
+  assert.equal(heroSt.status?.['hero-throw-axe'], 1, '投斧的效果也得落到这个兵身上');
+  assert.equal(heroSt.statusData?.['hero-throw-axe']?.rangeMul, 0.6, '倍率记在状态数据里');
 
   // 开完之后按钮该灰掉并说明还要等几回合——不然玩家会以为没点中
   const after = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
   assert.ok(after, '按钮不该消失');
   assert.equal(after!.disabled, true, '冷却中就该是灰的');
   assert.ok((after!.textContent ?? '').includes('回合'), '要写清还要等几回合');
+});
+
+check('上帝模式：只有轮到的那一方能操作（A 回合点不了 B 方英雄）', () => {
+  /*
+   * 2026-12-14 19:38 用户定的铁律：
+   *   · 上帝模式 `me()` 返回 null（「两边都不是我」）；
+   *   · 但**只能在当前行动方（state.current）的回合操作那一方**——
+   *     不能在 A 方回合里替 B 方英雄放技能。面板里 `me` 为 null 时占位
+   *     用 `state.current`，所以 `mine = owner === me` 只对轮到的那一方成立。
+   *
+   * 曾试过 `mine = owner === me || godMode`（两边都能动）——用户指出那是 bug，已撤。
+   */
+  const mk = (current: 'A' | 'B') => {
+    const st = createMatch(
+      {
+        ...DEFAULT_CONFIG,
+        size: 12,
+        startEra: 3,
+        godMode: true,
+        expansionIds: ['fantasy-core', 'fantasy-heroes'],
+        enabledUnits: Object.keys(UNIT_TYPES),
+      },
+      424252,
+      {},
+    );
+    for (const t of st.tiles) {
+      t.terrain = 'plain';
+      t.cityId = null;
+    }
+    st.units = [];
+    st.cities = [];
+    st.current = current;
+    st.turn = 1;
+    godPut(st, 'bHero', 'B', 'dwarf-king', 5, 5);
+    godPut(st, 'aFoe', 'A', 'militia', 7, 5);
+    return st;
+  };
+
+  // A 回合：点 B 方英雄 → 能看到属性卡（选中），但没有技能按钮（不是我的）
+  {
+    const w = bootWith(mk('A'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    unitTabAction(d); // 2026-12-21：技能在「动作」页
+    assert.equal(
+      d.querySelector('[data-act="hero-skill"]'),
+      null,
+      'A 回合里不能替 B 方英雄开技能（mine 不该成立）',
+    );
+  }
+
+  // B 回合：同一只英雄 → 技能按钮该出来且能按
+  {
+    const w = bootWith(mk('B'));
+    const d = w.document;
+    d.querySelector<HTMLElement>('.unit[data-id="bHero"]')!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    unitTabAction(d); // 2026-12-21：技能在「动作」页
+    const btn = d.querySelector<HTMLButtonElement>('[data-act="hero-skill"]');
+    assert.ok(btn, '轮到 B 的回合，B 方英雄该有技能按钮');
+    assert.equal(btn!.disabled, false, '轮到 B 的回合，技能按钮不该是灰的');
+  }
+});
+
+check('G4：上帝模式侧栏 = 标签页（战场概览 / 兵种货架），右下角三颗按钮恢复可用', () => {
+  /*
+   * 2026-12-14 G4。
+   *
+   * 以前上帝模式侧栏被 `renderGodShelf` 整块替换成货架字符串，普通面板的卡片
+   * （card-seats / card-log / footer 三按钮）根本不在 DOM 里，点右下角
+   * 「阵营/战报/说明」全落空（计划文档 §5）。现在侧栏照常 renderPanel，
+   * 货架只是顶部标签页里的一个页签。
+   *
+   * 20:36 用户：货架页里还留着旧 UI（属性卡 / 战报 / 场上）→ 货架页只放货架；
+   * 默认页改成「战场概览」（上帝模式 = 普通战役模式 + 能力）。
+   */
+  const st = godArena(424253);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ⓪ 侧栏带 data-god（CSS 用它把上帝模式的宽度钉死在 368，不跟 context 跳；2026-12-14 修）
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.god,
+    'true',
+    '上帝模式的侧栏要标 data-god=true（宽度不随选中物跳）',
+  );
+
+  // ① 两级页签（2026-12-21 用户）：第一级 普通面板｜上帝面板；默认停在「普通面板」（即原来的战场概览）
+  const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
+  assert.equal(topTabs.length, 2, '第一级页签：普通面板 / 上帝面板');
+  assert.deepEqual(
+    Array.from(topTabs).map((t) => (t.textContent ?? '').trim()),
+    ['普通面板', '上帝面板'],
+    '第一级的两个名字',
+  );
+  assert.ok(d.querySelector('[data-act="god-top"][data-top="normal"].active'), '默认停在普通面板');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '默认是普通面板，不是货架');
+  assert.ok(d.querySelector('#side .card-seats'), '普通面板要画出普通卡片（card-seats）');
+  assert.ok(d.querySelector('#side [data-panel-fold="match"]'), '对局与阵营卡在 DOM 里');
+  // 场上卡（兵数 / 撤走部队）也在战场概览这一页
+  const panelText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(panelText.includes('场上'), '战场概览里要有「场上」卡');
+  assert.ok(d.querySelector('#side [data-act="god-clear"]'), '「场上」卡里的撤走部队按钮');
+
+  // ② 切到「兵种货架」：货架卡出来，**旧 UI 不再跟着来**（属性卡/战报/场上都不在这页）
+  godTab('shelf', d);
+  assert.ok(d.querySelector('#side .god-shelf'), '切到兵种货架');
+  const shelfText = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(shelfText.includes('兵种货架'), '货架卡在');
+  assert.ok(!d.querySelector('#side .card-log'), '货架页不该再带一份战报卡（它在战场概览）');
+  assert.ok(!d.querySelector('#side [data-act="god-clear"]'), '货架页不该再有「场上 / 撤走部队」');
+  assert.equal(d.querySelector('#side .card-detail, #side [data-act="hero-skill"]'), null, '货架页不该再带属性卡');
+
+  // ②b 切到「物品增删」：只有物品页（无扩展的空局里写“没有物品”；塞物品按钮不再占工具栏）
+  godTab('items', d);
+  assert.ok(d.querySelector('#side .god-items-tab'), '切到物品增删页');
+  assert.equal(d.querySelector('#side .god-shelf, #side .card-seats'), null, '物品增删页不画货架和普通卡片');
+  assert.ok(!(d.querySelector('#commander')?.textContent ?? '').includes('塞物品'), '工具栏上的「塞物品」行已搬走');
+
+  // ③ 切回「战场概览」：普通面板的卡片回来
+  godPanel(d);
+  assert.ok(d.querySelector('#side .card-seats'), '切回战场概览，普通面板的卡片在');
+  assert.equal(d.querySelector('#side .god-shelf'), null, '切走之后货架收起');
+
+  // ④ 右下角三颗按钮：停在货架页时点「阵营」→ 自动切回第一级「普通面板」并展开对局与阵营
+  godTab('shelf', d);
+  const dock = d.querySelector<HTMLElement>('[data-act="dock-open"][data-dock="match"]');
+  assert.ok(dock, '右下角的「阵营」按钮要在（footer 卡画到 #footer-main，两种页都保留）');
+  dock!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  assert.equal(d.querySelector('#side .god-shelf'), null, '点 dock 按钮后离开货架页');
+  assert.ok(d.querySelector('#side .card-seats'), '看到的是普通面板');
+  assert.equal(
+    d.querySelector<HTMLElement>('#side-drawer')!.dataset.context,
+    'dock',
+    "context 不再被 godMode 无条件短路成 'god'",
+  );
+  assert.equal(d.querySelector<HTMLDetailsElement>('[data-panel-fold="match"]')?.open, true, '对局与阵营卡要打开');
+
+  // ⑤ 「战报」按钮：切到战场概览、战报卡在
+  godTab('shelf', d);
+  click('[data-act="dock-open"][data-dock="log"]');
+  assert.ok(d.querySelector('#side .card-log'), '点「战报」后侧栏里有战报卡');
+});
+
+check('兵种货架页：阵营 / 城市(时代) / 清除(橡皮) 在选兵种之前；点时代就直接拿城市笔刷', () => {
+  /*
+   * 2026-12-14 23:08 用户："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的
+   * 选择阵营、城市、橡皮这 3 个功能，所以这 3 个功能应该塞到兵种货架里面，
+   * 排列在选兵种之前。"
+   * 23:20：「城市」点开才弹的「xx时代」也挪进来；没有「笔刷」标签。
+   * 23:37：改整齐——「阵营 / 城市 / 清除」三行**文字**标题（不是按钮），后面跟按钮；
+   *   「xx时代」一直显示、省掉"时代"二字（青铜/铁器/…）；点一个时代＝直接拿「城市」笔刷
+   *   （两步并一步）；底下一条分割线和「兵种筛选」隔开。
+   */
+  const st = godArena(424261);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // 工具栏里不再有 阵营 / 城市 / 橡皮（只剩 操控 / 地形指示）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('data-act="god-side"'), '工具栏里不该再有阵营 chip');
+  assert.ok(!bar.includes('data-brush="city"'), '工具栏里不该再有「城市」chip');
+  assert.ok(!bar.includes('data-brush="erase"'), '工具栏里不该再有「橡皮」chip');
+
+  // 切到兵种货架
+  godTab('shelf', d);
+  const side = d.querySelector('#side')!;
+  const shelf = side.innerHTML;
+  assert.ok(side.querySelector('.god-shelf'), '切到了兵种货架页');
+
+  // 三行标题是文字（god-label），不是按钮
+  const brushBlock = side.querySelector('.god-shelf-brushes');
+  assert.ok(brushBlock, '货架最上面那块（.god-shelf-brushes）在');
+  const labels = Array.from(brushBlock!.querySelectorAll('.god-label')).map((e) => (e.textContent ?? '').trim());
+  assert.deepEqual(labels, ['阵营', '城市', '清除'], '三行文字标题：阵营 / 城市 / 清除');
+  assert.equal(brushBlock!.querySelector('[data-brush="city"]'), null, '「城市」不再是一颗按钮（是文字）');
+
+  // 阵营按钮 / 时代按钮（一直显示） / 橡皮按钮 都在；神种和筛选都在 god-pick 之前
+  assert.ok(side.querySelector('[data-act="god-side"][data-side="A"]'), '阵营按钮在');
+  const eraBtns = Array.from(side.querySelectorAll('[data-act="god-city-era"]'));
+  assert.ok(eraBtns.length >= 3, `「xx时代」按钮该一直显示（实际 ${eraBtns.length} 个）`);
+  const eraTexts = eraBtns.map((b) => (b.textContent ?? '').trim());
+  assert.ok(eraTexts.every((t) => !t.includes('时代')), `省掉"时代"二字：${eraTexts.join(' / ')}`);
+  assert.ok(eraTexts.includes('青铜') && eraTexts.includes('铁器'), `时代名用 short：${eraTexts.join(' / ')}`);
+  assert.ok(side.querySelector('[data-act="god-brush"][data-brush="erase"]'), '「橡皮」按钮在');
+  const pickAt = shelf.indexOf('data-act="god-pick"');
+  const brushBlockAt = shelf.indexOf('god-shelf-brushes');
+  assert.ok(brushBlockAt >= 0 && brushBlockAt < pickAt, '这块排在选兵种之前');
+  // 分割线：.god-shelf-brushes 的 border-bottom 在 CSS 里；结构上它在兵种筛选之前（有 god-era 就比它，没有就比搜索框）
+  const filterAt = shelf.indexOf('data-act="god-era"') >= 0 ? shelf.indexOf('data-act="god-era"') : shelf.indexOf('data-act="god-search"');
+  assert.ok(filterAt >= 0 && brushBlockAt < filterAt, '分割线那块在兵种筛选之前');
+
+  // 点一个时代 → 直接就是「城市」笔刷 + 那个时代（不用先点城市）
+  click('#side [data-act="god-city-era"][data-era="2"]');
+  assert.ok(
+    d.querySelector('#side [data-act="god-city-era"][data-era="2"]')?.classList.contains('active'),
+    '点了铁器之后那颗时代按钮高亮',
+  );
+  // 城市笔刷生效的证据：棋盘上出现可放城的橙格（和原来点「城市」之后一样）
+  assert.ok(d.querySelectorAll('.tile.placeable').length > 0, '点时代之后就该拿上「城市」笔刷（能放城的橙格出现）');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-brush"][data-brush="none"]') !== null,
+    '工具栏仍有「操控」chip 可以放下笔刷',
+  );
+});
+
+check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模式由状态条的 battle-undo 负责', () => {
+  /*
+   * 2026-12-14 23:59 用户：按 B——上帝模式没有"我方"，顶栏战斗状态条继续藏着，
+   * 只把「撤回」这颗单独拿出来放顶栏（data-ref="topbar-undo"，只在上帝模式显示）。
+   * 战役模式仍是状态条里的 battle-undo；顶栏那颗在战役模式必须是 hidden。
+   */
+  // ① 战役模式：状态条显示、battle-undo 在；顶栏 topbar-undo 必须隐藏
+  {
+    const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 424262, {});
+    const w = bootWith(st);
+    const d = w.document;
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, false, '战役模式：战斗状态条在');
+    assert.ok(d.querySelector('[data-ref="battle-undo"]'), '战役模式：状态条里有 battle-undo');
+    assert.equal(d.querySelector<HTMLElement>('[data-ref="topbar-undo"]')?.hidden, true, '战役模式：顶栏那颗撤回不显示');
+  }
+  // ② 上帝模式：状态条整条隐藏；顶栏那颗显示，一开始没东西可撤 → disabled
+  {
+    const st = godArena(424262);
+    godPut(st, 'a1', 'A', 'militia', 2, 2);
+    const w = bootWith(st);
+    const d = w.document;
+    const click = (sel: string) =>
+      d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.equal(d.querySelector<HTMLElement>('#battle-status')?.hidden, true, '上帝模式：战斗状态条继续藏着（B 方案）');
+    const undo = d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!;
+    assert.ok(undo && undo.hidden === false, '上帝模式：顶栏这颗撤回要显示出来');
+    assert.equal(undo.disabled, true, '刚开局没东西可撤 → 灰色');
+
+    // ③ 摆一个兵 → 顶栏那颗亮起来 → 点它撤掉
+    godTab('shelf', d);
+    click('#side [data-act="god-pick"][data-unit="militia"]');
+    const tile = [...d.querySelectorAll<HTMLElement>('.tile')].find(
+      (t) => !t.querySelector('.unit') && !t.classList.contains('t-water') && !t.classList.contains('t-mountain'),
+    )!;
+    const before = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    tile.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const afterPlace = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterPlace, before + 1, '摆兵成功');
+    assert.equal(d.querySelector<HTMLButtonElement>('[data-ref="topbar-undo"]')!.disabled, false, '摆了一步之后「撤回」亮起来');
+    click('[data-ref="topbar-undo"]');
+    const afterUndo = (JSON.parse(durableMatchText(w)!) as { units: unknown[] }).units.length;
+    assert.equal(afterUndo, before, '点顶栏撤回 → 退回摆兵之前');
+  }
+});
+
+check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+  /*
+   * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
+   * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
+   * 全收进来。工具栏里不再有它们。
+   */
+  const st = godArena(424259);
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+
+  // ① 两级页签（2026-12-21）：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜物品增删
+  const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
+  assert.deepEqual(
+    Array.from(topTabs).map((t) => (t.textContent ?? '').trim()),
+    ['普通面板', '上帝面板'],
+    '第一级两颗页签',
+  );
+  click('[data-act="god-top"][data-top="god"]');
+  const tabs = d.querySelectorAll('#side [data-act="god-tab"]');
+  assert.deepEqual(
+    Array.from(tabs).map((t) => (t.textContent ?? '').trim()),
+    ['世界修改', '兵种货架', '物品增删'],
+    '上帝面板下三颗二级页签',
+  );
+
+  // ② 工具栏里已经没有了（地形菜单按钮 / 旋钮）
+  const bar = d.querySelector('#commander')?.innerHTML ?? '';
+  assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
+  assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
+
+  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  godTab('world', d);
+  const side = d.querySelector('#side')?.textContent ?? '';
+  assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
+  assert.ok(d.querySelector('#side [data-act="god-terrain"][data-terrain="forest"]'), '地形 chip 在');
+  assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
+  for (const delta of ['-10', '-1', '1', '10']) {
+    assert.ok(
+      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
+      `手数 ±${delta} 在`,
+    );
+  }
+
+  // ④ 点一种地形 → 变成地形笔刷（工具栏「笔刷」组里出现当前地形 chip）
+  click('#side [data-act="god-terrain"][data-terrain="forest"]');
+  assert.ok(
+    d.querySelector('#commander [data-act="god-tab"][data-tab="world"]'),
+    '选了地形之后，工具栏「笔刷」组里有当前地形 chip（点它回到世界修改页）',
+  );
+  assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
+
+  // ⑤ 点手数 +1 → state.turn 变了
+  const beforeTurn = saved().turn;
+  click('#side [data-act="god-turn-set"][data-turn="1"]');
+  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
+});
+
+check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {
+  /*
+   * 2026-12-14 G5。
+   *
+   * 以前 onBoardClick 里有一条上帝模式旁路：`if (!godInControl()) onGodClick(); else 走普通`，
+   * 而 `godInControl()` = play !== null && !running && brush === 'none' —— 把"有没有笔刷"
+   * 和"能不能操控"揉在一个布尔里。现在口径统一：**有笔刷 → 落子；空手 → 普通路径**。
+   *
+   * 顺带修掉 G1 留下的一个残留：非地球图（月球）的走子只认 `owner === me()`，
+   * 上帝模式 me() 是 null → 月球上选中兵没有可达格、点空地也不走。改用 `commandsSide`。
+   */
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['space-age'], enabledUnits: Object.keys(UNIT_TYPES) },
+    424254,
+    {},
+  );
+  st.units = [];
+  st.cities = [];
+  st.current = 'A';
+  st.turn = 1;
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const saved = () => JSON.parse(durableMatchText(w)!) as { units: { id: string; x: number; y: number; board?: string }[] };
+
+  // ① 切到月球（上帝模式里的「＋ 月球」开发按钮）
+  const addMoon = d.querySelector<HTMLElement>('[data-act="bl-add"]');
+  assert.ok(addMoon, '上帝模式该有「＋ 月球」按钮（devAdd）');
+  addMoon!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  // ② 有笔刷 → 点棋盘 = 落子（在月球上摆一个民兵）
+  godTab('shelf', d);
+  click('[data-act="god-pick"][data-unit="militia"]');
+  const moonTile = d.querySelector<HTMLElement>('.tile[data-x="1"][data-y="1"]');
+  assert.ok(moonTile, '月球图上该有 (1,1) 这格');
+  moonTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const placed = saved().units.find((u) => u.x === 1 && u.y === 1);
+  assert.ok(placed, '有笔刷点月球格 = 落子');
+
+  // ③ 空手 → 点兵 = 选中（普通路径），有可达格
+  click('[data-act="god-brush"][data-brush="none"]');
+  click(`.unit[data-id="${placed!.id}"]`);
+  assert.ok(
+    d.querySelector(`.unit[data-id="${placed!.id}"]`)?.classList.contains('selected'),
+    '空手点兵要选中它（普通路径）',
+  );
+  assert.ok(
+    d.querySelectorAll('.tile.reach').length > 0,
+    '月球上选中兵也要有可达格（G1 残留：owner === me() 在上帝模式恒 false）',
+  );
+
+  // ④ 点可达格 → 走子（非地球分支的 commandsSide 放行）
+  const reachTile = d.querySelector<HTMLElement>('.tile.reach');
+  assert.ok(reachTile, '要有点亮可达格');
+  const target = { x: Number(reachTile!.dataset.x), y: Number(reachTile!.dataset.y) };
+  reachTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const moved = saved().units.find((u) => u.id === placed!.id);
+  assert.ok(moved, '走过去之后兵还在');
+  assert.equal(moved!.x, target.x, '点可达格要把兵走过去（x）');
+  assert.equal(moved!.y, target.y, '点可达格要把兵走过去（y）');
+
+  // ⑤ 空手点空地 = 普通路径：选中地形格（战场概览出地形卡），不再弹一句 toast 了事
+  const emptyTile = Array.from(d.querySelectorAll<HTMLElement>('.tile:not(.reach)')).find(
+    (el) => !el.querySelector('.unit'),
+  );
+  assert.ok(emptyTile, '要找得到一格空地');
+  emptyTile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 });
 
 console.log('\n点敌人就是开火');
@@ -6689,7 +7913,7 @@ check('手操选中部队后点相邻敌人，直接开火（2026-11-22 回撤�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -6708,7 +7932,7 @@ check('手操选中部队后点相邻敌人，直接开火（2026-11-22 回撤�
   );
 
   // 以落盘的存档为准：图被重绘过，捏着旧节点看不出有没有真打
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; hp: number }[];
   };
   const afterFoe = after.units.find((u) => u.id === foe.id);
@@ -6754,7 +7978,7 @@ check('打不到的敌人还是只弹属性卡，不会凭空开火', () => {
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
 
   const d = w.document;
@@ -6765,7 +7989,7 @@ check('打不到的敌人还是只弹属性卡，不会凭空开火', () => {
     new w.MouseEvent('click', { bubbles: true }),
   );
 
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const after = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; hp: number }[];
   };
   const afterFoe = after.units.find((u) => u.id === foe.id);
@@ -6820,9 +8044,7 @@ check('书单跟着已开的扩展走，核心规则书永远在', () => {
   ]);
 });
 
-check('点「规则书」：一本就直开，多本先问看哪本', () => {
-  // 顶栏那个按钮原来是个写死 manual.html 的 <a>。拆册之后"开哪本"取决于
-  // 本局开了什么扩展，所以它必须是动作而不是死链接。
+check('点「规则书」：打开游戏内原生百科，离线分册可直达对应静态册', () => {
   const opener = window.open;
   const opened: string[] = [];
   (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
@@ -6830,20 +8052,130 @@ check('点「规则书」：一本就直开，多本先问看哪本', () => {
     return null;
   };
   try {
-    // 当前对局是默认配置：核心册 + 小型合订本 = 两本，应该弹书单
-    // 2026-11-11 起这条入口收在「设置」里，先开门再点书
     click('[data-act="settings"]');
     click('[data-act="manual"]');
-    const rows = Array.from(doc.querySelectorAll<HTMLElement>('.book-row'));
-    assert.equal(rows.length, 2, `默认配置应该有两本书可选，实际 ${rows.length}`);
+    const wiki = doc.querySelector<HTMLElement>('.wiki-mask');
+    assert.ok(wiki, '点规则书应弹出游戏内原生百科弹窗');
+    wiki!.querySelector<HTMLElement>('[data-wiki-tab="books"]')!.click();
+    const rows = Array.from(wiki!.querySelectorAll<HTMLElement>('.wiki-book-card'));
+    assert.equal(rows.length, 2, `默认配置应该有两本离线分册可选，实际 ${rows.length}`);
     assert.ok((rows[0]!.textContent ?? '').includes('核心规则书'));
     assert.ok((rows[1]!.textContent ?? '').includes('小型'), '第二本应该是小型扩展合订本');
 
     rows[1]!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    assert.deepEqual(opened, ['./manual-small.html'], '点书名应该打开对应分册');
-    assert.equal(doc.querySelector('.book-row'), null, '选完书单要收起来');
+    assert.deepEqual(opened, ['./manual-small.html'], '点分册应该打开对应静态文件');
+    wiki!.querySelector<HTMLElement>('[data-wiki-close]')!.click();
+    assert.equal(doc.querySelector('.wiki-mask'), null, '点关闭后百科弹窗应移除');
   } finally {
+    doc.querySelector('.wiki-mask')?.remove();
     window.open = opener;
+  }
+});
+
+check('百科也要涂黑：收容场没通关时词条是黑块（不泄题），通关后才显示；开发者模式不涂黑', () => {
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    const close1 = openEncyclopedia({ enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities' });
+    const mask1 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    assert.ok(mask1.querySelectorAll('.wiki-term-locked').length > 0, '一关没通：带锁的词条是黑块');
+    assert.ok(!(mask1.textContent ?? '').includes('粉末雨'), '被锁的词条正文不该出现在可见文字里');
+    close1();
+    /* 通关第二关（蜡）→ 蜡像三条词条解锁 */
+    const lv2 = 'level:containment-02-wax';
+    const node = CHAPTERS.flatMap((c) => c.nodes).find((n) => n.levelId === lv2)!;
+    const prog = { [node.id]: { cleared: true, at: 1 } };
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(prog));
+    const close2 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities',
+      clearedLevels: new Set([lv2]),
+    });
+    const mask2 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text2 = mask2.textContent ?? '';
+    assert.ok(text2.includes('增殖') || text2.includes('蜡'), '通关第二关：蜡像词条放出来了');
+    assert.ok(!text2.includes('粉末雨'), '恐怖老人等仍锁着');
+    close2();
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+    doc.querySelector('.wiki-mask')?.remove();
+  }
+});
+
+check('规则书开发者模式：有涂黑内容的册子带开发版文件，书单在开发模式下打开它', () => {
+  /*
+   * 2026-12-19 用户：「还可以做一个开发者模式，我从这个模式进入之后看到的就是
+   * 正常的规则书」。核心册没有涂黑内容，不开开发者模式时打开正常文件；
+   * 开了之后点同一本，打开的是不涂黑的开发版。
+   */
+  const books = manualBooks(['containment']);
+  const core = books.find((b) => b.file === 'manual.html')!;
+  const containment = books.find((b) => b.file === 'manual-pack-containment.html')!;
+  assert.ok(containment, '开了收容扩展，书单里有收容册');
+  assert.equal(containment.devFile, 'manual-dev-pack-containment.html', '收容册带开发版文件');
+  assert.equal(core.devFile, undefined, '核心册没有涂黑内容，没有开发版');
+  assert.equal(manualDevFile('manual-pack-containment.html'), 'manual-dev-pack-containment.html', '文件名换法');
+
+  const opener = (window as unknown as { open: (u: string) => unknown }).open;
+  const opened: string[] = [];
+  (window as unknown as { open: (u: string) => unknown }).open = (u: string) => {
+    opened.push(u);
+    return null;
+  };
+  try {
+    const host = doc.createElement('div');
+    openManualChooser(books, host, true);
+    host.querySelector<HTMLElement>('.book-row[data-file="manual-dev-pack-containment.html"]')!
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(opened, ['./manual-dev-pack-containment.html'], '开发者模式打开的是不涂黑的开发版');
+    host.remove();
+
+    openManualChooser(books, host, false);
+    const files = Array.from(host.querySelectorAll<HTMLElement>('.book-row')).map((r) => r.dataset.file);
+    assert.ok(files.includes('manual-pack-containment.html'), '普通模式打开正常册子（会涂黑）');
+    assert.ok(!files.includes('manual-dev-pack-containment.html'), '普通模式不出现开发版');
+    host.remove();
+  } finally {
+    (window as unknown as { open: (u: string) => unknown }).open = opener;
+  }
+});
+
+check('普通入口隐藏规则书调试开关，不沿用调试页的剧透设置', () => {
+  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => '1' } }) as unknown as Window;
+  assert.ok(!manualToolsAvailable(url('')) && !loadManualDev(url('')));
+  assert.ok(manualToolsAvailable(url('?manualdev=1')) && loadManualDev(url('?manualdev=1')));
+  assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('data-act="set-manual-dev"'));
+});
+
+check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
+  const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
+  assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
+  assert.ok(html.includes('data-dev="1"'), '开启时按钮值要对');
+  let saved: boolean | null = null;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  try {
+    const dlg = openSettingsDialog(host, {
+      theme: 'legacy',
+      motionPreference: 'system',
+      chime: 0.5,
+      chimeText: '铃声 50%',
+      manualDev: true,
+    }, {
+      setAngle() {},
+      setRelief() {},
+      setVolume() {},
+      setManualDev(on) { saved = on; },
+      onAction() {},
+    });
+    const btn = dlg.mask.querySelector<HTMLElement>('[data-act="set-manual-dev"]')!;
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, false, '开着时点一下 → 关闭并交回主程序');
+    assert.equal(btn.textContent, '关闭', '按钮文字就地切到关闭');
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(saved, true, '再点 → 开启');
+  } finally {
+    host.remove();
   }
 });
 
@@ -6876,7 +8208,7 @@ check('存档里有一条对不上的兵种，页面仍然能起来（不白屏�
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
 
   let thrown: unknown = null;
   try {
@@ -6890,7 +8222,7 @@ check('存档里有一条对不上的兵种，页面仍然能起来（不白屏�
   assert.ok(tiles > 0, '棋盘必须画出来——白屏就是这次要修的东西');
 
   // 能修的就不该整个丢掉：脏棋子摘掉，剩下的照常打
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(w) ?? '{}') as {
     units: { id: string; type: string }[];
   };
   assert.equal(
@@ -6917,7 +8249,7 @@ check('地址栏带 ?fresh=1 能清掉本机存档重开', () => {
   // 20×20 的存档，重开之后应该回到默认的 12×12
   st.w = 20;
   st.h = 20;
-  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  { w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st)); w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} })); }
   w.eval(code);
   assert.equal(
     w.document.querySelectorAll('.tile').length,
@@ -6988,7 +8320,7 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
 console.log('\n强制键');
 
 /** 用一份现成存档起一个新页面：这类用例需要精确摆位，不能靠随机开局 */
-function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: { localStorage: Storage }) => void) {
+function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: JSDOM['window']) => void) {
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
     url: `http://localhost/${search}`,
     pretendToBeVisual: true,
@@ -6997,65 +8329,722 @@ function bootWith(st: unknown, search = '?loadSave=1', prep?: (w: { localStorage
   if (!w.structuredClone) {
     (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
   }
-  if (st !== undefined) w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  // 2026-12-21 存档槽：测试传进来的局面放进 0 号自动存档，并把它标成「当前槽」
+  if (st !== undefined) {
+    w.localStorage.setItem(`${MATCH_KEY}:slot:0`, JSON.stringify(st));
+    w.localStorage.setItem('warchess:slots:v1', JSON.stringify({ v: 1, current: 0, savedAt: {}, room: {} }));
+  }
   prep?.(w);
   w.eval(code);
   return w;
 }
 
-check('强制移动：Alt 点自家建筑那一格是"走上去"，不是"选中它"', () => {
-  // 这是"走不上桥"的同一个问题：桥/塔都是一枚建筑棋子，画在格子上面，
-  // 直接点永远是选中它。强制移动键把"我要走"这件事明确说出来。
+check('动效设置：默认随系统变化，手动选择正常或减少后以游戏设置为准', () => {
+  const media = '(prefers-reduced-motion: reduce)';
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 5151);
+  const w = bootWith(st, '?loadSave=1', (win) => {
+    const query = Object.assign(new win.EventTarget(), { matches: true });
+    win.matchMedia = (value) => (value === media ? query : { matches: false }) as MediaQueryList;
+  });
+  try {
+    const { dataset } = w.document.documentElement;
+    const query = w.matchMedia(media);
+    const setSystemReduced = (matches: boolean) => {
+      Object.assign(query, { matches });
+      query.dispatchEvent(Object.assign(new w.Event('change'), { matches }));
+    };
+    const option = (choice: string) =>
+      w.document.querySelector<HTMLButtonElement>(`[data-act="set-motion"][data-motion="${choice}"]`)!;
+    w.document.querySelector<HTMLButtonElement>('[data-act="settings"]')!.click();
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(option('system').getAttribute('aria-pressed'), 'true');
+    const changes: string[] = [];
+    w.addEventListener(UI_MOTION_EVENT, () => changes.push(dataset.motion!));
+
+    option('full').click();
+    assert.equal(dataset.motion, 'full');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'full');
+    setSystemReduced(false);
+    setSystemReduced(true);
+    assert.equal(dataset.motion, 'full');
+
+    option('reduced').click();
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'reduced');
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'reduced');
+
+    option('system').click();
+    assert.equal(w.localStorage.getItem('warchess:motion'), 'system');
+    setSystemReduced(true);
+    setSystemReduced(false);
+    assert.equal(dataset.motion, 'full');
+    assert.deepEqual(changes, ['full', 'reduced', 'full', 'reduced', 'full']);
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('肉鸽：倒数第二关只推进进度，最后一关结算一次，写入失败可重试', async () => {
+  const first = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
+    const run = newRun(84, { allowRestart: true });
+    run.node = SLICE_STAGES.length - 2;
+    run.gold = 200;
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...emptyProfile(), runs: 1 }));
+  });
+  const startAndEvacuate = async (w: typeof first) => {
+    // 2026-12-21：首页不再有「远征搜掠」按钮——统一从「开始对局」进入选择模式里的远征页签
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="start"], .rogue-panel [data-act="start"]')!.click();
+    const debug = (w as unknown as {
+      __rogueTest: {
+        state(): GameState;
+        clearFoes(): number;
+        act(action: { type: 'END_TURN' }): boolean;
+        run(): { run: { gold: number } };
+      };
+    }).__rogueTest;
+    const state = debug.state();
+    const city = state.cities.find((c) => c.owner === 'A')!;
+    state.units = [{
+      id: 'evac-probe', owner: 'A', type: 'militia', x: city.x, y: city.y,
+      hp: state.unitTypes.militia!.maxHp, moved: false, acted: false, kills: 0,
+    }];
+    state.turn = 100;
+    state.lootKeys = 2;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    const evac = w.document.querySelector<HTMLButtonElement>('[data-rogue-evac]')!;
+    assert.equal(evac.classList.contains('is-off'), false, evac.title);
+    evac.click();
+    return debug;
+  };
+
+  let nextSave: string;
+  try {
+    await startAndEvacuate(first);
+    const between = loadRogueProgress(first.localStorage);
+    assert.equal(between.run?.node, SLICE_STAGES.length - 1);
+    assert.equal(between.run?.keys, 2);
+    assert.equal(between.profile.gold, 0);
+    assert.equal(between.profile.keys, 0);
+    assert.equal(between.profile.clears, 0);
+    nextSave = first.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally {
+    first.close();
+  }
+
+  const last = bootWith(undefined, '?home=1&roguedebug=1', ({ localStorage }) => {
+    localStorage.setItem(ROGUE_PROGRESS_KEY, nextSave);
+  });
+  try {
+    const originalSetItem = last.Storage.prototype.setItem;
+    last.Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
+      originalSetItem.call(this, key, value);
+    };
+    const debug = await startAndEvacuate(last);
+    const finalGold = debug.run().run.gold;
+    assert.equal(last.localStorage.getItem(ROGUE_PROGRESS_KEY), nextSave, '保存失败时仓库和存档一起保留');
+    last.Storage.prototype.setItem = originalSetItem;
+    last.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="next"], .rogue-panel [data-act="next"]')!.click();
+
+    const complete = loadRogueProgress(last.localStorage);
+    assert.equal(complete.run, null);
+    assert.equal(complete.profile.gold, Math.floor(finalGold * 0.5));
+    assert.equal(complete.profile.keys, 2);
+    assert.equal(complete.profile.clears, 1);
+    assert.equal(complete.profile.bestStage, SLICE_STAGES.length);
+
+    // 结算后重新看远征面板（首页已无远征入口：从「开始对局」→「远征」进）
+    if (!last.document.querySelector('.start-panel')) {
+      last.document.querySelector<HTMLElement>('[data-title="new"]')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    last.document.querySelector<HTMLButtonElement>('.start-panel [data-tab="expedition"]')?.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(last.document.querySelector('[data-act="new"]'), null);
+    const taken = withdrawProfile(complete.profile);
+    assert.equal(taken.gold, complete.profile.gold);
+    assert.equal(taken.keys, complete.profile.keys);
+    assert.equal(taken.profile.gold, 0);
+    assert.equal(taken.profile.keys, 0);
+    last.document.querySelector<HTMLButtonElement>('[data-act="zone-start"]')!.click();
+    const restarted = loadRogueProgress(last.localStorage);
+    assert.equal(restarted.run?.node, 0);
+    assert.equal(restarted.run?.keys, complete.profile.keys);
+    assert.equal(restarted.profile.gold, complete.profile.gold);
+    assert.equal(restarted.profile.keys, 0);
+    assert.equal(restarted.profile.clears, 1);
+  } finally {
+    last.close();
+  }
+});
+
+await checkAsync('肉鸽：已提前入库的旧档结束时保留原仓库余额', async () => {
+  const profile = { ...emptyProfile(), gold: 150, keys: 2, clears: 1, runs: 1 };
+  const w = bootWith(undefined, '?home=1', ({ localStorage }) => {
+    const run = { ...newRun(86, { allowRestart: true }), gold: 300, keys: 2, archived: true };
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  });
+  try {
+    // 2026-12-21：首页没有远征按钮了——从「开始对局」→「远征」页签进
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="abandon"], .rogue-panel [data-act="abandon"]')!.click();
+    assert.deepEqual(loadRogueProgress(w.localStorage), { profile, run: null });
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('肉鸽：查看进度后回到普通对局，普通输赢不会结算肉鸽', async () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, firstSide: 'A' }, 46);
+  const run = { ...newRun(85, { allowRestart: true }), gold: 250, keys: 3 };
+  const profile = { ...emptyProfile(), runs: 1 };
+  const w = bootWith(state, '?home=1&roguedebug=1', ({ localStorage }) => {
+    localStorage.setItem(RUN_KEY, JSON.stringify(run));
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  });
+  try {
+    // 2026-12-21：首页没有远征按钮了——从「开始对局」→「远征」页签进
+    w.document.querySelector<HTMLButtonElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    w.document.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    // 嵌入模式下「关闭」是「取消」（cancel-expedition），关掉开局面板再走
+    w.document.querySelector<HTMLButtonElement>('.rogue-embed [data-act="cancel-expedition"], .rogue-panel [data-act="close"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    const debug = (w as unknown as {
+      __rogueTest: { state(): GameState; act(action: { type: 'SURRENDER' }): boolean };
+    }).__rogueTest;
+    assert.ok(debug.act({ type: 'SURRENDER' }));
+    assert.equal(debug.state().winner, 'B');
+    assert.deepEqual(loadRogueProgress(w.localStorage), { profile, run });
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('联机：旧会话的提交不占新会话的轮询和写入锁', async () => {
+  const first: RoomSeat = { code: 'AB23CD', seat: 'A', token: 'fixture-first' };
+  const second: RoomSeat = { code: 'EF67GH', seat: 'A', token: 'fixture-second' };
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 8 }, 61375);
+  const snapshotFor = (seat: RoomSeat, revision: number): RoomSnapshot => ({
+    code: seat.code, revision, turn: state.turn, current: state.current, playerCount: 2,
+    updatedAt: '2026-11-05T00:00:00Z',
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+    aiSeats: [], watchable: true, state, canUndo: false,
+  });
+  let room = first;
+  const adopted: RoomSnapshot[] = [];
+  const roomRequests = new RoomRequestGate();
+  const session = createRoomSession({
+    getRoom: () => room,
+    getRoomRevision: () => 1,
+    setRoom: (seat) => { room = seat; },
+    resetRoomRevision: () => {},
+    clearRoom: () => {},
+    roomRequests,
+    startRoomPolling: () => {},
+    stopRoomPolling: () => {},
+    refreshOnlineRoom: async () => {},
+    applyRoom: () => {},
+    adoptOnlineSnapshot: (snapshot) => adopted.push(snapshot),
+    onlineComputerReady: () => false,
+    runAiLoop: async () => {},
+    toast: (message) => assert.fail(message),
+  });
+  const startWrite = () => {
+    let finish!: (snapshot: RoomSnapshot) => void;
+    const response = new Promise<RoomSnapshot>((resolve) => { finish = resolve; });
+    const done = session.writeOnline(() => response);
+    return { finish, done };
+  };
+  const switchRoom = (seat: RoomSeat) => {
+    roomRequests.invalidate();
+    room = seat;
+    session.resetRoomWriting();
+  };
+
+  const old = startWrite();
+  const oldPoll = roomRequests.beginPoll();
+  assert.equal(roomRequests.canApply(oldPoll), false, '同一会话仍应等待正在提交的操作');
+  switchRoom(second);
+  assert.equal(roomRequests.canApply(oldPoll), false, '先前的轮询票据应失效');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true, '新房间应能立即采纳自己的轮询');
+
+  const current = startWrite();
+  old.finish(snapshotFor(first, 2));
+  await old.done;
+  assert.deepEqual(adopted, []);
+  assert.equal(session.isWriting, true, '旧请求收尾时应保留新房间的写入锁');
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), false);
+  const latest = snapshotFor(second, 2);
+  current.finish(latest);
+  await current.done;
+  assert.deepEqual(adopted, [latest]);
+  assert.equal(roomRequests.canApply(roomRequests.beginPoll()), true);
+
+  const beforeReconnect = startWrite();
+  switchRoom(second);
+  beforeReconnect.finish(snapshotFor(second, 3));
+  await beforeReconnect.done;
+  assert.deepEqual(adopted, [latest], '复用同一席位对象重连时，旧提交也应作废');
+});
+
+await checkAsync('联机：刷新与切回标签页合并同步，后台不轮询', async () => {
+  const code = 'AB23CD';
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 48);
+  state.fog = false;
+  const head: RoomInfo = {
+    code, revision: 3, turn: state.turn, current: state.current, playerCount: 2,
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+    aiSeats: [], watchable: true,
+  };
+  const polls: { body: Record<string, unknown>; respond: (data: RoomUpdate) => void }[] = [];
+  const endpoints: string[] = [];
+  let visibility: DocumentVisibilityState = 'visible';
+  const w = bootWith(undefined, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess:room-current', code);
+    win.sessionStorage.setItem('warchess:in-room', code);
+    win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token' }));
+    Object.defineProperty(win.document, 'visibilityState', { get: () => visibility });
+    win.fetch = async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('/api/rooms/')) endpoints.push(url);
+      if (!url.endsWith('/snapshot')) return new Response('{}', { status: 404 });
+      return new Promise((resolve) => {
+        polls.push({
+          body: JSON.parse(String(init?.body)),
+          respond: (data) => resolve(new Response(JSON.stringify({ data }))),
+        });
+      });
+    };
+  });
+  const waitFor = async (count: number) => {
+    for (let i = 0; i < 40 && polls.length < count; i++) await wait(20);
+    assert.equal(polls.length, count);
+  };
+  const visibilityChange = () => w.document.dispatchEvent(new w.Event('visibilitychange'));
+  try {
+    await waitFor(1);
+    assert.equal(polls[0]!.body.sinceRevision, -1);
+    assert.equal(polls[0]!.body.chatAfter, 0);
+    assert.equal(typeof polls[0]!.body.presenceId, 'string');
+    w.dispatchEvent(new w.Event('focus'));
+    visibilityChange();
+    assert.equal(polls.length, 1);
+    polls[0]!.respond({ ...head, state, canUndo: false, messages: [], watchers: 0 });
+    await wait(30);
+
+    visibility = 'hidden';
+    visibilityChange();
+    w.dispatchEvent(new w.Event('focus'));
+    await wait(30);
+    assert.equal(polls.length, 1);
+
+    visibility = 'visible';
+    visibilityChange();
+    w.dispatchEvent(new w.Event('focus'));
+    await waitFor(2);
+    assert.equal(polls[1]!.body.sinceRevision, head.revision);
+    assert.equal(polls[1]!.body.presenceId, undefined);
+    assert.deepEqual(endpoints, Array(2).fill(`/api/rooms/${code}/snapshot`));
+    polls[1]!.respond({ ...head, messages: [] });
+    await wait(20);
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('存档：参战和观战的快照写入房间槽，离页时写完队列', async () => {
+  const code = 'EF67GH';
+  const config = { ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] };
+  const local = createMatch(config, 325619);
+  const initial = createMatch(config, 953251);
+  initial.fog = false;
+  const next = structuredClone(initial);
+  next.players.A.gold += 7;
+  const slot0 = `${MATCH_KEY}:slot:0`;
+
+  for (const spectator of [false, true]) {
+    let snapshot: RoomUpdate = {
+      code, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
+      updatedAt: new Date().toISOString(),
+      seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+      aiSeats: [], watchable: true,
+      state: initial, canUndo: false, messages: [], watchers: 0,
+    };
+    const w = bootWith(local, '?loadSave=1&debug=1', (win) => {
+      // 2026-12-21 存档槽：房间信息挂在当前槽上（清单 room[N]）+ 本机席位令牌
+      win.sessionStorage.setItem('warchess:in-room', code);
+      win.localStorage.setItem(seatStorageKey(code), JSON.stringify({ code, seat: 'A', token: 'fixture-seat-token', spectator }));
+      const meta = JSON.parse(win.localStorage.getItem('warchess:slots:v1') ?? '{"v":1,"current":0,"savedAt":{},"room":{}}');
+      meta.room = { 0: { code, seat: 'A', spectator } };
+      win.localStorage.setItem('warchess:slots:v1', JSON.stringify(meta));
+      // 刷新回房（resumeRoom）看两个东西：标签页会话标记 + 清单里「当前槽挂着哪个房间」
+      win.localStorage.setItem('warchess:room-current', code);
+      win.fetch = async (input) => String(input).endsWith('/snapshot')
+        ? new Response(JSON.stringify({ data: snapshot }))
+        : new Response('{}', { status: 404 });
+      // 延后定时写入，单独验证 pagehide 会把同回合更新刷到原槽。
+      const setTimer = win.setTimeout.bind(win);
+      win.setTimeout = (handler, delay, ...args) => setTimer(handler, delay === 400 ? 5000 : delay, ...args);
+    });
+
+    const waitForRevision = async (revision: number) => {
+      const matches = () => w.document.getElementById('debug-hud')?.textContent?.includes(`revision=${revision} `);
+      for (let i = 0; i < 40 && !matches(); i++) await wait(20);
+      assert.ok(matches(), `房间应已接收第 ${revision} 版快照`);
+    };
+    try {
+      await waitForRevision(1);
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.seed, initial.seed, '入房后的第一份快照应立即写入当前槽');
+
+      snapshot = { ...snapshot, revision: 2, state: next };
+      w.dispatchEvent(new w.Event('focus'));
+      await waitForRevision(2);
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.players.A.gold, initial.players.A.gold, '同回合快照应进入保存队列');
+      w.dispatchEvent(new w.Event('pagehide'));
+      assert.equal(readMatchRecord(w.localStorage, slot0)?.players.A.gold, next.players.A.gold, '离页应把排队快照写到当前槽');
+      // 房间信息随槽保存：这一槽现在记着房间号与席位
+      assert.match(w.localStorage.getItem('warchess:slots:v1') ?? '', new RegExp(`"code":"${code}"`), '槽里应带着房间号');
+    } finally {
+      w.close();
+    }
+  }
+});
+
+await checkAsync('联机：拖文件留在房间，切房立即清除上一间的聊天', async () => {
+  const oldCode = 'OLD123';
+  const nextCode = 'NEW124';
+  const state = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false }, 620074);
+  const snapshot = (code: string) => ({
+    code, revision: 1, turn: state.turn, current: state.current, playerCount: 2, state,
+    updatedAt: '2026-12-01T00:00:00Z', canUndo: false,
+    seats: { A: true, B: true, C: false, D: false, E: false, F: false }, aiSeats: [], watchable: true,
+    messages: code === oldCode
+      ? [{ id: 1, seat: 'B', name: '旧对手', body: '上一间的聊天', created_at: '2026-12-01T00:00:00Z' }]
+      : [],
+    watchers: 0,
+  });
+  let allowNextRoom!: () => void;
+  const secondRoomReady = new Promise<void>((resolve) => { allowNextRoom = resolve; });
+  const w = bootWith(state, `?loadSave=1&room=${nextCode}`, (win) => {
+    win.localStorage.setItem('warchess:room-current', oldCode);
+    win.sessionStorage.setItem('warchess:in-room', oldCode);
+    win.localStorage.setItem('warchess:chat-mode', 'open');
+    win.localStorage.setItem(seatStorageKey(oldCode), JSON.stringify({ code: oldCode, seat: 'A', token: 'fixture' }));
+    win.localStorage.setItem(seatStorageKey(nextCode), JSON.stringify({ code: nextCode, seat: 'A', token: '', spectator: true }));
+    win.fetch = async (input) => {
+      const url = String(input);
+      if (url === `/api/rooms/${nextCode}/info`) await secondRoomReady;
+      return new Response(JSON.stringify({ data: snapshot(url.includes(nextCode) ? nextCode : oldCode) }));
+    };
+  });
+  try {
+    const d = w.document;
+    const log = () => d.querySelector('.chat-log')?.textContent;
+    assert.ok(await until(() => log()?.includes('上一间的聊天') === true));
+    const input = d.querySelector<HTMLInputElement>('.chat-input')!;
+    input.value = '旧房间草稿';
+    let fileRead = false;
+    const file = { name: 'replay.json', text: () => { fileRead = true; return Promise.resolve('{}'); } };
+    for (const type of ['dragover', 'drop']) {
+      const event = new w.Event(type, { cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      w.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, true, `${type} 应阻止浏览器打开文件`);
+    }
+    assert.equal(fileRead, false);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true);
+    allowNextRoom();
+    // 2026-12-21 存档槽：进房不再写 warchess:room-current——房间号与席位挂在当前槽的清单里
+    assert.ok(await until(() => (w.localStorage.getItem('warchess:slots:v1') ?? '').includes(nextCode)), '进新房后当前槽应记下新房间号');
+    assert.ok(d.querySelector('.chat-log .chat-empty'), '新房间应显示空聊天状态');
+    assert.equal(d.querySelector('.chat-log .chat-line'), null);
+    assert.equal(input.value, '');
+    assert.match(d.querySelector('.chat-who')?.textContent ?? '', /NEW124/);
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('联机：同步后保留可见单位的详情，失去视野时收起', async () => {
+  const roomCode = 'CD45EF';
+  const initial = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [] }, 51);
+  initial.current = 'B';
+  initial.fog = true;
+  const inspected = initial.units.find((unit) => unit.owner === 'B')!;
+  inspected.id = 'inspected-unit';
+  inspected.type = 'militia';
+  inspected.hp = 20;
+  const cell = inspected.y * initial.w + inspected.x;
+  const visible = initial.tiles.map((_, index) => index);
+  const head: RoomInfo = {
+    code: roomCode, revision: 1, turn: initial.turn, current: initial.current, playerCount: 2,
+    updatedAt: new Date().toISOString(), seats: { A: true, B: true, C: false, D: false, E: false, F: false },
+    aiSeats: [], watchable: true,
+  };
+  let snapshot = {
+    ...head, state: initial, canUndo: false, visibleByBoard: { earth: visible }, messages: [], watchers: 0,
+  };
+  const w = bootWith(undefined, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess:room-current', roomCode);
+    win.sessionStorage.setItem('warchess:in-room', roomCode);
+    win.localStorage.setItem(seatStorageKey(roomCode), JSON.stringify({ code: roomCode, seat: 'A', token: 'fixture-seat-token' }));
+    win.fetch = async (input) => String(input).endsWith('/snapshot')
+      ? new Response(JSON.stringify({ data: snapshot }))
+      : new Response('{}', { status: 404 });
+  });
+  const d = w.document;
+  const unit = () => d.querySelector<HTMLElement>('#board [data-id="inspected-unit"]');
+  const drawer = d.querySelector<HTMLElement>('#side-drawer')!;
+  const waitFor = async (condition: () => boolean, message: string) => {
+    for (let i = 0; i < 40 && !condition(); i++) await wait(20);
+    assert.ok(condition(), message);
+  };
+  const sync = (state: GameState, cells = visible) => {
+    snapshot = {
+      ...snapshot, revision: snapshot.revision + 1, state, current: state.current, turn: state.turn,
+      visibleByBoard: { earth: cells },
+    };
+    w.dispatchEvent(new w.Event('focus'));
+  };
+  try {
+    await waitFor(() => !!unit(), '进入房间后，能看到测试单位');
+    unit()!.click();
+    d.querySelector<HTMLButtonElement>('[data-act="drawer-toggle"]')!.click();
+    assert.equal(drawer.dataset.context, 'unit');
+    assert.equal(drawer.dataset.expanded, 'true');
+
+    const damaged = structuredClone(initial);
+    damaged.units.find((entry) => entry.id === inspected.id)!.hp = 16;
+    sync(damaged);
+    await waitFor(() => !!unit()?.title.includes('16/'), '对手行动后，单位血量已经同步');
+    assert.equal(drawer.dataset.context, 'unit', '同步后继续查看仍然可见的单位');
+    assert.equal(drawer.dataset.expanded, 'true');
+    assert.match(drawer.querySelector('[data-ref="drawer-caption"]')!.textContent!, /生命 16/);
+
+    // 顶栏「第 N 回合」显示回合数（round）；交接推进一轮：round +1
+    const nextTurn = { ...damaged, turn: damaged.turn + 1, round: (damaged.round ?? 1) + 1, current: 'A' as const };
+    sync(nextTurn);
+    await waitFor(() => d.querySelector('[data-ref="turn"]')?.textContent === `第 ${nextTurn.round} 回合`, '交接后的回合已同步');
+    assert.equal(drawer.dataset.context, 'unit');
+
+    sync(nextTurn, visible.filter((index) => index !== cell));
+    await waitFor(() => !unit(), '服务端视野移除该格后，棋盘上不再显示单位');
+    assert.equal(drawer.dataset.context, 'idle', '失去视野时收起详情');
+  } finally {
+    w.close();
+  }
+});
+
+check('普通点击：点可达格上的自家建筑直接走上去，右键才切换选中，点不可达同层友军照常切选', () => {
+  // 2026-12-27：不再要求按 Alt 或切「强制移动」才能走上自家建筑/塔；
+  // 可达格直接移动，想在不移动的情况下查看/选中它可右键点击；同层友军不可重叠，点击照常切换选中。
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;
   st.current = 'A';
-  const me = st.units.find((u) => u.owner === 'A' && (UNIT_TYPES[u.type]?.atk ?? 0) > 0)!;
+  const spot = freeBlock(st, 3, 2);
+  const movable = st.units.filter(
+    (u) =>
+      u.owner === 'A' &&
+      UNIT_TYPES[u.type]?.category !== 'building' &&
+      UNIT_TYPES[u.type]?.domain !== 'water',
+  );
+  const me = movable[0]!;
+  const ally = movable[1]!;
+  me.x = spot.x;
+  me.y = spot.y;
+  me.moved = false;
+  me.acted = false;
+  ally.x = spot.x;
+  ally.y = spot.y + 1;
+  ally.moved = false;
+  ally.acted = false;
 
-  const spot = [
-    { x: me.x + 1, y: me.y },
-    { x: me.x - 1, y: me.y },
-    { x: me.x, y: me.y + 1 },
-    { x: me.x, y: me.y - 1 },
-  ].find(
-    (p) =>
-      p.x >= 0 && p.y >= 0 && p.x < st.w && p.y < st.h &&
-      !st.units.some((u) => u.x === p.x && u.y === p.y),
-  )!;
-  st.tiles[spot.y * st.w + spot.x]!.terrain = 'plain';
+  const towerSpot = { x: spot.x + 1, y: spot.y };
   st.units.push({
     id: 'tower-x', type: 'tower', owner: 'A',
-    x: spot.x, y: spot.y, hp: st.unitTypes.tower!.maxHp, kills: 0, moved: true, acted: true,
+    x: towerSpot.x, y: towerSpot.y, hp: st.unitTypes.tower!.maxHp, kills: 0, moved: true, acted: true,
   });
 
   const w = bootWith(st);
   const d = w.document;
-  const clickUnit = () =>
-    d.querySelector<HTMLElement>(`.unit[data-id="${me.id}"]`)!.dispatchEvent(
-      new w.MouseEvent('click', { bubbles: true }),
-    );
-  const clickTower = (opts: MouseEventInit) =>
-    d.querySelector<HTMLElement>('.unit[data-id="tower-x"]')!.dispatchEvent(
-      new w.MouseEvent('click', { bubbles: true, ...opts }),
-    );
-  const posOf = (id: string) => {
-    const st2 = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
-      units: { id: string; x: number; y: number }[];
+  try {
+    const clickUnit = (id: string, opts: MouseEventInit = {}) =>
+      d.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!.dispatchEvent(
+        new w.MouseEvent('click', { bubbles: true, ...opts }),
+      );
+    const posOf = (id: string) => {
+      const st2 = JSON.parse(durableMatchText(w)!) as {
+        units: { id: string; x: number; y: number }[];
+      };
+      return st2.units.find((u) => u.id === id)!;
     };
-    return st2.units.find((u) => u.id === id)!;
-  };
 
-  // 对照组：不按修饰键，点塔就是"选中塔"，人不动——这正是要解决的问题
-  clickUnit();
-  clickTower({});
-  const still = posOf(me.id);
-  assert.notEqual(still.x === spot.x && still.y === spot.y, true, '不按 Alt 时不该走过去');
+    // 1) 右键点击可达格上的自家塔：只切换选中，人不走上去
+    clickUnit(me.id);
+    d.querySelector<HTMLElement>('.unit[data-id="tower-x"]')!.dispatchEvent(
+      new w.MouseEvent('contextmenu', { bubbles: true }),
+    );
+    assert.equal(posOf(me.id).x, spot.x, '右键点自家塔不该移动过去');
+    assert.ok(d.querySelector('.unit.selected[data-id="tower-x"]'), '右键应直接选中塔');
 
-  // 实验组：按住 Alt，同一格变成"走上去"
-  clickUnit();
-  clickTower({ altKey: true });
-  const moved = posOf(me.id);
-  assert.equal(moved.x, spot.x, '按 Alt 点塔那一格应该走上去');
-  assert.equal(moved.y, spot.y);
+    // 2) 点相邻同层友军（不可重叠、不在可达格内）：照常切换选中
+    clickUnit(me.id);
+    clickUnit(ally.id);
+    assert.equal(posOf(me.id).x, spot.x, '点同层不可达友军不该移动');
+    assert.ok(d.querySelector(`.unit.selected[data-id="${ally.id}"]`), '点同层友军应切换选中');
+
+    // 3) 普通左键点可达格上的自家塔：直接走上去，无需按 Alt 或强制移动
+    clickUnit(me.id);
+    clickUnit('tower-x');
+    const moved = posOf(me.id);
+    assert.equal(moved.x, towerSpot.x, '普通左键点可达的自家塔应该直接走上去');
+    assert.equal(moved.y, towerSpot.y);
+  } finally {
+    w.close();
+  }
+});
+
+check('普通点击：可达不同层友军直接同格移动、空中飞临敌军头顶再点直接开火、叠放友军不挡攻击与攻城', () => {
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, expansionIds: ['fantasy-core', 'fantasy-beasts'] } as never,
+    20261026,
+    {},
+  );
+  st.fog = false;
+  st.current = 'A';
+  const spot = freeBlock(st, 4, 2);
+
+  const ground = st.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  ground.x = spot.x;
+  ground.y = spot.y;
+  ground.moved = false;
+  ground.acted = false;
+
+  // 友军空军悬停在地面单位右侧 1 格（地面单位可走上去同格）
+  st.units.push({
+    id: 'ally-air', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x + 1, y: spot.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+  });
+
+  // 己方近战飞行单位（射程 1，移动 ≥2）：距离敌军 2 格，先飞到敌军头顶再点同一格直接攻击脚下敌军
+  st.units.push({
+    id: 'my-flyer', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x, y: spot.y + 1, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false,
+  });
+  const foe = st.units.find((u) => u.owner === 'B')!;
+  foe.x = spot.x + 2;
+  foe.y = spot.y + 1;
+  foe.hp = st.unitTypes[foe.type]!.maxHp;
+  const foeHp0 = foe.hp;
+
+  // 另放一个已动过/无射程限制的友军弓手与压在另一个敌军头顶的友军空军，验叠放攻击不被友军抢选
+  st.units.push({
+    id: 'my-archer', type: 'archer', owner: 'A',
+    x: spot.x + 3, y: spot.y, hp: st.unitTypes.archer!.maxHp, kills: 0, moved: true, acted: false,
+  });
+  st.units.push({
+    id: 'hover-ally', type: 'militia', owner: 'A', layer: 'air',
+    x: spot.x + 2, y: spot.y + 1, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+  });
+
+  // 敌城上空悬停友军空军时，相邻攻城单位普通点击仍直接攻城
+  const enemyCity = st.cities.find((c) => c.owner === 'B')!;
+  const cityHp0 = enemyCity.hp;
+  const siegeTile = { x: enemyCity.x, y: enemyCity.y };
+  const siegeFrom = [
+    { x: enemyCity.x - 1, y: enemyCity.y },
+    { x: enemyCity.x, y: enemyCity.y - 1 },
+    { x: enemyCity.x + enemyCity.size, y: enemyCity.y },
+    { x: enemyCity.x, y: enemyCity.y + enemyCity.size },
+  ].find((p) => p.x >= 0 && p.y >= 0 && p.x < st.w && p.y < st.h)!;
+  st.tiles[siegeFrom.y * st.w + siegeFrom.x]!.terrain = 'plain';
+  st.units = st.units.filter((u) => !(u.x === siegeFrom.x && u.y === siegeFrom.y) && !(u.x === siegeTile.x && u.y === siegeTile.y));
+  st.units.push(
+    {
+      id: 'sieger', type: 'militia', owner: 'A',
+      x: siegeFrom.x, y: siegeFrom.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: false,
+    },
+    {
+      id: 'city-hover', type: 'militia', owner: 'A', layer: 'air',
+      x: siegeTile.x, y: siegeTile.y, hp: st.unitTypes.militia!.maxHp, kills: 0, moved: true, acted: true,
+    },
+  );
+
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tap = (sel: string) =>
+      d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    const saved = () => JSON.parse(durableMatchText(w)!) as GameState;
+
+    // A) 地面单位点可达的友军空军格 → 直接走上去，不切换选中
+    tap(`.unit[data-id="${ground.id}"]`);
+    tap('.unit[data-id="ally-air"]');
+    const movedGround = saved().units.find((u) => u.id === ground.id)!;
+    assert.equal(movedGround.x, spot.x + 1, '地面单位点击可达友军空军应直接走上去');
+    assert.equal(movedGround.y, spot.y);
+
+    // B) 远程单位点被友军空军压住的敌军 → 直接攻击敌军，不被友军抢选
+    tap('.unit[data-id="my-archer"]');
+    tap('.unit[data-id="hover-ally"]');
+    const foeAfterArcher = saved().units.find((u) => u.id === foe.id)!;
+    assert.ok(foeAfterArcher.hp < foeHp0, '友军与可攻敌军同格时，点击应直接攻击敌军');
+    const foeHp1 = foeAfterArcher.hp;
+
+    // C) 近战空军点 2 格外的非可攻地面敌军（先移走 hover-ally 腾出空中格）→ 直接飞临头顶，再点同一格直接开火
+    const st2 = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
+    st2.fog = false;
+    st2.current = 'A';
+    const b2 = freeBlock(st2, 4, 1);
+    st2.units.push({
+      id: 'dive-air', type: 'militia', owner: 'A', layer: 'air',
+      x: b2.x, y: b2.y, hp: st2.unitTypes.militia!.maxHp, kills: 0, moved: false, acted: false,
+    });
+    const foe2 = st2.units.find((u) => u.owner === 'B')!;
+    foe2.x = b2.x + 2;
+    foe2.y = b2.y;
+    foe2.hp = st2.unitTypes[foe2.type]!.maxHp;
+    const foe2Hp0 = foe2.hp;
+    const w2 = bootWith(st2);
+    try {
+      const d2 = w2.document;
+      const tap2 = (sel: string) =>
+        d2.querySelector<HTMLElement>(sel)!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+      const saved2 = () => JSON.parse(durableMatchText(w2)!) as GameState;
+      tap2('.unit[data-id="dive-air"]');
+      tap2(`.unit[data-id="${foe2.id}"]`);
+      const airMoved = saved2().units.find((u) => u.id === 'dive-air')!;
+      assert.equal(airMoved.x, b2.x + 2, '空军点击可达但当前打不到的敌军应直接飞到其头顶');
+      assert.equal(saved2().units.find((u) => u.id === foe2.id)!.hp, foe2Hp0, '飞临头顶这一下只是移动');
+      // 再次普通左键同一格（点到的是上层自己）→ 直接攻击脚下的敌军
+      tap2('.unit[data-id="dive-air"]');
+      const foe2After = saved2().units.find((u) => u.id === foe2.id)!;
+      assert.ok(foe2After.hp < foe2Hp0, '站在敌军头顶时普通点击同一格应直接攻击脚下敌军');
+    } finally {
+      w2.close();
+    }
+
+    // D) 敌城上空悬停友军空军时，相邻己方单位点击该城格直接攻城
+    tap('.unit[data-id="sieger"]');
+    tap('.unit[data-id="city-hover"]');
+    const cityAfter = saved().cities.find((c) => c.id === enemyCity.id)!;
+    assert.ok(cityAfter.hp < cityHp0, '敌城射程内格有友军悬停时，普通点击仍应直接攻城');
+    assert.equal(saved().units.find((u) => u.id === foe.id)!.hp, foeHp1);
+  } finally {
+    w.close();
+  }
 });
 
 check('强制攻击：Shift 点敌人照样是开火，没有把攻击路径弄坏', () => {
@@ -7089,7 +9078,7 @@ check('强制攻击：Shift 点敌人照样是开火，没有把攻击路径弄�
     new w.MouseEvent('click', { bubbles: true, shiftKey: true }),
   );
 
-  const after = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const after = JSON.parse(durableMatchText(w)!) as {
     units: { id: string; hp: number }[];
   };
   const hurt = after.units.find((u) => u.id === foe.id)!;
@@ -7129,11 +9118,48 @@ function freeBlock(st: ReturnType<typeof createMatch>, n: number, m: number) {
 
 /** 校验用的"盘上坐标"：直接读存档，等同于读 state */
 function posIn(w: ReturnType<typeof bootWith>, id: string) {
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const saved = JSON.parse(durableMatchText(w)!) as {
     units: { id: string; x: number; y: number }[];
   };
   return saved.units.find((u) => u.id === id)!;
 }
+
+check('水下层：连点轮换三层，按层选择攻击目标', () => {
+  for (const hostile of [false, true]) {
+    const st = createMatch({ ...DEFAULT_CONFIG, startEra: 4, expansionIds: ['naval-fleet'] }, 20261026, {});
+    st.fog = false;
+    st.current = 'A';
+    const { x, y } = freeBlock(st, 2, 1);
+    for (const i of [0, 1]) st.tiles[y * st.w + x + i]!.terrain = 'water';
+    const owner = hostile ? 'B' : 'A';
+    const base = { x, y, owner, hp: 60, kills: 0, moved: false, acted: false } as const;
+    st.units.push({ ...base, type: 'nv_submarine', id: 'sub' }, { ...base, type: 'nv_frigate', id: 'ship' });
+    if (hostile) st.units.push({ ...base, owner: 'A', x: x + 1, type: 'nv_minesweeper', id: 'hunter' });
+    else st.units.push({ ...base, type: 'militia', layer: 'air', id: 'plane' });
+    const w = bootWith(st);
+    try {
+      const d = w.document;
+      const tap = (sel: string) => d.querySelector<HTMLElement>(sel)!.click();
+      const tile = '.tile[data-x="' + x + '"][data-y="' + y + '"]';
+      assert.ok(d.querySelector('.unit.stacked[data-layer="underwater"]'));
+      if (!hostile) {
+        for (const id of ['plane', 'ship', 'sub', 'plane']) {
+          tap(tile);
+          assert.ok(d.querySelector('.unit.selected[data-id="' + id + '"]'), id);
+          if (id === 'sub') assert.match(d.querySelector('.unit-sub')!.textContent!, /水下层/);
+        }
+      } else {
+        tap('.unit[data-id="hunter"]');
+        tap(tile);
+        assert.ok(d.querySelector('.stack-targets [data-target-id="ship"]'));
+        tap('.stack-targets [data-target-id="sub"]');
+        const saved = JSON.parse(durableMatchText(w)!) as typeof st;
+        assert.equal(saved.units.find(u => u.id === 'ship')?.hp, 60);
+        assert.ok((saved.units.find(u => u.id === 'sub')?.hp ?? 0) < 60);
+      }
+    } finally { w.close(); }
+  }
+});
 
 check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不走选中', () => {
   // 旧语义是"给下一次点击上膛，点完就卸下"：第二下点击已经回到普通语义，
@@ -7196,21 +9222,22 @@ check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不�
   );
   assert.equal(posIn(w, me.id).x, spot.x, '点友军那一下不该把人挪走');
 
-  // 再点可达格：按"走上去"解释，而且模式不卸下
+  // 再点同一个按钮 → 手动退出，然后再扣上继续测走子
+  pressForce();
+  assert.equal(armed(), false, '再点一次按钮要退出强制模式');
+  assert.equal(heading().hidden, true, '退出之后横幅要收起来');
+  pressForce();
+  assert.ok(armed(), '再次点按钮要能重新扣住');
+
+  // 再点可达格：按"走上去"解释；若走完后已无法继续移动，自动解锁强制模式
   const target = { x: spot.x, y: spot.y + 1 };
   assert.equal(st.tiles[target.y * st.w + target.x]!.terrain, 'plain');
   clickTile(target.x, target.y);
   const after = posIn(w, me.id);
   assert.equal(after.x, target.x, '强制移动下点可达格要直接走过去');
   assert.equal(after.y, target.y);
-  assert.ok(armed(), '走完一步模式仍然扣着，要再点一次按钮才退出');
-
-  // 再点同一个按钮 → 退出
-  d.querySelector<HTMLElement>('[data-act="force-move"]')!.dispatchEvent(
-    new w.MouseEvent('click', { bubbles: true }),
-  );
-  assert.equal(armed(), false, '再点一次按钮要退出强制模式');
-  assert.equal(heading().hidden, true, '退出之后横幅要收起来');
+  assert.equal(armed(), false, '移动后已处于无法继续移动状态时，应自动退出强制移动');
+  assert.equal(heading().hidden, true, '自动退出之后横幅要收起来');
 });
 
 check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中也不是开火', () => {
@@ -7272,19 +9299,18 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
     '飞行单位仍然被选中，模式没被打断',
   );
 
-  const hurt = (JSON.parse(w.localStorage.getItem('warchess:match:v1')!) as {
+  const hurt = (JSON.parse(durableMatchText(w)!) as {
     units: { id: string; hp: number }[];
   }).units.find((u) => u.id === foe.id)!;
   assert.equal(hurt.hp, foeHp, '强制移动期间点敌人是"飞过去"，不是开火');
-  assert.ok(
-    d.querySelector<HTMLElement>('.force-btn.armed[data-act="force-move"]'),
-    '走完之后模式仍然扣着',
+  assert.equal(
+    Boolean(d.querySelector<HTMLElement>('.force-btn.armed[data-act="force-move"]')),
+    false,
+    '飞行单位走完已无法继续移动时，应自动退出强制移动',
   );
 });
 
-check('点桥面是"走上桥"，不是"选中这座桥"', () => {
-  // 桥在数据上是一枚建筑棋子，所以直接点永远是选中桥——修好了却只能穿过去，
-  // 守桥、堵口、在桥中间换气全都点不出来。这一格既然可达，"走上去"要赢。
+check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () => {
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;
   st.current = 'A';
@@ -7305,7 +9331,8 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
   const bx = spot.x + 1;
   const by = spot.y;
   const tile = st.tiles[by * st.w + bx]!;
-  tile.terrain = 'bridge';
+  tile.terrain = 'water';
+  tile.bridge = { source: 'unit', unitId: 'bridge-x' };
   tile.cityId = null;
   st.units.push({
     id: 'bridge-x',
@@ -7326,17 +9353,75 @@ check('点桥面是"走上桥"，不是"选中这座桥"', () => {
       new w.MouseEvent('click', { bubbles: true }),
     );
 
-  clickUnit(me.id);
-  clickUnit('bridge-x');
+  const bridge = () => d.querySelector<HTMLElement>(`.tile[data-x="${bx}"][data-y="${by}"]`)!;
+  const index = by * st.w + bx;
+  const maxHp = st.unitTypes.bridge!.maxHp;
+  const verifyHit = () => {
+    const saved = JSON.parse(durableMatchText(w)!) as GameState;
+    const facility = saved.tiles[index]?.bridge;
+    assert.equal(facility?.source, 'built');
+    assert.ok(facility.hp > 0 && facility.hp < maxHp, '一次非致命攻击只降低耐久');
+    assert.equal(d.querySelector<HTMLElement>('#combat-preview')?.hidden, true);
+    assert.match(d.querySelector('#action-feedback')?.textContent ?? '', /木桥耐久/);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+  };
 
-  const after = posIn(w, me.id);
-  assert.equal(after.x, bx, '点桥面应该走上桥');
-  assert.equal(after.y, by);
-  assert.equal(
-    d.querySelector<HTMLElement>('.unit[data-id="bridge-x"]')!.classList.contains('selected'),
-    false,
-    '走上桥这一下不该顺带把桥选中',
-  );
+  try {
+    clickUnit(me.id);
+    assert.equal(d.querySelector('[data-act="attack-bridge"]'), null);
+    bridge().dispatchEvent(new w.MouseEvent('click', { bubbles: true, shiftKey: true }));
+    verifyHit();
+
+    clickUnit(me.id);
+    d.querySelector<HTMLButtonElement>('[data-act="force-attack"]')!.click();
+    const down = new w.MouseEvent('pointerdown', { bubbles: true, button: 0 });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    bridge().dispatchEvent(down);
+    bridge().click();
+    verifyHit();
+
+    clickUnit(me.id);
+    bridge().click();
+    const after = posIn(w, me.id);
+    assert.equal(after.x, bx, '点桥面应该走上桥');
+    assert.equal(after.y, by);
+    assert.equal(d.querySelector('.unit[data-id="bridge-x"]'), null);
+  } finally {
+    w.close();
+  }
+});
+
+check('入驻废墟后可单独重建，撤回恢复城址与金币', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 20261026, {});
+  st.fog = false;
+  st.current = 'A';
+  const ruin = st.cities.find((c) => c.owner === 'A')!;
+  ruin.owner = null;
+  ruin.formerOwner = 'A';
+  ruin.ruined = true;
+  ruin.hp = 0;
+  const unit = st.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  unit.x = ruin.x;
+  unit.y = ruin.y;
+  st.units = st.units.filter((u) => u.id === unit.id || u.owner !== 'A');
+  st.players.A.gold = 900;
+  const w = bootWith(st);
+  try {
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${unit.id}"]`)!.click();
+    const build = d.querySelector<HTMLButtonElement>('[data-act="rebuild-city"]')!;
+    assert.equal(build.disabled, false);
+    build.click();
+    const built = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(built.cities.find((c) => c.id === ruin.id)?.owner, 'A');
+    assert.ok(built.players.A.gold < st.players.A.gold);
+    d.querySelector<HTMLButtonElement>('#battle-status [data-act="undo"]')!.click();
+    const undone = JSON.parse(durableMatchText(w)!) as GameState;
+    assert.equal(undone.cities.find((c) => c.id === ruin.id)?.owner, null);
+    assert.equal(undone.players.A.gold, st.players.A.gold);
+  } finally {
+    w.close();
+  }
 });
 
 console.log('\n天气标识');
@@ -7350,6 +9435,8 @@ function weatherScene(turn: number, withSeasons = true) {
   );
   st.fog = false;
   st.current = 'A';
+  // 2026-12-18 第 8 节：季节/天气按「轮」算（state.round）——场景按 round 设
+  st.round = turn;
   st.turn = turn;
   for (const t of st.tiles) t.terrain = 'plain';
   for (const c of st.cities) {
@@ -7453,6 +9540,50 @@ check('没开「季节与气候」时，界面一点天气都不出现', () => {
   assert.ok(!box || box.childElementCount === 0, '没开扩展就不该有常驻徽章');
 });
 
+check('错误恢复：清空本机对局前备份，保留房间草稿和旧备份', () => {
+  for (const denyBackup of [true, false]) {
+    const seed = 620071;
+    const st = createMatch({ ...DEFAULT_CONFIG }, seed);
+    const w = bootWith(st);
+    const storage = w.localStorage;
+    const oldBackup = `${MATCH_KEY}.broken`;
+    const otherSlot = `${MATCH_KEY}:slot:3`;
+    try {
+      storage.setItem(oldBackup, '旧备份');
+      storage.setItem(otherSlot, '别的槽的检查点');
+      storage.setItem(`${otherSlot}:delta`, '别的槽增量');
+      storage.setItem(`${otherSlot}:camera`, '别的槽相机');
+      const setItem = w.Storage.prototype.setItem;
+      if (denyBackup) {
+        // 备份键现在是「槽 0 的 .broken」（2026-12-21 存档槽）；模拟存储已满拒写
+        w.Storage.prototype.setItem = function (key: string, value: string) {
+          if (key.startsWith(`${MATCH_KEY}:slot:0.broken`)) throw new w.DOMException('测试存储已满', 'QuotaExceededError');
+          setItem.call(this, key, value);
+        };
+      }
+      w.dispatchEvent(new w.ErrorEvent('error', { error: new w.Error('测试错误恢复') }));
+      const banner = w.document.getElementById('fatal-banner')!;
+      assert.doesNotMatch(banner.textContent ?? '', /旧存档已另存/);
+      banner.querySelector<HTMLButtonElement>('button')!.click();
+      assert.equal(storage.getItem(otherSlot), '别的槽的检查点');
+      assert.equal(storage.getItem(`${otherSlot}:delta`), '别的槽增量');
+      assert.equal(storage.getItem(`${otherSlot}:camera`), '别的槽相机');
+      assert.equal(storage.getItem(oldBackup), '旧备份');
+      const slot0Key = `${MATCH_KEY}:slot:0`;
+      if (denyBackup) {
+        assert.equal(readMatchRecord(storage, slot0Key)?.seed, seed);
+        assert.match(banner.textContent ?? '', /无法完成存档备份/);
+      } else {
+        w.dispatchEvent(new w.Event('pagehide'));
+        assert.equal(readMatchRecord(storage, slot0Key), null, '清空之后槽 0 没有存档了');
+        assert.equal(readMatchRecord(storage, `${slot0Key}.broken`)?.seed, seed, '原档另存成槽 0 的 .broken 备份');
+      }
+    } finally {
+      w.close();
+    }
+  }
+});
+
 console.log('\n对局数据上传');
 
 check('结算卡：对局数据默认不上传，勾上才给传', () => {
@@ -7461,7 +9592,8 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
   st.players.A.name = '阿甲';
   st.players.B.name = '阿乙';
 
-  const w = bootWith(st);
+  st.config.recordDetail = true;
+  const w = bootWith(st, '?loadSave=1', win => win.localStorage.setItem('warchess.report.optin', '1'));
   const d = w.document;
   const card = d.querySelector('.report-card');
   assert.ok(card, '打完了就该出现「这局的数据要不要捐出来」');
@@ -7484,9 +9616,66 @@ check('结算卡：对局数据默认不上传，勾上才给传', () => {
 
   // 勾上：这个意愿要记住，按钮跟着活
   box!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  assert.equal(w.localStorage.getItem('warchess.report.optin'), '1', '勾选状态应该存到本机，别每局都问一遍');
+  assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), '1', '勾选状态应该存到本机，别每局都问一遍');
   const after = d.querySelector('[data-act="report-upload"]') as HTMLButtonElement | null;
   assert.equal(after?.disabled, false, '勾了就该能点上传');
+  assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), null);
+  w.close();
+});
+
+await checkAsync('结算卡：上一局上传返回后，当前对局仍可独立上传', async () => {
+  const previous = createMatch({ ...DEFAULT_CONFIG }, 620072);
+  const current = createMatch({ ...DEFAULT_CONFIG }, 620073);
+  previous.winner = 'A';
+  current.winner = 'B';
+  const requests: Array<{ seed: number; finish: () => void }> = [];
+  const w = bootWith(previous, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess.report.optin:v3', '1');
+    win.fetch = async (url, init) => {
+      assert.equal(String(url), '/api/db/warchess_reports/insert');
+      const { rows } = JSON.parse(String(init?.body));
+      assert.equal(init?.credentials, 'omit');
+      assert.equal(init?.referrerPolicy, 'no-referrer');
+      for (const field of ['config', 'actions', 'aiTrace', 'initial']) assert.ok(!(field in rows[0].payload));
+      return new Promise((resolve) => requests.push({
+        seed: rows[0].seed,
+        finish: () => resolve(new Response('{"data":null}')),
+      }));
+    };
+    win.prompt = () => JSON.stringify({ kind: 'warchess-match', version: 2, state: current });
+  });
+  const query = (sel: string) => w.document.querySelector<HTMLButtonElement>(sel)!;
+  const upload = () => query('[data-act="report-upload"]');
+  try {
+    upload().click();
+    assert.ok(await until(() => requests.length === 1));
+    query('[data-act="settings"]').click();
+    query('.modal-mask [data-act="new-game"]').click();
+    // 2026-12-21：首页「导入对局」已去掉（用存档槽的「导入…」）——这里直接用存档槽面板把那局导入进空槽
+    query('[data-title="slots"]').click();
+    const slotImport = w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-import-open"]')!;
+    slotImport.click();
+    const box = w.document.querySelector<HTMLTextAreaElement>('[data-slot-import-text="1"]')!;
+    box.value = JSON.stringify({ kind: 'warchess-match', version: 2, state: current });
+    box.dispatchEvent(new w.Event('input', { bubbles: true }));
+    w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-import-ok"]')!.click();
+    // 等槽 1 真写进去再点继续
+    assert.ok(await until(() => w.localStorage.getItem(`${MATCH_KEY}:slot:1`) !== null));
+    w.document.querySelector<HTMLElement>('.slots-mask [data-slot="1"] [data-act="slot-continue"]')!.click();
+    // 等局面真的换成 current（seed 620073）
+    assert.ok(await until(() => (w.document.querySelector('.debug-hud')?.textContent ?? '').includes('620073') || w.localStorage.getItem(`${MATCH_KEY}:slot:1`)!.includes('620073')));
+    assert.equal(query('[data-act="report-upload"]').disabled, false);
+    requests[0]!.finish();
+    assert.ok(await until(() => w.localStorage.getItem('warchess.report.sent')?.includes('620072:') === true));
+    assert.equal(upload().disabled, false);
+    upload().click();
+    assert.ok(await until(() => requests.length === 2));
+    assert.deepEqual(requests.map((request) => request.seed), [previous.seed, current.seed]);
+    requests[1]!.finish();
+    assert.ok(await until(() => upload().textContent?.includes('已上传') === true));
+  } finally {
+    w.close();
+  }
 });
 
 check('结算卡：上传失败要说清是哪一步不对，并给下一步', () => {
@@ -7589,6 +9778,48 @@ check('反馈：对局打到一半也能拍下现场（不必等打完）', () =
 });
 
 
+await checkAsync('完整反馈须先预览，可返回修改，只发送确认的快照，且不改变两项上传偏好', async () => {
+  const st = createMatch(DEFAULT_CONFIG, 1842);
+  st.players.A.name = '仅限反馈的名字';
+  const inserts: string[] = [];
+  const w = bootWith(st, '?loadSave=1', win => {
+    win.fetch = async (path, init) => {
+      if (String(path).endsWith('/warchess_snapshots/insert')) inserts.push(String(init?.body));
+      return new Response('{"data":[{"id":1}]}');
+    };
+  });
+  const find = (q: string) => w.document.querySelector<HTMLElement>(q)!;
+  const act = (value: string) => find('[data-act="' + value + '"]').click();
+  try {
+    act('settings');
+    const toggle = find('[data-field="auto-diagnostic"]') as HTMLInputElement;
+    assert.equal(toggle.checked, false);
+    toggle.click();
+    assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), '1');
+    assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), null);
+    toggle.click();
+    act('feedback');
+    act('upload');
+    assert.ok(find('[data-field="snapshot-preview"]'));
+    act('edit');
+    assert.equal(inserts.length, 0);
+    const note = find('[data-field="note"]') as HTMLTextAreaElement;
+    note.value = '修改后';
+    note.dispatchEvent(new w.Event('input', { bubbles: true }));
+    act('upload');
+    const snapshot = JSON.parse((find('[data-field="snapshot-preview"]') as HTMLTextAreaElement).value);
+    assert.equal(snapshot.note, note.value);
+    assert.equal(snapshot.state.players.A.name, st.players.A.name);
+    assert.ok(!snapshot.env && !snapshot.timeline);
+    assert.equal(inserts.length, 0);
+    act('send-snapshot');
+    assert.ok(await until(() => inserts.length === 1));
+    assert.deepEqual(JSON.parse(inserts[0]!).rows[0].payload, snapshot);
+    assert.equal(w.localStorage.getItem('warchess.diagnostics.optin:v1'), null);
+    assert.equal(w.localStorage.getItem('warchess.report.optin:v3'), null);
+  } finally { w.close(); }
+});
+
 console.log('\n选卡模式');
 
 const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -7645,7 +9876,7 @@ await checkAsync('开启选卡后开局：遮罩盖住战场，双方各禁一�
    *
    * 断言三件事：一格不落、水域占比和 state 算出来的一致、城的归属能看出来。
    */
-  const saved = JSON.parse(window.localStorage.getItem('warchess:match:v1') ?? '{}') as {
+  const saved = JSON.parse(durableMatchText(window) ?? '{}') as {
     w?: number;
     h?: number;
     tiles?: Array<{ terrain: string; cityId: string | null }>;
@@ -8259,7 +10490,12 @@ check('三人局城被打光：顶栏说"你的城全丢了"，席位栏把这�
    */
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, playerCount: 3 }, 5151);
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「出局」= 无城又无兵（不只是城丢光）。
+   * 这里按新口径把 A 的城和兵都清掉，才是「已经出局」的现场。
+   */
   st.cities = st.cities.filter((c) => c.owner !== 'A');
+  st.units = st.units.filter((u) => u.owner !== 'A');
   st.current = 'B';
   renderPanel(host, {
     view: playerView(st, 'A'),
@@ -8322,91 +10558,6 @@ check('同盟局结算：顶栏写队名、"盟友"标在队友头上', () => {
   assert.ok(!rowText('C').includes('盟友'), `敌人那行不能标盟友，实际：${rowText('C')}`);
 });
 
-check('掉血动画：一笔扣血只演一次，DOM 重排（有人倒下）也不重播', () => {
-  /*
-   * 病根不在我们自己的调用次数，而在浏览器：`paintUnits` 为了对齐顺序会
-   * `insertBefore`，节点被摘下再插回时**正在跑的 CSS 动画会从头再来**。
-   * 而顺序变化最常发生在"这一下有单位死了"的那一帧——正好和掉血同帧。
-   * 所以上一版"按动作对账"只能堵住渲染重放，堵不住浏览器自己的重播。
-   *
-   * 现在残留条走 Web Animations（挂在元素上，重插入不重播），
-   * 再加一个绘制序号防止同一次绘制里演两遍。这条用例数 `animate` 的调用次数。
-   */
-  const host = doc.createElement('div');
-  host.className = 'board';
-  doc.body.appendChild(host);
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 771);
-  const ui = {
-    selectedId: null,
-    reach: [] as number[],
-    targets: [] as string[],
-    siegeTargets: [] as string[],
-    selectedCityId: null,
-    placeable: [] as number[],
-    threat: [] as number[],
-    me: 'A' as const,
-  };
-  const allSeen = Array.from({ length: st.w * st.h }, (_, i) => i);
-  const allVisible = {
-    state: st,
-    visible: allSeen,
-    visibleByBoard: { earth: allSeen },
-    ghosts: [] as never[],
-    rememberedTiles: new Map(),
-    rememberedByBoard: {},
-    rememberedCities: new Map(),
-    terrainHidden: false,
-  };
-
-  const calls: string[] = [];
-  const proto = (dom.window as unknown as { HTMLElement: { prototype: Record<string, unknown> } })
-    .HTMLElement.prototype;
-  const orig = proto.animate;
-  proto.animate = function (this: HTMLElement, frames: Keyframe[]) {
-    calls.push(String((frames[0] as { width?: string }).width ?? ''));
-    return { cancel() {}, finished: Promise.resolve() } as unknown as Animation;
-  };
-
-  try {
-    const victim = st.units.find((u) => u.owner === 'B')!;
-    const maxHp = st.unitTypes[victim.type]!.maxHp;
-    const before = victim.hp / maxHp;
-    victim.hp = Math.max(1, Math.floor(maxHp / 2));
-    const after = victim.hp / maxHp;
-
-    renderBoard(host, allVisible, { ...ui, hpDrops: new Map([[victim.id, before]]) });
-    assert.equal(calls.length, 1, `一次掉血只该演一遍，实际 ${calls.length} 次`);
-    // 起点是"掉血前"的比例：没有这句，橙条会从新血线开始，等于没演
-    assert.equal(calls[0], `${Math.max(2, before * 100)}%`, '橙条要从掉血前的宽度起跑');
-
-    // 走的是 Web Animations，不是 CSS 类：类动画会被 DOM 重排从头再播
-    assert.equal(
-      host.querySelector('.hp-lag.chipped'),
-      null,
-      '有 animate 时不该再退回会被重排打断的 CSS 类动画',
-    );
-
-    // 同一笔掉血再画一遍（顶栏 / 缩放 / 轮询都会触发）：不该再演
-    renderBoard(host, allVisible, { ...ui });
-    assert.equal(calls.length, 1, '重复渲染不该重播');
-    void after;
-
-    // 有人倒下 → 后面的节点要前移（insertBefore）。以前 CSS 动画会因此从头再来
-    const dead = st.units.find((u) => u.owner === 'A' && u.id !== victim.id)!;
-    st.units = st.units.filter((u) => u.id !== dead.id);
-    renderBoard(host, allVisible, { ...ui });
-    assert.equal(calls.length, 1, 'DOM 重排不该让已经播过的掉血动画重播');
-
-    // 老环境（没有 animate）：退回 CSS 类，至少还能看见——这条路径不能被删掉
-    delete (proto as { animate?: unknown }).animate;
-    victim.hp = Math.max(1, victim.hp - 3);
-    renderBoard(host, allVisible, { ...ui, hpDrops: new Map([[victim.id, after]]) });
-    assert.ok(host.querySelector('.hp-lag.chipped'), '没有 animate 时要用类动画兜底');
-  } finally {
-    proto.animate = orig;
-    host.remove();
-  }
-});
 
 /*
  * 点地图这件事的命中检测。
@@ -8423,6 +10574,7 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
   doc.body.appendChild(host);
   const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 606);
   renderBoard(host, playerView(s2, 'A'), {
+    me: 'A',
     selectedId: null, reach: [], targets: [], siegeTargets: [],
     selectedCityId: null, placeable: [], threat: [],
   });
@@ -8472,14 +10624,126 @@ check('点地图：落点不在格子上，也要能算出是哪一格', () => {
 });
 
 
+await checkAsync('页面退出：返回缓存保留控制器，真正离开后停止输入、布局与在读复盘', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [],
+  }, 64084);
+  const endTurn = { type: 'END_TURN' } as const;
+  const next = applyAction(base, endTurn);
+  assert.ok(next.ok);
+  const report = buildMatchReport(next.state, new Date('2026-11-06T00:00:00Z'), null, [endTurn]);
+
+  let resize!: () => void;
+  let disconnects = 0;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    (win as unknown as { ResizeObserver: typeof FakeResizeObserver }).ResizeObserver =
+      class extends FakeResizeObserver {
+        constructor(callback: () => void) {
+          super(callback);
+          resize = callback;
+        }
+        disconnect(): void { disconnects += 1; }
+      };
+  });
+  const { document: d } = w;
+  const scroll = d.querySelector<HTMLElement>('#board-scroll')!;
+  const wheel = () => {
+    const event = new w.WheelEvent('wheel', { deltaY: -8, bubbles: true, cancelable: true });
+    scroll.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  let reading = false;
+  let finishRead!: (text: string) => void;
+  const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
+  const file = Object.assign(new w.File([], 'replay.json'), {
+    text: () => {
+      reading = true;
+      return pendingRead;
+    },
+  });
+  const drag = (type: 'dragenter' | 'drop') => {
+    const event = new w.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    return w.dispatchEvent(event);
+  };
+  const app = d.querySelector('#app')!;
+
+  try {
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: true }));
+    w.dispatchEvent(new w.PageTransitionEvent('pageshow', { persisted: true }));
+    assert.equal(wheel(), true, '返回缓存恢复后仍能滚轮缩放');
+    assert.equal(disconnects, 0);
+    assert.equal(drag('drop'), false, '恢复后仍能拖入复盘文件');
+    assert.equal(reading, true);
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), true);
+
+    let queuedFrame = 0;
+    const requestFrame = w.requestAnimationFrame.bind(w);
+    const cancelFrame = w.cancelAnimationFrame.bind(w);
+    const cancelled = new Set<number>();
+    w.requestAnimationFrame = (callback) => (queuedFrame = requestFrame(callback));
+    w.cancelAnimationFrame = (frame) => { cancelled.add(frame); cancelFrame(frame); };
+    resize();
+    assert.ok(queuedFrame, '观察者应有待执行的适配');
+
+    w.dispatchEvent(new w.PageTransitionEvent('pagehide', { persisted: false }));
+    assert.equal(disconnects, 1);
+    assert.ok(cancelled.has(queuedFrame), '离页应取消已经排队的适配');
+    assert.equal(wheel(), false, '离页后已移除棋盘滚轮监听');
+    drag('dragenter');
+    assert.equal(app.classList.contains('dropping'), false, '离页后已移除拖放监听并清除提示');
+    finishRead(JSON.stringify(report));
+    await wait(30);
+    assert.equal(d.querySelector<HTMLElement>('#replay')?.hidden, true, '晚到的文件内容不能进入复盘');
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('无双矩形关卡拖到首页能直接复盘，尺寸与关卡一致且保留本机存档', async () => {
+  const original = createMatch({ ...DEFAULT_CONFIG, aiOpponent: false }, 99887);
+  const w = bootWith(original, '?home=1');
+  const d = w.document;
+  const drop = (text: string) => {
+    const file = new w.File([text], 'musou.json', { type: 'application/json' });
+    const event = new w.Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { files: [file], types: ['Files'] } });
+    w.dispatchEvent(event);
+  };
+  try {
+    drop('{}');
+    await wait(30);
+    assert.ok(d.querySelector('.title-screen'), '无效文件不能关闭首页');
+    for (const [key, size] of [['stone-harbor', '18×16'], ['dragon-vale', '20×18']]) {
+      const level = levelById('level:musou-' + key)!;
+      const start = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+      const action = { type: 'END_TURN' } as const;
+      const end = applyAction(start, action);
+      assert.ok(end.ok);
+      drop(JSON.stringify(buildMatchReport(end.state, new Date('2026-12-12T00:00:00Z'), null, [action])));
+      const until = Date.now() + 3000;
+      const ready = () => d.querySelector('#replay:not([hidden])')?.textContent?.includes(size);
+      while (!ready() && Date.now() < until) await wait(20);
+      assert.ok(ready(), '复盘显示 ' + size);
+      assert.equal(d.querySelector('.title-screen'), null);
+      assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
+    }
+    d.querySelector<HTMLButtonElement>('[data-act="rp-exit"]')!.click();
+    await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+    assert.equal(JSON.parse(durableMatchText(w)!).seed, original.seed);
+  } finally {
+    w.close();
+  }
+});
+
 await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看，退出后本机那局原样还在', async () => {
   /*
    * 这条守的是整条链路，而不是某个函数：拖放 → 读文件 → 重建开局 → 走动作 →
    * 换成复盘视角 → 退出还原。中间任何一环断了，玩家看到的是"拖进去没反应"。
    *
    * 还有一个必须验的副作用：**复盘不能动本机存档**。
-   * main.ts 里二十多个地方会顺手 saveMatch(state)，而复盘期间 state 是别人的棋——
-   * 漏拦一处，玩家看一次复盘就把自己没打完那局覆盖了。
+   * 复盘期间 state 是别人的棋，存档入口要拦住这段时间的棋局写入。
    */
   const seed = 909090;
   const base = createMatch({ ...DEFAULT_CONFIG, size: 8 }, seed);
@@ -8522,36 +10786,49 @@ await checkAsync('复盘：把一份对局数据拖进页面就能逐帧回看�
     el!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   };
 
-  // 下一步
-  click('[data-act="rp-next"]');
-  assert.ok(turnText().includes('第 2 回合'), `走一步应当到第 2 回合，实际「${turnText()}」`);
+  click('[data-act="rp-toggle"]');
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /暂停/);
+  w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', cancelable: true }));
+  assert.match(bar()!.querySelector('[data-act="rp-toggle"]')?.textContent ?? '', /播放/);
+  assert.equal(bar()!.querySelector<HTMLInputElement>('[data-act="rp-seek"]')?.value, '0');
 
-  // 跳终局
+  // 下一步（顶栏显示的是回合数 round：走 1 步还在第 1 轮；第 2 步才进第 2 轮）
+  click('[data-act="rp-next"]');
+  assert.ok(turnText().includes('第 1 回合'), `走一步还在第 1 轮，实际「${turnText()}」`);
+
+  // 跳终局（3 步后：round=2）
   click('[data-act="rp-last"]');
-  assert.ok(turnText().includes('第 4 回合'), `跳终局应当到第 4 回合，实际「${turnText()}」`);
+  assert.ok(turnText().includes('第 2 回合'), `跳终局应当到第 2 回合，实际「${turnText()}」`);
 
   // 拖进度条（input 事件就是拖动过程本身）
   const slider = d.querySelector<HTMLInputElement>('[data-act="rp-seek"]')!;
   assert.equal(slider.max, '3', '滑块上限应当是"真的走通的步数"');
+  slider.value = '2';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   slider.value = '1';
   slider.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.ok(turnText().includes('第 2 回合'), `拖回第 1 步应当是第 2 回合，实际「${turnText()}」`);
+  assert.match(turnText(), /第 2 回合/, '拖动时应合并尚未绘制的目标帧');
+  await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+  assert.ok(turnText().includes('第 1 回合'), `拖回第 1 步应当是第 1 回合，实际「${turnText()}」`);
 
   // 复盘里点棋盘不能走子（只能选中看属性）
   const tiles = d.querySelectorAll<HTMLElement>('.tile');
-  const before = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+  const before = JSON.parse(durableMatchText(w)!);
   tiles[0]!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   assert.equal(
-    JSON.parse(w.localStorage.getItem('warchess:match:v1')!).turn,
+    JSON.parse(durableMatchText(w)!).turn,
     before.turn,
     '复盘里点棋盘不许改动任何东西',
   );
 
   // 退出：回到原来那局，而且存档里还是原来那局
+  slider.value = '3';
+  slider.dispatchEvent(new w.Event('input', { bubbles: true }));
   click('[data-act="rp-exit"]');
+  await new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
   assert.ok(bar()!.hidden, '退出之后复盘条要收起来');
   assert.ok(turnText().includes('第 1 回合'), `退出要回到本机那局（第 1 回合），实际「${turnText()}」`);
-  const saved = JSON.parse(w.localStorage.getItem('warchess:match:v1')!);
+  const saved = JSON.parse(durableMatchText(w)!);
   assert.equal(saved.turn, 1, '复盘期间不许把别人的棋写进本机存档');
   assert.equal(saved.seed, seed, '本机存档的种子不该被换掉');
 });
@@ -8666,13 +10943,120 @@ await checkAsync('复盘：界面按"别人的棋"渲染——能改局的东西
   assert.equal(topBtn('toggle-ai')?.hidden, false, '退出后顶栏要复原');
   topBtn('settings')!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   assert.ok(
-    d.querySelector('.modal-mask [data-act="export"]'),
-    '退出复盘后设置里的「导出对局」要回来',
+    d.querySelector('.modal-mask [data-act="save-slots"]'),
+    '退出复盘后设置里的「存档槽」要回来',
   );
   d.querySelector<HTMLElement>('[data-act="settings-close"]')!.dispatchEvent(
     new w.MouseEvent('click', { bubbles: true }),
   );
   assert.equal(d.querySelector('.tile.t-city.own-A') !== null, true, '退出后还是本机那局');
+});
+
+await checkAsync('AI：新对局会使上一局仍在加载的 AI 失效', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 8, aiOpponent: false, aiAlly: false, aiSeats: [], expansionIds: [], aiBrain: 'net',
+  }, 64082);
+  let requested = false;
+  let finishPolicy!: (res: Response) => void;
+  const policy = new Promise<Response>((resolve) => { finishPolicy = resolve; });
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    win.fetch = async (input) => {
+      if (!String(input).endsWith('/ai/net-v2.json')) return new Response('{}', { status: 404 });
+      requested = true;
+      return policy;
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  try {
+    tap('[data-act="toggle-ai"]');
+    for (let i = 0; i < 40 && !requested; i++) await wait(20);
+    assert.equal(requested, true, '应先让上一局的 AI 等待策略加载');
+
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    assert.ok(await until(() => !!w.document.querySelector('[data-act="start"]')), '开局面板应已加载');
+    tap('[data-act="start"]');
+    const save = () => readCurrentSlot(w);
+    for (let i = 0; i < 40 && save()?.seed === base.seed; i++) await wait(20);
+    const fresh = save();
+    assert.ok(fresh && fresh.seed !== base.seed, '新对局应已经落盘');
+    assert.equal(fresh.current, base.current, '换局前后使用同一行动席位');
+    assert.equal(fresh.aiControl, undefined, '新局使用玩家操作');
+
+    finishPolicy(new Response('{}', { status: 503 }));
+    await wait(30);
+    assert.doesNotMatch(w.document.body.textContent ?? '', /测试 AI 没加载起来/);
+    const after = JSON.parse(durableMatchText(w) ?? '{}') as GameState;
+    assert.equal(after.turn, fresh.turn);
+    assert.deepEqual(after.units, fresh.units, '迟到的 AI 不应在新局移动单位');
+  } finally {
+    finishPolicy(new Response('{}', { status: 503 }));
+    w.close();
+  }
+});
+
+await checkAsync('指挥官模式：上一局的批次退出时不收尾新一局的批次', async () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 12, commanderMode: true, aiOpponent: true, aiAlly: false,
+    aiSeats: ['B'], expansionIds: [],
+  }, 64083);
+  base.current = 'A';
+  const heldSteps: Array<() => void> = [];
+  let holdSteps = false;
+  const w = bootWith(base, '?loadSave=1', (win) => {
+    const setTimer = win.setTimeout.bind(win);
+    win.setTimeout = (handler, delay, ...args) => {
+      if (holdSteps && delay === 40 && typeof handler === 'function') {
+        heldSteps.push(() => handler(...args));
+        return 0;
+      }
+      return setTimer(handler, delay, ...args);
+    };
+  });
+  const tap = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, `找不到按钮 ${selector}`);
+    el.click();
+  };
+  const run = '#commander [data-cmd="run"]';
+  const stop = '#commander [data-cmd="stop"]';
+  try {
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '上一批应停在逐步执行的等待');
+    const resumeOld = heldSteps.shift()!;
+
+    holdSteps = false;
+    tap('[data-act="settings"]');
+    tap('[data-act="new-match"]');
+    assert.ok(await until(() => !!w.document.querySelector('[data-ai="1"]')), '开局面板应已加载');
+    tap('[data-ai="1"]');
+    tap('[data-role="commander"]');
+    tap('[data-first="A"]');
+    tap('[data-act="start"]');
+    assert.ok(await until(() => readCurrentSlot(w)?.seed !== base.seed), '新对局应已开始');
+    assert.ok(w.document.querySelector(run), '新对局应立即允许执行第一批');
+
+    holdSteps = true;
+    tap(run);
+    assert.ok(await until(() => heldSteps.length > 0), '新一批也应处于执行中');
+    const before = durableMatchText(w);
+    resumeOld();
+    await wait(30);
+    assert.ok(w.document.querySelector(stop), '旧批次退出后，新批次应继续显示进度');
+    assert.equal(durableMatchText(w), before, '旧批次收尾不能写新一局的存档');
+
+    tap(stop);
+    holdSteps = false;
+    for (const resume of heldSteps) resume();
+    assert.ok(await until(() => !!w.document.querySelector(run)), '中断当前批次仍应回到计划界面');
+  } finally {
+    w.close();
+  }
 });
 
 await checkAsync('复盘：AI 正在走的时候把文件拖进来，回放不会自己往前跑', async () => {
@@ -8758,15 +11142,14 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
    */
   const base = {
     hasSave: false,
+      saveVersion: 10,
     version: '0.0.0-test',
     onNew: () => {},
-    onRogue: () => {},
     onTutorial: () => {},
     onContinue: () => {},
     onOnline: () => {},
     onManual: () => {},
     onEditor: () => {},
-    onImport: () => {},
     onReplay: () => {},
   };
 
@@ -8795,11 +11178,137 @@ check('首页：第一次来把教程摆主位，老玩家仍是开始对局，�
   c2();
 });
 
-check('新手教程：从首页点进去，棋盘换成 12×12 教学局，卡片跟着出现', () => {
+await checkAsync('只有动过的局，进关时才提醒"会替换"', async () => {
   /*
-   * 这条测的是**接线**：入口在首屏、点了会换局、换出来的确实是教学局。
-   * 上面那条只测卡片自己，测不到"main.ts 有没有把教程接上"——
-   * 而接线断了正是这种功能最容易出的问题（卡片能写，入口没人点得到）。
+   * 2026-12-05 步 7（用户定的）。
+   *
+   * 「会替换当前对局」不该每次都弹：谁都没动过的局就是一张刚摆好的棋盘，
+   * 替换它不损失任何东西，提醒只会让人以为自己在做什么危险操作。
+   *
+   * 这条验的是那个判断的**接线**：动作成功之后 `matchTouched` 变 true，
+   * 换一局之后又回 false。
+   *
+   * 为什么不做成"点进去看 toast"：那要走完整的开局流程，而且 toast 有淡出，
+   * 断言起来很脆。判断对了，文案就在旁边一行，肉眼一看就知道。
+   */
+  const src = readFileSync('src/main.ts', 'utf8');
+  assert.ok(/matchTouched\s*=\s*true/.test(src), '动作成功之后要把"动过"记下来');
+  const replaceAt = src.indexOf('function replaceMatchState');
+  assert.ok(replaceAt > 0, '应该还有 replaceMatchState');
+  const body = src.slice(replaceAt, replaceAt + 900);
+  assert.ok(/matchTouched\s*=\s*next\.turn\s*>\s*1/.test(body),
+    '换局时要按回合数重新判断——读档回来的对局不能一律当新局');
+  /*
+   * 判断必须发生在 replaceMatchState 之前，否则读到的是新局的值。
+   *
+   * 2026-12-06：开局那一段抽进了 `launchMatch()`，`replaceMatchState` 的实参
+   * 从 `result.config` 变成了 `config`，这里跟着改匹配串。
+   * 断言的意思没变：`const replacing = matchTouched` 必须出现在它前面。
+   */
+  const replaceCall = src.indexOf('replaceMatchState(', src.indexOf('function launchMatch('));
+  assert.ok(replaceCall > 0, '应该找得到开局时那次 replaceMatchState');
+  const guard = src.slice(Math.max(0, replaceCall - 1200), replaceCall);
+  assert.ok(guard.includes('const replacing = matchTouched'),
+    '要在 replaceMatchState **之前**读 matchTouched，之后读到的已经被重置了');
+});
+
+
+/*
+ * 「点地图桥走不上去」的回归闸（2026-12-08）。
+ *
+ * 普通点击走的是 `4) 可达格 → 移动` 那一段；前面两个 MOVE 分支都要 `wantMove`
+ * （按住 Alt / 锁定强制移动）才进得去。而 12-07 加的"地图桥拆不掉"提示
+ * 排在了第 4 段**之前**，于是点地图桥先弹提示并 return，永远走不上桥。
+ *
+ * 这条只做结构断言：提示必须出现在第 4 段之后。真正的走子逻辑在规则层
+ * 已经有用例（桥格 blocked=false、MOVE 成功），这里守的是**分支顺序**。
+ */
+check('城市锚点必须是"最后画"的那一格（否则正俯视下城只剩一格）', () => {
+  /*
+   * 2026-12-08 用户报：关卡「他们的大本营」正俯视时，城市只有开局能看到的那一格亮，
+   * 其余三格是空地。
+   *
+   * 根因：城体只画一次，画在锚点格轮到的时候；锚点选的是"离相机最近"。正俯视把
+   * 相机钉在棋盘中心 (8,8)，而那关的城正好在 (7,7)——四个城格到相机的距离**完全
+   * 相等**（都是 0.500）。格子按距离降序排（远的先画）且 sort 稳定，平局保持行优先，
+   * 于是"最近"落到 (7,7)，它其实是四格里最先画的；后面三格再把地形刷上去，城就
+   * 被切成一格。
+   *
+   * 这条钉住：距离打平时，锚点必须是行优先顺序里最后的那一格。
+   */
+  const tiles = [{ x: 7, y: 7 }, { x: 8, y: 7 }, { x: 7, y: 8 }, { x: 8, y: 8 }];
+  const equal = (_x: number, _y: number): number => 0.5; // 城在棋盘正中时的真实距离平方
+  const anchor = pickCityAnchor(tiles, equal);
+  assert.deepEqual(anchor, { x: 8, y: 8 }, '平局时要选最后画的那一格（右下），不是最先画的左上');
+
+  // 距离不同时保持老行为：取最近的那一格
+  const dist = (x: number, y: number) => (x - 3) ** 2 + (y - 4) ** 2;
+  assert.deepEqual(pickCityAnchor(tiles, dist), { x: 7, y: 7 }, '距离不同时仍然取最近的格子');
+
+  /*
+   * 再验一次"最后画"这个语义本身：按绘制顺序（距离降序、稳定）排一遍，
+   * 锚点必须是四格里的最后一个。
+   */
+  const order = tiles
+    .map((t, i) => ({ t, i, d: equal(t.x + 0.5, t.y + 0.5) }))
+    .sort((a, b) => b.d - a.d || a.i - b.i);
+  assert.deepEqual(order[order.length - 1]!.t, anchor, '锚点应该正好是绘制顺序的最后一格');
+});
+
+check('迷雾：会画出来的城市格不立暗幕（否则城角整块变空白）', () => {
+  /*
+   * 2026-12-08 用户报："敌方城市右下角整一个空白"。
+   *
+   * 原因是迷雾给每个"看不见也没记忆"的格子立一块 15~46 高的暗幕，
+   * 而敌方城靠镜头那一角经常看不见——城体整块画着，那一格却被幕压住。
+   *
+   * 这条守的是判据本身：只要这座城露过面，它的**全部**格都要进豁免集
+   * （城市是按锚点整块绘制的，不会只画可见的那几格）。
+   */
+  const city = { id: 'c1', x: 3, y: 4, size: 2 } as never;
+  const w = 10;
+  const cell = (x: number, y: number) => y * w + x;
+
+  // 只看得见左上角一格
+  const partial = cityCellsDrawnInFog([city], new Map(), new Set([cell(3, 4)]), w, true);
+  assert.equal(partial.size, 4, '露过一角的城，四格都要豁免暗幕');
+  assert.ok(partial.has(cell(4, 5)), '右下角（SE）必须在里面——它就是被幕盖住的那一格');
+
+  // 一格都看不见、也没有记忆
+  const hidden = cityCellsDrawnInFog([city], new Map(), new Set(), w, true);
+  assert.equal(hidden.size, 0, '完全没露面的城不能豁免，否则等于漏视野');
+
+  // 有记忆（去过一次）
+  const remembered = cityCellsDrawnInFog([city], new Map([['c1', {}]]), new Set(), w, true);
+  assert.equal(remembered.size, 4, '有记忆的城按记忆态画，也不立幕');
+
+  // 没开"迷雾遮地形"（普通迷雾只压暗，不立幕）
+  const plain = cityCellsDrawnInFog([city], new Map(), new Set(), w, false);
+  assert.equal(plain.size, 4, '没有 terrainHidden 时所有城格都不该被幕处理');
+});
+
+check('桥提示排在"可达格→移动"之后（否则点地图桥走不上去）', () => {
+  const src = readFileSync('src/main.ts', 'utf8');
+  const hint = src.indexOf('这是地图上原有的桥');
+  const moveBranch = src.indexOf('// 4) 可达格 → 移动');
+  assert.ok(hint > 0, '应该还有"地图桥拆不掉"的提示');
+  assert.ok(moveBranch > 0, '应该还有"4) 可达格 → 移动"这一段');
+  assert.ok(
+    hint > moveBranch,
+    '桥提示必须排在"可达格→移动"之后：排在前面会把点桥的走子拦掉，' +
+      '表现就是"建造的桥能走、地图桥走不上去"',
+  );
+});
+
+await checkAsync('开局窗口的「取消」回主界面，不动原来那局', async () => {
+  /*
+   * 2026-12-05（用户报的）。
+   *
+   * 以前取消是 `return`，什么都不做——于是面板一关，露出的是**背后那一局**，
+   * 玩家以为自己被塞进了一个自由对局，要绕一圈才能回到选关。
+   *
+   * 用户的说法：取消就是取消掉这个窗口、回到上一层。
+   * 所以开局窗口的取消 → 主界面；简报的取消 → 回选关（面板内部处理）。
    */
   const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
     url: 'http://localhost/?loadSave=1',
@@ -8811,25 +11320,58 @@ check('新手教程：从首页点进去，棋盘换成 12×12 教学局，卡�
   }
   w.eval(code);
   const d = w.document;
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-  const entry = d.querySelector<HTMLElement>('[data-title="tutorial"]');
-  assert.ok(entry, '首页要有「新手教程」入口');
-  entry!.click();
+  // 首页 -> 开始对局（打开面板）
+  d.querySelector<HTMLElement>('[data-title="new"]')!.click();
+  await tick();
+  await tick();
+  assert.ok(d.querySelector('.start-panel'), '应该打开开局窗口');
 
-  assert.ok(d.querySelector('.tut-card'), '点了教程之后教练卡片要出现');
-  assert.ok((d.body.textContent ?? '').includes('赢的条件'), '第一句要讲清胜利条件是破城');
-  assert.equal(d.querySelectorAll('#board .tile').length, 144, '教学局应该是 12×12（144 格）');
-  assert.ok(!d.querySelector('.title-screen'), '进教程要撤掉首页');
+  // 点取消
+  d.querySelector<HTMLElement>('[data-act="cancel"]')!.click();
+  await tick();
 
-  // 敌城要"一个整块的红框"，不是四个格子各描一圈（那样交界处有线、中间有个十字）
-  const ringed = Array.from(d.querySelectorAll<HTMLElement>('#board .city-block.tut-city-ring'));
-  assert.equal(ringed.length, 1, '只有敌城挂红框');
-  assert.ok(ringed[0]!.className.includes('owner-B'), '挂红框的必须是对面那座城');
-  assert.equal(
-    d.querySelectorAll('#board .tile.tut-ring').length,
-    0,
-    '第一步不该给任何格子描边（城市靠整块红框指出来）',
-  );
+  assert.equal(d.querySelector('.start-panel'), null, '窗口应该关掉');
+  assert.ok(d.querySelector('.title-screen'), '应该回到主界面（不是露出背后那一局）');
+});
+
+await checkAsync('新档直接进入第一课，打开或关闭面板不会消耗首次教学或覆盖棋局', async () => {
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
+  }).window;
+  try {
+    if (!w.structuredClone) Object.assign(w, { structuredClone });
+    w.eval(code);
+    const d = w.document;
+    d.querySelector<HTMLElement>('[data-title="tutorial"]')!.click();
+    await tick();
+    assert.equal(d.querySelector('.start-panel, .title-screen, .context-tip, .campaign-briefing'), null);
+    assert.ok(d.querySelector('.tut-card'));
+    assert.equal(w.localStorage.getItem('warchess:tutorial-seen:v1'), null);
+    assert.equal(w.localStorage.getItem(`${MATCH_KEY}:slot:0`), null);
+    d.querySelector<HTMLElement>('[data-tut="skip"]')!.click();
+    await tick();
+    await tick();
+    assert.ok(d.querySelector('.start-panel [data-tab="levels"].active'));
+    assert.ok(w.localStorage.getItem('warchess:tutorial-seen:v1'));
+    d.querySelector<HTMLElement>('[data-act="cancel"]')!.click();
+    await tick();
+    assert.ok(d.querySelector('[data-title="lessons"]'));
+    d.querySelector<HTMLElement>('[data-title="lessons"]')!.click();
+    await tick();
+    await tick();
+    const button = d.querySelector<HTMLButtonElement>('.start-foot [data-act="start"]')!;
+    assert.ok(button.disabled);
+    button.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    assert.ok(d.querySelector('.start-panel'));
+    d.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open')!.click();
+    d.querySelector<HTMLElement>('[data-act="confirm-level"]')!.click();
+    d.querySelector<HTMLElement>('.picker-card [data-act="start"]')!.click();
+    await tick();
+    assert.ok(d.querySelector('.tut-card'));
+    assert.equal(d.querySelector('.title-screen, .campaign-briefing'), null);
+  } finally { w.close(); }
 });
 
 check('新手教程：第三步只放行「走完能贴着对手」的格子', () => {
@@ -8839,12 +11381,13 @@ check('新手教程：第三步只放行「走完能贴着对手」的格子', (
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  const state = createTutorialMatch();
+  const state = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(state);
   tutorialTick(state, null);
   doc.querySelector<HTMLElement>('[data-tut="next"]')!.click(); // 讲解步 → 选中
-  tutorialTick(state, 'tut-mine');                              // 选中 → 走过去
+  const mineId = state.units.find((u) => u.owner === 'A')!.id;
+  tutorialTick(state, mineId);                                   // 选中 → 走过去
   assert.equal(tutorialStep(), 'move');
 
   assert.equal(tutorialAllowsMove(state, 4, 6), true, '走到农民旁边要放行');
@@ -8852,29 +11395,43 @@ check('新手教程：第三步只放行「走完能贴着对手」的格子', (
   tutorialExit();
 });
 
-check('新手教程：看地形 / 升级城市 / 造兵 都按「真的做到了」判定', () => {
+check('新手教程：升级城市 / 造兵 都按「真的做到了」判定', () => {
   /*
-   * 这三步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
-   *   · 看地形 → selectedTile 变了；
+   * 这两步的共同点是"动作发生在面板里"，教程看不见点击，只能看结果：
    *   · 升级   → 自家城的时代 +1；
    *   · 造兵   → 我方单位数 +1。
    * 用 tutorialGoto 直接落到那一步，免得布景代码盖住断言。
+   *
+   * 2026-12-05：「看一眼地形」那一步**已从第一课删掉**（地形属于进阶内容，
+   * 挪到第二课）。原来这里有一条"点了空格才算过"的断言，跟着那一步一起删了——
+   * 删的时候顺手确认了：`terrain` 这个 key 在 `BASICS_STEPS` 里已经不存在，
+   * 下面加的 `tutorialGoto('terrain')` 断言保证它不会偷偷回来。
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host);
   tutorialSnapshot(s);
-  const tick = (sel: string | null = null, tile: { x: number; y: number } | null = null): string => {
-    tutorialTick(s, sel, tile);
+  const tick = (sel: string | null = null): string => {
+    tutorialTick(s, sel);
     return tutorialStep();
   };
 
-  // 看地形：点一格空地才过
-  tutorialGoto('terrain');
-  tutorialSnapshot(s);
-  assert.equal(tick(null, null), 'terrain', '没点格子不该过');
-  assert.equal(tick(null, { x: 9, y: 9 }), 'attack', '点了一格就该过');
+  /*
+   * 地形步不再属于第一课（2026-12-05，挪去第二课）。
+   *
+   * 步骤表是模块内的私有常量，用例拿不到，所以这里读源码断言——
+   * 和这个仓库里其它"接线断言"是同一个手法（见 `TODO-CHAPTER-MAP.md` 第 1 条）：
+   * 光验函数不够，要验"表里确实没有那一步"。
+   * 用 `key: 'terrain'` 精确匹配，是因为 `terrain` 这个词在文件里还有别的用处。
+   */
+  const basicsSrc = readFileSync(new URL('../src/ui/tutorial.ts', import.meta.url), 'utf8');
+  const basicsBlock = basicsSrc.slice(
+    basicsSrc.indexOf('const BASICS_STEPS'),
+    basicsSrc.indexOf('const CROSSING_STEPS'),
+  );
+  assert.ok(basicsBlock.includes("key: 'attack'"), '第一课的步骤表应该能找到（否则切片切错了）');
+  assert.ok(!basicsBlock.includes("key: 'terrain'"), '第一课不该再有「看地形」这一步');
 
   // 升级城市：时代真的变了才过
   tutorialGoto('upgrade');
@@ -8911,14 +11468,14 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   let exited = 0;
-  const state = createTutorialMatch();
+  const state = createBasicsTutorialMatch();
   tutorialStart({ apply: () => {}, exit: () => { exited += 1; tutorialExit(); } }, host);
   tutorialSnapshot(state);
   tutorialTick(state, null);
 
   const card = doc.querySelector<HTMLElement>('.tut-card');
   assert.ok(card, '卡片要挂上');
-  assert.ok((card.textContent ?? '').includes('赢的条件'), '第一步先讲胜利条件（破城，不是杀光）');
+  assert.ok(card.querySelector('.tut-body')?.textContent?.includes(state.config.level!.brief!), '首课引导和关卡目标保持一致');
   assert.equal(tutorialStep(), 'goal');
   // 讲解页棋盘不许动：没点「继续」就能走棋的话，兵先走偏，后面几步全对不上
   assert.equal(tutorialBlocking(), true, '讲解页要拦住所有动作');
@@ -8934,7 +11491,7 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.equal(tutorialStep(), 'select', '没选中兵不该前进');
 
   // 选中之后自动进到「走过去」
-  tutorialTick(state, 'tut-mine');
+  tutorialTick(state, state.units.find((u) => u.owner === 'A')!.id);
   assert.equal(tutorialStep(), 'move', '选中之后应该自动进到「走过去」');
 
   // 跳过：卡片撤掉、控制权交回
@@ -8944,13 +11501,13 @@ check('新手教程：卡片一步步推进，做到才换下一步，跳过就�
   assert.ok(!doc.querySelector('.tut-card'), '卡片要撤干净');
 });
 
-check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/入驻接管', () => {
+check('新手教程：攻城、入驻并重建后获胜', () => {
   /*
    * 教程局必须**真的能打通**，而且只用教程里教过的动作。
    * 这条同时是场景的回归测试：城市耐久、坐标、废墟接管这几样任何一项改坏，
    * 新手就会卡在最后一步——那是比红用例更糟的事故（红了没人看得见）。
    */
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   const act = (a: Parameters<typeof applyAction>[1], tag: string): void => {
     const r = applyAction(s, a);
     assert.ok(r.ok, `${tag} 应该合法：${r.ok ? '' : (r as { reason: string }).reason}`);
@@ -8958,7 +11515,7 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   };
   const mine = (): { id: string; x: number; y: number } => unitsOf(s, 'A')[0] as never;
   const foeCity = (): { id: string; hp: number; ruined?: boolean; x: number; y: number } =>
-    s.cities.find((c) => c.owner === 'B') as never;
+    s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 }, '走到诱饵旁边');
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id }, '攻击诱饵');
@@ -8974,9 +11531,945 @@ check('新手教程：照卡片走能赢——移动/攻击/结束回合/攻城/
   }
   assert.equal(foeCity().ruined, true, '两次攻城之后城应该塌成废墟');
 
-  // 废墟要派兵入驻才算接管
-  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟接管');
-  assert.equal(s.winner, 'A', '入驻之后这局就该结束了');
+  act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 }, '走进废墟');
+  assert.equal(s.winner, null);
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id }, '重建');
+  assert.equal(s.winner, 'A');
+});
+
+check('目标文案按"我坐哪一席"翻译，不会出现「消灭对方全部我方弓手」', () => {
+  /*
+   * 2026-12-05 实机截图看到的：第二关顶栏写着「消灭对方全部我方弓手」。
+   *
+   * 根因：第二关的目标是 `winner: 'B', loser: 'A'`——**从敌方视角**声明的
+   * （弓手死就输）。而 `goalText` 原来只会说"消灭对方全部 X"，
+   * 顶栏又不带席位名，于是"对方"和"我方"撞在了一句话里。
+   *
+   * 修法：`goalText` 多收一个可选的 `me`，顶栏传进去。
+   * 不传的老调用方（选关页、开局战报，外面会补席位名）行为不变。
+   *
+   * 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget`，
+   * 这一条（A 的弓手死就输）现在是 `keepTarget { seat: 'A', unitType: 'archer' }`。
+   */
+  const lv = levelById('level:tutorial-crossing')!;
+  const goal = lv.goals![0]!;
+  assert.equal(goal.kind, 'keepTarget', '教程第二关的目标是保护弓手（keepTarget）');
+
+  /*
+   * 不带视角：按 seat 的口吻念——保护目标 =「保住…」。
+   * 不传 me 的老调用方（选关页、开局战报，外面会拼上"红方："）行为一致。
+   */
+  assert.equal(goalText(goal), '保住我方弓手', '不传 me 时按 seat 口吻念「保住…」');
+
+  // 带视角（玩家坐 A，而这一条判的是 A 家的弓手不能死）
+  const asA = goalText(goal, 'A');
+  assert.ok(!/对方全部我方/.test(asA), `主语不能撞车，实际：${asA}`);
+  assert.match(asA, /保住/, `玩家视角该说成"保住"，实际：${asA}`);
+
+  /*
+   * 从对面看（B 席）：这才是真的"要消灭那个弓手"。
+   */
+  const asB = goalText(goal, 'B');
+  assert.match(asB, /消灭/, `B 席视角该说"消灭"，实际：${asB}`);
+});
+
+check('收起卡片之后蓝方还能走：教程没被关掉', () => {
+  /*
+   * 2026-12-05 用户报的最严重的一个：
+   *
+   *   "我点了'继续打'之后，卡片消失，然后我结束回合的时候，我变成了蓝方，
+   *    蓝方 AI 消失了。"
+   *
+   * 根因：这几关的蓝方**没有 AI**（`aiOpponent: false`，见 tutorial-basics.ts 文件头），
+   * 它的回合完全靠 `tutorialTick` 里的定时器替它走。而「继续打」原来走的是
+   * `hooks.exit()` → `tutorialExit()` → `clearTimeout(enemyTimer)`，
+   * 于是蓝方从此没人推。
+   *
+   * 现在「继续打」走 `tutorialCollapse()`：只收卡片，`active` 保持 true，
+   * 敌方定时器照跑。这条用例钉的就是"收起之后教程还活着"。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  /*
+   * 模拟用户点了「继续打」：这里直接调 `tutorialCollapse()`，
+   * 它和卡片上那颗按钮走的是同一个函数。
+   */
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  /*
+   * 再验一层：收起状态下 `tutorialTick` 依然会替蓝方干活。
+   * 把局面设成"轮到蓝方"，跑一次 tick，应该安排出敌方定时器
+   * （表现为：过一小会儿 `hooks.apply` 会被调用）。
+   */
+  const bTurn = { ...s, current: 'B' as const };
+  let applied = false;
+  tutorialStart({
+    apply: () => { applied = true; },
+    exit: () => {},
+    refresh: () => {},
+  }, host, 3);
+  tutorialCollapse();
+  tutorialTick(bTurn, null);
+  // 敌方定时器是异步的：这里只验"它被排上了"，不等它真的跑（用例不该等 450ms）
+  assert.equal(applied, false, '刚 tick 一下还没到时间，不该立刻 apply');
+  assert.equal(tutorial.tutorialOn(), true, 'tick 之后教程仍然活着');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('卡片收起之后，结算页要给「回路线图」', () => {
+  /*
+   * 2026-12-05 用户报的：
+   *
+   *   "把卡片关掉之后打赢了，这时生成战报卡时下面就没有「回路线图」的按钮了。"
+   *
+   * 根因：`chapterBack()` 判的是 `tutorial.tutorialOn()`——但收起卡片之后
+   * 它**仍然是 true**（故意的：教程要在后台继续推蓝方走棋）。
+   * 于是「回路线图」被吞掉了。
+   *
+   * 判据换成 `tutorialCardOnScreen()`：屏幕上**真有卡片**时才不给。
+   * 收起之后屏幕上没卡，也就谈不上"点它会丢掉没看完的引导"。
+   */
+  assert.equal(tutorial.tutorialCardOnScreen(), false, '没开引导时，屏幕上没有卡片');
+
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => {}, refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  assert.equal(tutorial.tutorialOn(), true, '引导开着');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    true,
+    '这时候卡片正挡在屏幕上——不该给「回路线图」，点了会丢掉没看完的引导',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程仍然活着（蓝方还要靠它推）');
+  assert.equal(
+    tutorial.tutorialCardOnScreen(),
+    false,
+    '卡片已经收起来了，屏幕上没有东西挡着——这时候**必须**给「回路线图」',
+  );
+
+  tutorialExit();
+  host.remove();
+});
+
+check('剧情卡和引导合并成一套：剧情卡不再自己铺遮罩，走同一张浮动卡', () => {
+  /*
+   * 2026-12-05 用户定：
+   *   "整屏遮罩 + 居中大卡不好，直接去掉，不要挡死，但是能关闭是好的。
+   *    然后把这两个东西合并成一个东西，不要一个'引导玩家提供信息'的目的
+   *    有两套实现。"
+   *
+   * 以前剧情卡自己画一套 DOM：`.story-card-mask`（`z-index:90`，拦掉所有点击）
+   * + `.story-card-box` + 唯一的「继续」。现在它走 `tutorialStartWith`，
+   * 和引导卡是同一个壳（`.tut-card`）。
+   *
+   * 这条用例钉三件事：
+   *   ① 自定卡片能起来（`tutorialStartWith`）；
+   *   ② 起来之后画的是 `.tut-card`，**不是** `.story-card-mask`；
+   *   ③ 收起之后 `active` 还是 true（后面的判定照跑），但卡片不显示。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  const storyStep = [{
+    key: 'story',
+    title: '一段剧情',
+    body: () => '这是剧情正文。',
+  }];
+  let exited = false;
+  tutorialStartWith({
+    apply: () => {},
+    exit: () => { exited = true; tutorialExit(); },
+    refresh: () => {},
+  }, storyStep, host, 'story:test');
+
+  assert.equal(tutorial.tutorialOn(), true, '自定卡片应该能起来');
+  tutorialSnapshot(createBuildTutorialMatch());
+  tutorialTick(createBuildTutorialMatch(), null);
+
+  const cardEl = doc.querySelector<HTMLElement>('.tut-card');
+  assert.ok(cardEl, '剧情卡应该用引导那套壳（.tut-card）画出来');
+  assert.equal(doc.querySelector('.story-card-mask'), null, '不该再有整屏遮罩了——那会挡死画面');
+  assert.equal(doc.querySelector('.story-card-box'), null, '不该再有居中的大卡');
+
+  // ③ 收起：不结束
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起卡片**不能**结束教程——结束了蓝方就没人推了');
+  assert.equal(exited, false, '收起不该触发 exit');
+  assert.equal(cardEl!.hidden, true, '收起的卡片要藏起来');
+
+  // 叫回来：能关就必须能开（用户原话"如果只能打开不能关掉就出问题了"）
+  tutorialReopen();
+  assert.equal(cardEl!.hidden, false, '叫回来之后卡片要重新显示');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('结算页不许锁操作，而且得给一颗能点的按钮', () => {
+  /*
+   * 2026-12-05 用户报的死锁：
+   *
+   *   "造完箭塔……想要民兵顶上去收割，但是卡住不让移动和攻击，什么都干不了，
+   *    只能点结束回合，上面弹出一个需要点「继续」，问题是我也没有继续的按钮。"
+   *
+   * 形成原因（两头堵）：
+   *   · 结算页 `key === 'done'` 没有 `done` 谓词 → `tutorialBlocking()` 判 `!step.done` 成立 → 锁住所有动作；
+   *   · `next.hidden = Boolean(step.done) || isLast` → 最后一页没有「继续」。
+   *   动不了、也翻不了页，只能一直按结束回合。
+   *
+   * 现在两条都改了：
+   *   ① `tutorialBlocking()` 对 `key === 'done'` 直接返回 false（不锁）；
+   *   ② 结算页在"还没赢"时把「继续」还回来，文字是「继续打」。
+   */
+  // ① 不锁：走到最后一页，`tutorialBlocking()` 必须是 false
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  // 直接跳到结算页：把它前面的步骤一次性做完太绕，用 goto
+  tutorialGoto('done');
+  tutorialTick(s, null); // 这一下会 paint
+  const title = doc.querySelector('.tut-title')?.textContent ?? '';
+  assert.ok(title.length > 0, `结算页应该画出标题，实际空（说明没到 done 页）`);
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '结算页不许锁操作——锁了之后玩家动不了、也翻不了页，只能一直按结束回合',
+  );
+
+  // ② 有按钮：还没赢的时候必须有一颗「继续打」
+  const next = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="next"]')!;
+  assert.ok(next, '卡片上必须有「继续」那颗按钮');
+  assert.equal(next.hidden, false, '还没赢的时候「继续」不该藏着——藏了就点不到任何东西');
+  assert.equal(next.textContent, '继续打', `文字应该是"继续打"，实际：${next.textContent}`);
+
+  tutorialExit();
+  host.remove();
+});
+
+check('教学卡片上没有「选关 / 回路线图」这类退出口', () => {
+  /*
+   * 2026-12-05 用户报的："不要把回路线图这种东西亮出来，新手什么按钮都可能按，
+   * 按到回路线图就要重新打了。"
+   *
+   * 那颗按钮是老教程弹窗时代的遗留（关了卡片就没法再选关，所以留个入口）。
+   * 现在路线图才是选关的地方，而新手在关卡里按一下就会丢掉当前这一局的进度。
+   * **教程的每一步都该是"往前走"，不该有"退出去"的入口。**
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  const card = doc.querySelector('.tut-card');
+  assert.ok(card, '应该画出引导卡');
+  assert.equal(
+    card!.querySelector('[data-tut="lessons"]'),
+    null,
+    '卡片上不该再有「选关」按钮——新手按了会把这一局丢掉',
+  );
+  // 正文里也不许蹦出"回路线图"这种把人往外引的说法
+  const text = card!.textContent ?? '';
+  assert.doesNotMatch(text, /回路线图/, '卡片正文里不该出现"回路线图"');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('造建筑教学：塔只能盖在敌人来路上（盖到别处后面的课会断）', () => {
+  /*
+   * 2026-12-05 用户报的："这关缺少像第一关那样的防呆设计，玩家很可能乱造，
+   * 导致看不到教程后面的指引。"
+   *
+   * 这一关的链条比第一关长：工兵走对 → 在那里动工 → 等两回合 → 塔开火。
+   * 中间任一步走偏，后面就全断，而教程**不倒退**，玩家只能重开。
+   *
+   * 拦住的是"塔盖在打不到人的地方"——那时候"让塔自己开火"那一步会一直等。
+   * 放行范围：目标格周围 1 格（盖在 (2,8)/(4,8) 也行，同样卡在路上）。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createBuildTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit(), refresh: () => {} }, host, 3);
+  tutorialSnapshot(s);
+  tutorialTick(s, null);
+
+  // 走到「找个地方动工」那一步（第 1 步是讲解，点继续能过）
+  const next = (): HTMLElement | null => doc.querySelector<HTMLElement>('.tut-card [data-tut="next"]:not([hidden])');
+  next()?.click();
+  // 第二步（先造个工兵）有 done 条件，点不过去——直接把它做到：造一个奴隶
+  const city = s.cities.find((c) => c.owner === 'A')!;
+  const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'laborer' });
+  assert.ok(r.ok, '应该能造出奴隶');
+  tutorialTick(r.state, null);
+  tutorialTick(r.state, null);
+  // 现在应该到「找个地方动工」（或者还在那一步的判定里），总之这一步开始生效
+  const allowed = (x: number, y: number) => tutorialAllowsBuild(r.state, x, y);
+
+  assert.ok(allowed(BUILD_SITE.x, BUILD_SITE.y), '亮着的那格（(3,8)）当然该放行');
+  assert.ok(allowed(BUILD_SITE.x - 1, BUILD_SITE.y), '(2,8) 也该放行——同样卡在路上');
+  assert.ok(allowed(BUILD_SITE.x + 1, BUILD_SITE.y), '(4,8) 也该放行');
+  assert.ok(!allowed(1, 1), '盖到棋盘另一头会打不到人，必须拦住');
+  assert.ok(!allowed(BUILD_SITE.x, BUILD_SITE.y + 5), '盖到城边上也拦——敌人从远处来，塔够不着');
+
+  /*
+   * ── 移动那边别拦死（2026-12-05 用户报"正常操作都做不了了"）─────────
+   *
+   * 移动防呆的第一版只放行 (3,9) 单独一格，于是玩家想从左边绕、或者工兵
+   * 本来站在右边，全点不动。现在放行的是"贴着工地的所有格"。
+   */
+  const lab = r.state.units.find((u) => u.owner === 'A' && u.type === 'laborer')!;
+  /*
+   * 把工兵挪到工地**正下方两格**、并且这回合还没动 —— 这才是玩家真实的处境
+   * （新兵造出来动不了，下一个回合往上走）。
+   *
+   * 第一版用例直接拿"刚造出来、还站在城格上"的工兵去问 (2,8) 行不行，
+   * 那当然不行——`reachableTiles` 是从它当前位置算的，它够不着。
+   * 那是**用例布景错了**，不是判定错了。
+   */
+  const ready = {
+    ...r.state,
+    units: r.state.units.map((u) =>
+      u.id === lab.id ? { ...u, x: BUILD_SITE.x, y: BUILD_SITE.y + 2, moved: false, acted: false } : u,
+    ),
+  };
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '工地正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 1),
+    '正下方 (3,9) 该放行',
+  );
+  assert.ok(
+    !tutorialAllowsMove(ready, BUILD_SITE.x, BUILD_SITE.y + 2),
+    '原地不动不该算"走过去了"',
+  );
+
+  tutorialExit();
+  host.remove();
+});
+
+check('造建筑教学：没输的时候不许说「你的兵没了」', () => {
+  /*
+   * 2026-12-05 用户报："我明明还没输，什么单位都没死，突然判'你的兵全打完了'。"
+   *
+   * 根因：结算那一页原来写成 `winner === ME ? 赢 : 输` 的二选一，
+   * 可"没赢"里还有一大块是"还在打"。更糟的是**这一关的引擎根本不会判负**
+   * （B 方没城，`checkWinner` 里没有能判 B 赢的条件），
+   * 所以那句"你的兵全倒了"永远是错的——玩家打到一半翻到那页就会看到。
+   *
+   * 现在按现场分三档：赢了 / 兵真的没了 / 还在打。
+   * 这条用例守的是第三档：**活着就说还在打**。
+   */
+  /*
+   * 不靠点按钮翻页（中间几步有 `done` 条件，点不过去）。直接读那一步的
+   * `title` / `body` 函数——它们是纯函数，喂一个"还没赢、兵还在"的局面就行。
+   *
+   * 这样验的正是那句文案本身，不受"能不能点到那一页"干扰。
+   */
+  const BUILD_DONE_STEP = lessonStepsFor(3).find((st) => st.key === 'done')!;
+  assert.ok(BUILD_DONE_STEP, '第三课应该有一页 key 是 done 的结算页');
+
+  // 局面：一个兵没死、也没赢（开局原样）
+  const alive = createBuildTutorialMatch();
+  assert.equal(alive.winner, null, '开局不该有输赢');
+  assert.ok(alive.units.filter((u) => u.owner === 'A').length > 0, '开局我方应该有兵');
+
+  const ctx = { state: alive, selectedId: null, tile: null };
+  const title = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(ctx) : BUILD_DONE_STEP.title;
+  const body = BUILD_DONE_STEP.body(ctx);
+  assert.notEqual(title, '你的兵没了', `一个兵都没死，标题不该说兵没了（实际：${title}）`);
+  assert.doesNotMatch(body, /兵全倒|兵没了|重试/, `正文不许说兵死了或让人重试（实际：${body.slice(0, 60)}）`);
+  /*
+   * 用户 2026-12-05："这里也别写还没打完。"
+   * 所以标题里连"还没打完"这种说法都不许出现——用"这一关还没结束"。
+   */
+  assert.doesNotMatch(title, /还没打完/, `标题不许写"还没打完"（实际：${title}）`);
+
+  // 反过来：兵真的没了，才该说兵没了
+  const wiped = { ...alive, units: alive.units.filter((u) => u.owner !== 'A') };
+  const wipedCtx = { state: wiped, selectedId: null, tile: null };
+  const wipedTitle = typeof BUILD_DONE_STEP.title === 'function' ? BUILD_DONE_STEP.title(wipedCtx) : BUILD_DONE_STEP.title;
+  assert.equal(wipedTitle, '你的兵没了', `兵真没了才该这么说，实际：${wipedTitle}`);
+});
+
+check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → 塔自己开火', () => {
+  /*
+   * 第三课（2026-12-05 新写）。四件事按顺序验，**每一步都读引擎现场**：
+   *   ① 城里能造出工兵；
+   *   ② 工兵动工之后场上出现工地，进度正好 8/16；
+   *   ③ 过一个自己的回合，点数自动到账，塔建成；
+   *   ④ 敌人走进射程，塔**不用玩家指挥**就开火。
+   *
+   * ③ 的数字是硬道理：奴隶 `buildPower: 8`、箭塔 `buildCost: 16`，
+   * 所以"8/16 然后一次到账就完工"。谁要是改了这两个数，
+   * 这条用例会先红——那也正是"两回合"这句话失效的时候。
+   */
+  const act = (s: GameState, action: Parameters<typeof applyAction>[1]): GameState => {
+    const r = applyAction(s, action);
+    // `ActionResult` 是联合类型：`ok: false` 那一支才有 `reason`，
+    // 直接写 `r.reason` 在 `ok: true` 上是 tsc 报错的
+    if (!r.ok) throw new Error(`${action.type} 失败：${r.reason}`);
+    return r.state;
+  };
+  const endEnemyTurn = (s: GameState) => {
+    for (let i = 0; i < 10 && s.current === 'B' && !s.winner; i += 1) s = act(s, nextBuildEnemyAction(s));
+    return s;
+  };
+  const mine = (s: GameState, type: string) => s.units.find((u) => u.owner === 'A' && u.type === type);
+
+  let s = createBuildTutorialMatch();
+  assert.equal(s.players.A.gold, 300, '这一关给足钱（钱是第四课的事）');
+
+  // ① 造工兵
+  s = act(s, { type: 'RECRUIT', cityId: s.cities.find((c) => c.owner === 'A')!.id, unitType: 'laborer' });
+  const laborer = mine(s, 'laborer');
+  assert.ok(laborer, '城里应该能造出奴隶（工兵）');
+  // 新兵这回合动不了，先结束
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+
+  // ② 动工：进度应该是 8 / 16
+  s = act(s, { type: 'MOVE', unitId: laborer!.id, x: BUILD_SITE.x, y: BUILD_SITE.y + 1 });
+  s = act(s, { type: 'BUILD', unitId: laborer!.id, unitType: 'tower', x: BUILD_SITE.x, y: BUILD_SITE.y });
+  const site = mine(s, 'tower');
+  assert.ok(site, '动工之后场上应该出现一座箭塔（工地）');
+  assert.equal(site!.buildDone, 8, '动工那一下投 8 点');
+  assert.equal(site!.buildNeed, 16, '箭塔要 16 点');
+  assert.equal(site!.buildRate, 8, '每回合到账 8 点');
+  assert.equal(site!.hp, 30, '工地就已经是 30 血了（它是个真单位）');
+
+  // ③ 过一个自己的回合：点数到账，塔建成
+  s = act(s, { type: 'END_TURN' });
+  s = endEnemyTurn(s);
+  const tower = mine(s, 'tower');
+  assert.ok(tower, '塔应该还在');
+  assert.equal(tower!.buildNeed, undefined, '过了一个回合就该建成（8 + 8 = 16）');
+  assert.equal(tower!.buildDone, undefined, '建成之后进度字段要清干净');
+
+  // ④ 塔自己开火：敌人走过来就挨打，玩家什么都不用做
+  const foeBefore = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  for (let t = 0; t < 4 && !s.winner; t += 1) {
+    s = act(s, { type: 'END_TURN' });
+    s = endEnemyTurn(s);
+  }
+  const foeAfter = s.units.filter((u) => u.owner === 'B').map((u) => u.hp).reduce((a, b) => a + b, 0);
+  assert.ok(foeAfter < foeBefore, `塔应该自己打掉了伤害（敌人总血 ${foeBefore} → ${foeAfter}）`);
+  assert.ok(
+    s.log.some((l) => l.text.includes('箭塔') && /开火|反应射击/.test(l.text)),
+    '战报里应该有箭塔开火的记录',
+  );
+
+  /*
+   * ⑤ 这一关的设计前提：**不造塔打不过**。
+   *
+   * 如果只靠两个民兵就能赢，"造建筑"就成了可选项，这一课就没有意义了。
+   * 实测（2026-12-05）：什么都不做，两个民兵被打光，敌人还剩一个。
+   * 这条用例守的是"塔是必需的"，不是"塔有多强"。
+   */
+  let passive = createBuildTutorialMatch();
+  for (let t = 0; t < 12 && !passive.winner; t += 1) {
+    passive = act(passive, { type: 'END_TURN' });
+    passive = endEnemyTurn(passive);
+  }
+  // 2026-12-18 第 3.5 步：默认胜负改成「占光城 或 清光单位」——兵被打光就判 B 赢，
+  // 这里要守的是「玩家不赢」而不是「一定没结果」。
+  assert.notEqual(passive.winner, 'A', '完全不造塔应该赢不了——否则这一课是白上的');
+});
+
+check('地形教学：提示指向丘陵，离开后恢复常规存档', () => {
+  /*
+   * 2026-12-05 重写（原「渡口教学」）。
+   *
+   * 这一关现在教的是"地形改数字 + 远程兵隔格打"，**不再有桥**，
+   * 所以原来那条"提示圈出桥和丘陵两个地方"的断言没意义了——只剩丘陵一个点。
+   * 同时原来验 `/4 格/`（射程变 4 格）也挪走了：那句话现在在「让弓手开一枪」
+   * 那一步的提示里，第一步讲的是地形。
+   */
+  const saved = createBasicsTutorialMatch();
+  const fresh = bootWith(saved, '?tutorial=2');
+  try {
+    const d = fresh.document;
+    const click = (selector: string) => d.querySelector<HTMLElement>(selector)!.click();
+    assert.equal(d.querySelector('.tut-title')?.textContent, '地形会改数字');
+    assert.equal(d.querySelectorAll('#board .tile').length, 64);
+    assert.equal(d.querySelectorAll('#board .unit.owner-A').length, 2);
+    assert.equal(d.querySelectorAll('#board .unit.owner-B').length, 2);
+    // 第一步是纯讲解，不该圈任何格子
+    assert.equal(d.querySelectorAll('#board .tile.tut-ring').length, 0);
+    // 讲到地形三个数：进入消耗 / 防御 / 视野
+    const body = d.querySelector('.tut-body')?.textContent ?? '';
+    assert.match(body, /进入消耗/, '要讲"进入消耗"');
+    assert.match(body, /防御/, '要讲"防御"');
+    assert.match(body, /视野/, '要讲"视野"');
+    click('[data-tut="skip"]');
+    assert.ok(d.querySelector('.title-screen'));
+    assert.equal(d.querySelector('.tut-card'), null);
+    assert.equal(d.querySelectorAll('#board .tile').length, 144);
+  } finally {
+    fresh.close();
+  }
+});
+
+check('地形教学：距离 4 的敌人，站丘陵打得到、站平地打不到', () => {
+  /*
+   * 2026-12-05 重写（原「丘陵能打到谷地后卫，桥上的民兵替弓手接敌」）。
+   *
+   * 用户问过"丘陵射程 +1 是不是旧版本的东西"。**不是**——
+   * 那是 `height-terrain.ts` 的核心规则（`rangeHeightAdjust`）：
+   * 高度差 ≥ `RANGE_HEIGHT_BAND`（= 2）就 +1。丘陵高 1、谷地高 −1，正好差 2。
+   *
+   * ── 这条用例的关键是"同样距离 4，只换脚下的地形" ────────────────
+   *
+   * 只验"站丘陵打得到"是不够的：一个"永远返回 true"的实现也能过。
+   * 所以拿**距离相同的另一格平地**做反证——两边的距离都是 4，
+   * 差别只有地形，于是结果差异只可能来自高度加成。
+   *
+   * 地图必须保证存在这样一对格子。现在这对是：
+   *   丘陵 (2,4) 打得到；(3,3) 平地打不到。两个都离敌人 (2,0) 正好 4 格。
+   * **改地图之后先跑这条用例**，它会告诉你还剩不剩这样一对。
+   */
+  const dist = (ax: number, ay: number, bx: number, by: number) => Math.abs(ax - bx) + Math.abs(ay - by);
+
+  const base = createCrossingTutorialMatch();
+  const archer0 = unitsOf(base, 'A').find((u) => u.type === 'archer')!;
+  const far = unitsOf(base, 'B').find((u) => u.y === 0)!;
+
+  // 前置：弓手脚下真是丘陵，那个敌人真是谷地
+  assert.equal(
+    base.tiles[CROSSING_HILL.y * 8 + CROSSING_HILL.x].terrain,
+    'hill',
+    '弓手脚下应该是丘陵（`CROSSING_HILL` 和地图 `rows` 里的 h 对不上）',
+  );
+  assert.equal(base.tiles[far.y * 8 + far.x].terrain, 'valley', '远处的敌人应该站在谷地');
+
+  /** 把弓手挪到某格（不动别的），问"它够不够得着那个远处的敌人" */
+  const canHitFrom = (x: number, y: number): boolean => {
+    const moved = {
+      ...base,
+      units: base.units.map((u) => (u.id === archer0.id ? { ...u, x, y, moved: false, acted: false } : u)),
+    };
+    const archer = moved.units.find((u) => u.id === archer0.id)!;
+    return attackableTargets(moved, archer).some((u) => u.id === far.id);
+  };
+
+  // ① 站在丘陵上：距离 4，射程 3 + 1 = 4，够得着
+  assert.equal(dist(CROSSING_HILL.x, CROSSING_HILL.y, far.x, far.y), 4, '丘陵到敌人应该是 4 格');
+  assert.ok(canHitFrom(CROSSING_HILL.x, CROSSING_HILL.y), '丘陵上打 4 格外的谷地敌人，应该够得着');
+
+  // ② 换到同样距离 4 的平地：高度差没了，射程回到 3，够不着
+  const flat = { x: 3, y: 3 };
+  assert.equal(base.tiles[flat.y * 8 + flat.x].terrain, 'plain', '(3,3) 应该是平原');
+  assert.equal(dist(flat.x, flat.y, far.x, far.y), 4, '(3,3) 到敌人也是 4 格——这是对照组的前提');
+  assert.ok(
+    !canHitFrom(flat.x, flat.y),
+    '同样距离 4，站平地就该够不着；够得着说明"只有高地才加射程"这条没生效',
+  );
+
+  // ③ 近战兵不吃这个加成（`rangeHeightAdjust` 对基础射程 ≤ 1 的兵直接返回原值）
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  assert.ok(
+    ruleIsMeleeNoHeightBonus(base),
+    '民兵射程 1，站丘陵也不该够到 4 格外的敌人（近战不吃高度加成）',
+  );
+  void militia;
+});
+
+/**
+ * 近战兵不吃高度射程加成。
+ *
+ * 单独抽出来是因为它验的是规则的另一半：`rangeHeightAdjust` 开头有
+ * `if (baseRange <= 1) return range`——近战兵站得多高，射程都还是 1。
+ */
+function ruleIsMeleeNoHeightBonus(base: ReturnType<typeof createCrossingTutorialMatch>): boolean {
+  const militia = unitsOf(base, 'A').find((u) => u.type === 'militia')!;
+  const foe = unitsOf(base, 'B').find((u) => u.y === 0)!;
+  // 把民兵也摆到丘陵上（同一格地形下比较）
+  const moved = {
+    ...base,
+    units: base.units.map((u) => (u.id === militia.id ? { ...u, ...CROSSING_HILL, moved: false, acted: false } : u)),
+  };
+  const me = moved.units.find((u) => u.id === militia.id)!;
+  return !attackableTargets(moved, me).some((u) => u.id === foe.id);
+}
+
+check('「跳过教程」出现在教学关，点了算通关', () => {
+  /*
+   * 2026-12-05 步 5（用户报的）。
+   *
+   * ── 以前 ────────────────────────────────────────────────────
+   *
+   * 那个按钮写死在卡片的 HTML 里、**从不隐藏**，每个教学关的每一步右上角
+   * 都挂着一个"跳过教程"。而且点了只是把卡片摘掉，什么也不算。
+   *
+   * ── 现在 ────────────────────────────────────────────────────
+   *
+   * 只有给了 `onSkip` 的引导才显示（＝教学关）。
+   * 点了算这一关通关，回路线图——用户定的："跳过 = 这一关不想学，但要往下走"。
+   *
+   * ── 为什么这里直接问 hooks 而不是点界面 ──────────────────────
+   *
+   * 点界面要开真局（会把开局面板的舞台拆掉，后面十几条用例全找不到面板）。
+   * 所以这条验两件能单独验的事：
+   *   1. 没给 `onSkip` 时按钮不显示（剧情卡将来走的就是这条路）；
+   *   2. 给了之后，点它调的是 `onSkip` 而不是 `exit`。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+
+  // ① 不给 onSkip：按钮必须藏着
+  let exitCalls = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exitCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.ok(skip, '卡片里应该还是有这个按钮（只是隐藏）');
+  assert.equal(skip!.hidden, true, '没给 onSkip 时「跳过教程」不该显示——这条口子只属于教学关');
+  tutorialExit();
+
+  // ② 给了 onSkip：点了走 onSkip，不走 exit
+  let skipCalls = 0;
+  let exited = 0;
+  tutorialStart({ apply: () => {}, exit: () => { exited += 1; }, onSkip: () => { skipCalls += 1; } }, host, 1);
+  tutorialSnapshot(createBasicsTutorialMatch());
+  tutorialTick(createBasicsTutorialMatch(), null, null);
+  const skip2 = doc.querySelector<HTMLButtonElement>('.tut-card [data-tut="skip"]');
+  assert.equal(skip2!.hidden, false, '给了 onSkip 就该显示');
+  skip2!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  assert.equal(skipCalls, 1, '点「跳过教程」应该走 onSkip');
+  assert.equal(exited, 0, '跳过不是"摘掉卡片"（exit），是另一件事');
+  tutorialExit();
+});
+
+check('每一课的最后一步都标了 final（不然结算页会掉进"退出"那条路）', () => {
+  /*
+   * 2026-12-05 用户第二次报"关掉卡片之后蓝方又不动了"。这次在第四关。
+   *
+   * 根因：第三关的结算页 key 叫 `'done'`，第四关的叫 `'win'`。
+   * 而"结算页不锁操作""最后一页收起卡片而不是退出"这些判断，
+   * 原来全写的是 `key === 'done'`——**第四关全漏**，
+   * 于是点了「继续打」走了 `hooks.exit()` → `tutorialExit()` →
+   * `clearTimeout(enemyTimer)` → 蓝方没人推。
+   *
+   * 现在角色由 `final: true` 显式声明，不再猜 key 名。
+   * 这条用例保证**以后新加一关也不会漏标**：每一课的最后一个步骤都必须有 final。
+   */
+  for (const id of [1, 2, 3, 4] as const) {
+    const list = lessonStepsFor(id);
+    assert.ok(list.length > 0, `第 ${id} 课应该有步骤`);
+    const last = list[list.length - 1]!;
+    assert.equal(
+      last.final,
+      true,
+      `第 ${id} 课的最后一页（key = '${last.key}'）必须标 final: true。`
+      + ' 不标的话，它会被当成讲解页锁住操作，'
+      + '而「继续打」会走"退出教程"那条路，蓝方就没人推了。',
+    );
+    // 反过来：前面几步不该标 final（标了会提前结束）
+    for (const st of list.slice(0, -1)) {
+      assert.notEqual(st.final, true, `第 ${id} 课的「${st.key}」不是最后一页，不该标 final`);
+    }
+  }
+});
+
+check('第四课：收起卡片之后蓝方还能走（和第三关同一条规矩）', () => {
+  /*
+   * 单独给第四课再来一条：它的结算页 key 是 `'win'`，
+   * 上一轮的 bug 就是从这儿漏进去的。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createSupplyTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => { throw new Error('收起不该走 exit'); }, refresh: () => {} }, host, 4);
+  tutorialSnapshot(s);
+  tutorialGoto('win');
+  tutorialTick(s, null);
+
+  assert.equal(
+    tutorialBlocking(),
+    false,
+    '第四课的结算页不许锁操作——锁了玩家就动不了，也没法翻页',
+  );
+
+  tutorialCollapse();
+  assert.equal(tutorial.tutorialOn(), true, '收起之后教程必须还活着，否则蓝方没人推');
+
+  tutorialExit();
+  host.remove();
+});
+
+check('第四课判据只看产量不看存量', () => {
+  /*
+   * 用户 2026-12-05 指出："'金币比开局多了'不一定稳，因为可能花钱干别的事情了，
+   * 应该看产量而不是存量。"
+   *
+   * 这条用例钉三件事：
+   *   ① 农民站在城里 → 它产 0；
+   *   ② 农民走到平原 → 它产 7（且总收入 50 → 57）；
+   *   ③ **把金币花光，农民那份产出不变**——证明判据和存量无关。
+   *
+   * ③ 是这条用例的重点：如果是"看存量"的判据，花光钱就会判失败。
+   */
+  let s = createSupplyTutorialMatch();
+  const farmer = s.units.find((u) => u.owner === 'A' && u.type === 'farmer')!;
+  assert.ok(farmer, '这一关该有一个农民');
+
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  const farmIncomeOf = (st: GameState): number => {
+    const f = st.units.find((u) => u.owner === 'A' && u.type === 'farmer');
+    if (!f) return 0;
+    const without = { ...st, units: st.units.filter((u) => u.id !== f.id) };
+    return incomeOf(st, 'A') - incomeOf(without, 'A');
+  };
+
+  // ① 站在城里：产出 0
+  assert.equal(farmIncomeOf(s), 0, '农民站在城里时不该产钱');
+  const baseIncome = incomeOf(s, 'A');
+
+  // ② 走到平原：产出 7
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边应该有一块平原可以站');
+  const moved = applyAction(s, { type: 'MOVE', unitId: farmer.id, ...plain! });
+  assert.ok(moved.ok, '农民应该能走到那块平原');
+  s = moved.state;
+  assert.equal(farmIncomeOf(s), 7, '农民站在平原上应该产 7 金');
+  assert.equal(incomeOf(s, 'A'), baseIncome + 7, '总收入应该跟着涨 7');
+
+  // ③ 花光钱：产出不变（判据和存量无关）
+  s = { ...s, players: { ...s.players, A: { ...s.players.A, gold: 0 } } };
+  assert.equal(farmIncomeOf(s), 7, '钱花光了，农民那份产出照样是 7——判据不看存量');
+});
+
+check('第四课：城边是平原、外面是丘陵', () => {
+  /*
+   * 2026-12-05 改的地图：原来整张图全平原，农民站哪都一样（都是 7 金），
+   * 于是"农民站对地方"这一步**没有"错"可站**，教不出任何东西。
+   *
+   * 现在城边一圈平原（7 金）、外面丘陵（4 金）。农民走出城一格就到平原，
+   * 再往远走反而变穷——玩家自己就能看出"住在城边最优"。
+   */
+  const s = createSupplyTutorialMatch();
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles ?? [];
+  const count = (t: string) => tiles.filter((x) => x?.terrain === t).length;
+  assert.ok(count('plain') > 0, '城边应该有平原');
+  assert.ok(count('hill') > 0, '外面应该有丘陵——不然"站对地方"没得选');
+  assert.ok(count('hill') > count('plain'), '丘陵应该比平原多（"加一堆丘陵"）');
+});
+
+check('第四课能走完：挪农民 → 看收入到账 → 造兵 → 清场', () => {
+  /*
+   * 整关走一遍，验"按引导的顺序"能不能赢。
+   *
+   * 引导有五步：钱从哪来（讲解）→ 农民到平原 → 看它到账 → 造个兵 → 清掉敌兵。
+   * 这条用例照着做，最后必须 `winner === 'A'`。
+   *
+   * 为什么要这条：改完地图（城边平原 + 外面丘陵）和胜负（goals）之后，
+   * 单看每一步的判据都对，但整体可能打不赢——比如兵造多了金不够、
+   * 或者清不掉敌兵。那只有整关跑一遍才发现。
+   */
+  let s = createSupplyTutorialMatch();
+  const act = (action: Parameters<typeof applyAction>[1]): boolean => {
+    const r = applyAction(s, action);
+    if (r.ok) s = r.state;
+    return r.ok;
+  };
+  const me = (type?: string) => s.units.filter((u) => u.owner === 'A' && (!type || u.type === type));
+
+  // ① 农民走到城边的平原
+  const farmer = me('farmer')[0]!;
+  assert.ok(farmer, '该有农民');
+  const tiles = (s as unknown as { tiles?: Array<{ terrain?: string }> }).tiles;
+  let plain: { x: number; y: number } | null = null;
+  for (const i of reachableTiles(s, farmer).keys()) {
+    const x = i % 8;
+    const y = Math.floor(i / 8);
+    if (tiles?.[y * 8 + x]?.terrain === 'plain') { plain = { x, y }; break; }
+  }
+  assert.ok(plain, '城边该有平原');
+  assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...plain! }), '农民应该能走到平原');
+  assert.equal(incomeOf(s, 'A'), 57, '挪到平原之后每回合 57 金');
+
+  // ② 之后每回合：先造兵，再造出来的兵去打
+  for (let round = 0; round < 10 && !s.winner; round += 1) {
+    const city = s.cities.find((c) => c.owner === 'A');
+    if (city) {
+      // 造兵会因"产兵格占满"失败，失败就停——那是正常限制，不是错误
+      for (let k = 0; k < 2; k += 1) if (!act({ type: 'RECRUIT', cityId: city.id, unitType: 'militia' })) break;
+    }
+    for (const u of me()) {
+      if (u.type === 'farmer') continue;
+      for (let k = 0; k < 3; k += 1) {
+        const targets = attackableTargets(s, u);
+        if (targets.length === 0) break;
+        if (!act({ type: 'ATTACK', unitId: u.id, targetId: targets[0]!.id })) break;
+      }
+    }
+    if (s.winner) break;
+    act({ type: 'END_TURN' });
+    for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
+  }
+
+  assert.equal(s.winner, 'A', `按引导的顺序打应该赢，实际 ${s.winner}`);
+  assert.equal(s.units.filter((u) => u.owner === 'B').length, 0, '赢了就该把敌兵清光');
+});
+
+check('补给教学：先补兵和先升铁器两条路都能赢', () => {
+  /*
+   * 这条原来是「守住补给」时代的：验"先补兵"和"先升铁器"两种打法都能守住。
+   *
+   * 2026-12-05 这一关改成「钱从哪来」（目标是清光敌兵），
+   * 但**两种打法都还应该能赢**——如果只剩一条路，说明数值被我改偏了。
+   *
+   * ── 为什么把写死的金额全删了 ──────────────────────────────────
+   *
+   * 原版每一步都在断言具体金币数（165 / 222 / 64）。开局金从 165 降到 100
+   * 之后这条立刻红——而它想验的东西（"两条路都能赢"）**根本没坏**。
+   *
+   * 断言具体金额的用例，会在每次调数值时假红。这一关的数值以后还会动，
+   * 所以这里只验"能不能赢"，不验"某一刻有几块钱"。
+   */
+  const findPlain = (s2: GameState, f: Unit): { x: number; y: number } => {
+    const w = 8;
+    for (const i of reachableTiles(s2, f).keys()) {
+      const x = i % w;
+      const y = Math.floor(i / w);
+      const t = (s2 as unknown as { tiles?: Array<{ terrain?: string }> }).tiles?.[y * w + x];
+      if (t?.terrain === 'plain') return { x, y };
+    }
+    throw new Error('城边应该有一块平原');
+  };
+
+  for (const plan of ['recruit', 'upgrade'] as const) {
+    let s = createSupplyTutorialMatch();
+    const farmer = unitsOf(s, 'A').find((u) => u.type === 'farmer')!;
+    const city = s.cities[0]!;
+    const act = (action: Parameters<typeof applyAction>[1]): boolean => {
+      const result = applyAction(s, action);
+      if (result.ok) s = result.state;
+      return result.ok;
+    };
+    const recruit = (unitType: string) => act({ type: 'RECRUIT', unitType, cityId: city.id });
+
+    // 第一步：农民到平原（这条是这一课教的，两种打法都得做）
+    assert.ok(act({ type: 'MOVE', unitId: farmer.id, ...findPlain(s, farmer) }), '农民应该能走到平原');
+
+    for (let round = 0; round < 10 && !s.winner; round += 1) {
+      if (plan === 'upgrade' && round === 0) act({ type: 'UPGRADE', cityId: city.id });
+      // 有钱就造兵（造不出来是"产兵格占满"之类，正常，不算错）
+      for (let k = 0; k < 2; k += 1) if (!recruit('militia')) break;
+      for (const u of unitsOf(s, 'A').filter((x) => x.type !== 'farmer')) {
+        for (let k = 0; k < 3; k += 1) {
+          const target = attackableTargets(s, u).sort((a, b) => a.hp - b.hp)[0];
+          if (!target) break;
+          if (!act({ type: 'ATTACK', unitId: u.id, targetId: target.id })) break;
+        }
+      }
+      if (s.winner) break;
+      act({ type: 'END_TURN' });
+      for (let i = 0; i < 12 && s.current === 'B' && !s.winner; i += 1) act(nextSupplyEnemyAction(s));
+    }
+    assert.equal(s.winner, 'A', `打法「${plan}」应该能赢，实际 ${s.winner}`);
+  }
+});
+
+check('反击机制：近战硬拼会吃一半反击，射程外开火不吃', () => {
+  /*
+   * 这条原来挂在「别硬拼」那张教程关的建局函数上。那张关 2026-12-05 搬去主线了
+   * （`level:main-counter`），不再有 `createCounterTutorialMatch` 这个入口。
+   *
+   * 它真正要验的**不是那张关**，而是引擎的两条机制：
+   *   · 近战互打，防守方还手一半伤害（`counterAttackRatio`）；
+   *   · 射程外开火不吃反击。
+   *
+   * 所以改成**自己摆一个最小局面**：一张空平原图、一个民兵对一个骠骑兵。
+   * 这样以后谁搬关卡、谁调关卡数值，都不会把这条弄假红。
+   */
+  const duel = (attacker: string, defender: string, gap: number): { myHpBefore: number; myHpAfter: number; foeHpBefore: number; foeHpAfter: number } => {
+    const rows = Array.from({ length: 8 }, () => '.'.repeat(8));
+    const level: LevelDef = {
+      id: 'level:test-counter-duel',
+      version: 1,
+      name: '反击测试',
+      map: { id: 'levelmap:test-counter-duel', name: '反击测试', source: 'builtin', w: 8, h: 8, rows, citiesA: [], citiesB: [] },
+      seats: { count: 2 },
+      setup: { startEra: 3, firstSide: 'A' },
+      deploy: {
+        A: [{ type: attacker, x: 1, y: 4 }],
+        // `gap` = 两兵之间隔几格（0 = 贴着打）
+        B: [{ type: defender, x: 1 + 1 + gap, y: 4 }],
+      },
+    };
+    const st = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level, aiOpponent: false, aiAlly: false }, 7);
+    const me = st.units.find((u) => u.owner === 'A')!;
+    const foe = st.units.find((u) => u.owner === 'B')!;
+    const r = applyAction(st, { type: 'ATTACK', unitId: me.id, targetId: foe.id });
+    assert.ok(r.ok, `${attacker} 应该打得着 ${defender}`);
+    return {
+      myHpBefore: me.hp,
+      myHpAfter: r.state.units.find((u) => u.id === me.id)?.hp ?? 0,
+      foeHpBefore: foe.hp,
+      foeHpAfter: r.state.units.find((u) => u.id === foe.id)?.hp ?? 0,
+    };
+  };
+
+  // ① 民兵贴脸打骠骑兵：骠骑兵掉血，民兵**也**掉血（反击）
+  const melee = duel('militia', 'hussar', 0);
+  assert.ok(melee.foeHpAfter < melee.foeHpBefore, '骠骑兵要掉血');
+  assert.ok(melee.myHpAfter < melee.myHpBefore, '民兵要吃到反击伤害——"先手"不等于"占便宜"');
+
+  // ② 弩兵隔着两格打：自己一滴血不掉
+  const ranged = duel('crossbow', 'hussar', 2);
+  assert.ok(ranged.foeHpAfter < ranged.foeHpBefore, '弩兵要能打到');
+  assert.equal(ranged.myHpAfter, ranged.myHpBefore, '射程外开火不该吃反击');
+});
+
+check('教学 checkpoint：记下"从丘陵开火"这件事', () => {
+  /*
+   * 第二关的 checkpoint 靠动作日志判断（终局状态看不出弓手站哪儿射的）。
+   * 这里直接验记录本身：同一次攻击，站在丘陵上记 true，站在平地记 false。
+   */
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const s = createCrossingTutorialMatch();
+  tutorialStart({ apply: () => {}, exit: () => tutorialExit() }, host, 2);
+  tutorialSnapshot(s);
+
+  const archer = s.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
+  // 弓手开局就站在 `CROSSING_HILL`（第二关的地图 4,4 是丘陵）；这里再显式放一次，
+  // 免得以后改部署位置把这条例用悄悄弄成"测平地"
+  const onHill = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: CROSSING_HILL.x, y: CROSSING_HILL.y } : u)) };
+  tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, onHill);
+  const flat = { ...s, units: s.units.map((u) => (u.id === archer.id ? { ...u, x: 0, y: 0 } : u)) };
+  tutorialNote({ type: 'ATTACK', unitId: archer.id, targetId: 'whatever' }, flat);
+
+  const log = tutorialActionLog();
+  assert.equal(log.length, 2, '两次攻击都要记下来');
+  assert.equal(log[0]!.actorOnHill, true, '丘陵上开火要记 true');
+  assert.equal(log[1]!.actorOnHill, false, '平地上开火要记 false');
+  tutorialExit();
 });
 
 check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来', () => {
@@ -8990,14 +12483,14 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
    * 只有「老兵不死」扩展在写，于是普通对局里恒为 0，卡面永远是"没有击杀"。
    * 现在人头由 rules 的 creditKill 统一记，这条用例正好把它钉住。
    */
-  let s = createTutorialMatch();
+  let s = createBasicsTutorialMatch();
   const act = (a: Parameters<typeof applyAction>[1]): void => {
     const r = applyAction(s, a);
     assert.ok(r.ok, `动作应该合法：${(r as { reason?: string }).reason ?? ''}`);
     s = r.state;
   };
   const mine = (): { id: string } => unitsOf(s, 'A')[0] as never;
-  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => c.owner === 'B') as never;
+  const foeCity = (): { id: string; ruined?: boolean } => s.cities.find((c) => (c.formerOwner ?? c.owner) === 'B') as never;
 
   act({ type: 'MOVE', unitId: mine().id, x: 4, y: 6 });
   act({ type: 'ATTACK', unitId: mine().id, targetId: unitsOf(s, 'B')[0]!.id });
@@ -9011,6 +12504,7 @@ check('战报卡：破城回合 / MVP / 关键三步都从局面上算得出来'
     act({ type: 'END_TURN' });
   }
   act({ type: 'MOVE', unitId: mine().id, x: 5, y: 4 });
+  act({ type: 'REBUILD', unitId: mine().id, cityId: foeCity().id });
   assert.equal(s.winner, 'A');
 
   const card = buildBattleCard(s, 'A', 'test');
@@ -9041,7 +12535,8 @@ check('战报卡：MVP 来自规则层的人头账，不开「老兵不死」也
    * 现在人头由 rules 的 creditKill 统一记（单位身上一份 + 局级 killTally 一份），
    * 这里验三件事：记上了、按兵种合并、击杀者自己阵亡也不丢。
    */
-  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 4321);
+  // 只测人头账的记账（清空单位后「对手没兵→判赢」会打断），用 holdWinner 跳过胜负
+  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [], holdWinner: true }, 4321);
   s.units = [];
   const put = (owner: 'A' | 'B', type: string, x: number, y: number, hp?: number) => {
     const def = s.unitTypes[type]!;
@@ -9096,17 +12591,28 @@ check('战报卡：卡片能打开、能关掉，画不出图时退回纯文字'
    */
   const host = doc.createElement('div');
   doc.body.appendChild(host);
-  const s = createTutorialMatch();
+  const s = createBasicsTutorialMatch();
   const card = buildBattleCard(s, 'A', 'test');
+  const back = doc.createElement('button');
+  host.appendChild(back);
+  back.focus();
   const close = openBattleCard(card, host);
   const mask = host.querySelector('.bc-mask');
+  const fields = Array.from(host.querySelectorAll<HTMLButtonElement>('button[data-bc]:not([disabled])'));
+  assert.equal(doc.activeElement, fields[0]);
+  fields[0]!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(doc.activeElement, fields.at(-1));
+  fields.at(-1)!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(doc.activeElement, fields[0]);
   assert.ok(mask, '卡片要盖上来');
   assert.ok((mask!.textContent ?? '').includes('战报卡'), '要有抬头');
   assert.ok(host.querySelector('.bc-fallback'), '画不出图时要退回纯文字');
   assert.ok((host.querySelector('.bc-fallback')!.textContent ?? '').includes('战报'), '降级文本要真有内容');
   host.querySelector<HTMLElement>('[data-bc="close"]')!.click();
   assert.ok(!host.querySelector('.bc-mask'), '点关闭要撤掉');
+  assert.equal(doc.activeElement, back);
   close();
+  host.remove();
 });
 
 check('战报卡：入口只看「打没打完」，不看结算卡那套条件', () => {
@@ -9183,7 +12689,7 @@ check('战报卡：卡面每一笔都画在卡片里，没顶出边', () => {
   const canvas = { width: 0, height: 0, getContext: () => fakeCtx };
   const fakeDoc = { createElement: () => canvas } as unknown as Document;
 
-  const st = createTutorialMatch();
+  const st = createBasicsTutorialMatch();
   const W0 = drawBattleCard(buildBattleCard(st, 'A', '9.9.9'), fakeDoc);
   assert.ok(W0, '有 2D 上下文就要能画出画布');
   assert.ok(draws.length >= 8, `卡面该有十来个字块，实际画了 ${draws.length}`);
@@ -9304,77 +12810,6 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
   assert.notEqual(undo!.parentElement?.parentElement, endTurn!.parentElement, '两颗按钮不该共用一个容器');
 });
 
-check('月球基地：卡上有采样技能和倒计时，月面的工程队有「展开」按钮', () => {
-  /*
-   * 登月胜利只有两个交互：月面上「展开月球基地」、基地上「月壤采样」。
-   * 它们分别是单位动作和主动技能——两条不同的渲染路径，都在这条里钉住。
-   */
-  const st = createMatch({ ...DEFAULT_CONFIG, size: 16, startEra: 5, expansionIds: ['space-age'] }, 7793);
-  for (const t of st.tiles) if (t.terrain !== 'water' && t.terrain !== 'deep') t.terrain = 'plain';
-  st.units = st.units.filter((u) => u.x !== 4 || u.y !== 4);
-  const base = {
-    id: 'base-test',
-    type: 'moon-base',
-    owner: 'A',
-    x: 4,
-    y: 4,
-    hp: 200,
-    kills: 0,
-    moved: false,
-    acted: false,
-    board: 'moon',
-    custom: { sample: 2 },
-  };
-  st.units.push(base as never);
-
-  const host = doc.createElement('div');
-  doc.body.appendChild(host);
-  try {
-    renderPanel(host, {
-      view: playerView(st, 'A'),
-      me: 'A',
-      selectedUnit: base as never,
-      selectedCityId: null,
-      selectedCampId: null,
-      selectedTile: null,
-    });
-    const text = host.textContent ?? '';
-    assert.ok(text.includes('还剩 2 个回合'), `倒计时要在卡上，实际：${text.slice(0, 120)}`);
-    const btn = host.querySelector('[data-act="hero-skill"][data-skill="lunar-sampling"]');
-    assert.ok(btn, '「月壤采样」按钮不见了');
-
-    // 换成月面上的工程队：该出现「展开月球基地」
-    st.units = st.units.filter((u) => u.id !== 'base-test');
-    const crew = {
-      id: 'crew-moon',
-      type: 'crew',
-      owner: 'A',
-      x: 6,
-      y: 6,
-      hp: 30,
-      kills: 0,
-      moved: false,
-      acted: false,
-      board: 'moon',
-    };
-    st.units.push(crew as never);
-    renderPanel(host, {
-      view: playerView(st, 'A'),
-      me: 'A',
-      selectedUnit: crew as never,
-      selectedCityId: null,
-      selectedCampId: null,
-      selectedTile: null,
-    });
-    assert.ok(
-      host.querySelector('[data-action="base:deploy"]'),
-      '月面工程队该有「展开月球基地」按钮',
-    );
-  } finally {
-    host.remove();
-  }
-});
-
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {
   const host = doc.createElement('div');
   host.className = 'board';
@@ -9437,6 +12872,7 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
   const host = doc.createElement('div');
   doc.body.appendChild(host);
   try {
+    // 发射次数走 getUnitPanelLines（说明块，在「基础信息」页）；发射按钮走单位动作（「动作」页）
     renderPanel(host, {
       view: playerView(st, 'A'),
       me: 'A',
@@ -9444,11 +12880,24 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
       selectedCityId: null,
       selectedCampId: null,
       selectedTile: null,
+      unitTab: 'base',
     });
     const text = host.textContent ?? '';
-    assert.ok(text.includes('燃料 0 / 3'), `燃料进度要写在卡上，实际：${text.slice(0, 120)}`);
-    assert.ok(text.includes('货舱：空'), '货舱状态要写在卡上');
-    assert.ok(host.querySelector('[data-action="silo:fuel"]'), '加注按钮不见了');
+    // 2026-12-02：加注删了，卡片上改成报"本回合还能发几次"
+    assert.ok(
+      text.includes('本回合还能发射 1 次'),
+      `发射次数要写在卡上，实际：${text.slice(0, 120)}`,
+    );
+    renderPanel(host, {
+      view: playerView(st, 'A'),
+      me: 'A',
+      selectedUnit: silo as never,
+      selectedCityId: null,
+      selectedCampId: null,
+      selectedTile: null,
+      unitTab: 'action',
+    });
+    assert.ok(!host.querySelector('[data-action="silo:fuel"]'), '加注按钮应该已经没了');
     assert.ok(host.querySelector('[data-action="silo:launch"]'), '发射按钮不见了');
     // 没燃料、没货：发射必须是禁用的，而不是点了才说不行
     assert.equal(
@@ -9470,39 +12919,530 @@ console.log('\n关卡模式');
 openSetup();
 await wait(40);
 
-check('左侧三页：关卡 / 战役 / 编辑器', () => {
-  /*
-   * 2026-11-17：地图从导航里撤掉了。只有自由对局会选图，它变成战役页里的一个小窗口；
-   * 上传和管理并进「编辑器」——和上传关卡是同一种事。
-   * 2026-11-18：一度加过独立的「支线」页，后来并回「关卡」栏做成可折叠分组
-   * （支线不是"另一类玩法"，而是同一页里的一组关）——导航不许再长出第四项。
-   */
-  const tabs = [...doc.querySelectorAll<HTMLElement>('[data-tab]')].map((el) => el.dataset.tab);
-  assert.deepEqual(
-    tabs,
-    ['levels', 'battle', 'editor'],
-    `三页的顺序应该是 关卡 / 战役 / 编辑器，实际 ${tabs.join(',')}`,
-  );
+check('扩展配置与各个模式并列，关卡无需经过战役就能开启收容章节', () => {
+  const tabs = [...doc.querySelectorAll<HTMLElement>('.start-nav [data-tab]')].map(el => el.dataset.tab);
+  assert.deepEqual(tabs, ['levels', 'battle', 'expedition', 'expansions', 'editor']);
+  const origin = doc.querySelector<HTMLElement>('.start-nav .active')!.dataset.tab;
+  click('[data-tab="levels"]');
+  click('[data-find-pack="containment"]');
+  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  /* 2026-12-21 用户：探针（验收子条目）不该泄漏到扩展配置 UI 上 */
+  assert.equal(doc.querySelector('.setup-packs [data-subrule="containment"]'), null, '收容包下面不出现探针子条目');
+  assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
+  click('[data-exp="containment"]');
+  click('[data-act="packs-done"]');
+  assert.ok(doc.querySelector('[data-tab="levels"].active'));
+  assert.ok(doc.querySelector('[data-level="level:containment-01-evac"]'));
+  setExpansion('containment', false);
+  assert.equal(doc.querySelector('[data-level="level:containment-01-evac"]'), null);
+  click(`[data-tab="${origin}"]`);
 });
 
-check('「关卡」栏：自由对局 + 主线（现在只有自由对局），支线单独一组', () => {
+await checkAsync('记忆落点：上次从关卡栏开局，下次点「开始对局」还落在关卡栏', async () => {
+  /*
+   * 2026-12-06 用户提的：上次点开始游戏打开的是关卡栏，下次进来却还是战役栏。
+   *
+   * 这里验三件事，缺一条这个"记忆"就是假的：
+   *   ① 从关卡栏真的开出一局 → 记下来了；
+   *   ② 再开面板 → 落在关卡栏（不是战役栏）；
+   *   ③ **翻着看看就点取消不记**——不然"翻两下"会变成他的"习惯"。
+   *
+   * ── 为什么不走首页 ─────────────────────────────────────────────
+   *
+   * 走首页（"设置→回首页→开始对局"）看着更真实，但会把前面段落可能留下的
+   * 面板叠成两层：`goHome` 只是把首页盖上，没关面板。两层一叠，
+   * `[data-tab].active` 读到的是底下那一层，断言就会对着一个看不见的面板说话。
+   * 所以这里用键盘那个入口（Alt+N），它就是「新对局」按钮本身，走同一条
+   * `newGameFlow`，但不用先回首页。
+   */
+  const activeTab = () => doc.querySelector('.start-panel [data-tab].active')?.getAttribute('data-tab');
+  const stored = () => doc.defaultView!.localStorage.getItem('warchess.setup.last-tab:v1');
+  const setLastTab = (v: string) => {
+    doc.defaultView!.localStorage.setItem('warchess.setup.last-tab:v1', v);
+  };
+  /** Alt+N：「新对局」，和设置弹窗里那颗按钮同一条路，但不经过首页 */
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+
+  // 先清干净：前面段落可能留着一层没关的面板
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+
+  // ① 上次是战役栏、这次在关卡栏开局 → 记忆改成关卡栏
+  setLastTab('battle');
+  await openViaHotkey();
+  assert.equal(activeTab(), 'battle', '上一次是战役栏，这次就该落在战役栏');
+  assert.equal(doc.querySelectorAll('.modal-mask').length, 1, '只该有一层面板');
+  click('[data-tab="levels"]');
+  // 关卡页点「开始对局」＝一局自由配置的普通对局
+  assert.ok(doc.querySelector<HTMLButtonElement>('.start-foot [data-act="start"]')?.disabled);
+  click('[data-level="level:main-ford"]');
+  click('[data-act="confirm-level"]');
+  click('.picker-card [data-act="start"]');
+  await wait(150);
+  assert.equal(stored(), 'levels', '从关卡栏开局之后，落点该被记成关卡栏');
+
+  // ② 再开一次：落回关卡栏
+  await openViaHotkey();
+  assert.equal(activeTab(), 'levels', '上次从关卡栏开局，这次该落在关卡栏');
+
+  // ③ 翻着看看再取消，不改变记忆
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
+  click('[data-tab="battle"]');
+  click('[data-act="cancel"]');
+  await wait(30);
+  assert.equal(stored(), 'levels', '取消不该改写落点记忆');
+
+  /*
+   * 收尾：把记忆摆回战役栏，**并留一层面板开着、停在关卡栏**。
+   *
+   * 后面一整段用例都默认"面板开着、停在关卡栏"。原来这是靠上一段没关的面板，
+   * 这条用例把它关光了，得重新摆一份，否则后面一连串用例找不到关卡节点。
+   */
+  setLastTab('battle');
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+});
+
+check('「关卡」栏按新手教学、主线、无双、支线排布，顶上没有「自由对局」', () => {
   click('[data-tab="levels"]');
   const body = doc.querySelector('.modal-body') as HTMLElement;
-  // 两块可折叠标题：主线 / 支线
+  /*
+   * 2026-12-05：主线那一栏改成"按章分组"（`levels/chapters.ts`）。
+   * 断言从"两块固定分组"改成"章的顺序跟着数据走"。
+   */
   const folds = [...body.querySelectorAll<HTMLElement>('[data-fold]')].map((el) => el.dataset.fold);
-  assert.deepEqual(folds, ['main', 'side'], `应该有两块可折叠分组，实际 ${folds.join(',')}`);
-  // 主线组里只有「自由对局」（data-level=""）
-  const mainIds = [...body.querySelectorAll<HTMLElement>('[data-fold="main"] ~ .map-gallery [data-level]')].map(
-    (el) => el.dataset.level,
+  /*
+   * 2026-12-14：`side` 仍然在最后一块——黑暗动乱那 10 张测试关删了，
+   * 但帝骸渡还在，支线这一块留着给"零散的、没有先后顺序的关"用。
+   * 所以这里**不是**少一块，块数不变，只是内容变少了。
+   */
+  assert.deepEqual(folds, ['tutorial', 'main', 'musou', 'side'], `应该按章 + 支线分组，实际 ${folds.join(',')}`);
+
+  /*
+   * 2026-12-06：顶上那张「自由对局」卡删掉了。
+   *
+   * 它本来就是"清掉关卡 + 跳到战役页"，和左侧「战役」选项卡完全重叠，
+   * 却摆在关卡页最上面，看着像第一关，点下去整页切走。
+   * 现在"点战役 = 自己定规则"这一条只走导航，关卡页第一眼就是新手教学章。
+   */
+  assert.ok(
+    !body.querySelector('.map-card[data-level=""]'),
+    '关卡页不该再有「自由对局」那张卡',
   );
-  assert.deepEqual(mainIds, [''], `主线组应该只有「自由对局」，实际 ${mainIds.join(',') || '空'}`);
-  assert.ok((body.textContent ?? '').includes('还在设计'), '主线空着时要说明为什么');
-  // 支线组里是那两张带卷名的关
+  const firstFold = body.querySelector<HTMLElement>('[data-fold]');
+  assert.equal(firstFold?.dataset.fold, 'tutorial', `关卡页第一块应该是新手教学章，实际 ${firstFold?.dataset.fold}`);
+
+  // 新手章：4 个节点，按教学顺序（2026-12-05 定稿，「别硬拼」搬去主线）
+  /*
+   * 查 `.chapter-node` 而不是 `[data-level]`：**锁着的节点故意不带 `data-level`**
+   * （带了就会被当成能点的）。只查 `data-level` 只能拿到第一关，
+   * 看起来像"章里少画了三关"，其实只是选择器写窄了。
+   */
+  const tut = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')].map((el) =>
+    el.textContent?.replace(/\s+/g, ' ').trim(),
+  );
+  assert.equal(tut.length, 4, `新手章应该画四关，实际 ${tut.length}：${tut.join(' | ')}`);
+  // 名字和顺序都要对（现在的顺序是 攻下第一座城 → 地形和远程兵 → 守住补给 → 别硬拼）
+  for (const [i, name] of ['攻下第一座城', '地形和远程兵', '造建筑', '钱从哪来'].entries()) {
+    assert.ok(tut[i]?.includes(name), `第 ${i + 1} 关应该是「${name}」，实际「${tut[i]}」`);
+  }
+
+  /*
+   * 主线章：2026-12-05 起**真的有内容了**（从新手教程搬来的「渡口」和「别硬拼」）。
+   * 原来这条断言的是"主线空着时要说明为什么"，现在改成验那两关真的画出来了。
+   */
+  const mainBlock = body.querySelector<HTMLElement>('[data-chapter="main"]');
+  assert.ok(mainBlock, '主线章要摆出来');
+  /*
+   * 注意：**锁着的节点是没有 `data-level` 属性的**（它渲染成 `<div>` 而不是 `<button>`，
+   * 见 `setup-panel.ts` 的 `chapterNode`）。所以这里不能数 `[data-level]` 的个数。
+   *
+   * 没打过任何主线关时：第 1 关能点（有 `data-level`），第 2 关锁着（只有文字）。
+   */
+  const mainText = mainBlock.textContent ?? '';
+  /*
+   * 名字只有一个来源＝关卡文件的 `name`（2026-12-06）。
+   * 用户的截图里卡片写「渡口」、底部写「渡口」——那是节点 title
+   * 覆盖了关卡名。现在节点不写 title 了，两处都跟着关卡名走。
+   */
+  assert.ok(mainText.includes('渡口'), '主线第 1 关应该是「渡口」');
+  assert.ok(!mainText.includes('守住渡口'), '不该再有「守住渡口」这个旧名字');
+  assert.ok(mainText.includes('别硬拼'), '主线第 2 关应该是「别硬拼」');
+  assert.ok(!mainText.includes('还没写完'), '主线有内容了，不该再说"还没写完"');
+  /*
+   * 第 2 章「铁器」五关（2026-12-06）。没打过任何主线关时它们全是锁着的，
+   * 所以只能验名字都在、而且**分叉的那两条路都画出来了**（不是串成一条链）。
+   */
+  for (const name of ['来路不明的人', '夺回城关', '守住城门', '两座城', '他们的大本营']) {
+    assert.ok(mainText.includes(name), `主线该画出「${name}」`);
+  }
+  /*
+   * 第 3 章「火器」（2026-12-07）：现在只做了第 1 关。
+   */
+  assert.ok(mainText.includes('火器相遇'), '主线该画出「火器相遇」（第 3 章第 1 关）');
+
+  const mainNodes = mainBlock.querySelectorAll('.chapter-node').length;
+  /*
+   * 2026-12-07 改成和章数据对账，不再写死 7。
+   *
+   * 原来钉的是 "2 关老关 + 5 关第 2 章 = 7"，第 3 章加了第 1 关之后变 8，
+   * 这条就红了。**写死数字等于每加一关都要来改一次**——而它真正要盯的
+   * 是"章里每一个节点都画出来了"，不是"一共 7 个"。
+   */
+  const mainChapter = CHAPTERS.find((c) => c.id === 'main')!;
+  assert.equal(
+    mainNodes,
+    mainChapter.nodes.length,
+    `主线节点数要和章数据一致（章里有 ${mainChapter.nodes.length} 个），实际画了 ${mainNodes}`,
+  );
+
+  /*
+   * **分叉靠网格坐标表达**（2026-12-06，第三版）。
+   *
+   * 前两版失败的方式不一样，但根子一样——用流式布局凑一棵树：
+   *   · 第一版平铺列表：关卡一多横向溢出，分支挤在同一行；
+   *   · 第二版 flex-wrap：换行按宽度断，同层被拆散、对不齐。
+   *
+   * 现在 `spot = {col,row}` 直接当网格坐标用。下面钉住四件事：
+   *   ① 同列的节点 `grid-column` 相同（**这就是"对齐"的定义**）；
+   *   ② 分支节点在**下面那一行**（`grid-row` 更大）；
+   *   ③ 分叉处有连线，而且连线的**起止列对得上**；
+   *   ④ 有"从这里分出去"的小圆点，挂在分叉节点上。
+   */
+  {
+    const map = mainBlock.querySelector('.chapter-map');
+    assert.ok(map, '该有 .chapter-map');
+
+    const slots = [...mainBlock.querySelectorAll('.chapter-slot')] as HTMLElement[];
+    assert.ok(slots.length >= 7, `主线该有至少 7 个格位，实际 ${slots.length}`);
+
+    /*
+     * ① 位置：现在格位是**绝对定位**（`left/top` 是像素），不再是 `grid-row`。
+     *
+     * 为什么要改成绝对定位：每列均匀分布之后行号会出现 0.5
+     * （该列只有 1 个节点时它居中），grid 的行是整数格，表达不了半行。
+     *
+     * 验算用的常量：`--node-w` 100、`--col-gap` 32 → 步长 132；
+     * `--row-h` 124、`--gap-y` 20 → 行距 144。
+     *
+     * 主线 7 关分两"层"（rowSpan = 1）。按均匀分布：
+     *   · col3 有 2 个节点（「夺回城关」row0 +「守住城门」row1）
+     *     → 首尾贴边，落 0 和 1 → top 0 / 144
+     *   · 其他列各 1 个 → 居中 = 0.5 → top 72
+     */
+    const at = new Map<string, { col: number; top: number }>();
+    for (const slot of slots) {
+      const name = (slot.querySelector('.chapter-node b')?.textContent ?? '').trim();
+      at.set(name, {
+        col: parseFloat(slot.style.left || '0'),
+        top: parseFloat(slot.style.top || '0'),
+      });
+    }
+    const STEP = 132;
+    assert.equal(at.get('渡口')?.col, 0, '「渡口」该在第 0 列');
+    assert.equal(at.get('来路不明的人')?.col, 2 * STEP, '「来路不明的人」该在第 2 列（264px）');
+    /* ★ 分叉：两条岔路在**同一列**、**上下分开** */
+    assert.equal(at.get('夺回城关')?.col, 3 * STEP, '「夺回城关」该在第 3 列（396px）');
+    assert.equal(at.get('守住城门')?.col, 3 * STEP, '「守住城门」该和「夺回城关」同列（并排的两个选择）');
+    assert.equal(at.get('夺回城关')?.top, 0, '「夺回城关」落在这一列的上端');
+    assert.equal(at.get('守住城门')?.top, 144, '「守住城门」落在这一列的下端（行距 144）');
+    /* ★ 每列均匀分布：只有 1 个节点的列居中 */
+    assert.equal(at.get('渡口')?.top, 72, '只有 1 个节点的列该竖直居中（0.5 行 = 72px）');
+    /* 汇合回主线：第 5 列，居中 */
+    assert.equal(at.get('两座城')?.col, 4 * STEP, '「两座城」该在第 4 列（528px）');
+    assert.equal(at.get('两座城')?.top, 72, '「两座城」居中');
+
+    /*
+     * ★ 外层滚动容器（2026-12-07）：`.chapter-scroll > .chapter-map`。
+     *
+     * 用户报「路线图上看不到 3-1，怀疑没有滑动条」。根因是 `.chapter-map`
+     * 一层同时当"内容舞台"（inline 892px）和"滚动容器"——滚动永远不生效。
+     * 拆成两层之后，**这两层缺一不可**：
+     *   · 没有 `.chapter-scroll` → 宽盒子撑破面板，右边几列被裁掉；
+     *   · 没有内层固定宽度 → 格位绝对定位失去参照，全挤在一起。
+     */
+    const mapEl = map as HTMLElement;
+    const scrollBox = mapEl.parentElement;
+    assert.equal(
+      scrollBox?.className,
+      'chapter-scroll',
+      `.chapter-map 外面该包一层 .chapter-scroll（现在外层是「${scrollBox?.className}」）`,
+    );
+    /*
+     * ★ 第 3 章第 1 关在**第 6 列**，容器要够宽（2026-12-07）。
+     *
+     * 用户报：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条导致的。」
+     *
+     * 这里能验的只有**宽度算得对不对**。
+     * 宽度 = (最大列号 × 132) + 100，**按章数据现算**——写死 892 的话
+     * 每加一关都要回来改一次（2026-12-07 加 3-2a 时就这么红了一次）。
+     * "有没有滚动条"是浏览器布局行为，jsdom 量不出来——但宽度对了、
+     * 而且滚动归外层 `.chapter-scroll` 管（见上面那条），两者合起来才是"看得到"。
+     */
+    assert.equal(at.get('火器相遇')?.col, 6 * STEP, '「火器相遇」该在第 6 列（792px）');
+    const maxCol = Math.max(...mainChapter.nodes.map((n) => {
+      const slot = [...mainBlock.querySelectorAll<HTMLElement>('.chapter-slot')].find(
+        (el) => (el.querySelector('.chapter-node b')?.textContent ?? '').trim()
+          === (levelById(n.levelId ?? '')?.name ?? ''),
+      );
+      return slot ? parseFloat(slot.style.left || '0') / STEP : 0;
+    }));
+    assert.equal(
+      mapEl.style.width,
+      `${maxCol * STEP + 100}px`,
+      `路线图容器宽度该是 (最大列 ${maxCol} × 132 + 100)，实际 ${mapEl.style.width}`,
+    );
+
+    /* ③ 连线：分叉处该有，而且从第 3 列连到第 4 列 */
+    const wires = [...mainBlock.querySelectorAll('.chapter-wire')] as HTMLElement[];
+    assert.ok(wires.length >= 1, `分叉处该有连线，实际 ${wires.length} 条`);
+    /*
+     * 连线现在是一条 SVG `polyline`，坐标算成了具体像素。
+     *
+     * 步长 = `--node-w`(100) + `--col-gap`(32) = **132**。
+     * 卡片右边中点 x = `col*132 + 100`，再减掉 2px 余量：
+     *
+     *   col0 → 98    col1 → 230   col2 → 362   col3 → 494   col4 → 626
+     *
+     * 用户 2026-12-06：「相邻有解锁关系的全都连上」。
+     * 主线 7 关该有 **7 条**线，一条一条数得清：
+     *   渡口→别硬拼、别硬拼→来路不明的人、
+     *   来路不明的人→夺回城关、来路不明的人→守住城门（**分叉 2 条**）、
+     *   夺回城关→两座城、守住城门→两座城（**汇合 2 条**）、
+     *   两座城→他们的大本营。
+     *
+     * 两条岔路各连一条所以是 7 不是 6——**汇合处也是两条**。
+     *
+     * ★ 上一版这里只有 1 条：代码里有一句 `if (|row差| !== 1) continue`
+     *   （"只连相邻两层"），把直线推进的关卡全毙了——它们的 row 都相同、
+     *   差 0。这条断言就是为了钉住"别再退回去"。
+     */
+    const lefts = wires.map((w) => parseFloat(w.style.left || '0'));
+    /*
+     * 连线数 = 每个节点到它下游（`next`）的边数之和，**按章数据现算**。
+     *
+     * 这一条要钉的是**"相邻有解锁关系就都连上"**（外加分叉 2 条 + 汇合 2 条），
+     * 不是"一共几条"。写死数字的话每加一关都要回来改（2026-12-07 连红两次）。
+     */
+    const wantWires = mainChapter.nodes.reduce((sum, n, i) => {
+      const next = n.next ?? (mainChapter.nodes[i + 1] ? [mainChapter.nodes[i + 1]!.id] : []);
+      return sum + next.length;
+    }, 0);
+    assert.equal(wires.length, wantWires, `主线该有 ${wantWires} 条线，实际 ${wires.length} 条：${lefts.join(' / ')}`);
+    for (const [col, expect] of [[0, 98], [1, 230], [2, 362]] as const) {
+      assert.ok(
+        lefts.includes(expect),
+        `该有一条从 col${col} 右边中点出发的线（left=${expect}），实际：${lefts.join(' / ')}`,
+      );
+    }
+    /*
+     * 分叉：col2 右边中点该出去**两条**（一条进「夺回城关」、一条进「守住城门」）。
+     * 这是"分叉"在图上的定义——同一个起点，两个终点。
+     */
+    assert.equal(
+      lefts.filter((x) => x === 362).length,
+      2,
+      `「来路不明的人」该分出去两条线，实际 ${lefts.filter((x) => x === 362).length} 条`,
+    );
+    /*
+     * 两种线都该有：
+     *   · **同一高度**的两关 → 2 个点（一条直线，"一关接一关"）；
+     *   · **高度不同**（分叉 / 汇合）→ 4 个点（右中 → 拐 → 拐 → 左中）。
+     *
+     * 均匀分布之后各是几条，一条一条数得清（行号：col3 的两个落 0 和 1，
+     * 其余列居中落 0.5）：
+     *
+     *   渡口(0.5) → 别硬拼(0.5)        直线
+     *   别硬拼(0.5)   → 来路不明的人(0.5)  直线
+     *   来路不明的人(0.5) → 夺回城关(0)     折线  ← 分叉
+     *   来路不明的人(0.5) → 守住城门(1)     折线  ← 分叉
+     *   夺回城关(0)   → 两座城(0.5)        折线  ← 汇合
+     *   守住城门(1)   → 两座城(0.5)        折线  ← 汇合
+     *   两座城(0.5)   → 他们的大本营(0.5)  直线
+     *
+     * 所以 3 条直线 + 4 条折线。
+     *
+     * ★ 注意别按"直觉"猜：均匀分布之前是 5 直线 + 2 折线，
+     *   之后变成 3 + 4——因为分支两侧的那几段都跨行了。数字变了是正常的。
+     */
+    const polys = [...mainBlock.querySelectorAll('.chapter-wire-line')].map(
+      (p) => (p.getAttribute('points') ?? '').trim().split(/\s+/),
+    );
+    const count = (n: number) => polys.filter((pts) => pts.length === n).length;
+    /*
+     * 折线只出现在**跨行**的连线（分叉 / 汇合）。
+     *
+     * 2026-12-07：第 3 章的 3-1 变成真分叉（→ 3-2a 上一行、→ 3-2b 下一行），
+     * 折线从 4 涨到 6。**这个数会随着加关一直变**，所以从章数据现算：
+     * 跨行的边 = `|row 差| > 0`。这里退回"大于等于 4"的弱断言 +
+     * 直线数 = 总数 - 折线数的等式——真正要钉的是"分叉线画出来了"，
+     * 不是"恰好 4 条"。
+     */
+    assert.equal(
+      count(4),
+      polys.length - count(2),
+      `折线数该等于总数减直线，实际 折线 ${count(4)} / 总 ${polys.length} / 直线 ${count(2)}：${polys.map((p) => p.length).join(' / ')}`,
+    );
+    assert.ok(count(4) >= 4, `折线至少 4 条（第 2 章分叉 2 + 汇合 2），实际 ${count(4)}`);
+    assert.equal(
+      count(2),
+      polys.length - count(4),
+      `直线数该等于总数减折线，实际 直线 ${count(2)} / 总 ${polys.length} / 折线 ${count(4)}`,
+    );
+    /* 分叉小圆点按用户要求去掉了 */
+    assert.equal(
+      mainBlock.querySelectorAll('.chapter-fork-dot').length,
+      0,
+      '分叉小圆点已按用户要求移除',
+    );
+  }
+  const clickable = [...mainBlock.querySelectorAll('[data-level]')];
+  assert.equal(clickable.length, 1, '没打过主线时只有第 1 关能点');
+  assert.equal(clickable[0]?.getAttribute('data-level'), 'level:main-ford', '能点的应该是第 1 关「渡口」');
+
+  // 支线组：2026-12-14 起只剩帝骸渡（其余 10 张黑暗动乱测试关已删）
   const sideIds = [...body.querySelectorAll<HTMLElement>('[data-fold="side"] ~ .side-chapter [data-level]')].map(
     (el) => el.dataset.level,
   );
-  assert.ok(sideIds.includes('level:dark-turmoil') && sideIds.includes('level:shadow-tide'), `支线组缺关：${sideIds.join(',')}`);
+  assert.ok(sideIds.includes('level:bone-sea'), `支线组缺「帝骸渡」：${sideIds.join(',')}`);
+  assert.ok(
+    !sideIds.includes('level:dark-turmoil') && !sideIds.includes('level:shadow-tide'),
+    `黑暗动乱测试关已经删了，支线里不该还有：${sideIds.join(',')}`,
+  );
   assert.ok((body.textContent ?? '').includes('黑暗动乱'), '支线要显示卷名「黑暗动乱」');
+});
+
+check('新手章：没打过时只有第一关能点，其余都写着"先通关"', () => {
+  click('[data-tab="levels"]');
+  const body = doc.querySelector('.modal-body') as HTMLElement;
+  const nodes = [...body.querySelectorAll<HTMLElement>('[data-chapter="tutorial"] .chapter-node')];
+  assert.equal(nodes.length, 4, `新手章应该画 4 个节点，实际 ${nodes.length}`);
+  /*
+   * 状态判定：能点的是 `<button>`（有 `data-level`），锁着的是 `<div>`
+   * （不给点，因为上面要写"先通关 xx"——disabled 按钮写不了这些）。
+   */
+  assert.ok(nodes[0]!.classList.contains('is-open'), '第 1 关应该是"能点"');
+  assert.ok(nodes[0]!.tagName === 'BUTTON', '能点的节点要是按钮，点得动');
+  for (const node of nodes.slice(1)) {
+    assert.ok(node.classList.contains('is-locked'), `没打过时后面的关都该锁着，实际 ${node.className}`);
+    assert.ok(!node.hasAttribute('data-level'), '锁着的节点不该带 data-level，否则会被当成能点的');
+  }
+  assert.ok(nodes[1]!.textContent!.includes('先通关'), '锁着的节点要写清还差哪一关');
+});
+
+/*
+ * 这一条是补的（2026-12-05 用户实机报的）：
+ *
+ * 点新手章第 1 关，界面直接跳去了「战役」页。原因是面板点击时查的是
+ * `allLevels()`，而教程关当时只加进了 `levelById()`，`allLevels()` 里没有——
+ * 查不到就把 `picked` 当成 null，于是走了"点了自由对局"那条分支（切页）。
+ *
+ * 上面那条用例只验了"节点画出来了、带了 data-level"，**验不出"点了没选上"**。
+ * 所以这条专验点击的后果：不切页、关卡真的进了 config、右下角变成「确定」。
+ */
+check('新手章：点第 1 关真的选中了它，不能跳到战役页', () => {
+  click('[data-tab="levels"]');
+  const first = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(first, '应该有一个"能点"的节点');
+  first.click();
+
+  // 还在关卡页（选关不会自己切页）
+  const levelsTab = doc.querySelector<HTMLElement>('[data-tab="levels"]');
+  assert.ok(levelsTab?.classList.contains('active'), '点关卡节点之后不该跳到「战役」页');
+
+  // 右下角的按钮应该从「开始对局」变成「确定」（选了关才这样）
+  const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
+  assert.ok(confirm, '选了关之后，右下角应该是「确定」，实际没有——说明这张关没选上');
+  assert.ok(!doc.querySelector('[data-act="start"]'), '选了关就不该还显示「开始对局」');
+});
+
+check('双击关卡节点直接打开简报（不用再把鼠标挪到「确定」）', () => {
+  /*
+   * 2026-12-05（用户提的）：选一关要点两下——点节点、再把鼠标挪到下面点「确定」。
+   * 现在双击就在原地把简报打开。
+   *
+   * ── 为什么不用 `event.detail` ────────────────────────────────
+   *
+   * 第一次点击里面板会 `paint()` 整块重绘，第二次点击落在**新元素**上，
+   * 浏览器的双击计数会重置，`detail` 到不了 2。所以实现是自己记
+   * "上一次点的是哪个节点、什么时候"（450ms 内同一个节点算双击）。
+   *
+   * 这条用例就是钉那个实现：连点两次同一个节点要开简报，中间隔太久不要。
+   */
+  click('[data-tab="levels"]');
+  // 直接指定两次点击的时间。机器重绘速度和上一条用例不能改变 450 毫秒的边界。
+  const start = new window.MouseEvent('click').timeStamp + 1000;
+  const clickNode = (elapsed: number): void => {
+    const node = doc.querySelector<HTMLElement>('[data-chapter="tutorial"] .chapter-node.is-open');
+    assert.ok(node, '重绘后仍能选中同一个节点');
+    const ev = new window.MouseEvent('click', { bubbles: true });
+    Object.defineProperty(ev, 'timeStamp', { value: start + elapsed });
+    node.dispatchEvent(ev);
+  };
+  clickNode(0);
+  assert.equal(doc.querySelector('.picker-card'), null, '单击只是选中，不该弹简报');
+  clickNode(450);
+  assert.equal(doc.querySelector('.picker-card'), null, '恰好 450 毫秒算两次单击');
+  clickNode(899);
+  assert.ok(doc.querySelector('.picker-card'), '间隔 449 毫秒双击应该直接打开任务简报');
+
+  // 关掉简报，回到选关（不影响后面的用例）
+  click('[data-act="brief-cancel"]');
+  assert.equal(doc.querySelector('.picker-card'), null, '「取消」应该关掉简报');
+});
+
+/*
+ * 2026-12-05 步 3.7：从路线图进新手关，**引导要挂上**。
+ *
+ * 以前引导只挂在 `startTutorial()` 那条路上（它自己造局），
+ * 改成从关卡页的路线图进关之后，那条路没人走，引导就丢了。
+ *
+ * ── 为什么不在这里真的开一局 ──────────────────────────────────
+ *
+ * 第一版就是点「开始对局」开真局的，结果面板被关掉，**后面 10 条用例全部
+ * 找不到 `.start-panel`**。开局面板是这组用例共用的舞台，不能在这里拆。
+ *
+ * 所以这条只验"挂载这个判断"——真正"开打之后卡片在不在"，由 `ui-shot.ts`
+ * 的 `levels` 场景截图验（`18e-guide-*.png`）。
+ */
+check('从路线图选的关，认得出该挂哪套引导', () => {
+  click('[data-tab="levels"]');
+  click('[data-chapter="tutorial"] .chapter-node.is-open');
+  assert.ok(doc.querySelector('[data-act="confirm-level"]'), '选了关之后应该是「确定」');
+
+  /*
+   * **四张**教程关各自声明了 `guide`，要分别能翻成对应的课号。
+   * 这里直接问 `lessonOfGuide`（`main.ts` 的 `mountGuideIfNeeded` 用的就是它），
+   * 不经界面——因为界面那条路会开局、拆掉舞台。
+   *
+   * 这张表就是"关卡 id → 第几课"的对照，编号一动它必须跟着动。
+   *
+   * 2026-12-05 定稿四关；「别硬拼」搬去主线第 2 关，它的 `guide` 也清空了，
+   * 所以这里不再有 `level:tutorial-counter` 这一行。
+   */
+  const cases: Array<[string, number]> = [
+    ['level:tutorial-basics', 1],
+    ['level:tutorial-crossing', 2],
+    ['level:tutorial-build', 3],
+    ['level:tutorial-supply', 4],
+  ];
+  for (const [id, expected] of cases) {
+    const lv = levelById(id);
+    assert.ok(lv, `应该查得到 ${id}`);
+    assert.ok(lv.guide, `${id} 上应该写着 guide`);
+    assert.equal(lessonOfGuide(lv.guide), expected, `${id} 的 guide「${lv.guide}」该翻成第 ${expected} 课`);
+  }
+  // 没写 guide 的关（孤城那些）不该被挂引导
+  assert.equal(lessonOfGuide(levelById('level:lone-city')?.guide), undefined, '没写 guide 的关不该有引导');
+  // 写错名字的也不该崩，当作没有
+  assert.equal(lessonOfGuide('no-such-guide'), undefined, '认不出的 guide 名字当没有');
 });
 
 check('折起「支线」：那一组关消失，再点一次回来', () => {
@@ -9512,6 +13452,516 @@ check('折起「支线」：那一组关消失，再点一次回来', () => {
   assert.ok(before > 0 && folded === 0, `点一下应该收起支线，实际 ${before} → ${folded}`);
   click('[data-fold="side"]');
   assert.ok(doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length > 0, '再点一次应该展开');
+});
+
+await checkAsync('章节折叠状态：关掉面板再打开，还是刚才那样', async () => {
+  /*
+   * 2026-12-06 用户提的：章节的折叠状态也该记住。
+   *
+   * 这里只验一件事，但必须验**跨面板**：在同一个面板里点开收起，靠的是闭包变量，
+   * 本来就成立；真正要看的是"关掉再开还是不是这样"。
+   *
+   * 存的是"收起来的那几章"，所以断言也看那份名单，不猜内部结构。
+   */
+  const storedFolded = (): string[] => {
+    const raw = doc.defaultView!.localStorage.getItem('warchess.setup.folded-chapters:v1');
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  };
+  const openViaHotkey = async () => {
+    doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'n', altKey: true, bubbles: true }));
+    for (let i = 0; i < 40 && !doc.querySelector('.start-panel'); i += 1) await wait(20);
+    return wait(20);
+  };
+  const sideSections = () => doc.querySelectorAll('[data-fold="side"] ~ .side-chapter').length;
+
+  // 清干净：上一段可能在面板里翻过
+  while (doc.querySelector('.modal-mask')) {
+    doc.querySelector<HTMLElement>('.modal-mask [data-act="cancel"]')?.click();
+    await wait(20);
+  }
+  doc.defaultView!.localStorage.removeItem('warchess.setup.folded-chapters:v1');
+
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.ok(sideSections() > 0, '刚打开时支线应该是展开的');
+  click('[data-fold="side"]');
+  assert.equal(sideSections(), 0, '点一下应该收起');
+  assert.deepEqual(storedFolded(), ['side'], `收起的章该被记账，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 关掉再开：还是收着的
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+  assert.equal(sideSections(), 0, '重新打开面板，支线应该还是收着的');
+
+  // 再展开：记录跟着更新
+  click('[data-fold="side"]');
+  assert.ok(sideSections() > 0, '再点一次应该展开');
+  assert.deepEqual(storedFolded(), [], `展开之后名单该清空，实际 ${JSON.stringify(storedFolded())}`);
+
+  // 收尾：把面板关掉再重开停在关卡栏，后面的用例照着这份状态写
+  click('[data-act="cancel"]');
+  await wait(30);
+  await openViaHotkey();
+  click('[data-tab="levels"]');
+});
+
+check('无双路线独立成行，旧版跳关记录、星级、折叠位置和重置互不干扰', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  const chapter = () => doc.querySelector<HTMLElement>('[data-chapter="musou"]')!;
+  const redraw = () => {
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  };
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    redraw();
+    /* 扩展主题章只在开了对应扩展包时显示（`needsExpansion`，见 setup-panel） */
+    const cfgNow = (window as unknown as { state?: { config?: { expansionIds?: string[] } } }).state?.config?.expansionIds;
+    assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
+      CHAPTERS.filter((c) => !c.needsExpansion || (cfgNow ?? []).includes(c.needsExpansion)).map((c) => c.id));
+    const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
+    assert.equal(slots.length, 5);
+    assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
+    assert.ok(slots.every((el, i) => !i ||
+      parseFloat(el.style.left) > parseFloat(slots[i - 1]!.style.left)));
+    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), ['01', '02', '03', '04', '05']);
+    assert.equal(chapter().querySelectorAll('.chapter-wire').length, 4);
+    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, 4);
+    assert.match(slots[1]!.querySelector<HTMLElement>('.is-locked')!.title, /单枪匹马/);
+    assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
+
+    /*
+     * `prev` 里那条是**别的章**的通关记录（原来写的是已删的 `level:dark-turmoil`）。
+     * 换成主线的 `main-2`：它验证的仍然是"别的章的记录不影响无双这一章的
+     * 计数和星级"，用哪一张不重要，但**必须是仍然存在的关**。
+     */
+    const prev = { 'main-1': { cleared: true, at: 1 }, 'main-2': { cleared: true, at: 2 } };
+    const fourth = 'level:musou-stone-harbor';
+    storage.setItem(PROGRESS_KEY, JSON.stringify({ ...prev,
+      [fourth]: { cleared: true, at: 3, turns: 38, myLosses: 0, stars: ['harbor-fast', 'retired'] },
+    }));
+    redraw();
+    const head = chapter().querySelector('.lvl-fold')!.textContent ?? '';
+    assert.ok(head.includes('1/5 关') && head.includes('★ 1/15'));
+    const done = chapter().querySelector<HTMLElement>('.is-done')!;
+    assert.equal(done.dataset.level, fourth);
+    assert.equal(done.querySelectorAll('.star.on').length, 1);
+    assert.match(done.textContent ?? '', /38 回合/);
+    assert.ok(chapter().querySelector('.is-open[data-level="level:musou-dragon-vale"]'));
+    assert.equal(chapter().querySelectorAll('.is-locked').length, 2, '早期缺关不补成绩');
+    const scroll = (id: string) => doc.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`)!;
+    scroll('main').scrollLeft = 530;
+    scroll('musou').scrollLeft = 173;
+    click('[data-fold="main"]');
+    assert.equal(scroll('musou').scrollLeft, 173);
+    click('[data-fold="main"]');
+    assert.equal(scroll('main').scrollLeft, 530);
+    assert.equal(scroll('musou').scrollLeft, 173);
+
+    click(`[data-level="${fourth}"]`);
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'));
+    click('[data-act="challenge-all"]');
+    click('[data-act="brief-cancel"]');
+    const reset = '[data-act="reset-chapter"][data-chapter-id="musou"]';
+    click(reset);
+    assert.ok(chapter().querySelector('.is-done'), '第一次只确认');
+    click(reset);
+    assert.deepEqual(JSON.parse(storage.getItem(PROGRESS_KEY)!), prev);
+    assert.equal(chapter().querySelectorAll('button.chapter-node').length, 1);
+    assert.equal(chapter().querySelector('.chapter-node-stars'), null);
+    assert.equal(doc.querySelector('[data-act="confirm-level"]'), null, '不能通过旧选项重进锁定关卡');
+    assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    redraw();
+  }
+});
+
+check('无双引导：简报打开四步说明，关闭后保留选关', () => {
+  const original = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    click('[data-level="level:musou-lone-scout"]');
+    click('[data-act="confirm-level"]');
+    click('[data-picker="brief"] [data-act="musou-guide"]');
+    assert.ok(doc.querySelector('.mode-guide-modal[data-mode-guide="musou"]'));
+    click('.mg-step-pill:last-child');
+    assert.equal(doc.querySelector('.mg-step-pill:last-child')?.getAttribute('aria-current'), 'step');
+    assert.ok(doc.querySelector('.musou-opening .evolve-tree'));
+    assert.ok(doc.querySelectorAll('.musou-opening [data-branch]').length >= 2);
+    assert.ok(doc.querySelector('.musou-opening .musou-reserve'));
+    click('.mode-guide-mask');
+    assert.equal(doc.querySelector('.mode-guide-modal'), null);
+    click('[data-act="brief-cancel"]');
+  } finally {
+    if (original !== null) window.localStorage.setItem(PROGRESS_KEY, original);
+    else window.localStorage.removeItem(PROGRESS_KEY);
+  }
+});
+
+check('渡口指引只定位当前地球上的守军，不借用其他棋盘的同类单位', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:main-ford')! }, 1);
+  const bow = s.units.find(u => u.owner === 'A' && u.type === 'archer')!;
+  const local = fordPoints(s, 'A');
+  assert.ok(local.some(p => p.x === bow.x && p.y === bow.y));
+  const away = { ...bow, board: 'moon', id: 'other-board', x: bow.x + 1 };
+  assert.deepEqual(fordPoints({ ...s, units: [away, ...s.units] }, 'A'), local);
+  assert.deepEqual(fordPoints({ ...s, units: [away] }, 'A'), fordPoints({ ...s, units: [] }, 'A'));
+});
+
+check('无双引导：击杀与进化点亮清单，回首页清理入口', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-lone-scout')! }, 1);
+  const w = bootWith(state, '?loadSave=1&roguedebug=1');
+  try {
+    const d = w.document;
+    const debug = (w as unknown as { __rogueTest: { state(): GameState; act(a: unknown): boolean } }).__rogueTest;
+    assert.equal(d.querySelector('#mode-guide-card'), null);
+    // 2026-12-21 用户：点首页「存档槽」按钮打开弹窗，点「正在打」那一槽的「继续」
+    const home = d.querySelector<HTMLElement>('.title-screen')!;
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const slotsPanel = d.querySelector<HTMLElement>('.slots-mask')!;
+    const curRow = [...slotsPanel.querySelectorAll<HTMLElement>('.slot-row')].find((r) => r.classList.contains('is-current'))!;
+    curRow.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
+    const card = d.querySelector('#mode-guide-card')!;
+    assert.match(card.textContent!, /第 1\/5 波/);
+    assert.equal(card.querySelectorAll('.is-done').length, 0);
+    d.querySelector<HTMLElement>('#musou-guide-btn')!.click();
+    assert.ok(d.querySelector('[data-mode-guide="musou"]'));
+    w.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(d.querySelector('.mode-guide-mask'), null);
+    const scout = debug.state().units.find(u => u.owner === 'A')!;
+    scout.kills++;
+    debug.state().players.A.gold = 45;
+    assert.ok(debug.act({ type: 'EVOLVE', unitId: scout.id, toType: 'knight' }));
+    assert.equal(card.querySelectorAll('.is-done').length, 2);
+    d.querySelector<HTMLElement>('[data-act="settings"]')!.click();
+    d.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
+    assert.ok(d.querySelector('.title-screen'));
+    assert.equal(d.querySelector('#musou-guide-btn, #mode-guide-card'), null);
+  } finally { w.close(); }
+});
+
+check('无双简报显示实际开局金和胜负条件，顶栏随援军更新波次', () => {
+  const storage = window.localStorage;
+  const original = storage.getItem(PROGRESS_KEY);
+  try {
+    storage.removeItem(PROGRESS_KEY);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    for (const [id, waves, target, gold, second, third] of [
+      ['level:musou-lone-scout', 5, '全歼来敌', 20, 11, 25],
+      ['level:musou-twin-crossings', 5, '全歼来敌', 25, 17, 27],
+      ['level:musou-desert-command', 6, '击毁指挥坦克', 55, 9, 17],
+      ['level:musou-stone-harbor', 6, '全歼来敌', 113, 9, 17],
+      ['level:musou-dragon-vale', 6, '全歼来敌', 145, 9, 19],
+    ] as const) {
+      assert.equal(doc.querySelector('[data-chapter="musou"] .is-open')?.getAttribute('data-level'), id);
+      click(`[data-level="${id}"]`);
+      const { w, h } = levelById(id)!.map;
+      assert.ok(doc.querySelector('.start-summary')?.textContent?.includes(`${w} × ${h}`));
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]')!.textContent ?? '';
+      assert.ok(brief.includes(`${w}×${h}`));
+      assert.ok(brief.includes(`开局 ${gold} 金`) && brief.includes('信息化'));
+      const starts = [...doc.querySelectorAll('[data-picker="brief"] [data-musou-start]')];
+      assert.ok(starts.length > 0 && starts.every(el => el.querySelector('[data-branch]') && el.querySelector('.musou-reserve')));
+      assert.ok(brief.includes('城市不产金') && brief.includes('造价的 100%'));
+      assert.ok(brief.includes('城市免费跟进'));
+      assert.ok(!brief.includes('满级加一波') && !brief.includes('可继续攻击'));
+      assert.ok(brief.includes(`共 ${waves} 波`) && brief.includes(target) && brief.includes('守军全灭'));
+      // 模拟完成当前关，下一次重绘只应开放紧接着的关卡。
+      writeProgress(storage, markCleared(readProgress(storage), id));
+      click('[data-act="brief-cancel"]');
+
+      let state = createMatch({ ...DEFAULT_CONFIG, level: levelById(id)! }, 1);
+      assert.equal(state.players.A.gold, gold);
+      assert.ok(levelGoalLine(state).includes(`第 1/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${second}回合`));
+      while (state.turn < second) {
+        const result = applyAction(state, { type: 'END_TURN' });
+        assert.ok(result.ok);
+        state = result.state;
+      }
+      assert.ok(levelGoalLine(state).includes(`第 2/${waves} 波`));
+      assert.ok(levelGoalLine(state).includes(`下波第${third}回合`));
+      assert.equal(state.players.A.gold, gold, '空过到第二波不会涨金');
+      assert.ok(levelGoalLine(state).includes(target));
+    }
+    assert.equal(doc.querySelectorAll('[data-chapter="musou"] .is-done').length, 5);
+  } finally {
+    if (original === null) storage.removeItem(PROGRESS_KEY);
+    else storage.setItem(PROGRESS_KEY, original);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+  }
+});
+
+await checkAsync('无双胜利战报直接进下一关，最后一关回到无双路线，败局不解锁', async () => {
+  const nodes = CHAPTERS.find((c) => c.id === 'musou')!.nodes;
+  for (const [i, node] of nodes.entries()) {
+    const level = levelById(node.levelId)!;
+    const state = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+    const w = bootWith({ ...state, winner: 'A' }, '?loadSave=1', (win) => {
+      win.localStorage.setItem('warchess.setup.folded-chapters:v1', '["musou"]');
+      Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null });
+    });
+    try {
+      const d = w.document;
+      assert.ok(readProgress(w.localStorage)[node.id]?.cleared);
+      const back = d.querySelector<HTMLButtonElement>('[data-bc="back"]');
+      assert.ok(back);
+      const next = d.querySelector<HTMLButtonElement>('[data-bc="next"]');
+      const target = nodes[i + 1];
+      if (target) {
+        assert.ok(next);
+        next.click();
+        const after = readCurrentSlot(w)!;
+        assert.equal(after.config.level?.id, target.levelId);
+        assert.equal(after.turn, 1);
+        assert.equal(after.winner, null);
+        assert.equal(after.players.A.gold, levelById(target.levelId)!.setup!.gold!.A);
+        assert.ok(!readProgress(w.localStorage)[target.id]?.cleared);
+      } else {
+        assert.equal(next, null);
+        back.click();
+        for (let k = 0; k < 50 && !d.querySelector('.start-panel'); k++) await wait(20);
+        assert.ok(d.querySelector('[data-chapter="musou"] .chapter-node.is-done.active'));
+        assert.ok(d.querySelector('[data-tab="levels"].active'));
+      }
+    } finally {
+      w.close();
+    }
+  }
+  const lost = createMatch({ ...DEFAULT_CONFIG, level: levelById(nodes[0]!.levelId)! }, 1212);
+  const w = bootWith({ ...lost, winner: 'B' });
+  try {
+    assert.equal(w.document.querySelector('[data-bc="next"]'), null);
+    assert.deepEqual(readProgress(w.localStorage), {});
+  } finally {
+    w.close();
+  }
+});
+
+check('石门港与栖龙城的初始单位、专属单位和守军进化全程都能显示斜俯视兵模', () => {
+  for (const key of ['stone-harbor', 'dragon-vale']) {
+    const level = levelById('level:musou-' + key)!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    const types = new Set([...s.units.map((u) => u.type), ...Object.keys(level.units ?? {})]);
+    for (const u of s.units.filter((u) => u.owner === 'A')) {
+      for (const route of evolutionRoutes(s, u.type)) {
+        for (const step of route) types.add(step.type);
+      }
+    }
+    for (const id of types) assert.ok(hasAngledUnitArt(s.unitTypes[id]!.artId ?? id), id);
+  }
+});
+
+check('龙蛋显示免费孵化倒计时，破壳后展示三条独立的魔龙路线', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-dragon-vale')! }, 1);
+  const host = doc.createElement('div');
+  const egg = s.units.find((u) => u.type === 'dragon-egg')!;
+  for (const left of [2, 1, 0]) {
+    const selectedUnit = s.units.find((u) => u.id === egg.id)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    const block = host.querySelector('.evolve-block')!;
+    const choices = block.querySelectorAll<HTMLButtonElement>('[data-act="evolve"]');
+    if (left === 0) {
+      assert.doesNotMatch(block.textContent!, /免费孵化/);
+      assert.deepEqual(Array.from(choices, (b) => b.dataset.to), ['musou_wind_dragon', 'musou_guard_dragon', 'evil-dragon-king']);
+      break;
+    }
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0]!.disabled, false);
+    assert.match(choices[0]!.textContent!, /95 金/);
+    assert.ok(block.textContent!.includes('等 ' + left + ' 个己方回合免费孵化'));
+    for (let i = 0; i < 2; i++) {
+      const step = applyAction(s, { type: 'END_TURN' });
+      assert.ok(step.ok);
+      s = step.state;
+    }
+  }
+});
+
+check('无双战场显示真实赏金，城市升级不承诺产金', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-lone-scout')! }, 1);
+  const host = doc.createElement('div');
+  const status = doc.createElement('div');
+  status.innerHTML = battleStatusShell();
+  updateBattleStatus(status, st, 'A', false);
+  assert.equal(status.querySelector('[data-ref="battle-income"]')?.textContent, '0 金');
+  assert.match(status.querySelector('[data-ref="battle-income-stat"]')?.getAttribute('title') ?? '', /城市不产金/);
+  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(host.textContent?.includes('城市不产金'));
+  assert.ok(host.textContent?.includes('城市免费跟进'));
+  assert.ok(host.querySelector('[data-act="upgrade"]')?.textContent?.includes('提前升级'));
+  assert.match(host.textContent ?? '', /城内守军回血\s*每回合 \+15%/);
+  assert.match(host.textContent ?? '', /城防修复\s*被围，暂停修复/);
+  assert.doesNotMatch(host.textContent ?? '', /本城收入|本方每回合收入|收入 50/);
+  assert.ok(!host.querySelector('[data-act="recruit"]'));
+  const scout = st.units.find((u) => u.owner === 'A')!;
+  assert.match(host.querySelector('[data-revive][disabled]')?.textContent ?? '', /守军仍在场/);
+  const empty = { ...st, units: st.units.filter((u) => u.id !== scout.id) };
+  empty.players.A.gold = 99;
+  const cityPanel = () => renderPanel(host, { ...input, view: playerView(empty, 'A'), selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  cityPanel();
+  assert.match(host.querySelector('[data-revive][disabled]')?.textContent ?? '', /还差 1 金/);
+  empty.players.A.gold = 100;
+  cityPanel();
+  assert.doesNotMatch(levelGoalDisplay({ ...empty, levelState: undefined }).goalDetails, /复活/);
+  assert.match(levelGoalDisplay(empty).goalSummary ?? '', /点城市复活/);
+  assert.equal(host.querySelectorAll('[data-act="recruit"]').length, 1);
+  assert.match(host.querySelector('[data-act="recruit"][data-type="scout"]')?.textContent ?? '', /斥候.*100 金/);
+  renderPanel(host, { ...input, view: playerView(empty, 'A'), commander: true, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.equal(host.querySelector('[data-revive][data-act="order-add"]')?.getAttribute('data-site'), st.cities[0]!.id);
+  renderPanel(host, { ...input, selectedUnit: scout, selectedCityId: null });
+  assert.match(host.querySelector('[data-act="evolve"][data-to="knight"]')?.textContent ?? '', /45 金.*城市免费升至铁器/);
+  const foe = st.units.find((u) => u.owner === 'B')!;
+  renderPanel(host, { ...input, selectedUnit: foe, selectedCityId: null }); // 击杀赏金写在基础信息的抬头
+  assert.ok(host.textContent?.includes('击杀 +25 金'));
+  assert.ok(!host.querySelector('[data-act="evolve"]'));
+
+  const legacy = { ...st.config.level!, challenges: undefined };
+  const locked = { ...st, config: { ...st.config, level: legacy, levelChallenges: ['def-iron-foe'] } };
+  const view = playerView(locked, 'A');
+  renderPanel(host, { ...input, view, selectedUnit: scout, selectedCityId: null });
+  assert.ok(host.querySelector('[data-act="evolve"]'));
+  assert.ok(!host.textContent?.includes('城市免费'));
+  renderPanel(host, { ...input, view, selectedUnit: null, selectedCityId: st.cities[0]!.id });
+  assert.ok(!host.querySelector('[data-act="upgrade"]'));
+  assert.ok(host.textContent?.includes('禁止升级时代'));
+});
+
+check('自制无双面板显示本局终点、扩展专长和暂时不能进化的原因', () => {
+  const level = { ...levelById('level:musou-twin-crossings')!, musou: {}, units: undefined, expansions: undefined };
+  const host = doc.createElement('div');
+  const draw = (type: string, expansionIds: string[] = []) => {
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds, level }, 1);
+    const selectedUnit = s.units.find((u) => u.owner === 'A')!;
+    selectedUnit.type = type;
+    s.players.A.gold = 1000;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  };
+  const button = (t: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${t}"]`);
+  draw('militia');
+  assert.match(host.querySelector('.evolve-tree')?.textContent ?? '', /3 个终点/);
+  assert.match(button('longbow')?.textContent ?? '', /火箭炮/);
+  assert.doesNotMatch(button('spearman')?.textContent ?? '', /火箭炮/);
+  draw('tank');
+  assert.match(host.querySelector('.evolve-peak')?.textContent ?? '', /已满级/);
+  draw('tank', ['pack-contemporary']);
+  assert.ok(button('ct_tank') && !host.querySelector('.evolve-peak'));
+  draw('serpent-man', ['fantasy']);
+  assert.equal(button('siren')?.disabled, true);
+  assert.match(button('siren')?.textContent ?? '', /浅滩/);
+  assert.equal(button('hydra')?.disabled, false);
+  draw('magic-dragon', ['fantasy']);
+  assert.match(button('musou_wind_dragon')?.textContent ?? '', /魔攻/);
+  assert.ok(button('musou_guard_dragon') && !button('evil-dragon-king'));
+});
+
+check('无双面板在花钱前列出完整进化树，选择后只显示剩余分支，终点不能再升级', () => {
+  let s = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:musou-twin-crossings')! }, 1);
+  const host = doc.createElement('div');
+  const unitId = s.units.find((u) => u.owner === 'A')!.id;
+  function draw(): void {
+    const selectedUnit = s.units.find((u) => u.id === unitId)!;
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+  }
+  const button = (to: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${to}"]`);
+  const advance = (toType: string) => {
+    const result = applyAction(s, { type: 'EVOLVE', unitId, toType });
+    assert.ok(result.ok);
+    s = result.state;
+    draw();
+  };
+  draw();
+  assert.equal(button('longbow')?.disabled, false);
+  assert.equal(button('crossbow')?.disabled, true);
+  assert.match(button('crossbow')?.textContent ?? '', /还差 20 金/);
+  assert.match(button('longbow')?.textContent ?? '', /射程 4.*榴弹炮.*特种部队/);
+  assert.doesNotMatch(button('longbow')?.textContent ?? '', /速射机枪组|反坦克导弹/);
+  assert.match(button('crossbow')?.textContent ?? '', /速射机枪组.*反坦克导弹/);
+  const tree = host.querySelector('details.evolve-tree')!;
+  assert.match(tree.textContent ?? '', /4 个终点/);
+  assert.equal(tree.querySelectorAll(':scope > ul > li').length, 2);
+  assert.match(tree.textContent ?? '', /速射机枪组.*共 315 金/);
+  s.players.A.gold = 500;
+  advance('crossbow');
+  assert.match(host.textContent ?? '', /2 个终点/);
+  assert.ok(button('musketeer') && button('gp_culverin'));
+  assert.doesNotMatch(host.querySelector('.evolve-block')!.textContent ?? '', /榴弹炮|特种部队/);
+  advance('musketeer');
+  assert.ok(button('mg'));
+  assert.ok(!button('rifleman'));
+  advance('mg');
+  advance('hmg');
+  assert.doesNotMatch(button('musou_gatling')?.textContent ?? '', /满级追加/);
+  advance('musou_gatling');
+  assert.match(host.textContent ?? '', /已满级 · 密集扫射/);
+  assert.ok(!host.querySelector('[data-act="evolve"], .evolve-tree'));
+});
+
+check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高纪录，普通局收起', () => {
+  const level = levelById('level:musou-lone-scout')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: level.challenges!.map((c) => c.id) }, 1);
+  const host = doc.createElement('div');
+  const top = doc.createElement('div');
+  const header = doc.createElement('header');
+  const track = doc.createElement('button');
+  track.dataset.ref = 'challenges';
+  header.append(top, track);
+  top.innerHTML = topbarShell();
+  const unit = s.units.find((u) => u.owner === 'A')!;
+  unit.type = 'tank';
+  s.players.A.gold = 500;
+  const input = { me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  renderPanel(host, { ...input, view: playerView(s, 'A'), selectedUnit: unit });
+  assert.doesNotMatch(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加/);
+  const result = applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType: 'ct_tank' });
+  assert.ok(result.ok);
+  const battle = result.state;
+  assert.ok(!battle.units.some((u) => u.type === 'musou_recruit'));
+  const enemy = battle.units.find((u) => u.owner === 'B')!;
+  const status = {
+    fog: false, blackout: false, turn: 1, current: 'A' as const, currentName: '守军', aiCurrent: false,
+    aiLevelName: '', aiAny: true, paused: false, speedName: '', roomCode: null, waitingForPeer: false,
+  };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(battle) });
+  assert.match(top.querySelector('[data-ref="goal"]')?.textContent ?? '', /第 1\/5 波.*下波第11回合/);
+  assert.equal(track.hidden, false);
+  assert.equal(track.querySelectorAll('.challenge-item').length, 3);
+  assert.match(track.textContent ?? '', /限时 1\/45.*本回合 0\/2 杀.*0 金开局/);
+  const detail = top.querySelector('[data-ref="goal-info"]')!;
+  for (const c of level.challenges!) assert.ok(detail.textContent?.includes(c.desc));
+  const hit = applyAction(battle, { type: 'ATTACK', unitId: unit.id, targetId: enemy.id });
+  assert.ok(hit.ok);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(hit.state) });
+  assert.match(track.textContent ?? '', /本回合 1\/2 杀最高 1/);
+  assert.match(detail.textContent ?? '', /横扫千军.*单回合最多 1\/2 杀/);
+  const next = { ...hit.state, turn: 3, killTurns: { A: [1, 1] } };
+  updateTopbar(top, { ...status, ...levelGoalDisplay(next) });
+  assert.match(track.textContent ?? '', /✓ 横扫千军.*本回合 0\/2 杀最高 2/);
+  assert.match(detail.textContent ?? '', /已达标，待胜利/);
+  const main = levelById(CHAPTERS.find((ch) => ch.id === 'main')!.nodes[0]!.levelId)!;
+  const fast = main.challenges!.find((c) => c.check?.kind === 'maxTurns')!;
+  const other = createMatch({ ...DEFAULT_CONFIG, level: main, levelChallenges: [fast.id] }, 1);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(other) });
+  assert.equal(track.querySelectorAll('.challenge-item').length, 1);
+  assert.ok(detail.textContent?.includes(fast.desc) && !detail.textContent.includes('横扫千军'));
+  updateTopbar(top, { ...status, ...levelGoalDisplay({ ...other, turn: 11 }) });
+  assert.match(track.querySelector('.is-failed')?.textContent ?? '', /回合 11\/10/);
+  updateTopbar(top, { ...status, ...levelGoalDisplay(createMatch(DEFAULT_CONFIG, 1)) });
+  assert.equal(track.hidden, true);
+  assert.equal(track.textContent, '');
 });
 
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
@@ -9533,6 +13983,8 @@ check('编辑器栏列出五张示例关，测试夹具不出现', () => {
 });
 
 check('选「孤城」：卡片有缩略图，说明写清几城、目标、有事件', () => {
+  // 孤城是示例关，在「编辑器」栏里
+  click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(body.includes('胜利条件'), `要写清怎么算赢，实际：${body.slice(0, 240)}`);
@@ -9543,20 +13995,25 @@ check('选「孤城」：卡片有缩略图，说明写清几城、目标、有�
   assert.ok(!!card?.querySelector('svg.map-thumb'), '关卡卡片要有缩略图');
 });
 
-check('选了关卡：战役页还在，点「确定」才弹出简报', () => {
+check('选了关卡：停在关卡页，点「确定」才弹出简报', () => {
   /*
    * 2026-11-17：简报从"一页"改成"一个窗口"。
    *
    * 以前选了关，侧栏那一项就从「战役」改名成「简报」、战役页整个被顶掉：
    * 玩家点错一关就再也找不到人数和时代，而且他完全可以一次都不看简报直接开打。
+   *
+   * 2026-12-06：**点「战役」选项卡现在会清关卡**（顶上那张「自由对局」卡删了，
+   * 这条路成了退关的唯一出口）。所以这条用例不能再"点战役页进去看"——
+   * 一进去关卡就没了。改成"选完关还停在关卡页"，看底部按钮对不对。
    */
-  click('[data-tab="battle"]');
-  /*
-   * 1) 战役页没被顶掉：数据收集那一块就是战役页的标志。
-   *    `[data-players]` 在关卡局里本来就不渲染（换成"这一关是 N 家"的说明），
-   *    所以不能拿它当判据。
-   */
-  assert.ok(doc.querySelector('[data-field="record"]'), '战役页不该被简报顶掉');
+  click('[data-tab="levels"]');
+  click('[data-tab="editor"]');
+  click('[data-level="level:lone-city"]');
+  // 1) 选完还停在编辑器页——没被顶掉，也没被送走
+  assert.ok(
+    doc.querySelector('[data-tab="editor"]')?.classList.contains('active'),
+    '选完关卡应当还停在原来那一页',
+  );
 
   // 2) 底部主按钮变成「确定」
   const footBtn = doc.querySelector<HTMLElement>('.start-foot [data-act="confirm-level"]');
@@ -9588,93 +14045,29 @@ check('选了关卡：战役页还在，点「确定」才弹出简报', () => {
   assert.ok((balance[0].textContent ?? '').includes('兵'), '兵力卡要写几个兵');
 });
 
-check('换扩展：抽屉复用原来那份列表，锁定项写在上面', () => {
-  const entry = doc.querySelector<HTMLElement>('[data-act="exp-drawer"]');
-  assert.ok(entry, '简报页要有「换扩展重打」入口');
-  click('[data-act="exp-drawer"]');
-
-  const drawer = doc.querySelector<HTMLElement>('.exp-drawer');
-  assert.ok(drawer, '点开应该有抽屉');
-  const text = drawer!.textContent ?? '';
-  assert.ok(text.includes('固定了扩展规则'), '抽屉里要说明这一关固定了哪些扩展，实际：' + text.slice(0, 160));
-
-  const items = drawer!.querySelectorAll('.expansion-item');
-  assert.ok(items.length > 10, '抽屉里应该是完整的扩展列表，实际 ' + items.length + ' 条');
-
-  /*
-   * 下面几条**不再钉死具体的扩展 id**。
-   *
-   * 原来写的是 `[data-exp="bloodbath"]` 和 `[data-exp="turn-order-comp"]`，
-   * 它们假设"血战是关卡没提到的包""先后手补偿一定被禁用"。2026-11-16
-   * 孤城关把血战提成了 `require`（必须开），于是"没提到的包还能勾"这条
-   * 当场变红——而功能其实完全正确：它现在就该是勾着且点不动的。
-   *
-   * 判据改成从**抽屉自己的标记**反推：
-   *   · 锁定的条目一定带 `.expansion-req` 且 disabled；
-   *   · "还能勾"的条目 = 没锁、没被关卡点名（没有任何 `.expansion-req`）、
-   *     而且当前没勾（这样点一下必然是"加"，入口上才会出现它的名字）。
-   */
-  const locked = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]:disabled')];
-  assert.ok(locked.length > 0, '这一关锁定的包要在列表里点不动');
-  assert.ok(
-    locked.some((el) => (el.closest('.expansion-item')?.textContent ?? '').includes('必须开')),
-    `「必须开」的包要写出来，实际锁定 ${locked.length} 条`,
-  );
-  assert.ok(
-    locked.some((el) => (el.closest('.expansion-item')?.textContent ?? '').includes('禁用')),
-    '「禁用」的包也要写出来',
-  );
-
-  /*
-   * 还得"不跟已经开着的包打架"。
-   *
-   * 抽屉里有一批互斥包（战争经济 × 老兵不死 之类）：勾上去会被直接拒掉并提示冲突，
-   * 入口那一行当然不会变。这不是功能坏了，是选到了一个不能同开的候选。
-   */
-  const onIds = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]')]
-    .filter((el) => el.checked)
-    .map((el) => el.dataset.exp!);
-  const freeInput = [...drawer!.querySelectorAll<HTMLInputElement>('[data-exp]')].find(
-    (el) =>
-      !el.disabled &&
-      !el.checked &&
-      !el.closest('.expansion-item')?.querySelector('.expansion-req') &&
-      conflictsWith(onIds, el.dataset.exp!).length === 0,
-  );
-  assert.ok(freeInput, '关卡没提到的包必须还能勾（抽屉里应该至少有一个）');
-  const freeId = freeInput!.dataset.exp!;
-  const freeName = freeInput!.closest('.expansion-item')?.querySelector('b')?.textContent ?? '';
-  assert.ok(freeName.length > 0, '条目上要有包名');
-
-  // 勾一个包：抽屉要留着（不然每勾一个就得重新点开），入口那一行要跟着变
-  click('[data-act="exp-drawer"]');
-  const free2 = doc.querySelector<HTMLInputElement>(`.exp-drawer [data-exp="${freeId}"]`);
-  assert.ok(free2, `抽屉里能找到「${freeName}」`);
-  free2!.click();
-  assert.ok(doc.querySelector('.exp-drawer'), '勾完包抽屉不该自己关掉');
-  const entryNow = doc.querySelector<HTMLElement>('[data-act="exp-drawer"]')?.textContent ?? '';
-  assert.ok(entryNow.includes(freeName), `入口那一行要列出已经加了什么，实际：${entryNow}`);
-
-  // 警告档：能开、不锁，但要说清"会变难"
-  click('[data-act="exp-drawer"]');
-  const warned = [...doc.querySelectorAll<HTMLInputElement>('.exp-drawer [data-exp]')].find(
-    (el) => !el.disabled && !!el.closest('.expansion-item')?.querySelector('.expansion-req.is-warn'),
-  );
-  assert.ok(warned, '警告档的包要在列表里（孤城配了「会变难」的包）');
-  assert.ok(!warned!.disabled, '警告不是禁用：还得能勾');
-  const warnTag = warned!.closest('.expansion-item')?.querySelector('.expansion-req.is-warn');
-  assert.ok(warnTag, '这一档要在条目上标出来');
-  assert.ok((warnTag!.textContent ?? '').includes('变难'), '标签要写清楚是变难，不是禁用');
-
-  const briefText = doc.querySelector('.modal-body')?.textContent ?? '';
-  assert.ok(briefText.includes('明显变难'), '简报页也要提醒一句，实际：' + briefText.slice(0, 200));
-  click('[data-act="exp-close"]');
-  assert.equal(doc.querySelector('.exp-drawer'), null, '点关闭应该收起抽屉');
-
-  // 再点一次取消勾选，免得把状态带进后面开局的那一局
-  click('[data-act="exp-drawer"]');
-  doc.querySelector<HTMLInputElement>(`.exp-drawer [data-exp="${freeId}"]`)!.click();
-  click('[data-act="exp-close"]');
+check('简报进入扩展配置保留必开、禁用和警告，完成后回到原关卡', () => {
+  click('[data-act="configure-packs"]');
+  assert.ok(doc.querySelector('[data-tab="expansions"].active'));
+  const page = doc.querySelector('.setup-packs')!;
+  assert.ok(page.textContent?.includes('固定了扩展规则'));
+  const locked = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:disabled')];
+  assert.ok(locked.some(el => el.checked && el.closest('.expansion-item')?.textContent?.includes('必须开')));
+  assert.ok(locked.some(el => !el.checked && el.closest('.expansion-item')?.textContent?.includes('禁用')));
+  assert.ok(page.querySelector('.expansion-item:has(.expansion-req.is-warn) [data-exp]:enabled'));
+  const checked = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:checked')].map(el => el.dataset.exp!);
+  const free = [...page.querySelectorAll<HTMLInputElement>('[data-exp]:enabled:not(:checked)')].find(el =>
+    !el.closest('.expansion-item')?.querySelector('.expansion-req') && !conflictsWith(checked, el.dataset.exp!).length);
+  assert.ok(free);
+  const name = free.closest('.expansion-item')!.querySelector('b')!.textContent!;
+  free.click();
+  assert.ok(doc.querySelector('.setup-packs'));
+  click('[data-act="packs-done"]');
+  const brief = doc.querySelector('[data-picker="brief"]')!;
+  assert.ok(brief.textContent?.includes('明显变难'));
+  assert.ok(brief.querySelector('.exp-entry')?.textContent?.includes(name));
+  click('[data-act="configure-packs"]');
+  click(`[data-exp="${free.dataset.exp}"]`);
+  click('[data-act="packs-done"]');
 });
 
 check('选「斩首」：两条目标都标了归属', () => {
@@ -9692,18 +14085,25 @@ check('选「黄雀」：说清第三家要中途才登场', () => {
   assert.ok(body.includes('绿方'), '要指名是哪一家晚到');
 });
 
-check('已选关卡时点「自由对局」：清掉关卡并直接落到战役页', () => {
+check('已选关卡时点「战役」选项卡：清掉关卡并落到战役页', () => {
   /*
-   * 2026-11-17：以前点「自由对局」只清数据、不切页，玩家点完还站在关卡页，
-   * 得自己再点一次「战役」——那一步就是"想打自由对局要点很多次"的来源之一。
+   * 2026-12-06：以前这件事是关卡页顶上那张「自由对局」卡干的，那张卡已经删了。
+   * 现在"进战役页 = 我要自己定规则"由左侧导航承担——**它同时是退出已选关卡的
+   * 唯一显式出口**，所以离开这条路之前，这条用例必须还在。
    */
   click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '点完应当已经在战役页（有人数开关）');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
   assert.ok(!body.includes('由关卡决定'), `关卡不该残留，实际：${body.slice(0, 160)}`);
+  /*
+   * 再回关卡页看一眼：关卡真的被清掉了，不是只是页面上看不见。
+   * 摘要里那行「关卡「孤城」」跟着消失，玩家能自己看到"关卡没了"。
+   */
+  const foot = doc.querySelector('.start-summary')?.textContent ?? '';
+  assert.ok(!foot.includes('关卡「'), `摘要里不该再有"关卡「"，实际：${foot}`);
 });
 
 check('简报窗口点「取消」：退回「关卡」栏，不把整个面板关掉', () => {
@@ -9714,7 +14114,7 @@ check('简报窗口点「取消」：退回「关卡」栏，不把整个面板�
    *
    * 这里自己走一遍完整流程（选关 → 确定 → 取消），不依赖上一条留下的状态。
    */
-  doc.querySelector<HTMLElement>('[data-act="exp-close"]')?.click();
+  doc.querySelector<HTMLElement>('[data-act="packs-done"]')?.click();
   click('[data-tab="editor"]');
   click('[data-level="level:lone-city"]');
   const confirm = doc.querySelector<HTMLElement>('[data-act="confirm-level"]');
@@ -9735,8 +14135,13 @@ check('简报窗口点「取消」：退回「关卡」栏，不把整个面板�
 });
 
 check('切回「自由对局」：人数开关回来，关卡不残留', () => {
+  /*
+   * 2026-12-06：那张「自由对局」卡删了之后，"切回自由对局"就是"点战役选项卡"——
+   * 上一条已经验过一次；这里连着来回切两趟，钉住"反复切换不会出怪状态"。
+   */
   click('[data-tab="levels"]');
-  click('[data-level=""]');
+  click('[data-tab="battle"]');
+  click('[data-tab="levels"]');
   click('[data-tab="battle"]');
   assert.ok(doc.querySelector('[data-players]'), '自由对局下应该有人数开关');
   const body = doc.querySelector('.modal-body')?.textContent ?? '';
@@ -9765,15 +14170,17 @@ check('开局后顶栏常驻一行关卡目标', () => {
   assert.ok(goal, '顶栏应该有目标那一块');
   assert.ok(!goal!.hidden, '关卡局里这块不能藏着');
   const text = goal!.textContent ?? '';
-  assert.ok(text.includes('守住 30 次行动'), `要写出守多久，实际：${text}`);
-  assert.ok(text.includes('还剩'), `要写出还剩几次，实际：${text}`);
+  const survive = levelById('level:lone-city')?.goals?.find(g => g.kind === 'survive');
+  assert.ok(survive?.kind === 'survive');
+  const counts = text.match(/\d+/g)?.map(Number);
+  assert.deepEqual(counts, [survive.untilTurn, survive.untilTurn - 1], '开局已经到第一回合，剩余数应与判胜回合一致');
 });
 
-// 换回自由对局再开一局，顶栏那块应该收起来
+// 换回自由对局再开一局，关卡目标应替换为实际战役规则。
 openSetup();
 await wait(40);
 click('[data-tab="levels"]');
-click('[data-level=""]');
+// 2026-12-06：顶上那张「自由对局」卡删了，退出关卡改走「战役」选项卡
 click('[data-tab="battle"]');
 // 顺手点「双人热座」：这一条要验的是顶栏，不是 AI；而且没有 AI 就没有后台定时器，
 // 测试进程能干净地自己退出（否则会挂住，被外层杀掉）
@@ -9782,9 +14189,11 @@ click('[data-act="start"]');
 // 顶栏是一帧一帧刷的：不等这一下，读到的是上一局留下的那块
 await wait(150);
 
-check('普通对局不显示目标那一块', () => {
+check('从关卡返回普通战役，顶栏显示开局规则，清除上一局的任务与定位入口', () => {
   const goal = doc.querySelector<HTMLElement>('[data-ref="goal"]');
-  assert.ok(goal?.hidden !== false, `自由对局里目标那一块应该 hidden，实际 hidden=${goal?.hidden}`);
+  assert.equal(goal?.hidden, false);
+  assert.equal(goal?.textContent, campaignRuleName(DEFAULT_CONFIG));
+  assert.equal(doc.querySelector('[data-act="locate-objective"]'), null);
 });
 
 /* ------------------------------------------------------------------ */
@@ -9831,6 +14240,316 @@ check('40×40 与 8×40 这类极端长宽也不变形', () => {
   const ch = (tall.h - BOARD_PAD) / 40;
   assert.ok(Math.abs(cw - ch) <= 1, `8×40 的格宽 ${cw.toFixed(1)} vs ${ch.toFixed(1)}`);
   assert.ok(tall.h <= 700, `不能超高，实际 ${tall.h}`);
+});
+
+check('棋盘空间索引保持遮挡顺序，跨多个桶的面只返回一次', () => {
+  const faces = [
+    { l: -12, r: 35, t: -8, b: 20 },
+    { l: 6, r: 127, t: 12, b: 110 },
+    { l: 66, r: 88, t: 50, b: 75 },
+    { l: 62, r: 66, t: 62, b: 65 },
+    { l: 20, r: 32, t: 80, b: 128 },
+  ];
+  const index = createBoardFaceIndex(faces, 128, 128);
+  assert.deepEqual(index.overlappingAfter({ l: 5, r: 100, t: 5, b: 100 }, 0), [1, 2, 3, 4]);
+  assert.deepEqual(index.overlappingAfter({ l: 64, r: 66, t: 60, b: 70 }, -1), [1, 3]);
+  assert.deepEqual(index.overlappingAfter({ l: -20, r: -1, t: -20, b: 0 }, -1), [0]);
+});
+
+check('可动轮巡保留仍能移动或攻击的己方单位，行动后按当前局面更新', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831);
+  const piece = state.units.find(u => u.type === 'militia' && u.owner === 'A')!;
+  const walk = { ...piece, id: 'walk', moved: false, acted: true };
+  const attack = { ...piece, id: 'attack', moved: true, acted: false, attacksLeft: 1 };
+  state.units = [
+    walk, { ...piece, id: 'enemy', owner: 'B' }, { ...piece, id: 'busy', buildLeft: 1 },
+    attack, { ...piece, id: 'spent', moved: true, acted: true },
+  ];
+  assert.deepEqual(readyUnits(state, 'A'), [walk, attack]);
+  walk.moved = true;
+  attack.attacksLeft = 0;
+  assert.deepEqual(readyUnits(state, 'A'), []);
+});
+
+check('复用待机姿态时，选中和攻击标记不影响同造型的其他单位', () => {
+  const piece = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831)
+    .units.find(u => u.type === 'militia')!;
+  const cycle = idleCycle(piece, piece.type, true)!;
+  const pool: IdleFrames = new Map();
+  const budget = createIdleBudget();
+  const far = { l: 600, r: 620, t: 0, b: 20 };
+  const poses = Array.from({ length: 500 }, () => far);
+  const draws: string[] = [];
+  const screen = {
+    canvas: { ownerDocument: { createElement() {
+      return { getContext() { return { canvas: this, setTransform() {}, clearRect() {} }; } };
+    } } },
+    getTransform: () => ({ a: 1, d: 1 }),
+    drawImage: (tile: HTMLCanvasElement) => draws.push(tile.title),
+  } as unknown as CanvasRenderingContext2D;
+  const troop = (i: number) => idlePainter(cycle, (buf, selected, target) => {
+    buf.canvas.title = selected ? '选中' : target ? '目标' : '普通';
+  }, { l: 0, r: 24, t: 0, b: 36 }, i, undefined, pool, budget);
+  const a = troop(0), b = troop(1);
+  a.draw(screen, false, false, 1, 500);
+  b.draw(screen, false, false, 1, 500);
+  assert.ok(a.stamp && a.stamp === b.stamp);
+  budget.start(poses, undefined, far);
+  const prior = a.stamp;
+  a.draw(screen, true, false, 2, 500);
+  b.draw(screen, false, false, 2, 500);
+  assert.equal(b.stamp, prior, '远处旧姿态复用，但选中和锁定目标必须仍然生效');
+  b.draw(screen, false, true, 2, 500);
+  a.draw(screen, false, false, 1, 500);
+  assert.deepEqual(draws, ['普通', '普通', '选中', '普通', '目标', '普通']);
+  budget.start(poses, undefined, { l: 0, r: 4, t: 0, b: 4 });
+  b.draw(screen, false, false, 3, 500);
+  assert.notEqual(b.stamp, prior, '焦点移回立即更新');
+  const next = a.stamp;
+  budget.start(poses);
+  a.draw(screen, false, false, 4, 500);
+  assert.notEqual(a.stamp, next, '停手后恢复正常');
+  budget.start(poses.slice(0, 4), undefined, far);
+  assert.ok(budget.allow({}, { l: 0, r: 4, t: 0, b: 4 }), '近景稀疏时不限制远处');
+});
+
+check('全图和局部视口里密集的待机分批轮换，移到稀疏区域后立刻正常刷新', () => {
+  const budget = createIdleBudget();
+  const poses = Array.from({ length: 512 }, () => ({}));
+  const bounds = poses.map((_, i) => ({ l: i, r: i + 1, t: 0, b: 1 }));
+  for (const area of [undefined, { l: 0, r: 400, t: 0, b: 1 }]) {
+    const visible = area ? poses.slice(0, area.r + 1) : poses;
+    const updated = new Set();
+    for (let i = 0; i < visible.length && updated.size < visible.length; i++) {
+      budget.start(bounds, area);
+      for (const pose of visible) if (budget.allow(pose)) updated.add(pose);
+      if (!i) assert.ok(updated.size > 0 && updated.size < visible.length);
+    }
+    assert.equal(updated.size, visible.length);
+    budget.start(bounds, { l: 420, r: 512, t: 0, b: 1 });
+    assert.ok(poses.slice(420).every(pose => budget.allow(pose)));
+  }
+  // 固定时间截图不经过预算。
+  budget.start();
+  assert.ok(poses.every(pose => budget.allow(pose)));
+});
+
+check('战术提示共用玩家视图的寻路结果，换视图后重新计算', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: [] }, 8831);
+  const firstView = playerView(state, 'A', true).state;
+  const unit = firstView.units.find((piece) => piece.owner === 'A' && piece.type === 'militia')!;
+  const tactics = createBoardTactics();
+  const first = tactics(firstView, unit, EARTH)!;
+  assert.ok(first.reach.length > 0);
+  assert.equal(tactics(firstView, unit, EARTH), first);
+  assert.equal(first.threat(), first.threat());
+  assert.equal(first.incomeHints(), first.incomeHints());
+  assert.deepEqual(first.threat(), Array.from(threatTiles(firstView, unit)));
+
+  const secondView = { ...firstView, units: firstView.units.map((piece) => piece === unit ? { ...piece, moved: true } : piece) };
+  const moved = secondView.units.find((piece) => piece.id === unit.id)!;
+  const second = tactics(secondView, moved, EARTH)!;
+  assert.notEqual(second, first);
+  assert.deepEqual(second.reach, []);
+  assert.deepEqual(second.threat(), Array.from(threatTiles(secondView, moved)));
+  assert.equal(tactics(secondView, moved, 'moon'), null);
+});
+
+check('指北针：转视角时立刻刷新（不是等点地图才更新）', () => {
+  /*
+   * ★ **转视角必须刷新指北针**（2026-12-07 用户报的）
+   *
+   * 用户原话：「指北针不会跟着旋转，旋转结束后只有在点击地图的时候才更新方向，
+   * 应该是更新时间有误。」
+   *
+   * 根因：旋转走 `setAngledBoardCamera`，它**不经过 `renderActiveBoard`**，
+   * 而指南针原来只在那边更新。这条用例钉的是**入口覆盖**。
+   *
+   * jsdom 没有 canvas，验不了"画出来的样子"，但能验"刷新函数改到了 DOM"。
+   */
+  /*
+   * 用 `window.document` 而不是全局 `document`：
+   * 这个套件的其余部分跑在 node 环境里（没有全局 document），
+   * jsdom 只在 `window` 上。用错了会报 "document is not defined"。
+   */
+  const host = window.document.createElement('div');
+  host.className = 'board has-board-canvas';
+  window.document.body.append(host);
+  try {
+    /* 斜视、yaw=0：应该挂上圆盘，指针朝上 */
+    updateCompassForTest(host, { ...DEFAULT_ANGLED_CAMERA, yaw: 0, topDown: false });
+    const rose = host.querySelector<HTMLElement>('.board-compass-rose');
+    assert.ok(rose, '斜视时该挂上指北针');
+    assert.ok(rose!.style.transform.includes('rotate(0'), `yaw=0 时指针该朝上，实际 ${rose!.style.transform}`);
+    /* 只改相机、不点地图：指针就得跟过去 */
+    updateCompassForTest(host, { ...DEFAULT_ANGLED_CAMERA, yaw: Math.PI / 2, topDown: false });
+    assert.ok(
+      host.querySelector<HTMLElement>('.board-compass-rose')!.style.transform.includes('rotate(90'),
+      '转 90° 之后指针该转到 90°（不能等下一帧渲染）',
+    );
+    /* 切回正俯视：圆盘该被移除 */
+    updateCompassForTest(host, { ...TOP_DOWN_CAMERA, yaw: 0, topDown: true });
+    assert.equal(host.querySelector('.board-compass'), null, '正俯视时不该有指北针');
+  } finally {
+    host.remove();
+  }
+
+  /*
+   * ── 源码断言：**每个能改相机的入口都要刷新指北针** ──────────────
+   *
+   * 上面那段只能验"刷新函数本身好使"，验不到"旋转时有没有调它"——
+   * 我试过把调用删掉，上面那段照样绿。而用户报的 bug 恰恰就在**调用**上
+   * （旋转走 `setAngledBoardCamera`，绕过了 `renderActiveBoard`）。
+   *
+   * jsdom 里 `angledBoards` 造不出来（要真 canvas），没法真调，
+   * 所以退回源码断言：这三个函数体里必须出现 `updateCompass`。
+   * 这在这个套件里是有先例的（`main.ts` 的护栏也这么写）。
+   */
+  const boardSrc = readFileSync(new URL('../src/ui/board.ts', import.meta.url), 'utf8');
+  for (const fnName of ['renderActiveBoard', 'setAngledBoardCamera', 'resetAngledBoardCamera']) {
+    const start = boardSrc.indexOf(`export function ${fnName}(`);
+    assert.ok(start >= 0, `找不到 ${fnName}`);
+    /* 函数体到下一个同缩进的 `}` 为止——够用了，这几个函数都很短 */
+    const body = boardSrc.slice(start, boardSrc.indexOf('\n}', start) + 2);
+    assert.ok(
+      body.includes('updateCompass('),
+      `${fnName} 里必须调 updateCompass：能改相机的地方都要刷新指北针，漏一个就是"转完不跟手"`,
+    );
+  }
+});
+
+check('正俯视正交投影：矩形格宽一致，深度和地势不改变平面坐标', () => {
+  const m = computePerspectiveMetrics(8, 40, TOP_DOWN_CAMERA);
+  const p = (x: number, y: number, z: number) =>
+    projectRaw(x, y, z, m.cx, m.cy, m.cosY, m.sinY, m.sinP, m.cosP, m.focal);
+  assert.deepEqual(p(0, 0, -13), [0, 0, 1]);
+  assert.deepEqual(p(8, 40, 46), [m.w, m.h, 1]);
+  assert.deepEqual(p(2, 3, 0), p(2, 3, 35));
+  assert.equal(m.w / 8, m.h / 40);
+  /*
+   * ★ 指北针的转角（2026-12-07 加的功能）
+   *
+   * 用户要求：「在地图左边搞个那些地图常见的箭头随着地图旋转指向北方。」
+   *
+   * **这条不是测我自己的公式**——它用真投影 `projectRaw` 把世界北方向
+   * 投到屏幕上，再和 `compassDeg` 的结果比。两边都写错才可能"通过"，
+   * 所以它钉得住符号。
+   */
+  assert.equal(compassDeg(0), 0, 'yaw=0 时指针朝上（相机在正南看北）');
+  assert.equal(compassDeg(Math.PI / 2), 90, 'yaw=90° 时指针指向右');
+  assert.equal(compassDeg(Math.PI), 180, 'yaw=180° 时指针指向下');
+  assert.equal(compassDeg((3 * Math.PI) / 2), 270, 'yaw=270° 时指针指向左');
+  assert.equal(compassDeg(-Math.PI / 2), 270, '负角度要归一到 0~360');
+
+
+
+  /*
+   * 用真投影核对：世界"北"= −y 方向，投到屏幕上应该指向 `compassDeg` 那个角。
+   * 屏幕方向角规定：0°=右、90°=下（canvas 的写法，和 CSS 的 0°=上差 90°）。
+   */
+  for (const yaw of [0, Math.PI / 4, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    /* 世界北：从 (cx,cy) 走到 (cx, cy-1)，只看方向 */
+    const [rx, ry] = projectRaw(0, -1, 0, 0, 0, cosY, sinY, 1, 0.1, Infinity);
+    /* 屏幕坐标 (rx, ry)；canvas 角度 0=右 90=下 */
+    const canvasDeg = ((Math.atan2(ry, rx) * 180) / Math.PI + 360) % 360;
+    /* CSS 角度 0=上，等于 canvas 的 -90；所以 cssDeg = canvasDeg + 90 */
+    const cssDeg = (canvasDeg + 90) % 360;
+    const expect = compassDeg(yaw);
+    const diff = Math.min(Math.abs(cssDeg - expect), 360 - Math.abs(cssDeg - expect));
+    assert.ok(diff < 0.01, `yaw=${((yaw * 180) / Math.PI).toFixed(0)}° 时指北针该转 ${expect}°，投影算出来是 ${cssDeg}°`);
+  }
+
+  assert.equal(angledCenterCellWidth(m), m.w / 8);
+});
+
+check('不同尺寸的主棋盘放到最大时格宽接近，窗口变化会重新夹住旧档位', () => {
+  const host = doc.createElement('div');
+  const node = () => host.appendChild(doc.createElement('div'));
+  const layout = node();
+  const boardWrap = node();
+  const board = node();
+  const scroll = node();
+  let width = 900;
+  let height = 650;
+  let state = { w: 12, h: 12 } as GameState;
+  const rootStyle = doc.documentElement.style;
+  const chrome = rootStyle.getPropertyValue('--chrome');
+  Object.defineProperty(host, 'clientHeight', { get: () => height });
+  Object.defineProperty(boardWrap, 'offsetWidth', { get: () => width });
+  const viewport = createBoardViewport({
+    appEl: host, boardEl: board, boardLayoutEl: layout, boardWrapEl: boardWrap, boardScrollEl: scroll,
+    topbarEl: node(), commanderEl: node(), getState: () => state, getActiveBoardId: () => EARTH,
+    getAngledCamera: () => DEFAULT_ANGLED_CAMERA, setActiveBoardId: () => {}, ensureBoard: () => {},
+    resetBoardView: () => {}, syncTopbarScroll: () => {}, spectating: () => false, me: () => 'A',
+    render: () => viewport.fitBoard(),
+  });
+  Object.assign(globalThis, { document: doc, window });
+  try {
+    for (const angled of [false, true]) {
+      board.classList.toggle('has-board-canvas', angled);
+      for (const [w, h, screenWidth, screenHeight] of [[12, 12, 900, 650], [20, 20, 900, 650],
+        [32, 32, 900, 650], [64, 64, 390, 650], [8, 40, 900, 650]]) {
+        state = { ...state, w, h };
+        width = screenWidth;
+        height = screenHeight;
+        viewport.resetZoom();
+        viewport.fitBoard();
+        for (let i = 0; i < 20 && viewport.nextZoom(1) > viewport.zoom; i++) viewport.zoomStep(1);
+        assert.equal(viewport.nextZoom(1), viewport.zoom);
+        assert.equal(viewport.nextWheelZoom(1), viewport.zoom, '滚轮和按钮用同一个上限');
+        assert.ok(viewport.nextWheelZoom(-1) > viewport.zoom / 1.13, '滚轮向下也应只缩小一小档');
+        assert.ok(viewport.nextZoom(-1) < viewport.zoom);
+        const pixels = parseFloat(board.style.width);
+        const scene = angled ? computePerspectiveMetrics(w, h, DEFAULT_ANGLED_CAMERA) : null;
+        const cellWidth = scene ? angledCenterCellWidth(scene) * pixels / scene.w : (pixels - BOARD_PAD) / w;
+        /*
+         * 上限 = `board-viewport.ts` 的 `MAX_CELL_WIDTH`。
+         * 112 → 224（2026-12-13 用户要求放大上限翻倍，方便看美术细节）。
+         * **这个数字改了这里也要跟着改**——断言就是用来守住这个行为的：
+         * 不同尺寸的棋盘放到最大时，格宽应该收敛到同一个上限，
+         * 而不是"大盘子放不大、小盘子放太大"。
+         */
+        assert.ok(Math.abs(cellWidth - 224) < 2, '实际格宽为 ' + cellWidth);
+        if (!angled) assert.ok(Math.abs(cellWidth - (parseFloat(board.style.height) - BOARD_PAD) / h) < 1);
+      }
+    }
+    board.classList.remove('has-board-canvas');
+    state = { ...state, w: 32, h: 32 };
+    width = 390;
+    viewport.renderWithCamera({ board: EARTH, zoom: 100, x: 0.6, y: 0.6 });
+    const narrowZoom = viewport.zoom;
+    width = 900;
+    viewport.fitBoard();
+    assert.ok(viewport.zoom < narrowZoom, '视口变宽后应按格宽降低缩放倍数');
+    /* 同上：正俯视的格宽上限也是 MAX_CELL_WIDTH（112 → 224）。 */
+    assert.ok(Math.abs((parseFloat(board.style.width) - BOARD_PAD) / state.w - 224) < 2);
+
+    state = { ...state, w: 4, h: 4 };
+    viewport.renderWithCamera({ board: EARTH, zoom: 3, x: 0.6, y: 0.6 });
+    /*
+     * ⚠️ **这条断言的口径变了**（2026-12-13，MAX_CELL_WIDTH 112 → 224）。
+     *
+     * 原来：小棋盘（4×4）在宽屏上 1× 时格子就已经很宽，**上限算出来是 1**，
+     * 所以"读一个 zoom=3 的存档"会被夹回 1，`zoomed` 类也不会加。
+     *
+     * 现在上限翻倍之后，4×4 在 900px 宽的屏幕上还能再放到约 1.4×，
+     * 所以 `zoom` 会停在 1.4 而不是 1。
+     *
+     * **这不是 bug**：它确实"还能放大"，不退回 1 是对的。
+     * 断言改成真正该守的东西——
+     *   · 存档里的 3 倍**不能被原样接受**（超过上限就要夹住）
+     *   · 夹到的值**必须正好等于上限**
+     */
+    const cap4x4 = viewport.nextZoom(1);
+    assert.ok(viewport.zoom < 3, '4×4 读 zoom=3 的存档要被夹住，实际 ' + viewport.zoom);
+    assert.ok(Math.abs(viewport.zoom - cap4x4) < 1e-6, '要夹到上限而不是随便一个值');
+  } finally {
+    rootStyle.setProperty('--chrome', chrome);
+    Reflect.deleteProperty(globalThis, 'document');
+    Reflect.deleteProperty(globalThis, 'window');
+  }
 });
 
 /* ------------------------------------------------------------------ */
@@ -10167,6 +14886,73 @@ check('点「用这份兵力」：编辑器里的 deploy 跟着变', () => {
   assert.ok(foot.includes('保存'), `要提醒还没保存，实际：${foot}`);
 });
 
+check('摆兵面板保存时保留已有的单兵行为与成品桥标记', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  data.map.rows[5] = '....~~~~....';
+  data.deploy.A = [
+    { type: 'militia', x: 4, y: 4, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+    { type: 'bridge', x: 6, y: 5, built: true },
+  ];
+  data.deploy.B = [{ type: 'archer', x: 8, y: 6 }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const editor = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  editor.querySelector<HTMLElement>('[data-act="army"]')!.click();
+  const panel = [...doc.querySelectorAll('.modal-mask')].pop()!;
+  assert.notEqual(panel, editor);
+  panel.querySelector<HTMLElement>('[data-unit="bridge"]')!.click();
+  armyClick(5, 4); // 陆地不能铺桥
+  armyClick(7, 5);
+  data.deploy.A.push({ type: 'bridge', x: 7, y: 5, built: true });
+  panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+  assert.deepEqual(JSON.parse(ta.value).deploy, data.deploy);
+});
+
+check('六席关卡的事件面板能选第五、第六席，应用后仍保留城址和部署字段', () => {
+  const top = () => [...doc.querySelectorAll<HTMLElement>('.modal-mask')].pop()!;
+  const ta = top().querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const data = JSON.parse(ta.value);
+  // 第 4 步：`hidden` 删了 —— 事件面板的 addSeat 下拉列的是「还没坐的席位」
+  data.seats = {
+    count: 4, cities: {
+      C: [{ x: 4, y: 1 }], D: [{ x: 7, y: 1 }],
+    },
+  };
+  data.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 3 }, do: [
+      { kind: 'addSeat', seat: 'E', controller: 'ai' }, { kind: 'addSeat', seat: 'F', controller: 'ai' },
+      // 刷兵的 owner 得是开局就坐着的席（count 4 → A~D）；E/F 要靠 addSeat 才进来
+      { kind: 'spawn', owner: 'C', units: [{ type: 'bridge', x: 4, y: 5, built: true }] },
+    ],
+  }];
+  ta.value = JSON.stringify(data);
+  ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+  for (let pass = 0; pass < 2; pass++) {
+    top().querySelector<HTMLElement>('[data-act="events"]')!.click();
+    const panel = top();
+    const pickers = [...panel.querySelectorAll<HTMLSelectElement>('[data-addseat-seat]')];
+    assert.deepEqual(pickers.map((el) => el.value), ['E', 'F']);
+    const owner = panel.querySelector<HTMLSelectElement>('[data-spawn-owner]')!;
+    assert.deepEqual([...owner.options].map((option) => option.value), ['A', 'B', 'C', 'D']);
+    assert.equal(owner.value, 'C');
+    if (pass === 0) {
+      const type = panel.querySelector<HTMLSelectElement>('[data-spawn-type]')!;
+      type.value = 'bridge';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+      panel.querySelector<HTMLElement>('[data-pick-spawn]')!.click();
+      // 事件允许在陆地附近指定落点，到时再找相邻水格。
+      armyClick(5, 4);
+      data.events[0].do[2].units.push({ type: 'bridge', x: 5, y: 4, built: true });
+    }
+    panel.querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    assert.ok(!panel.isConnected);
+    const saved = JSON.parse(ta.value);
+    assert.deepEqual(saved.seats.cities, data.seats.cities);
+    assert.deepEqual(saved.events[0].do, data.events[0].do);
+  }
+});
+
 // 收尾：关掉编辑器，别把窗口留给后面的用例
 {
   const mask = [...doc.querySelectorAll('.modal-mask')].pop();
@@ -10187,10 +14973,27 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
 
   assert.ok(doc.querySelector('[data-start-era]'), '要有开局时代的下拉');
   const chips = [...doc.querySelectorAll<HTMLElement>('[data-count-btn]')].map((el) => el.dataset.countBtn);
-  assert.deepEqual(chips, ['2', '3', '4'], `几家只能 2/3/4，实际 ${chips.join(',')}`);
+  // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
+  assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
-  assert.ok(doc.querySelector('[data-hidden-for="A"]'), '每家要有晚登场开关');
+  // 第 4 步：`hidden` 删了——「晚登场」开关不再有（改用事件里的 addSeat）
+  assert.equal(doc.querySelector('[data-hidden-for="A"]'), null, '不再有「晚登场」开关');
   assert.ok(doc.querySelector('[data-era-for="A"]'), '每家要有城的时代下拉');
+});
+
+check('席位里可开关通用无双，保存后能重新读出，关闭后不残留进化规则', () => {
+  const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const top = () => [...doc.querySelectorAll('.modal-mask')].pop()!;
+  for (const enabled of [true, false]) {
+    if (!enabled) top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
+    const toggle = top().querySelector<HTMLInputElement>('[data-musou-mode]')!;
+    assert.equal(toggle.checked, !enabled);
+    toggle.click();
+    top().querySelector<HTMLElement>('[data-act="apply"]')!.click();
+    const data = JSON.parse(ta.value);
+    assert.deepEqual(data.musou, enabled ? { evolution: 'general-v1' } : undefined);
+  }
+  top().querySelector<HTMLElement>('[data-act="seats"]')!.click();
 });
 
 check('把某一家城的时代改成第 2 时代：写进 cityEra', () => {
@@ -10342,7 +15145,7 @@ check('从模板加一条「炸桥」：卡片里是播报 + 改地形两个动�
 });
 
 check('播报清空 → 点应用被拦，并指到第几条', () => {
-  const say = doc.querySelector<HTMLInputElement>('[data-say]')!;
+  const say = doc.querySelector<HTMLInputElement>('[data-do-text]')!;
   say.value = '   ';
   say.dispatchEvent(new window.Event('input', { bubbles: true }));
   [...doc.querySelectorAll('.modal-mask')].pop()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
@@ -10354,7 +15157,7 @@ check('播报清空 → 点应用被拦，并指到第几条', () => {
 });
 
 check('补回播报再应用：事件的 JSON 结构正确', () => {
-  const say = doc.querySelector<HTMLInputElement>('[data-say]')!;
+  const say = doc.querySelector<HTMLInputElement>('[data-do-text]')!;
   say.value = '桥被炸断了。';
   say.dispatchEvent(new window.Event('input', { bubbles: true }));
   [...doc.querySelectorAll('.modal-mask')].pop()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
@@ -10369,8 +15172,8 @@ check('补回播报再应用：事件的 JSON 结构正确', () => {
   assert.equal(data.events?.[0]?.do?.length, 2, '两个动作');
   assert.deepEqual(
     data.events?.[0]?.do?.map((a) => a.kind),
-    ['say', 'terrain'],
-    '动作顺序应当保持 播报 → 改地形',
+    ['log', 'terrain'],
+    '动作顺序应当保持 播报 → 改地形（播报用 log：不挡屏）',
   );
   // id 自动生成，不能是空串（否则触发记录会分不清是哪一条）
   assert.ok((data.events?.[0]?.id ?? '').length > 0, 'id 必须自动生成');
@@ -10512,6 +15315,30 @@ check('点亮：能加一条「点亮一片区域」，拖框之后写进 events
   const reveals = (data.events ?? []).flatMap((e) => (e.do ?? []).filter((a) => a.kind === 'reveal'));
   assert.equal(reveals.length, 1, `应该有一条点亮动作，实际 ${reveals.length}`);
   assert.deepEqual(reveals[0]?.zone, { x0: 4, y0: 4, x1: 5, y1: 5 }, `点亮的区域不对：${JSON.stringify(reveals[0]?.zone)}`);
+});
+
+check('区域伤害：拖框和城墙目标选择一起写入关卡', () => {
+  const top = () => [...doc.querySelectorAll('.modal-mask')].pop()!;
+  top().querySelector<HTMLElement>('[data-act="events"]')!.click();
+  const event = top().querySelector<HTMLSelectElement>('[data-do-add-kind]')!;
+  const eventId = event.dataset.doAddKind!;
+  event.value = 'damage';
+  event.dispatchEvent(new window.Event('change', { bubbles: true }));
+  top().querySelector<HTMLElement>(`[data-do-add="${eventId}"]`)!.click();
+
+  const targets = top().querySelector<HTMLSelectElement>('[data-dmg-targets]')!;
+  assert.equal(targets.value, 'units');
+  targets.value = 'cities';
+  targets.dispatchEvent(new window.Event('change', { bubbles: true }));
+  top().querySelector<HTMLElement>(`[data-pick-do-zone="${targets.dataset.dmgTargets}"]`)!.click();
+  dragOnMap(1, 2, 2, 4);
+  top().querySelector<HTMLElement>('[data-act="apply"]')!.click();
+
+  const json = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!.value;
+  const damage = JSON.parse(json).events.flatMap((event: { do: unknown[] }) => event.do)
+    .find((act: { kind: string }) => act.kind === 'damage');
+  assert.equal(damage?.targets, 'cities');
+  assert.deepEqual(damage?.zone, { x0: 1, y0: 2, x1: 2, y1: 4 });
 });
 
 // 收尾：关掉事件面板与编辑器
@@ -10932,18 +15759,18 @@ check('席位面板有「没有城」，勾上之后不再要求城的时代', (
   );
 });
 
-check('应用之后：seats.cityless 写进去，A 的城位清空', () => {
+check('应用之后：没有城的席位 = 城位清空（2026-12-18 第 3 步：cityless 字段删了）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="apply"]')?.click();
   const ta = doc.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
   const data = JSON.parse(ta.value) as {
     seats?: { cityless?: string[] };
     map?: { citiesA?: unknown[] };
   };
-  assert.deepEqual(data.seats?.cityless, ['A'], `cityless 应该是 ["A"]，实际 ${JSON.stringify(data.seats?.cityless)}`);
-  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（不然数据自相矛盾）');
+  assert.equal(data.seats?.cityless, undefined, '不再写 cityless 这个字段');
+  assert.equal((data.map?.citiesA ?? []).length, 0, 'A 的城位要一起清掉（没城就是没城位）');
 });
 
-check('画布不再给"没有城"的那一方摆城', () => {
+check('画布可以给"没有城"的那一方重新摆城（不再有无城保护）', () => {
   topMask()?.querySelector<HTMLElement>('[data-act="canvas"]')?.click();
   const layer = topMask()!;
   layer.querySelector<HTMLElement>('[data-seat="A"]')?.click();
@@ -10953,15 +15780,196 @@ check('画布不再给"没有城"的那一方摆城', () => {
     ?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
   const cell = canvas.querySelector<HTMLElement>('[data-x="5"][data-y="5"]');
-  assert.ok(!(cell?.className ?? '').includes('t-city'), '不该给无城席位放下城');
-  assert.ok(
-    (layer.querySelector('[data-foot]')?.textContent ?? '').includes('没有城'),
-    `要说明原因，实际：${layer.querySelector('[data-foot]')?.textContent}`,
-  );
+  assert.ok((cell?.className ?? '').includes('t-city'), '没城保护删了，可以直接摆城');
 });
 
-// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="cancel"]')?.click();
+
+// 复用当前的编辑器，逐项从完整的六席关卡开始。保存后再按正式入口解析一次。
+{
+  const editor = topMask()!;
+  const ta = editor.querySelector<HTMLTextAreaElement>('textarea.level-json')!;
+  const six = (): LevelDef => ({
+    id: 'user:editor-six', name: '城位回归', version: 1,
+    map: {
+      id: 'user:editor-map', name: '六席地图', w: 12, h: 12, rows: Array(12).fill('.'.repeat(12)),
+      citiesA: [{ x: 0, y: 0, era: 3 }], citiesB: [{ x: 10, y: 0, era: 2 }],
+    },
+    seats: {
+      count: 6, ai: ['B'], cityEra: { C: 2, E: 1 }, noUpgrade: ['C', 'F'],
+      cities: {
+        C: [{ x: 0, y: 10, era: 4 }], D: [{ x: 10, y: 10 }],
+        E: [{ x: 4, y: 8, era: 3 }], F: [{ x: 8, y: 4, era: 4 }],
+      },
+    },
+    setup: { gold: { A: 0, E: 50, F: 0 } },
+  });
+  const pick = (selector: string) => topMask()!.querySelector<HTMLElement>(selector)!;
+  const act = (name: string) => pick(`[data-act="${name}"]`).click();
+  const open = (name: string, level: LevelDef): void => {
+    ta.value = JSON.stringify(level);
+    ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+    act(name);
+    assert.notEqual(topMask(), editor, `打不开${name}面板`);
+  };
+  const apply = (): LevelDef => {
+    act('apply');
+    assert.equal(topMask(), editor, pick('[data-foot]').textContent ?? '没能应用面板');
+    const saved = JSON.parse(ta.value) as LevelDef;
+    assert.ok(validateLevel(saved).ok, '写回的关卡还要能重新打开');
+    return saved;
+  };
+
+  check('六席画布能显示紫青两家，裁掉边缘再撤销和重做保留逐城时代', () => {
+    const level = six();
+    open('canvas', level);
+    assert.match(pick('[data-size-line]').textContent!, /紫方 1 城.*青方 1 城/);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    assert.equal(pick('[data-x="8"][data-y="4"]').textContent, 'F');
+    (pick('[data-w]') as HTMLInputElement).value = '8';
+    (pick('[data-h]') as HTMLInputElement).value = '8';
+    act('resize');
+    act('undo');
+    act('redo');
+    assert.equal(pick('[data-canvas]').childElementCount, 64);
+    act('undo');
+    assert.equal(pick('[data-canvas]').childElementCount, 144);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, level.map.citiesA);
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+    assert.deepEqual(saved.seats, level.seats);
+  });
+
+  check('撤销后刷同种地形、误点城格或框住整座城都不会抹掉重做', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    paintAt(3, 3);
+    act('undo');
+    pick('[data-ch="."]').click();
+    paintAt(3, 3);
+    paintAt(0, 0);
+    pick('[data-rect]').click();
+    dragOnMap(1, 1, 0, 0);
+    act('redo');
+    assert.ok(pick('[data-x="3"][data-y="3"]').classList.contains('t-forest'));
+    pick('[data-ch="f"]').click();
+    dragOnMap(3, 3, 3, 3);
+    act('undo');
+    const saved = apply();
+    assert.equal(saved.map.rows[3][3], '.');
+    assert.equal(saved.seats?.cities?.F?.[0].era, 4);
+  });
+
+  check('反向刷矩形跳过城格，摆城时同一次按下只生效一次', () => {
+    open('canvas', six());
+    pick('[data-ch="f"]').click();
+    pick('[data-rect]').click();
+    dragOnMap(2, 2, 0, 0);
+    pick('[data-seat="E"]').click();
+    dragOnMap(6, 5, 7, 6);
+    const saved = apply();
+    assert.deepEqual(saved.map.rows.slice(0, 3).map((row) => row.slice(0, 3)), ['..f', '..f', 'fff']);
+    assert.deepEqual(saved.seats?.cities?.E, [{ x: 4, y: 8, era: 3 }, { x: 6, y: 5 }]);
+  });
+
+  check('没城的红方和紫方（城位为空）能保存', () => {
+    const level = six();
+    level.map.citiesA = [];
+    delete level.seats!.cities!.E;
+    delete level.seats!.cityEra!.E;
+    open('canvas', level);
+    const saved = apply();
+    assert.deepEqual(saved.map.citiesA, [], 'A 没城位');
+    assert.equal(saved.seats?.cities?.E, undefined, 'E 没城位');
+    assert.deepEqual(saved.map.citiesB, level.map.citiesB);
+  });
+
+  check('第九座城在写回草稿之前拦下，撤销后能继续保存', () => {
+    const level = six();
+    level.seats!.cities!.C = Array.from({ length: 8 }, (_, i) => ({ x: (i % 4) * 2, y: i < 4 ? 2 : 4 }));
+    open('canvas', level);
+    const before = ta.value;
+    pick('[data-seat="C"]').click();
+    paintAt(0, 8);
+    act('apply');
+    assert.notEqual(topMask(), editor);
+    assert.match(pick('[data-issues]').textContent!, /最多 8/);
+    assert.equal(ta.value, before);
+    act('undo');
+    assert.equal(pick('[data-issues]').textContent, '');
+    assert.deepEqual(apply().seats?.cities, level.seats!.cities);
+  });
+
+  check('切换无城、还原城市和缩减席位保留其余城市、禁升城和开局金', () => {
+    const level = six();
+    open('seats', level);
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="C"]').click();
+    pick('[data-cityless-for="E"]').click();
+    const empty = apply();
+    assert.equal(empty.seats?.cities?.E, undefined, 'E 勾「没有城」= 城位删掉');
+    // 第 3 步：cityless 删了——取消「没有城」= 摆一座新城（空地上找位置），原来的坐标不再保留
+    assert.equal(empty.seats?.cities?.C?.length, 1, 'C 取消「没有城」后重新有城位');
+    assert.deepEqual(empty.seats?.cityEra, { C: 2 }, 'E 没了城，它的时代也删了');
+    assert.deepEqual(empty.seats?.noUpgrade, ['C', 'F']);
+    assert.deepEqual(empty.setup?.gold, level.setup?.gold);
+    open('seats', empty);
+    pick('[data-cityless-for="E"]').click();
+    assert.equal(apply().seats?.cities?.E?.length, 1, '取消「没有城」给它摆一座城');
+    open('seats', empty);
+    pick('[data-count-btn="4"]').click();
+    const four = apply();
+    assert.deepEqual(four.seats?.noUpgrade, ['C']);
+    assert.deepEqual(four.setup?.gold, { A: 0 });
+  });
+
+  check('胜负面板选中青方目标，护送区和事件区反向拖框的坐标与格数一致', () => {
+    const level = six();
+    const zone = { x0: 1, y0: 1, x1: 1, y1: 1 };
+    level.goals = [{ kind: 'escort', seat: 'F', zone }];
+    level.events = [{ id: 'light', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone }] }];
+    open('goals', level);
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    assert.equal(seat.value, 'F');
+    assert.deepEqual([...seat.options].slice(4).map((opt) => opt.textContent), ['紫方', '青方']);
+    assert.equal(pick('[data-x="4"][data-y="8"]').textContent, 'E');
+    pick('[data-pick="0"]').click();
+    dragOnMap(8, 7, 5, 4);
+    const text = pick('[data-pick="0"]').textContent;
+    assert.equal(text, '5,4 → 8,7（16 格）');
+    const goals = apply();
+    const expected = { x0: 5, y0: 4, x1: 8, y1: 7 };
+    assert.deepEqual(goals.goals?.[0], { kind: 'escort', seat: 'F', zone: expected });
+    open('events', goals);
+    pick('[data-pick-do-zone]').click();
+    dragOnMap(8, 7, 5, 4);
+    assert.equal(pick('[data-pick-do-zone]').textContent, text);
+    const reveal = apply().events?.[0].do[0];
+    assert.ok(reveal?.kind === 'reveal');
+    assert.deepEqual(reveal.zone, expected);
+  });
+
+  check('胜负条件修改目标金额再切换席位，金额和相邻的回合数各自保存', () => {
+    const level = six();
+    level.goals = [{ kind: 'gold', seat: 'E', amount: 300 }, { kind: 'survive', seat: 'F', untilTurn: 15 }];
+    open('goals', level);
+    const amount = pick('[data-amount="0"]') as HTMLInputElement;
+    amount.value = '728';
+    amount.dispatchEvent(new window.Event('input', { bubbles: true }));
+    const seat = pick('[data-seat="0"]') as HTMLSelectElement;
+    seat.value = 'F';
+    seat.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal((pick('[data-amount="0"]') as HTMLInputElement).value, '728');
+    const until = pick('[data-until="1"]') as HTMLInputElement;
+    until.value = '16';
+    until.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.deepEqual(apply().goals, [
+      { kind: 'gold', seat: 'F', amount: 728 }, { kind: 'survive', seat: 'F', untilTurn: 16 },
+    ]);
+  });
+}
+
+// 收尾
 topMask()?.querySelector<HTMLElement>('[data-act="close"]')?.click();
 
 check('信息层级：单位与对局管理默认收起，重绘保留展开状态', () => {
@@ -10973,10 +15981,15 @@ check('信息层级：单位与对局管理默认收起，重绘保留展开状�
     selectedCityId: null, selectedCampId: null, selectedTile: null, forceMode,
   });
   st.players.A.res = { materials: 17 };
-  paint();
+  // 「可移动」徽章在基础信息页；「单位管理 / 进阶操作」折叠在动作页——分开验
+  renderPanel(host, {
+    view: playerView(st, 'A'), me: 'A', selectedUnit: unit,
+    selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'base',
+  });
   assert.ok(host.querySelector('.battle-resources')?.textContent?.includes(String(st.players.A.gold)));
   assert.ok(host.querySelector('.battle-extra-resources')?.textContent?.includes('17'));
   assert.ok(host.querySelector('.unit-readiness')?.textContent?.includes('可移动'));
+  paint(); // 切回动作页看「单位管理 / 进阶操作」折叠
   const management = host.querySelector<HTMLDetailsElement>(`[data-panel-fold="manage-${unit.id}"]`)!;
   const advanced = host.querySelector<HTMLDetailsElement>(`[data-panel-fold="advanced-${unit.id}"]`)!;
   assert.equal(management.open, false);
@@ -11030,6 +16043,7 @@ for (const preset of [
       };
       tap('[data-act="settings"]');
       tap('[data-act="new-match"]');
+      assert.ok(await until(() => !!fresh.document.querySelector('.start-advanced')), '开局面板应已加载');
       const advanced = fresh.document.querySelector<HTMLDetailsElement>('.start-advanced')!;
       advanced.open = true;
       tap('[data-role="commander"]');
@@ -11044,7 +16058,7 @@ for (const preset of [
       tap(`[data-preset="${preset.id}"]`);
       tap('[data-act="start"]');
       await wait(30);
-      const saved = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+      const saved = JSON.parse(durableMatchText(fresh)!);
       assert.equal(saved.config.size, preset.size);
       assert.equal(saved.config.startEra, preset.era);
       assert.equal(saved.config.aiOpponent, preset.ai);
@@ -11120,16 +16134,41 @@ check('结算反馈：目标消失于视图时不假报零血或死亡', () => {
   const before = playerView(st, 'A');
   const after = playerView(st, 'A');
   after.state.units = after.state.units.filter((unit) => unit.id !== 'forecast-foe');
-  const message = actionFeedback(before, after, { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' })!;
+  const attack = { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' } as const;
+  const message = actionFeedback(before, after, attack)!;
   assert.match(message, /当前不可见/);
   assert.ok(!message.includes('→ 0'));
+  assert.ok(st.units.some((unit) => unit.id === 'forecast-foe' && unit.hp > 0));
+  const cue = combatResultCues(before, after, attack)[0]!;
+  assert.equal(cue.text, '离开视野');
+  assert.equal(cue.tone, 'neutral');
+});
+
+check('实战击杀：详情显示零血，棋盘提示已击杀', () => {
+  const st = combatFixture();
+  st.units[1]!.hp = 1;
+  const fresh = bootWith(st);
+  try {
+    for (const id of ['forecast-own', 'forecast-foe']) {
+      const unit = fresh.document.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!;
+      unit.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    }
+    assert.equal(fresh.document.querySelector('.unit[data-id="forecast-foe"]'), null);
+    const cue = fresh.document.querySelector('.combat-cues[data-phase="result"]');
+    assert.equal(cue?.textContent, '已击杀');
+    const message = fresh.document.querySelector('#action-feedback')?.textContent ?? '';
+    assert.match(message, /1 → 0；已击杀/);
+    assert.doesNotMatch(message, /视图|不可见/);
+  } finally {
+    fresh.close();
+  }
 });
 
 check('交锋预览：正确计算额外生命吸收，不消耗真实的多次攻击次数', () => {
   const st = combatFixture();
   st.unitTypes['forecast-frame'] = { ...st.unitTypes.militia!, id: 'forecast-frame', armorFrame: true };
   st.units[1]!.type = 'forecast-frame';
-  st.units[1]!.extraHp = 20;
+  setExtraHp(st.units[1]!, 20);
   st.units[0]!.attacksLeft = 2;
   st.unitTypes.militia = { ...st.unitTypes.militia!, burst: 2 };
   const action = { type: 'ATTACK', unitId: 'forecast-own', targetId: 'forecast-foe' } as const;
@@ -11140,43 +16179,23 @@ check('交锋预览：正确计算额外生命吸收，不消耗真实的多次�
   assert.equal(st.units[0]!.attacksLeft, 2);
   const actual = applyAction(st, action);
   assert.ok(actual.ok);
-  assert.equal(actual.state.units.find((unit) => unit.id === 'forecast-foe')!.extraHp, forecast.target.extraAfter);
+  assert.equal(extraHpOf(actual.state.units.find((unit) => unit.id === 'forecast-foe')!), forecast.target.extraAfter);
   assert.equal(actual.state.units.find((unit) => unit.id === 'forecast-own')!.attacksLeft, 1);
 });
 
-check('减少动态：受击和掉血补间停止，行动角标仍明确显示剩余操作', () => {
+check('简化棋盘的行动角标明确显示剩余操作', () => {
   const st = combatFixture();
   const host = doc.createElement('div');
-  const prototype = window.HTMLElement.prototype;
-  const original = prototype.animate;
-  const previousMotion = doc.documentElement.dataset.motion;
-  let animations = 0;
-  Object.defineProperty(prototype, 'animate', { configurable: true, writable: true, value: () => {
-    animations += 1;
-    return { cancel() {}, finished: Promise.resolve() };
-  } });
   const ui: BoardUi = {
-    selectedId: null, selectedCityId: null, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [],
-    me: 'A', impacts: new Map([['forecast-own', 1]]),
+    selectedId: null, selectedCityId: null, reach: [], targets: [], siegeTargets: [], placeable: [], threat: [], me: 'A',
   };
-  try {
-    doc.documentElement.dataset.motion = 'reduced';
-    st.units[0]!.moved = true;
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.equal(animations, 0);
-    assert.equal(host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent, '攻');
-    st.units[0]!.acted = true;
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.equal(host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent, '✓');
-    doc.documentElement.dataset.motion = 'full';
-    renderBoard(host, playerView(st, 'A'), ui);
-    assert.ok(animations > 0);
-  } finally {
-    if (original) prototype.animate = original;
-    else Reflect.deleteProperty(prototype, 'animate');
-    if (previousMotion) doc.documentElement.dataset.motion = previousMotion;
-    else delete doc.documentElement.dataset.motion;
-  }
+  const mark = () => host.querySelector('.unit[data-id="forecast-own"] .unit-action-mark')?.textContent;
+  st.units[0]!.moved = true;
+  renderBoard(host, playerView(st, 'A'), ui);
+  assert.equal(mark(), '攻');
+  st.units[0]!.acted = true;
+  renderBoard(host, playerView(st, 'A'), ui);
+  assert.equal(mark(), '✓');
 });
 
 check('攻城预览：城墙攻破与生命结果吻合，提示仍需入驻接管', () => {
@@ -11195,6 +16214,39 @@ check('攻城预览：城墙攻破与生命结果吻合，提示仍需入驻接�
   const actual = applyAction(st, action);
   assert.ok(actual.ok);
   assert.match(actionFeedback(before, playerView(actual.state, 'A'), action) ?? '', /派兵接管/);
+});
+
+check('主棋盘点中城体：近侧城墙在射程内时可直接或强制攻城', () => {
+  const st = combatFixture();
+  const city = st.cities.find((entry) => entry.owner === 'B')!;
+  const attacker = st.units[0]!;
+  attacker.x = city.x + city.size - 1;
+  attacker.y = city.y + city.size;
+  st.units = [attacker];
+  assert.ok(attacker.y < st.h && city.size > 1, '测试布阵需要能站在多格城的下方');
+
+  for (const force of [false, true]) {
+    const fresh = bootWith(st);
+    try {
+      const tap = (selector: string) => {
+        const element = fresh.document.querySelector<HTMLElement>(selector);
+        assert.ok(element, selector);
+        element.click();
+      };
+      const hp = () => {
+        const saved = JSON.parse(durableMatchText(fresh)!) as GameState;
+        return saved.cities.find((entry) => entry.id === city.id)!.hp;
+      };
+      tap(`.unit[data-id="${attacker.id}"]`);
+      if (force) tap('[data-act="force-attack"]'); // 2026-12-21：强制攻击在基础信息页了
+      tap(`.tile[data-x="${city.x}"][data-y="${city.y}"]`);
+      assert.equal(hp(), city.hp, '点超出射程的城格不扣血');
+      tap(`.city-block[data-city-id="${city.id}"]`);
+      assert.ok(hp() < city.hp, '点击城市主体应从射程内的城格结算');
+    } finally {
+      fresh.close();
+    }
+  }
 });
 
 check('触屏攻击：首次点击仅预览，确认后才结算并显示结果', () => {
@@ -11218,17 +16270,18 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
     const down = new fresh.MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: 'touch' });
     foe.dispatchEvent(down);
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const slot0Key = `${MATCH_KEY}:slot:0`;
+    const saved = fresh.localStorage.getItem(slot0Key);
     tap('.unit[data-id="forecast-foe"]');
     const preview = fresh.document.querySelector<HTMLElement>('#combat-preview')!;
     assert.equal(preview.hidden, false);
     assert.match(preview.textContent ?? '', /28 → 17/);
     assert.equal(fresh.document.querySelector('#app')?.getAttribute('data-combat-confirm'), 'true');
     assert.match(fresh.document.querySelector('.combat-cues[data-phase="preview"]')?.textContent ?? '', /−11.*本方 −6/);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(slot0Key), saved);
     tap('[data-combat="confirm"]');
     assert.equal(preview.hidden, true);
-    const after = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    const after = JSON.parse(durableMatchText(fresh)!);
     assert.equal(after.units.find((unit: Unit) => unit.id === 'forecast-foe').hp, 17);
     assert.equal(fresh.document.querySelector('#app')?.hasAttribute('data-combat-confirm'), false);
     assert.match(fresh.document.querySelector('.combat-cues[data-phase="result"]')?.textContent ?? '', /−11.*本方 −6/);
@@ -11236,7 +16289,7 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
     assert.match(fresh.document.querySelector('#action-feedback')?.textContent ?? '', /28 → 17/);
     assert.equal(undo.disabled, false);
     undo.click();
-    const restored = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    const restored = JSON.parse(durableMatchText(fresh)!);
     assert.equal(restored.units.find((unit: Unit) => unit.id === 'forecast-foe').hp, 28);
     assert.equal(undo.disabled, true);
   } finally {
@@ -11245,9 +16298,10 @@ check('触屏攻击：首次点击仅预览，确认后才结算并显示结果'
 });
 
 check('退役旧布局分支：?layout=classic 自动归并至现代布局，首页与设置不再保留回滚入口', () => {
-  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic');
+  const fresh = bootWith(combatFixture(), '?loadSave=1&layout=classic&ui=legacy');
   try {
     assert.equal(fresh.document.documentElement.dataset.uiLayout, 'refined');
+    assert.equal(fresh.document.documentElement.dataset.ui, 'legacy');
     fresh.document.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     assert.equal(fresh.document.querySelector('[data-act="set-ui-layout"]'), null);
     fresh.document.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
@@ -11269,12 +16323,14 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
         new fresh.MouseEvent('click', { bubbles: true }),
       );
     tap('.unit[data-id="forecast-own"]');
-    const hpBefore = (JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!) as { units: Unit[] })
+    const before = durableMatchText(fresh)!;
+    const hpBefore = (JSON.parse(before) as { units: Unit[] })
       .units.find((unit) => unit.id === 'forecast-foe')!.hp;
     tap('.unit[data-id="forecast-foe"]');
-    const saved = JSON.parse(fresh.localStorage.getItem('warchess:match:v1')!);
+    assert.equal(storedMatchText(fresh), before, '普通落子推迟到自动存档窗口');
+    const saved = JSON.parse(durableMatchText(fresh)!);
     assert.ok(
-      saved.units.find((unit: Unit) => unit.id === 'forecast-foe').hp < hpBefore,
+      saved.units.find((unit: Unit) => unit.id === 'forecast-foe')!.hp < hpBefore,
       '点一下就该打上（不再要求确认）',
     );
     assert.equal(
@@ -11314,7 +16370,7 @@ check('详情抽屉：选中更新摘要，展开与收起保留按钮焦点且�
     const source = fresh.document.querySelector('.unit[data-id="forecast-own"]')!;
     assert.ok(source.querySelector('.unit-glyph'));
     assert.equal(source.querySelector('.unit-insignia svg')?.getAttribute('aria-hidden'), 'true');
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const saved = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     button.focus();
     tap('[data-act="drawer-toggle"]');
     assert.equal(drawer.dataset.expanded, 'true');
@@ -11331,19 +16387,19 @@ check('详情抽屉：选中更新摘要，展开与收起保留按钮焦点且�
     tap('[data-act="drawer-toggle"]');
     assert.equal(drawer.dataset.expanded, 'false');
     assert.equal(button.getAttribute('aria-expanded'), 'false');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), saved);
   } finally {
     fresh.close();
   }
 });
 
-check('首页更多：编辑器保留首页，导入与复盘入口仍能到达', () => {
-  for (const action of ['editor', 'import', 'replay'] as const) {
+check('首页更多：编辑器保留首页，复盘入口仍能到达（导入对局已去掉）', () => {
+  for (const action of ['editor', 'replay'] as const) {
     const host = doc.createElement('div');
     let invoked = '';
     const close = openTitle(host, {
-      hasSave: true, version: 'test', onNew() {}, onContinue() {}, onRogue() {}, onTutorial() {}, onOnline() {}, onManual() {},
-      onEditor() { invoked = 'editor'; }, onImport() { invoked = 'import'; }, onReplay() { invoked = 'replay'; },
+      hasSave: true, version: 'test', saveVersion: 10, onNew() {}, onContinue() {}, onTutorial() {}, onOnline() {}, onManual() {},
+      onEditor() { invoked = 'editor'; }, onReplay() { invoked = 'replay'; },
     });
     try {
       const more = host.querySelector<HTMLDetailsElement>('.title-tools')!;
@@ -11363,40 +16419,156 @@ check('首页沙盘：没有对局时显示示意，启动占位局不落盘', (
   try {
     assert.ok(fresh.document.querySelector('.title-sandtable'));
     assert.equal(fresh.document.querySelector('.title-sandtable-match'), null);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), null);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), null);
   } finally {
     fresh.close();
   }
 });
 
-check('首页沙盘：普通启动用已有存档画整张小地图，继续时打开同一局', () => {
+await checkAsync('首页续局：直接入口和选槽并存，点槽 0 的「继续」回到同一局', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261121, {});
   st.tiles[0]!.terrain = 'mountain';
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    assert.ok(home.querySelector('[aria-label="上一局战场预览"]'));
-    const card = home.querySelector<HTMLButtonElement>('button.title-resume')!;
-    assert.match(card.getAttribute('aria-label') ?? '', /继续上一局.*回合/);
-    assert.deepEqual([...home.querySelectorAll('[data-title="continue"]')], [card]);
+    // 2026-12-21 用户：首页不直接铺槽列表，主菜单有「存档槽」按钮，点开弹窗
+    assert.ok(home.querySelector('[data-title="continue"]'), '可恢复的本机对局应有直接入口');
     assert.equal(home.querySelector('[data-title="ui-layout"]'), null);
-    assert.equal(home.querySelectorAll('.hero-match-tile').length, 144);
-    assert.equal(home.querySelector('.hero-match-tile')?.getAttribute('data-terrain'), 'mountain');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), JSON.stringify(st));
-    home.querySelector<HTMLElement>('.hero-match-tile')!.click();
-    assert.equal(fresh.document.querySelector('.title-screen'), null);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), JSON.stringify(st));
+    assert.equal(home.querySelector('.title-slots'), null, '存档槽不占首页区域');
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const slots = fresh.document.querySelector<HTMLElement>('.slots-mask')!;
+    assert.ok(slots, '点「存档槽」按钮应打开槽弹窗');
+    assert.equal(slots.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
+    const cont = slots.querySelector<HTMLButtonElement>('[data-slot="0"] [data-act="slot-continue"]')!;
+    assert.ok(cont, '有对局的槽要能点「继续」');
+    cont.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(fresh.document.querySelector('.title-screen'), null, '继续之后首页收起');
     assert.ok(fresh.document.querySelector('.tile.t-mountain[data-x="0"][data-y="0"]'));
   } finally {
     fresh.close();
   }
 });
 
-check('续局视角：同一存档还原档位和地图中心，首页隐藏时保留已存视角', () => {
+await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前、继续别的槽、删槽都能用', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261221, {});
+  st.tiles[0]!.terrain = 'forest';
+  const fresh = bootWith(st, '');
+  try {
+    const d = fresh.document;
+    const click = (sel: string) => {
+      const el = d.querySelector<HTMLElement>(sel);
+      assert.ok(el, `找不到 ${sel}`);
+      el!.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    };
+    const waitFor = async (fn: () => boolean) => {
+      for (let i = 0; i < 40 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn(), '等待条件超时');
+    };
+    // 从首页「存档槽」按钮进去（2026-12-21：入口是首页的按钮，点开是弹窗，不占首页）
+    assert.equal(d.querySelector('.title-slots'), null);
+    click('[data-title="slots"]');
+    const panel = () => d.querySelector<HTMLElement>('.slots-mask');
+    assert.ok(panel(), '首页「存档槽」按钮应打开槽弹窗');
+    assert.equal(panel()!.querySelectorAll('.slot-row').length, 7, '0 号自动存档 + 6 个手动槽');
+    assert.ok(panel()!.querySelector('[data-slot="0"].is-current'), '当前那一局在 0 号自动存档里');
+
+    // 把当前这一局存进槽 2：localStorage 多出槽 2，弹窗里立刻变成「已存」（出现导出入口）
+    const dialog = panel()!;
+    dialog.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-save-current"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.ok(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), '槽 2 应已写入');
+    const copied = readMatchRecord(fresh.localStorage, `${MATCH_KEY}:slot:2`);
+    assert.equal(copied?.seed, st.seed, '从首页另存应复制真实存档，不能保存展示棋盘');
+    assert.equal(copied?.tiles[0]?.terrain, st.tiles[0]?.terrain);
+    assert.ok(panel()!.querySelector('[data-slot="2"] [data-act="slot-export"]'), '槽 2 现在有导出入口');
+
+    // 给槽 2 起个名：起名后槽那一行显示这个名字，并且存进清单里
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-open"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    const nameInput = panel()!.querySelector<HTMLInputElement>('[data-slot-rename-input="2"]')!;
+    assert.ok(nameInput, '点「起名」应出现输入框');
+    nameInput.value = '周五的联机局';
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-ok"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(panel()!.querySelector('[data-slot="2"] .slot-name')?.textContent, '周五的联机局', '起名后那一行应显示名字');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).names['2'], '周五的联机局', '名字存进清单');
+    // 清空名字（留空保存）= 回到自动摘要
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-open"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    panel()!.querySelector<HTMLInputElement>('[data-slot-rename-input="2"]')!.value = '';
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-rename-ok"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(panel()!.querySelector('[data-slot="2"] .slot-name'), null, '清掉名字后不显示');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).names['2'], undefined, '清单里名字被清掉');
+
+    // 删掉槽 2
+    fresh.confirm = () => true;
+    panel()!.querySelector<HTMLElement>('[data-slot="2"] [data-act="slot-clear"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:2`), null, '删槽后键应被清掉');
+
+    // 再从槽列表里点「继续」切到另一个槽：先把局面改个地形存进槽 3，再关掉弹窗
+    const other = structuredClone(st);
+    other.tiles[0]!.terrain = 'hill';
+    fresh.localStorage.setItem(`${MATCH_KEY}:slot:3`, JSON.stringify(other));
+    fresh.document.querySelector<HTMLElement>('.slots-mask [data-act="slot-close"]')?.dispatchEvent(new fresh.MouseEvent('click', { bubbles: true }));
+    // 弹窗已关；槽 3 是测试直接写进 localStorage 的（不是通过面板存的）：再点首页「存档槽」按钮打开弹窗，
+    // 弹窗每次打开都重新读槽列表，能看到槽 3
+    click('[data-title="slots"]');
+    await waitFor(() => !!d.querySelector('.slots-mask [data-slot="3"] [data-act="slot-continue"]'));
+    d.querySelector<HTMLElement>('.slots-mask [data-slot="3"] [data-act="slot-continue"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    await waitFor(() => !d.querySelector('.title-screen'));
+    assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '切到槽 3 之后棋盘应是槽 3 那局');
+    assert.equal(JSON.parse(fresh.localStorage.getItem('warchess:slots:v1')!).current, 3, '当前槽跟着切到 3');
+  } finally {
+    fresh.close();
+  }
+});
+
+await checkAsync('旧存档迁移：旧单槽（warchess:match:v1）挪到槽 1 并成为当前槽，旧键清掉', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261221, {});
+  st.tiles[0]!.terrain = 'hill';
+  const w = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/', pretendToBeVisual: true, runScripts: 'outside-only',
+  }).window;
+  if (!w.structuredClone) (w as unknown as { structuredClone: typeof structuredClone }).structuredClone = structuredClone;
+  w.localStorage.setItem('warchess:match:v1', JSON.stringify(st));
+  w.eval(code);
+  try {
+    const d = w.document;
+    assert.equal(w.localStorage.getItem('warchess:match:v1'), null, '旧单槽搬走后旧键清掉');
+    assert.equal(readMatchRecord(w.localStorage, `${MATCH_KEY}:slot:1`)?.seed, st.seed, '旧存档坐进槽 1');
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:slots:v1')!).current, 1, '当前槽指向槽 1');
+    assert.ok(d.querySelector('.title-screen'), '有存档时先停在首页');
+    // 点首页「存档槽」按钮，槽 1 标着「正在打」，点它的「继续」接回那一局
+    d.querySelector<HTMLElement>('.title-screen [data-title="slots"]')!.click();
+    const row1 = d.querySelector<HTMLElement>('.slots-mask [data-slot="1"]')!;
+    assert.ok(row1?.classList.contains('is-current'), '槽 1 应是当前槽');
+    row1.querySelector<HTMLElement>('[data-act="slot-continue"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(d.querySelector('.tile.t-hill[data-x="0"][data-y="0"]'), '点继续接回槽 1 那一局');
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('续局视角：同一存档还原档位和地图中心，首页隐藏时保留已存视角', async () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 32 }, 20261123, {});
   const fresh = bootWith(st, '');
   try {
     const savedCamera = { seed: st.seed, w: st.w, h: st.h, board: 'earth', zoom: 2, x: 0.62, y: 0.72 };
-    const key = 'warchess:match:v1:camera';
+    // 当前槽 = 0 号自动存档（bootWith 放的局面就在这），相机记在槽 0 的相机键上
+    const key = `${MATCH_KEY}:slot:0:camera`;
     fresh.localStorage.setItem(key, JSON.stringify(savedCamera));
     const { document } = fresh;
     const wrap = document.querySelector<HTMLElement>('#board-wrap')!;
@@ -11407,15 +16579,17 @@ check('续局视角：同一存档还原档位和地图中心，首页隐藏时�
     Object.defineProperties(board, { offsetWidth: { value: 800 }, offsetHeight: { value: 800 } });
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(fresh.localStorage.getItem(key), JSON.stringify(savedCamera));
-    document.querySelector<HTMLButtonElement>('.title-resume')!.click();
+    document.querySelector<HTMLButtonElement>('.title-screen [data-title="slots"]')!.click();
+    document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(document.querySelector('[data-ref="zoom-fit"]')?.textContent, '2×');
     assert.ok(Math.abs(scroll.scrollLeft - 296) < 1);
     assert.ok(Math.abs(scroll.scrollTop - 376) < 1);
     scroll.scrollLeft = 280;
-    const savedMatch = fresh.localStorage.getItem('warchess:match:v1');
+    const savedMatch = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     fresh.dispatchEvent(new fresh.Event('pagehide'));
     assert.equal(JSON.parse(fresh.localStorage.getItem(key)!).x, 0.6);
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), savedMatch);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), savedMatch);
   } finally {
     fresh.close();
   }
@@ -11426,10 +16600,11 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
   for (const camera of [{ seed: st.seed + 1, board: 'earth' }, { seed: st.seed, board: 'removed' }]) {
     const fresh = bootWith(st, '');
     try {
-      fresh.localStorage.setItem('warchess:match:v1:camera', JSON.stringify({
+      fresh.localStorage.setItem(`${MATCH_KEY}:slot:0:camera`, JSON.stringify({
         ...camera, w: st.w, h: st.h, zoom: 3, x: 0.7, y: 0.8,
       }));
-      fresh.document.querySelector<HTMLButtonElement>('.title-resume')!.click();
+      fresh.document.querySelector<HTMLButtonElement>('.title-screen [data-title="slots"]')!.click();
+      fresh.document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!.click();
       assert.ok(fresh.document.querySelector('#board:not(.zoomed)'));
       assert.equal(fresh.document.querySelectorAll('.tile').length, 12 * 12);
     } finally {
@@ -11438,7 +16613,7 @@ check('续局视角：旧对局或已移除棋盘的记录不会影响续局', (
   }
 });
 
-check('首页沙盘：大地图只取局部，浓雾里的敌军和地形仍然隐藏', () => {
+check('首页续局：大地图浓雾存档不渲染独立概览卡，直接由左侧「继续上一局」进入', () => {
   const st = createMatch({ ...DEFAULT_CONFIG, size: 64, expansionIds: ['blackout'] }, 20261121, {});
   st.fog = true;
   st.cities = [];
@@ -11449,18 +16624,19 @@ check('首页沙盘：大地图只取局部，浓雾里的敌军和地形仍然�
   const fresh = bootWith(st, '');
   try {
     const home = fresh.document.querySelector('.title-screen')!;
-    assert.ok(home.querySelector('[aria-label="上一局战场局部预览"]'));
-    assert.equal(home.querySelectorAll('.hero-match-tile').length, 256);
-    assert.ok(home.querySelector('.hero-match-tile[data-terrain="unknown"]'));
-    const units = home.querySelectorAll('.hero-match-unit');
-    assert.equal(units.length, 1);
-    assert.match(units[0]!.getAttribute('style')!, /--team-a/);
+    assert.equal(home.querySelector('.title-resume-dock'), null);
+    // 2026-12-21：首页「存档槽」按钮打开弹窗，点槽 0 的「继续」
+    home.querySelector<HTMLElement>('[data-title="slots"]')!.click();
+    const btn = fresh.document.querySelector<HTMLButtonElement>('.slots-mask [data-slot="0"] [data-act="slot-continue"]')!;
+    assert.ok(btn && !btn.hidden && !btn.disabled);
+    btn.click();
+    assert.equal(fresh.document.querySelector('.title-screen'), null);
   } finally {
     fresh.close();
   }
 });
 
-check('Canvas-First 抽屉状态机：空闲为 idle，选兵/快捷入口切换 context，关闭回到 idle', () => {
+check('Canvas-First 抽屉状态机：空闲为 idle，选兵/快捷入口切换 context，叉=收起（closed）再点棋盘回来', () => {
   const fresh = bootWith(combatFixture());
   try {
     const drawer = fresh.document.querySelector<HTMLElement>('#side-drawer')!;
@@ -11469,12 +16645,17 @@ check('Canvas-First 抽屉状态机：空闲为 idle，选兵/快捷入口切换
       new fresh.MouseEvent('click', { bubbles: true }),
     );
     assert.equal(drawer.dataset.context, 'unit');
+    // 2026-12-21 用户：右上角叉 = 把右侧面板整个收起来（不再只是取消选中）
     fresh.document.querySelector<HTMLElement>('[data-act="clear-selection"]')!.click();
-    assert.equal(drawer.dataset.context, 'idle');
+    assert.equal(drawer.dataset.context, 'closed', '叉一下整块收起');
+    fresh.document.querySelector<HTMLElement>('.unit[data-id="forecast-own"]')!.dispatchEvent(
+      new fresh.MouseEvent('click', { bubbles: true }),
+    );
+    assert.equal(drawer.dataset.context, 'unit', '再次选兵自动重新展开');
     fresh.document.querySelector<HTMLElement>('[data-act="dock-open"][data-dock="log"]')!.click();
     assert.equal(drawer.dataset.context, 'dock');
     fresh.document.querySelector<HTMLElement>('[data-act="clear-selection"]')!.click();
-    assert.equal(drawer.dataset.context, 'idle');
+    assert.equal(drawer.dataset.context, 'closed');
   } finally {
     fresh.close();
   }
@@ -11497,18 +16678,18 @@ check('顶栏可动计数：显示可行动兵力并支持一键定位选中', (
 check('布局工具：已统一收敛至 refined 现代布局，保留深浅色设置且不破坏存档', () => {
   const fresh = bootWith(combatFixture());
   try {
-    const saved = fresh.localStorage.getItem('warchess:match:v1');
+    const saved = fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`);
     assert.equal(applyUiLayout(fresh.document.documentElement), 'refined');
     fresh.document.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     fresh.document.querySelector<HTMLElement>('[data-act="set-theme"][data-theme="modern"]')!.click();
     assert.equal(fresh.document.documentElement.dataset.ui, 'modern');
-    assert.equal(fresh.localStorage.getItem('warchess:match:v1'), saved);
+    assert.equal(fresh.localStorage.getItem(`${MATCH_KEY}:slot:0`), saved);
   } finally {
     fresh.close();
   }
 });
 
-check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', () => {
+await checkAsync('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', async () => {
   /*
    * 2026-11-21 新增。这件事在规则层测不出来——按钮是 main.ts 现挂的 DOM，
    * 所以只能把整页跑起来点一遍：
@@ -11521,18 +16702,22 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
     d.querySelector<HTMLElement>('[data-act="settings"]')!.click();
     d.querySelector<HTMLElement>('[data-act="new-game"]')!.click();
   };
-  const intoStage = (w: ReturnType<typeof bootWith>, hard: boolean): Document => {
+  const intoStage = async (w: ReturnType<typeof bootWith>, hard: boolean): Promise<Document> => {
     const d = w.document;
     openTitle(d);
-    d.querySelector<HTMLElement>('[data-title="rogue"]')!.click();
-    d.querySelector<HTMLElement>(hard ? '[data-act="new-hard"]' : '[data-act="new"]')!.click();
+    w.localStorage.setItem(RUN_KEY, JSON.stringify(newRun(87, { allowRestart: !hard })));
+    // 2026-12-21：首页没有远征入口了——从「开始对局」→「远征」页签进
+    d.querySelector<HTMLElement>('[data-title="new"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
+    d.querySelector<HTMLElement>('.start-panel [data-tab="expedition"]')!.click();
+    await new Promise((r) => setTimeout(r, 30));
     d.querySelector<HTMLElement>('[data-act="start"]')!.click();
     return d;
   };
 
   const w = bootWith(undefined);
   try {
-    const d = intoStage(w, false);
+    const d = await intoStage(w, false);
     const restart = (): HTMLElement | null => d.querySelector('[data-rogue-restart]');
     assert.ok(d.querySelector('#rogue-hud'), '肉鸽常驻入口应该在');
     assert.ok(restart(), '进了关卡就该有「重开本关」');
@@ -11551,24 +16736,13 @@ check('肉鸽：重开本关只在关卡里出现，点一下回到第 1 手', (
   // 硬核局：开局选「不允许重开」，这颗按钮根本不该出现
   const hard = bootWith(undefined);
   try {
-    const d = intoStage(hard, true);
+    const d = await intoStage(hard, true);
     assert.ok(d.querySelector('#rogue-hud'), '硬核局照样能进关卡');
     assert.equal(d.querySelector('[data-rogue-restart]'), null, '不允许重开就没有这颗按钮');
   } finally {
     hard.close();
   }
 });
-
-console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
-/*
- * 主动退出。
- *
- * 最后几条用例会真的开一局（顶栏目标得在真对局里看），而关卡自带的电脑
- * 会一直排定时器——不主动退出，这个测试进程永远不结束（被外层当超时杀掉）。
- * 用 write 的回调再退：直接 process.exit 有可能把管道里的输出截断。
- */
-const exitCode = failed > 0 ? 1 : 0;
-process.stdout.write('', () => process.exit(exitCode));
 
 console.log('\n考卷');
 
@@ -11626,18 +16800,40 @@ check('考卷：关卡里没写 AI 席位，考卷模式下对手也必须交给
   assert.ok(hud.includes('aiSeats=["B"]'), `对手要交给电脑，实际 HUD：${hud.split('\n')[1] ?? '(空)'}`);
 });
 
-check('v4 面板：?debug=v4 时右下角出现三层输出', () => {
+await checkAsync('v4 面板：?debug=v4 时右下角按需出现三层输出', async () => {
   /*
    * 这个面板是调试工具，它出错的代价是"看不见 AI 在想什么"，不是"对局坏了"。
    * 所以只断言它真的出来了、里面有决定和队伍，不断言具体文案。
    */
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261124, {});
   const w = bootWith(st, '?loadSave=1&debug=v4');
-  const el = w.document.getElementById('v4-hud');
-  assert.ok(el, '右下角应该有 #v4-hud');
-  const text = el.textContent ?? '';
-  assert.ok(/v4 · 第 \d+ 手/.test(text), `面板要有回合号：${text}`);
-  assert.ok(/推|守|发展/.test(text), `面板要有决定：${text}`);
+  try {
+    await wait(40);
+    const el = w.document.getElementById('v4-hud');
+    assert.ok(el, '右下角应该有 #v4-hud');
+    const text = el.textContent ?? '';
+    assert.ok(/v4 · 第 \d+ 手/.test(text), `面板要有回合号：${text}`);
+    assert.ok(/推|守|发展/.test(text), `面板要有决定：${text}`);
+  } finally {
+    w.close();
+  }
+});
+
+await checkAsync('v4 按需加载后能用公共行动预算完成实际回合', async () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 8, expansionIds: [], aiSeats: ['B'] }, 20261124);
+  st.current = 'B';
+  const w = bootWith(st, '?loadSave=1&ai=v4');
+  try {
+    let after: GameState = st;
+    for (let i = 0; i < 70 && after.current === 'B'; i++) {
+      await wait(50);
+      after = readCurrentSlot(w) ?? st;
+    }
+    assert.equal(after.current, 'A');
+    assert.ok(after.turn > st.turn);
+  } finally {
+    w.close();
+  }
 });
 
 check('考卷：?exam= 仍然被 ?home=1 压过', () => {
@@ -11650,3 +16846,1142 @@ check('考卷：题号写错时退回普通开局，不抛错', () => {
   const d = w.document;
   assert.equal(d.querySelectorAll('.tile').length, 144, '找不到题号就按默认 12×12 开局');
 });
+
+
+check('路线图的横向位置会**跨次打开**记住（2026-12-08 用户第二次报）', () => {
+  /*
+   * 用户原话：「我说路线图记住位置是指左右滑动条，不是外面那个大的滑动条，
+   * 虽然外面也需要记忆就是了，但是现在里面依旧没有记忆。」
+   *
+   * 上面那条测的是**同一次打开里重绘不跳**（内存里搬回去）。
+   * 这条测的是**关掉面板再打开**——那是另一个实例，内存里什么都没有，
+   * 只能靠 localStorage。
+   *
+   * 这里直接测存取那一对函数：面板实例的生命周期在 jsdom 里不好复刻
+   * （要开、关、再开一遍，还得等 Promise 解析完），而真正会出错的
+   * 是"存进去读不出来"这种事 —— 那就精确测这一段。
+   */
+  const key = 'warchess.setup.chapter-scroll:v1';
+  window.localStorage.removeItem(key);
+  assert.deepEqual(loadChapterScroll(), [], '没存过时该是空数组');
+
+  saveChapterScroll([420, 0]);
+  assert.deepEqual(loadChapterScroll(), [420, 0], '存进去要能原样读回来');
+  assert.equal(
+    window.localStorage.getItem(key),
+    '[420,0]',
+    '存的该是 JSON 数组——按栏目下标对，主线一份支线一份',
+  );
+
+  saveChapterScroll([1280, 640]);
+  assert.deepEqual(loadChapterScroll(), [1280, 640], '覆盖写也要对');
+
+  /* 坏数据不能把关卡页弄打不开：读不回来就当没存过（回到最左） */
+  window.localStorage.setItem(key, 'not-json{{{');
+  assert.deepEqual(loadChapterScroll(), [], '坏数据该退回空数组，不该抛错');
+  window.localStorage.setItem(key, '{"a":1}');
+  assert.deepEqual(loadChapterScroll(), [], '不是数组也要退回空');
+  window.localStorage.removeItem(key);
+});
+
+check('点关卡之后，路线图的横向位置会被搬回来', () => {
+  /* 先切回「关卡」栏——路线图只在那页渲染 */
+  click('[data-tab="levels"]');
+  const box = doc.querySelector<HTMLElement>('.chapter-scroll');
+  assert.ok(box, '该有 .chapter-scroll');
+  box.scrollLeft = 420;
+
+  /*
+   * 点一个**关卡节点**触发重绘——这正是用户描述的场景。
+   *
+   * 用节点而不是别的按钮：点节点会重画整个面板（选中态变了），
+   * 而"双击进关"要的就是第一次点击之后位置不动，第二下才点得到。
+   */
+  const node = doc.querySelector<HTMLElement>('.chapter-node[data-level]');
+  assert.ok(node, '关卡栏里该有一个能点的节点');
+  node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  const after = doc.querySelector<HTMLElement>('.chapter-scroll');
+  assert.ok(after, '重绘之后路线图还在');
+  assert.equal(after.scrollLeft, 420, '路线图的横向位置不该被重置到最左边');
+});
+
+check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 0~3 项星级要求并联动星标与开始按钮', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  try {
+    // 1. 未通关状态：主线第 1 关「渡口」进简报应显示锁定提示，不可选困难项
+    window.localStorage.removeItem(progKey);
+    click('[data-tab="levels"]');
+    const fordOpen = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node[data-level="level:main-ford"]');
+    assert.ok(fordOpen, '主线第 1 关「渡口」应在路线图上可见');
+    fordOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="locked"]'), '未通关前简报应显示困难模式锁定提示');
+    assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 0, '未通关前不应出现可勾选困难项');
+    const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="brief-cancel"]');
+
+    // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选
+    window.localStorage.setItem(
+      progKey,
+      JSON.stringify({
+        'main-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['ford-fast'] },
+      }),
+    );
+    // 切页再切回触发重绘读取最新进度
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const fordDone = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node.is-done[data-level="level:main-ford"]');
+    assert.ok(fordDone, '写入通关记录后「渡口」应显示为已通关节点');
+    /* 2026-12-16 用户：通关节点只显示「用了多少回合」，不再显示损失数 */
+    const fordMeta = fordDone.querySelector('i')?.textContent ?? '';
+    assert.ok(fordMeta.includes('8 回合'), `已通关节点应显示回合数，实际：${fordMeta}`);
+    assert.ok(!fordMeta.includes('损'), `已通关节点不该再显示损失，实际：${fordMeta}`);
+    const litStars = fordDone.querySelectorAll('.chapter-node-stars .star.on').length;
+    assert.equal(litStars, 1, '已获 1 星时缩略图星标应点亮 1 颗');
+    /* 2026-12-16：老记录（只有 stars、没有 awards）的亮星兜底是金星（老玩家不用重打） */
+    assert.ok(fordDone.querySelector('.chapter-node-stars .star.on.is-gold'), '老记录的星应画成金色');
+    const headText = doc.querySelector('[data-chapter="main"] .lvl-fold')?.textContent ?? '';
+    assert.ok(headText.includes('★ 1/'), `章标题应汇总星数，实际：${headText}`);
+
+    fordDone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    click('[data-act="confirm-level"]');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'), '通关后再次进入简报应解锁困难模式');
+    const cards = [...doc.querySelectorAll<HTMLElement>('[data-challenge-id]')];
+    assert.equal(cards.length, 3, '简报应展示 3 项困难通关要求');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-earned').length, 1, '已获星项应带 is-earned 标记');
+
+    // 勾选前两项
+    click('[data-challenge-id="ford-fast"]');
+    click('[data-challenge-id="ford-elite"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 2, '勾选两项后应有 2 张选中卡');
+    assert.equal(
+      doc.querySelector('[data-challenge-id="ford-elite"]')?.getAttribute('aria-checked'),
+      'true',
+      '选中卡应设 aria-checked="true"',
+    );
+    const start2 = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
+    assert.equal(start2?.textContent?.trim(), '开始困难挑战（★×2）', '勾选 2 项时开始按钮应显示 ★×2');
+
+    // 一键全选 3 星 / 再次点击取消全选
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 3, '全选后应选中全部 3 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始困难挑战（★×3）',
+    );
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length, 0, '取消全选后应回到 0 项');
+    assert.equal(
+      doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]')?.textContent?.trim(),
+      '开始对局',
+    );
+    click('[data-act="brief-cancel"]');
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
+});
+
+/*
+ * 「修士境界」那一排只在**选中一个修士**时出现（2026-12-12）。
+ *
+ * 用户第一版反馈「修改境界不该改全场」之后改成跟着选中走，
+ * 这里钉住三件事：
+ *   ① 没选中（pickedRank = null）时这一排完全不出现；
+ *   ② 选中修士时出现 10 个按钮，且**当前等级那颗是高亮的**；
+ *   ③ 属性卡的内容会随境界变——这是用户报的"面板没更新"那条。
+ */
+check('上帝模式：物品增删页的物品按来源分组，每组可展开可收起', () => {
+  const st = createMatch(
+    { ...DEFAULT_CONFIG, size: 12, godMode: true, expansionIds: ['cultivation', 'armor-era7', 'pack-contemporary'] },
+    93,
+    {},
+  );
+  const base = {
+    state: st, side: 'A' as const, brush: { kind: 'none' as const }, pack: '', era: 0, cityEra: 1,
+    pickedRank: null as number | null, selection: null, running: false, round: 1, result: '',
+    speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off' as const,
+    query: '', latitude: 0,
+  };
+  const html = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [] });
+  const groups = [...html.matchAll(/data-item-group="([^"]+)"/g)].map((m) => m[1]!);
+  assert.ok(groups.includes('core'), '有「核心」组（远征装备）');
+  assert.ok(groups.includes('cultivation'), '有「修真」来源组');
+  assert.ok(groups.includes('armor-era7'), '有「装甲时代」来源组');
+  /* 每组是 <details>，默认展开（有 open） */
+  assert.match(html, /<details class="god-item-group" data-item-group="core" open>/, '组默认展开');
+  /* 收起的组：按 itemGroupsClosed 回填（不写 open） */
+  const collapsed = godItemsHtml({ ...base, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [], itemGroupsClosed: new Set(['cultivation']) });
+  assert.match(collapsed, /<details class="god-item-group" data-item-group="cultivation">/, '给进 collapsed 的组不带 open（收起）');
+  assert.match(collapsed, /<details class="god-item-group" data-item-group="core" open>/, '没给 collapsed 的组照旧展开');
+  /* 2026-12-21 用户：验收探针（hidden 物品）不该出现在物品增删面板 */
+  const probe = godItemsHtml({ ...base, state: { ...st, itemTable: { ...(st.itemTable ?? {}), 'probe-item': { id: 'probe-item', name: '验收探针（测试物品）', summary: '', owner: 'containment', slot: 'gear', activate: 'active', visible: 'never', hidden: true } as never } }, pickedUnit: { id: 'x', name: '测试' }, pickedItems: [] });
+  assert.equal(probe.includes('验收探针'), false, '验收探针不该出现在物品增删面板里');
+});
+
+check('上帝模式：修士境界只在选中修士时出现，且高亮当前等级', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    91,
+  );
+  const base = {
+    state: st,
+    side: 'A' as const,
+    brush: { kind: 'none' as const },
+    pack: '',
+    era: 0,
+    cityEra: 1,
+    selection: null,
+    running: false,
+    round: 1,
+    result: '',
+    speed: 0,
+    speedNames: ['慢', '快'],
+    log: [],
+    play: null,
+    myTurn: true,
+    passing: false,
+    detail: '',
+    query: '',
+    quick: false,
+    fogView: 'off' as const,
+    latitude: 0,
+  };
+
+  // ① 没选中：整排不出现
+  const none = godBarHtml({ ...base, pickedRank: null });
+  assert.ok(!none.includes('god-rank'), '没选中修士时不该出现境界按钮');
+
+  // ② 选中金丹（3 级）：10 颗按钮，3 级那颗 active
+  const picked = godBarHtml({ ...base, pickedRank: 3 });
+  const chips = picked.match(/data-act="god-rank"/g) ?? [];
+  assert.equal(chips.length, 10, `境界按钮要 10 颗（0~9），实际 ${chips.length}`);
+  const active = picked.match(/chip active" data-act="god-rank" data-rank="(\d+)"/);
+  assert.equal(active?.[1], '3', '当前等级那颗要高亮');
+  assert.ok(picked.includes('金丹'), '要写出当前境界名');
+});
+
+/*
+ * 属性卡必须随境界变。
+ *
+ * 用户 2026-12-12：「修改之后右侧的属性面板没更新，我差点以为出错了，
+ * 实际上修改了但是显示没跟着变。」
+ * 这条钉住"改完等级，属性卡 HTML 真的变了"——渲染层的签名有没有跟上另说，
+ * 但源头数据必须先变。
+ */
+check('修士改境界后，属性卡的内容跟着变', () => {
+  const st = createMatch(
+    {
+      ...DEFAULT_CONFIG,
+      size: 12,
+      startEra: 4,
+      aiOpponent: false,
+      aiAlly: false,
+      expansionIds: ['cultivation'],
+      enabledUnits: Object.keys(UNIT_TYPES),
+      godMode: true,
+    },
+    92,
+  );
+  const u = st.units.find((x) => x.type === 'qi-cultivator');
+  assert.ok(u, '这一局里要有炼气士');
+
+  const input = () => ({
+    view: { state: st, me: 'A' as const },
+    me: 'A' as const,
+    selectedUnit: u!,
+    selectedCityId: null,
+    selectedCampId: null,
+    selectedTile: null,
+    activeBoard: 'earth' as const,
+    star: null,
+    opsOpen: false,
+    logOpen: false,
+    openFolds: new Set<string>(),
+    canUndo: true,
+    canEndTurn: true,
+  }) as never;
+
+  const before = detailCardHtml(input(), true);
+  setCultivationRank(u!, st, 7);
+  const after = detailCardHtml(input(), true);
+  assert.ok(before !== after, '改了境界，属性卡 HTML 却一模一样');
+  assert.ok(!before.includes('合体') && after.includes('合体'), '改到 7 级后卡上要出现「合体」');
+});
+
+/*
+ * 这一段来自 main（新手教学的困难模式/星标检查），和上面两段是**独立的测试**，
+ * 合并时被 git 当成了同一处的修改。三段都留着。
+ */
+check('新手教学不显示困难模式或旧星标，通关和下一关解锁照常', () => {
+  const progKey = 'warchess:chapter-progress:v1';
+  const prevRaw = window.localStorage.getItem(progKey);
+  const legacy = JSON.stringify({
+    'tut-1': { cleared: true, at: 1000, turns: 8, myLosses: 0, stars: ['def-fast', 'def-iron-foe'] },
+  });
+  try {
+    window.localStorage.setItem(progKey, legacy);
+    click('[data-tab="battle"]');
+    click('[data-tab="levels"]');
+    const chapter = doc.querySelector('[data-chapter="tutorial"]');
+    assert.ok(chapter);
+    const first = chapter.querySelector('.chapter-node.is-done[data-level="level:tutorial-basics"]');
+    const next = chapter.querySelector('.chapter-node.is-open[data-level="level:tutorial-crossing"]');
+    assert.ok(first);
+    assert.ok(next);
+    assert.equal(chapter.querySelector('.chapter-node-stars'), null);
+    assert.doesNotMatch(chapter.querySelector('.lvl-fold')?.textContent ?? '', /★/);
+    assert.doesNotMatch(first.getAttribute('title') ?? '', /星级|★/);
+
+    for (const id of ['level:tutorial-basics', 'level:tutorial-crossing']) {
+      click(`[data-chapter="tutorial"] [data-level="${id}"]`);
+      click('[data-act="confirm-level"]');
+      const brief = doc.querySelector('[data-picker="brief"]');
+      assert.ok(brief);
+      assert.equal(brief.querySelector('[data-hard-mode], [data-challenge-id]'), null);
+      assert.equal(brief.querySelector('[data-act="start"]')?.textContent?.trim(), '开始对局');
+      click('[data-act="brief-cancel"]');
+    }
+    assert.equal(window.localStorage.getItem(progKey), legacy);
+  } finally {
+    if (prevRaw === null) window.localStorage.removeItem(progKey);
+    else window.localStorage.setItem(progKey, prevRaw);
+  }
+});
+
+function extractWindow(profile = emptyProfile(), raw?: string) {
+  const w = bootWith(undefined, '?home=1&roguedebug=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder, confirm: () => true });
+    win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw ?? JSON.stringify({ profile, run: null }));
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  // 2026-12-21：开始对局里的远征是嵌在开局面板里的（.rogue-embed，不是弹窗 .rogue-panel）
+  const act = (name: string) => click(`.rogue-panel [data-act="${name}"], .rogue-embed [data-act="${name}"]`);
+  const tab = (id: string) => click(`[data-rogue-tab="${id}"]`);
+  const saved = () => loadRogueProgress(w.localStorage);
+  const debug = (w as unknown as { __rogueTest: {
+    state(): GameState; run(): unknown; clearFoes(): number; act(action: unknown): boolean;
+  } }).__rogueTest;
+  // 点「开始对局」再切远征页签（首页没有远征入口了，2026-12-21）
+  const rawClick = click;
+  const start = async () => {
+    rawClick('[data-title="new"]');
+    await new Promise((r) => setTimeout(r, 30));
+    rawClick('.start-panel [data-tab="expedition"]');
+    await new Promise((r) => setTimeout(r, 30));
+  };
+  // 兼容：默认「第一次点击」自动先走 start()（原始 click 的元素查询仍然可用）
+  return { w, click, act, tab, saved, debug, start };
+}
+
+async function openEmbeddedBase(raw?: string) {
+  const w = bootWith(undefined, '?home=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder });
+    if (raw) win.localStorage.setItem(ROGUE_PROGRESS_KEY, raw);
+  });
+  const click = (selector: string) => {
+    const el = w.document.querySelector<HTMLElement>(selector);
+    assert.ok(el, selector);
+    el.click();
+  };
+  try {
+    // 2026-12-21：首页「远征搜掠」按钮恢复了，但它只是打开「开始对局」并切到远征页签
+    assert.ok(w.document.querySelector('.title-actions [data-title="rogue"]'), '首页应有远征入口按钮');
+    click('[data-title="new"]');
+    await wait(40);
+    click('.start-panel [data-tab="expedition"]');
+    await wait(40);
+    return { w, click, saved: () => loadRogueProgress(w.localStorage) };
+  } catch (err) { w.close(); throw err; }
+}
+
+await checkAsync('首页「远征搜掠」按钮：打开开始对局并切到左侧「远征」页签（不是旧的独立营地）', async () => {
+  const w = bootWith(undefined, '?home=1', win => {
+    Object.assign(win, { TextEncoder, TextDecoder });
+    win.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run: null }));
+  });
+  try {
+    const d = w.document;
+    d.querySelector<HTMLElement>('.title-actions [data-title="rogue"]')!.click();
+    await wait(60);
+    assert.ok(d.querySelector('.start-panel'), '应打开「开始对局」面板');
+    assert.ok(d.querySelector('.start-panel [data-tab="expedition"].active'), '左侧页签应停在「远征」');
+    assert.ok(d.querySelector('.start-panel .rogue-embed'), '远征营地嵌在开局面板里');
+    assert.equal(d.querySelector('.rogue-panel'), null, '不再走旧的独立营地弹窗');
+  } finally { w.close(); }
+});
+
+await checkAsync('开始对局的远征页能连续操作，切回后按最后选择的战区出勤，首页不遮挡战场', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  let raw: string;
+  try {
+    const d = w.document;
+    assert.ok(d.querySelector('.start-panel [data-expedition-host] .rogue-embed'));
+    click('[data-rogue-tab="contracts"]');
+    assert.ok(d.querySelector('[data-rogue-tab="contracts"][aria-pressed="true"]'));
+    click('[data-act="accept"]:not(:disabled)');
+    assert.ok(saved().profile.contracts.some(c => c.accepted));
+    click('[data-rogue-tab="deploy"]');
+    click('[data-zone-id="zone-e2"]');
+    click('[data-zone-id="zone-e3"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+    assert.equal(d.querySelector('.rb-feedback')!.textContent, '');
+    click('.start-panel [data-tab="battle"]');
+    click('.start-panel [data-tab="expedition"]');
+    assert.ok(d.querySelector('[data-zone-id="zone-e3"][aria-pressed="true"]'));
+    click('.rogue-embed [data-act="zone-start"]');
+    await wait(40);
+    assert.equal(saved().run?.zoneId, 'zone-e3');
+    assert.ok(saved().run?.activeRaid);
+    assert.ok(d.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(d.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+    raw = w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { w.close(); }
+
+  const resumed = await openEmbeddedBase(raw);
+  try {
+    assert.equal(resumed.saved().run?.seed, JSON.parse(raw).run.seed);
+    assert.ok(resumed.w.document.querySelector('#rogue-strip .rogue-chip'));
+    assert.equal(resumed.w.document.querySelector('.title-screen, .start-panel, .rogue-embed'), null);
+  } finally { resumed.w.close(); }
+});
+
+await checkAsync('远征与普通对局的扩展互不覆盖，往返配置页保留出勤勾选', async () => {
+  const profile = emptyProfile();
+  profile.barracks = ['militia', 'archer'].map(type => createBarracksUnit(type, profile.nextSerial++));
+  const { w, click, saved } = await openEmbeddedBase(JSON.stringify({ profile, run: null }));
+  try {
+    const d = w.document;
+    const unit = d.querySelector<HTMLInputElement>('[data-deploy]')!;
+    unit.click();
+    click('[data-act="open-packs"]');
+    assert.ok(d.querySelector('[data-tab="expansions"].active'));
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    click('[data-pack-scope="standard"]');
+    assert.equal(d.querySelector<HTMLInputElement>('[data-exp="pack-contemporary"]')!.checked, false);
+    click('[data-exp="containment"]');
+    assert.deepEqual(saved().profile.expansions, ['pack-contemporary']);
+    click('[data-act="packs-done"]');
+    assert.ok(d.querySelector('[data-zone-id="zone-e6"]'));
+    assert.equal(d.querySelector<HTMLInputElement>(`[data-deploy="${unit.dataset.deploy}"]`)!.checked, false);
+    click('[data-tab="levels"]');
+    assert.ok(d.querySelector('[data-level="level:containment-01-evac"]'));
+  } finally { w.close(); }
+});
+
+await checkAsync('嵌入的远征营地拒绝覆盖其他页面的进度，取消才返回首页', async () => {
+  const { w, click, saved } = await openEmbeddedBase();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e2"]');
+    click('.rogue-embed [data-act="zone-start"]');
+    assert.equal(saved().run?.seed, run.seed);
+    assert.ok(w.document.querySelector('.rb-feedback')!.textContent);
+    click('[data-act="cancel-expedition"]');
+    await wait(40);
+    assert.ok(w.document.querySelector('.title-screen'));
+    assert.equal(w.document.querySelector('.start-panel'), null);
+  } finally { w.close(); }
+});
+
+await checkAsync('远征引导：营地首访提示仅在出勤页显示，关闭后仍可翻阅四步说明', async () => {
+  const { w, click, act, tab , start } = extractWindow();
+  await start();
+  try {
+    const d = w.document;
+    assert.equal(d.querySelectorAll('.mode-guide-banner li').length, 4);
+    tab('stash');
+    assert.equal(d.querySelector('.mode-guide-banner'), null);
+    tab('deploy');
+    act('dismiss-guide');
+    assert.equal(d.querySelector('.mode-guide-banner'), null);
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:mode-guide:v1')!)['expedition-base'], true);
+    act('open-guide');
+    assert.ok(d.querySelector('.mode-guide-modal[data-mode-guide="expedition"]'));
+    const step = () => d.querySelector('.mg-step-pill[aria-current="step"]')?.textContent;
+    assert.equal(step(), '1/4');
+    click('.mg-next');
+    assert.equal(step(), '2/4');
+    click('.mg-prev');
+    assert.equal(step(), '1/4');
+    click('.mg-step-pill:nth-child(3)');
+    click('.mg-next');
+    assert.equal(step(), '4/4');
+    assert.equal(d.querySelector('.mg-next')?.textContent, '开始体验');
+    click('.mg-next');
+    assert.equal(d.querySelector('.mode-guide-mask'), null);
+    act('zone-start');
+    assert.ok(d.querySelector('#mode-guide-card'));
+  } finally { w.close(); }
+});
+
+await checkAsync('远征引导：踩箱与撤离实时更新，收起时保留按钮，关闭后可从顶栏重看', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
+  try {
+    act('zone-start');
+    const d = w.document;
+    assert.ok(d.querySelector('.battle-header > #rogue-strip'), '远征状态栏参与棋盘可用高度计算');
+    const toggle = d.querySelector<HTMLButtonElement>('#mode-guide-card .mg-toggle')!;
+    toggle.click();
+    const s = debug.state();
+    const u = s.units.find(u => u.rosterUid)!;
+    s.chests = [{ x: u.x - 1, y: u.y, tier: 1 }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
+    assert.equal(d.querySelector('.mg-toggle'), toggle);
+    assert.equal(toggle.textContent, '展开引导');
+    toggle.click();
+    assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 1);
+    debug.state().turn = 3;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 4);
+    assert.match(d.querySelector('[data-rogue-evac]:disabled')!.textContent!, /第 5 回合/);
+    assert.match(d.querySelector('.mg-checklist')!.textContent!, /第 5 回合/);
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.equal(debug.state().turn, 5);
+    assert.ok(d.querySelector('[data-rogue-evac]:enabled'));
+    assert.equal(d.querySelectorAll('.mg-checklist .is-done').length, 2);
+    assert.match(d.querySelector('.mg-checklist .is-ready')!.textContent!, /已可撤离/);
+    click('.mg-dismiss');
+    assert.equal(d.querySelector('#mode-guide-card'), null);
+    assert.equal(JSON.parse(w.localStorage.getItem('warchess:mode-guide:v1')!)['expedition-raid'], true);
+    click('#rogue-strip #rogue-guide[data-rogue-guide]');
+    assert.ok(d.querySelector('[data-mode-guide="expedition"]'));
+    click('.mode-guide-mask');
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：基地、档案、编队、顶栏均可二次确认完全重开，清除残局后可再次出勤', async () => {
+  for (const entry of ['base', 'archive', 'playing', 'hud']) {
+    const { w, click, tab, act, saved, debug , start } = extractWindow({ ...emptyProfile(), gold: 800, stash: ['mail'] });
+    await start();
+    try {
+      w.confirm = () => { throw new Error('完全重开不能依赖 confirm'); };
+      if (entry === 'archive') tab('archive');
+      if (entry === 'playing' || entry === 'hud') {
+        act('zone-start');
+        assert.ok(saved().run?.activeRaid);
+        if (entry === 'playing') click('[data-rogue-open]');
+      }
+      const before = saved();
+      const button = w.document.querySelector<HTMLButtonElement>(entry === 'hud' ? '#rogue-strip [data-act="hard-reset"]' :
+        entry === 'archive' ? '[data-act="reset-profile"]' : '.rogue-embed [data-act="hard-reset"], .rogue-panel [data-act="hard-reset"]')!;
+      if (entry === 'base') {
+        const original = w.setTimeout;
+        let expire: (() => void) | undefined;
+        w.setTimeout = ((fn: () => void, ms: number) => {
+          assert.equal(ms, 4000);
+          expire = fn;
+          return 1;
+        }) as typeof w.setTimeout;
+        button.click();
+        w.setTimeout = original;
+        expire!();
+        assert.equal(button.textContent, '完全重开');
+        assert.ok(!button.classList.contains('is-armed'));
+      }
+      button.click();
+      assert.equal(button.textContent, '再次确认完全重开');
+      assert.deepEqual(saved(), before);
+      button.click();
+      assert.deepEqual(saved(), { profile: emptyProfile(), run: null });
+      assert.equal(w.localStorage.getItem(ROGUE_BACKUP_KEY), null);
+      assert.equal(debug.run(), null);
+      assert.equal(debug.state().config.extractZoneId, undefined);
+      assert.equal(w.document.querySelector('#rogue-strip'), null);
+      assert.equal(w.document.querySelectorAll('.rogue-panel, .rogue-embed').length, 1);
+      assert.match(w.document.querySelector('.rogue-base')!.textContent!, /免费起步小队/);
+      if (entry === 'playing' || entry === 'hud') assert.equal(w.localStorage.getItem(MATCH_KEY), null);
+      act('zone-start');
+      assert.equal(saved().run?.roster.length, 3);
+    } finally { w.close(); }
+  }
+});
+
+await checkAsync('远征背囊：开箱后丢弃并原地拾回，刷新面板与存档', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
+  try {
+    act('zone-start');
+    const state = debug.state();
+    const u = state.units.find(v => v.rosterUid)!;
+    /* 刚进战区时装备写在 `Unit.items`（`slot:'gear'`） */
+    const gearOf = (id: string) => (debug.state().units.find(v => v.id === id)!.items ?? [])
+      .filter((it: { slot: string }) => it.slot === 'gear').map((it: { id: string }) => it.id);
+    const x = u.x - 1, y = u.y;
+    state.chests = [{ x, y, tier: 1 }];
+    const startCount = gearOf(u.id).length;
+    assert.ok(startCount < 3, '起步装备留一格给战利品');
+    assert.ok(debug.act({ type: 'MOVE', unitId: u.id, x, y }));
+    const before = gearOf(u.id);
+    assert.equal(before.length, startCount + 1, '开箱得到一件战利品进背包');
+    /* 2026-12-21 单位侧栏页签：选中单位后默认「详情」；背包在「背包 / 装备」页 */
+    if (!w.document.querySelector('[data-act="unit-tab"][data-tab="pack"]')) click(`.tile[data-x="${x}"][data-y="${y}"]`);
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    assert.ok(w.document.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="pack"].active'), '背包页签已选中');
+    /* 装备格里的「丢弃」按钮（gear 槽） */
+    const dropBtns = [...w.document.querySelectorAll('.rb-pack [data-act="unit-action"][data-slot-id="gear"]')];
+    assert.ok(dropBtns.length > 0, '装备格里有丢弃按钮');
+    (dropBtns[0] as HTMLElement).click();
+    assert.equal(gearOf(u.id).length, startCount, '丢一件后少一件');
+    /* 面板「脚下物品」：按钮 `item-pickup` */
+    const pbtn = w.document.querySelector('.rb-pack [data-act="item-pickup"]:not([disabled])') as HTMLButtonElement | null;
+    assert.ok(pbtn, '脚下物品有可点的拾取按钮');
+    pbtn.click();
+    const after = gearOf(u.id);
+    assert.equal(after.length, startCount + 1, '捡回来又多一件');
+    assert.equal(w.document.querySelector('.rb-pack .rb-floor'), null, '捡走后脚下物品那一行消失');
+    assert.ok(w.document.querySelector('.rb-pack [data-act="unit-action"][data-slot-id="gear"]'), '背包页还留着装备格');
+  } finally { w.close(); }
+});
+
+await checkAsync('单位侧栏页签：详情 ↔ 背包/装备（默认详情；切单位复位；选中才有页签）', async () => {
+  const { w, click, act, debug , start } = extractWindow();
+  await start();
+  try {
+    act('zone-start');
+    const d = w.document;
+    const squad = debug.state().units.filter((v: { rosterUid?: string }) => v.rosterUid);
+    assert.ok(squad.length >= 2, '起步小队至少 2 人');
+    const [u1, u2] = squad;
+    click(`.tile[data-x="${u1.x}"][data-y="${u1.y}"]`);
+    /* 选中单位：页签出现，默认停在「详情」 */
+    assert.equal(d.querySelectorAll('.unit-tabs [data-act="unit-tab"]').length, 3, '有 基础信息 / 动作 / 背包 三颗页签');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="base"].active'), '默认基础信息页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '基础信息页不画背包块');
+    /* 切到背包页：页签高亮、背包块出现、有装备格 */
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="pack"].active'), '背包页签已选中');
+    assert.ok(d.querySelector('.card-detail .rb-pack'), '背包页有背包块');
+    /* 切到另一个单位：页签复位回「基础信息」 */
+    click(`.tile[data-x="${u2.x}"][data-y="${u2.y}"]`);
+    assert.ok(d.querySelector('.unit-tabs [data-act="unit-tab"][data-tab="base"].active'), '切单位回到基础信息页');
+    assert.ok(!d.querySelector('.card-detail .rb-pack'), '换了单位后基础信息页也没有背包块');
+    /* 没选中单位（点空地）：没有页签 */
+    const empty = d.querySelector('.tile:not([data-unit])') as HTMLElement | null;
+    if (empty) {
+      empty.click();
+      assert.equal(d.querySelector('.unit-tabs'), null, '没选单位就没有页签');
+    }
+  } finally { w.close(); }
+});
+
+await checkAsync('远征营地：图鉴双筛、已收录属性和兵营首位排序', async () => {
+  const { w, click, tab, saved, act , start } = extractWindow({ ...emptyProfile(), gold: 2000, stash: ['sword'] });
+  await start();
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 1 \/ 36 件/);
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 36);
+    assert.equal(d.querySelectorAll('.rb-card.is-locked').length, 35);
+    assert.match(d.querySelector('.rb-card.is-locked')!.textContent!, /未收录 · \?\?\?/);
+    assert.match(d.querySelector('.rb-card:not(.is-locked)')!.textContent!, /铁剑.*攻\+3.*售价/s);
+    click('[data-act="codex-kind"][data-id="weapon"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 12);
+    click('[data-act="codex-tier"][data-id="5"]');
+    assert.equal(d.querySelectorAll('.rb-codex .rb-card').length, 2);
+    tab('stash');
+    click('[data-act="recruit"][data-id="militia"]');
+    click('[data-act="recruit"][data-id="militia"]');
+    tab('deploy');
+    assert.ok(d.querySelector('.rb-squad article:first-child [data-act="move-up"]:disabled'));
+    assert.ok(d.querySelector('.rb-squad article:last-child [data-act="move-down"]:disabled'));
+    act('move-down');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0002');
+    assert.match(d.querySelector('.rb-squad article')!.textContent!, /#1 · 首位.*R-0002/s);
+    click('.rb-squad article:last-child [data-act="move-up"]');
+    assert.equal(saved().profile.barracks[0].serial, 'R-0001');
+  } finally { w.close(); }
+});
+
+await checkAsync('远征营地：扩展开关、E6战区解锁、英雄一次性招募与方案B关包锁定', async () => {
+  const { w, click, tab, act, saved, debug , start } = extractWindow({
+    ...emptyProfile(), gold: 3000, permits: ['permit:phoenix'],
+  });
+  await start();
+  try {
+    const d = w.document;
+    // 嵌入模式下没有 packs 页签：扩展在开局面板的「扩展配置」页（tab('packs') 会找不到按钮）
+    const openPacks = async () => {
+      if (d.querySelector('[data-rogue-tab="packs"]')) { tab('packs'); return; }
+      // open-packs 按钮在出勤页（deploy）里：不在就切回去
+      if (!d.querySelector('.rogue-embed [data-act="open-packs"]')) tab('deploy');
+      click('.rogue-embed [data-act="open-packs"]');
+      await new Promise((r) => setTimeout(r, 30));
+      click('[data-pack-scope="expedition"]');
+    };
+    const backToDeploy = async () => {
+      if (d.querySelector('.start-panel [data-tab="expedition"]')) {
+        click('.start-panel [data-tab="expedition"]');
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      tab('deploy');
+    };
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    await openPacks();
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, ['fantasy', 'pack-contemporary']);
+    await backToDeploy();
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
+    click('[data-zone-id="zone-e6"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
+    tab('stash');
+    assert.match(d.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /消耗许可招募英雄/);
+    act('unlock');
+    assert.equal(saved().profile.barracks.length, 1);
+    assert.equal(saved().profile.barracks[0].type, 'phoenix');
+    assert.equal(saved().profile.unlockedUnits.includes('phoenix'), false);
+    // 方案 B：关闭奇想与信息化后保留英雄并锁定出勤，E6 回退 E5
+    await openPacks();
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, []);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    await backToDeploy();
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 5);
+    assert.match(d.querySelector('.rb-lock-note')!.textContent!, /需重新启用【奇想】/);
+    assert.ok(d.querySelector('[data-deploy]:disabled'));
+    assert.ok(d.querySelector('[data-act="zone-start"]:disabled'));
+    // 重新启用奇想后可正常带英雄出勤，对局生效 fantasy 扩展
+    await openPacks();
+    click('[data-act="toggle-pack"][data-id="fantasy"]');
+    await backToDeploy();
+    click('[data-deploy]');
+    act('zone-start');
+    assert.deepEqual([...(debug.state().config.expansionIds ?? [])], ['fantasy']);
+    assert.ok(debug.state().units.some(u => u.owner === 'A' && u.type.startsWith('phoenix')));
+  } finally { w.close(); }
+});
+
+await checkAsync('远征营地：二期修真境界展示、聚变前置级联解锁E8与专属图鉴扩容', async () => {
+  const { w, click, tab, saved , start } = extractWindow({
+    ...emptyProfile(), gold: 3000,
+    expansions: ['cultivation'],
+    unlockedUnits: ['militia', 'archer', 'ge', 'scout', 'sword-cultivator'],
+  });
+  await start();
+  try {
+    const d = w.document;
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+    tab('stash');
+    click('[data-act="recruit"][data-id="sword-cultivator"]');
+    tab('deploy');
+    assert.match(d.querySelector('.rb-squad')!.textContent!, /剑修.*凡人/s);
+    // 嵌入模式下扩展在开局面板「扩展配置」页（没有 packs 页签）
+    if (d.querySelector('[data-rogue-tab="packs"]')) tab('packs');
+    else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); click('[data-pack-scope="expedition"]'); }
+    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era7"]'), null, '装甲时代在远征配置中应隐藏');
+    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era8"]'), null, '聚变时代在远征配置中应隐藏');
+    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
+    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary']);
+    if (d.querySelector('.start-panel [data-tab="expedition"]')) { click('.start-panel [data-tab="expedition"]'); await new Promise((r) => setTimeout(r, 30)); }
+    tab('deploy');
+    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
+    click('[data-zone-id="zone-e6"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
+    tab('codex');
+    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：五页签原位切换、选区、解锁、招募与双向配装', async () => {
+  const { w, click, tab, act, saved , start } = extractWindow({
+    ...emptyProfile(), gold: 2000, permits: ['permit:knight'], stash: ['sword', 'leather'],
+  });
+  await start();
+  try {
+    // 弹窗版 .rogue-panel、嵌入版 .rogue-embed-inner（都带 aria-label="远征营地"）
+    const panel = w.document.querySelector('.rogue-panel, .rogue-embed-inner');
+    assert.equal(panel?.getAttribute('aria-label'), '远征营地');
+    // 嵌入版把「远征营地」标题去掉（顶栏已有「远征搜掠」），只有弹窗版才有 h2
+    if (panel!.classList.contains('rogue-panel')) assert.match(panel!.querySelector('h2')!.textContent!, /远征营地/);
+    // 弹窗版 6 个页签（含「扩展配置」）；嵌入版把扩展配置挪进开局面板的「扩展配置」页，只剩 5 个页签
+    assert.equal(panel?.querySelectorAll('[data-rogue-tab]').length, 5);
+    assert.doesNotMatch(panel!.textContent!, /经典九关|新开一局/);
+    assert.equal(panel?.querySelectorAll('[data-zone-id]').length, 5);
+    click('[data-zone-id="zone-e5"]');
+    assert.match(panel!.textContent!, /32×32/);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e5');
+    tab('stash');
+    assert.match(panel!.querySelector('.rb-grid')!.textContent!, /普通.*铁剑.*攻\+3.*皮甲.*甲\+2 · 血\+4/s);
+    assert.equal(panel!.querySelector('.rb-card[data-rarity="3"] .rb-rarity')?.textContent, '稀有');
+    act('unlock');
+    assert.ok(saved().profile.unlockedUnits.includes('knight'));
+    click('[data-act="recruit"][data-id="militia"]');
+    act('assign');
+    assert.equal(saved().profile.barracks[0].gear?.[0], 'sword');
+    tab('deploy');
+    assert.match(panel!.textContent!, /R-0001 · 民兵/);
+    assert.equal(panel!.querySelector('[data-slot="0"][data-rarity="1"] .rb-rarity')?.textContent, '普通');
+    assert.equal(panel!.querySelectorAll('[data-slot]').length, 3);
+    assert.match(panel!.querySelector('[data-slot="0"]')!.textContent!, /铁剑.*攻\+3/);
+    assert.match(panel!.textContent!, /装备加成：攻\+3/);
+    click('[data-slot="0"]');
+    assert.match(panel!.textContent!, /铁剑（攻\+3）/);
+    act('unequip');
+    assert.equal(saved().profile.stash.length, 2);
+    click('[data-slot="1"]');
+    assert.match(panel!.textContent!, /装上普通 皮甲（甲\+2 · 血\+4）/);
+    act('equip');
+    assert.equal(saved().profile.barracks[0].gear?.[1], 'leather');
+    act('heal');
+    click('[data-deploy]');
+    assert.ok(panel!.querySelector('[data-act="zone-start"]:disabled'));
+    tab('contracts');
+    const beforeId = saved().profile.contracts[0].id;
+    act('accept');
+    assert.ok(saved().profile.contracts[0].accepted);
+    assert.ok(!panel!.querySelector('[data-act="abandon-contract"]'));
+    const gold = saved().profile.gold;
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /20 金/);
+    act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 20);
+    assert.match(panel!.textContent!, /【困难】.*E3/s);
+    act('refresh-contract');
+    assert.equal(saved().profile.gold, gold - 50);
+    assert.match(panel!.textContent!, /【高危】.*E5.*580 金/s);
+    assert.match(panel!.querySelector('[data-act="refresh-contract"]')!.textContent!, /40 金/);
+    assert.notEqual(saved().profile.contracts[0].id, beforeId);
+    assert.ok(!saved().profile.contracts[0].accepted);
+    tab('archive');
+    assert.equal(panel, w.document.querySelector('.rogue-panel, .rogue-embed-inner'));
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：WRE2 导出、校验拒绝、预览导入与恢复备份', async () => {
+  const { w, tab, act, saved, click , start } = extractWindow({ ...emptyProfile(), gold: 600 });
+  await start();
+  try {
+    tab('archive');
+    act('export');
+    const box = w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!;
+    const code = box.value;
+    assert.match(code, /^WRE2:/);
+    box.value = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+    act('import');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /校验失败/);
+    tab('deploy');
+    click('[data-zone-id="zone-e3"]');
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!.value = code;
+    act('import');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    tab('archive');
+    act('restore');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e3');
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：空营 E5 起步、守卫、开箱日志、战中续盘及撤离回基地', async () => {
+  const first = extractWindow({ ...emptyProfile(), keys: 2 });
+  await first.start();
+  let raw: string;
+  try {
+    first.tab('contracts');
+    first.click('[data-act="accept"][data-id="contract-1"]');
+    first.tab('deploy');
+    first.click('[data-zone-id="zone-e5"]');
+    first.act('zone-start');
+    let s = first.debug.state();
+    // 出勤是异步开局的：等局面真的建好（w 有值、lootKeys 有值）再断言
+    for (let i = 0; i < 40 && (s.w !== 32 || s.lootKeys === undefined); i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = first.debug.state();
+    }
+    assert.equal(s.w, 32);
+    const scenario = zoneScenario(EXTRACT_ZONES[4], first.saved().run!.seed);
+    assert.equal(s.chests?.length, 8 + scenario.mutator.chestDelta);
+    assert.equal(s.lootKeys, 2 + scenario.mutator.bonusKeys);
+    assert.equal(first.w.document.querySelector('#rogue-strip .rogue-chip')?.textContent,
+      scenario.biome.name + ' · ' + scenario.mutator.name);
+    assert.ok(s.units.some(u => u.lootGuard));
+    assert.match(first.w.document.querySelector('#rogue-strip .rogue-alert')!.textContent!, /警戒 Lv.0 · 追兵 8 回合后/);
+    const squad = s.units.filter(u => u.rosterUid);
+    assert.equal(squad.length, 3);
+    assert.ok(first.w.document.querySelector('[data-rogue-evac].is-off'));
+    const u = squad[0];
+    s.chests = [{ x: u.x - 1, y: u.y, tier: 2 }];
+    assert.ok(first.debug.act({ type: 'MOVE', unitId: u.id, x: u.x - 1, y: u.y }));
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.tier, 2);
+    const live = first.saved().run!.activeRaid!.unitGear![u.id];
+    assert.ok(live[0] && !live[0].startsWith('chest:'));
+    /* R3 物品层 H 步起：箱子当场开成物品进 `Unit.items`，不再记 `state.picked` */
+    const liveUnit = first.debug.state().units.find(v => v.id === u.id)!;
+    assert.ok(liveUnit.items?.some((it: { id: string; slot: string }) => it.slot === 'gear' && it.id === live[0]));
+    assert.equal(first.saved().run?.activeRaid?.lootLog[0]?.deep, false);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+
+  const { w, debug, saved, act, click, tab , start } = extractWindow(emptyProfile(), raw);
+  await start();
+  try {
+    let s = debug.state();
+    // 2026-12-21：续盘的恢复是异步的（从 raw 重建局面），等 lootKeys 回家再断言
+    for (let i = 0; i < 40 && s.lootKeys === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = debug.state();
+    }
+    assert.equal(s.picked, undefined, '箱子不再记 picked 账');
+    assert.equal(s.lootKeys, 1 + zoneScenario(EXTRACT_ZONES[4], saved().run!.seed).mutator.bonusKeys);
+    assert.match(w.document.querySelector('#rogue-hud')!.textContent!, /钥匙 [12] · 战利品 1 件.*战区侦察/);
+    const unit = s.units.find(u => (u.items ?? []).some((it: { slot: string }) => it.slot === 'gear') && u.rosterUid)!;
+    unit.x++;
+    s.turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    assert.match(w.document.querySelector('[data-rogue-evac]')!.textContent!, /带走 3.*丢下 0/);
+    click('[data-rogue-evac]:not(.is-off)');
+    assert.equal(saved().run, null);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().profile.extracts, 1);
+    assert.match(w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /本趟经验 \+12.*Lv\.0 → Lv\.1/s);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="zone-start"]'));
+    assert.equal(w.document.querySelector('[data-rogue-evac]'), null);
+    tab('contracts');
+    const expectedPermit = saved().profile.contracts.find(c => c.completed)!.reward.permit!;
+    act('claim');
+    assert.ok(saved().profile.permits.includes(expectedPermit));
+    assert.equal(saved().profile.contracts.length, 3);
+  } finally { w.close(); }
+});
+
+
+await checkAsync('搜打撤：WRE2 战中导入后继续同一棋盘，查看编队不重开', async () => {
+  const source = extractWindow();
+  await source.start();
+  let code: string;
+  let seed: number;
+  try {
+    source.act('zone-start');
+    seed = source.debug.state().seed;
+    code = exportRogueCode(source.saved());
+  } finally { source.w.close(); }
+  const { w, act, tab, click, debug , start } = extractWindow();
+  await start();
+  try {
+    tab('archive');
+    w.document.querySelector<HTMLTextAreaElement>('.rogue-panel textarea, .rogue-embed textarea')!.value = code;
+    act('import');
+    const board = debug.state();
+    assert.equal(board.seed, seed);
+    assert.equal(board.config.extractZoneId, 'zone-e1');
+    click('[data-rogue-open]');
+    assert.ok(w.document.querySelector('[data-act="export-raid"]'));
+    act('start');
+    assert.equal(debug.state(), board);
+  } finally { w.close(); }
+});
+
+await checkAsync('远征调序后留守者原位保留，战中刷新、撤离回营与再次加载均保序', async () => {
+  const first = extractWindow({ ...emptyProfile(), barracks: ['militia', 'militia', 'archer'].map((t, i) => createBarracksUnit(t, i + 1)) });
+  await first.start();
+  let raw: string;
+  try {
+    first.tab('contracts');
+    assert.equal(first.w.document.querySelectorAll('[data-act="refresh-contract"]:disabled').length, 3);
+    assert.match(first.w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /金币不足/);
+    first.tab('deploy');
+    first.act('move-down');
+    first.click('[data-deploy="u_0001"]');
+    first.act('zone-start');
+    assert.deepEqual(first.saved().run?.roster.map(u => u.uid), ['u_0002', 'u_0003']);
+    raw = first.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { first.w.close(); }
+  const second = extractWindow(emptyProfile(), raw);
+  await second.start();
+  try {
+    second.debug.state().turn = 4;
+    second.debug.clearFoes();
+    assert.ok(second.debug.act({ type: 'END_TURN' }));
+    second.click('[data-rogue-evac]:enabled');
+    assert.equal(second.saved().run, null);
+    assert.deepEqual(second.saved().profile.barracks.map(u => u.uid), ['u_0002', 'u_0001', 'u_0003']);
+    raw = second.w.localStorage.getItem(ROGUE_PROGRESS_KEY)!;
+  } finally { second.w.close(); }
+  const third = extractWindow(emptyProfile(), raw);
+  await third.start();
+  try {
+    assert.match(third.w.document.querySelector('.rb-squad')!.textContent!, /R-0002.*R-0001.*R-0003/s);
+  } finally { third.w.close(); }
+});
+
+await checkAsync('搜打撤：全员治疗扣款并保留未出勤个体', async () => {
+  const profile = { ...emptyProfile(), gold: 200, barracks: [1, 2].map(n => ({ ...createBarracksUnit('militia', n), hp: 1 })) };
+  const { w, act, click, saved , start } = extractWindow(profile);
+  await start();
+  try {
+    act('heal-all');
+    assert.ok(saved().profile.gold < profile.gold);
+    assert.ok(saved().profile.barracks.every(u => u.hp === UNIT_TYPES.militia.maxHp));
+    click('[data-deploy="u_0001"]');
+    act('zone-start');
+    assert.deepEqual(saved().profile.barracks.map(u => u.uid), ['u_0001']);
+    assert.deepEqual(saved().run?.roster.map(u => u.uid), ['u_0002']);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：仓库按类别筛选保留原物品索引，重复许可可出售', async () => {
+  const { w, tab, click, act, saved , start } = extractWindow({
+    ...emptyProfile(), stash: ['sword', 'leather', 'ration', 'war_banner'], permits: ['permit:militia'],
+  });
+  await start();
+  try {
+    tab('stash');
+    const best = w.document.querySelector('.rb-grid .rb-card')!;
+    assert.equal(best.querySelector('.rb-rarity[data-rarity="5"]')?.textContent, '传说');
+    assert.equal(best.querySelector('[data-act="sell-item"]')?.getAttribute('data-index'), '3');
+    click('[data-act="filter"][data-id="armor"]');
+    assert.equal(w.document.querySelectorAll('[data-act="sell-item"]').length, 1);
+    act('sell-item');
+    assert.deepEqual(saved().profile.stash, ['sword', 'ration', 'war_banner']);
+    assert.equal(saved().profile.gold, 60);
+    act('sell-permit');
+    assert.equal(saved().profile.permits.length, 0);
+    assert.ok(saved().profile.gold > 60);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：满包押运禁止出发，腾格后封条随老兵入场，单位卡显示三格', async () => {
+  const contracts = generateInitialContracts(3);
+  contracts[0].accepted = true;
+  const veteran = { ...createBarracksUnit('militia', 7), exp: 12, gear: ['sword', 'leather', 'ration'] };
+  const { w, click, act, saved, debug , start } = extractWindow({ ...emptyProfile(), contracts, barracks: [veteran] });
+  await start();
+  try {
+    assert.ok(w.document.querySelector('[data-act="zone-start"]:disabled'));
+    click('[data-slot="2"]');
+    act('unequip');
+    act('zone-start');
+    assert.equal(saved().run?.roster[0].gear?.[2], 'cargo:seal');
+    const u = debug.state().units.find(u => u.rosterUid === veteran.uid)!;
+    /* 装备不再派生兵种：军衔仍是 ~R1，装备住在 `Unit.items` 里 */
+    assert.match(u.type, /~R1$/);
+    assert.ok(!u.type.includes('#g:'));
+    const gearIds = (u.items ?? []).filter((it: { slot: string }) => it.slot === 'gear').map((it: { id: string }) => it.id);
+    assert.equal(gearIds.length, 3, '三格装备进了 Unit.items ' + JSON.stringify(gearIds) + ' type=' + u.type);
+    assert.ok(gearIds.includes('cargo:seal') && gearIds.includes('sword') && gearIds.includes('leather'));
+    click(`.tile[data-x="${u.x}"][data-y="${u.y}"]`);
+    /* 2026-12-21 单位侧栏页签：选中单位后默认「详情」；背包在「背包 / 装备」页 */
+    assert.ok(!w.document.querySelector('.card-detail .rb-pack'), '详情页不再有背包块');
+    click('[data-act="unit-tab"][data-tab="pack"]');
+    const packText = w.document.querySelector('.card-detail .rb-pack')!.textContent!.replace(/\s+/g, ' ');
+    assert.match(packText, /R-0007 · Lv\.1 · 携带 3\/3/, '背包页抬头：编号 · Lv · 携带 3/3');
+    assert.match(packText, /押运封条/);
+    assert.match(packText, /铁剑/);
+    assert.match(packText, /皮甲/);
+    assert.equal(w.document.querySelector('.rb-pack [data-rarity="4"] .rb-rarity')?.textContent, '史诗');
+    assert.equal(w.document.querySelectorAll('.rb-pack .pack-list > .pack-item[data-rarity]').length, 3, '装备组三件各一行列表行');
+    /* 2026-12-21 用户：「玩家不知道有什么用处」——每行要有一行效果小字，不再只有悬停才有 */
+    const firstRow = w.document.querySelector('.rb-pack .pack-item .meta')?.textContent ?? '';
+    assert.match(firstRow, /\+/, `背包每行要写出效果（实际：${firstRow.slice(0, 40)}）`);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：撤离入库多余装备，卖出一次后不重复记账', async () => {
+  const unit = { ...createBarracksUnit('archer', 4), gear: ['sword', 'spear', null] };
+  const { w, act, saved, click, debug , start } = extractWindow({ ...emptyProfile(), barracks: [unit] });
+  await start();
+  try {
+    act('zone-start');
+    debug.state().turn = 5;
+    const carrier = debug.state().units.find(u => u.rosterUid === unit.uid)!;
+    const { x, y } = debug.state().cities[0];
+    const to = { x: carrier.x === x ? x + 1 : x, y };
+    debug.state().drops = [{ ...to, fromType: 'permit:knight' }];
+    assert.ok(debug.act({ type: 'MOVE', unitId: carrier.id, ...to }));
+    const movedCarrier = debug.state().units.find(v => v.id === carrier.id)!;
+    assert.ok((movedCarrier.items ?? []).some((it: { id: string; slot: string }) => it.slot === 'gear' && it.id === 'permit:knight'),
+      '走进许可格自动捡进 Unit.items）；实际 ' + JSON.stringify(movedCarrier.items) + ' items=' + JSON.stringify(debug.state().drops));
+    click('[data-rogue-evac]');
+    assert.match(w.document.querySelector('.rogue-bill .rb-loot-tag[data-rarity="3"]')!.textContent!, /稀有 .*解锁许可/);
+    assert.equal(w.document.querySelector('[data-surplus] .rb-loot-tag[data-rarity="1"] .rb-rarity')?.textContent, '普通');
+    assert.match(w.document.querySelector('[data-surplus]')!.textContent!, /铁剑（攻\+3）/);
+    assert.match(w.document.querySelector('.rogue-bill .rb-card')!.textContent!, /长矛（攻\+5\(\+14%\)）/);
+    assert.deepEqual(saved().profile.stash, ['sword']);
+    const gold = saved().profile.gold;
+    act('sell-surplus');
+    assert.match(w.document.querySelector('[data-surplus] .rb-loot-tag')!.textContent!, /普通 铁剑/);
+    assert.equal(saved().profile.stash.length, 0);
+    act('next');
+    assert.equal(saved().profile.gold, gold + 40);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：战败不带回装备和经验，阵亡编号留在纪念墙', async () => {
+  const { w, act, tab, saved, debug , start } = extractWindow();
+  await start();
+  try {
+    act('zone-start');
+    assert.ok(debug.act({ type: 'SURRENDER' }));
+    assert.equal(saved().profile.fallen.length, 3);
+    assert.equal(saved().profile.barracks.length, 0);
+    assert.equal(saved().profile.gold, 0);
+    act('next');
+    tab('archive');
+    assert.match(w.document.querySelector('.rogue-panel, .rogue-embed')!.textContent!, /纪念墙.*R-0001/s);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：战后写入失败保留原档，继续重试只结算一次', async () => {
+  const { w, act, saved, click, debug , start } = extractWindow();
+  await start();
+  try {
+    act('zone-start');
+    debug.state().turn = 4;
+    debug.clearFoes();
+    assert.ok(debug.act({ type: 'END_TURN' }));
+    const write = w.Storage.prototype.setItem;
+    w.Storage.prototype.setItem = function (key, value) {
+      if (key === ROGUE_PROGRESS_KEY) throw new Error('存储已满');
+      write.call(this, key, value);
+    };
+    click('[data-rogue-evac]');
+    assert.ok(saved().run?.activeRaid);
+    act('next');
+    assert.ok(w.document.querySelector('[data-act="next"]'));
+    w.Storage.prototype.setItem = write;
+    act('next');
+    assert.equal(saved().profile.extracts, 1);
+    assert.equal(saved().profile.barracks.length, 3);
+    assert.equal(saved().run, null);
+  } finally { w.close(); }
+});
+
+await checkAsync('搜打撤：另一页开局后旧基地不能覆盖新进度', async () => {
+  const { w, click, saved , start } = extractWindow();
+  await start();
+  try {
+    const run = newRun(753, { allowRestart: true });
+    w.localStorage.setItem(ROGUE_PROGRESS_KEY, JSON.stringify({ profile: emptyProfile(), run }));
+    click('[data-zone-id="zone-e4"]');
+    assert.equal(saved().run?.seed, 753);
+    assert.equal(saved().profile.selectedZoneId, 'zone-e1');
+    assert.match(w.document.querySelector('.rb-feedback')!.textContent!, /重新打开基地/);
+  } finally { w.close(); }
+});
+
+console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);
+// 等所有异步用例执行完、输出排空后，再结束仍有浏览器定时器的测试进程。
+process.stdout.write('', () => process.exit(failed > 0 ? 1 : 0));

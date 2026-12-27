@@ -37,7 +37,7 @@ node "$HERE/scripts/precompress.mjs" _publish
 
 echo "== 3/5 打包 =="
 rm -f /tmp/warchess-deploy.tar.gz
-tar czf /tmp/warchess-deploy.tar.gz -C "$ROOT" _publish server deploy
+tar czf /tmp/warchess-deploy.tar.gz -C "$ROOT" _publish server src deploy package.json
 
 echo "== 4/5 上传 =="
 scp "${SSH_OPTS[@]}" -q /tmp/warchess-deploy.tar.gz "$HOST:/tmp/"
@@ -64,6 +64,7 @@ $SUDO systemctl enable warchess >/dev/null 2>&1 || true
 $SUDO systemctl restart warchess
 
 # Nginx
+$SUDO mkdir -p /etc/nginx/warchess-extra
 $SUDO install -m 644 /opt/warchess/deploy/nginx.conf /etc/nginx/sites-available/warchess
 $SUDO ln -sf /etc/nginx/sites-available/warchess /etc/nginx/sites-enabled/warchess
 $SUDO rm -f /etc/nginx/sites-enabled/default

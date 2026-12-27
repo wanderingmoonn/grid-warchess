@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { performance } from 'node:perf_hooks';
 import { aiNextAction, aiActiveMood, aiActionKey, DEFAULT_BUDGET, AI_MAX_STEPS } from '../src/core/ai.ts';
@@ -18,7 +18,30 @@ import { aiNextAction, aiActiveMood, aiActionKey, DEFAULT_BUDGET, AI_MAX_STEPS }
 async function loadBaseline(file: string): Promise<any> {
   // 用**变量**做 specifier：字面量会被 tsc 解析并拉进类型检查，而这两个文件
   // 是冻结的两人局代码（`players: { A, B }`），不该跟着新类型一起改。
-  return import(file);
+  //
+  // 2026-12-20 地形重构 B 步：`config.ts` 的 `passable` / `navigable` 两个函数删了
+  // （改名 `terrainPassable` / `terrainNavigable`，在 `terrain-defs.ts`）。这两份
+  // 冻结基线**字节不许动**（sha256 校验），但它们的 import 仍写着旧名 → 加载就炸。
+  // 这里读**未改动的源文件**，加载前把旧名换成新名（`import { terrainPassable as passable }`）
+  // 写一份临时副本再 import——语义一样（19 种地形逐一对比过 0 差异），基线文件一个字节没动。
+  const rootDir = fileURLToPath(new URL('../', import.meta.url));
+  const src = fs.readFileSync(path.resolve(rootDir, 'scripts', file), 'utf8')
+    .replace(/\bpassable\b/g, '__TMP_PASSABLE__')
+    .replace(/\bnavigable\b/g, '__TMP_NAVIGABLE__');
+  const shim = `import { terrainPassable as __TMP_PASSABLE__, terrainNavigable as __TMP_NAVIGABLE__ } from '../../src/core/terrain-defs.ts';\n`;
+  // 只换 import 与调用点，不改别的（注释里提到的名字也换无妨）。
+  const patched = shim + src
+    .replace(/import \{[^}]*\} from '(\.\.\/\.\.\/src\/core\/config\.ts)';/, (m) =>
+      m.replace(/__TMP_PASSABLE__,?\s*/, '').replace(/,?\s*__TMP_NAVIGABLE__\b/, ''))
+    .replaceAll('__TMP_PASSABLE__', 'passable').replaceAll('__TMP_NAVIGABLE__', 'navigable');
+  const tmp = path.resolve(rootDir, 'scripts', file.replace(/\.ts$/, `.load-${process.pid}-${Math.random().toString(36).slice(2)}.ts`));
+  fs.writeFileSync(tmp, patched);
+  try {
+    // Windows 盘符不能直接作为 ESM 模块地址。
+    return await import(pathToFileURL(tmp).href);
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* 临时文件删不掉无妨 */ }
+  }
 }
 const original = await loadBaseline('./baselines/ai-004d48a.ts');
 const upstream = await loadBaseline('./baselines/ai-5fb8e5b.ts');
@@ -45,11 +68,11 @@ const profiles: Record<string, Partial<MatchConfig>> = {
   heroes: { size: 16, startEra: 3, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'fantasy-core', 'fantasy-heroes', 'fantasy-knights'] },
   cityworks: { size: 16, startEra: 2, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'city-works'] },
   seasons: { size: 16, startEra: 2, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'seasons'] },
-  highland: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  canyon: { size: 20, startEra: 3, mapStyle: 'canyon', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  volcanic: { size: 20, startEra: 4, mapStyle: 'volcanic', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  marsh: { size: 16, startEra: 2, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain'] },
-  combined: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds,'height-terrain','seasons','city-works','fantasy-core','fantasy-heroes','fantasy-knights'] },
+  highland: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  canyon: { size: 20, startEra: 3, mapStyle: 'canyon', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  marsh2: { size: 20, startEra: 4, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  marsh: { size: 16, startEra: 2, mapStyle: 'marsh', expansionIds: [...DEFAULT_CONFIG.expansionIds] },
+  combined: { size: 20, startEra: 3, mapStyle: 'highland', expansionIds: [...DEFAULT_CONFIG.expansionIds, 'seasons','city-works','fantasy-core','fantasy-heroes','fantasy-knights'] },
 };
 interface Task { profile: string; seed: number; cap: number; self: boolean; level: AiLevel; baseline: BaselineId }
 

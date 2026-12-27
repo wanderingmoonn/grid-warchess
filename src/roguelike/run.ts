@@ -2414,6 +2414,36 @@ export function nextLayer(run: RunState, seed: number): boolean {
   return true;
 }
 
+/** 调试用：直接跳至指定层与步数（切层时自动重排房间图与钟表）。 */
+export function jumpRunTo(run: RunState, layer: LayerId, step: number, seed: number): void {
+  const targetStep = Math.max(0, Math.min(STEPS_PER_LAYER, Math.floor(step)));
+  const changingLayer = run.layer !== layer;
+  run.layer = layer;
+  run.step = targetStep;
+  run.clock = targetStep;
+  run.bossDone = false;
+  run.over = null;
+  if (changingLayer) {
+    run.wounds = {};
+    run.buffs = emptyBuffs();
+    const rng = makeRng((seed ^ (layer * 0x2545f491)) >>> 0);
+    run.plan = planLayer(layer, rng, themeFor(run.world, layer, run.packs));
+  }
+  run.log.push(`[调试] 跳转至 L${layer} 第 ${targetStep} 步`);
+}
+
+/** 调试用：锁定并立即切换本局史线（若已在 L2/L3 会同步重排该层房间图）。 */
+export function setRunWorld(run: RunState, world: WorldId, seed: number): void {
+  run.world = world;
+  run.worldLock = world;
+  run.worldBan = run.worldBan.filter((w) => w !== world);
+  if (run.layer >= 2) {
+    const rng = makeRng((seed ^ (run.layer * 0x2545f491) ^ world.length * 131) >>> 0);
+    run.plan = planLayer(run.layer, rng, themeFor(run.world, run.layer, run.packs));
+  }
+  run.log.push(`[调试] 史线切换为「${WORLDS[world].name}」`);
+}
+
 /** 失败结算 */
 export function loseRun(run: RunState, why: string): void {
   run.over = {

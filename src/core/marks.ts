@@ -33,6 +33,7 @@
  * 做，迟早出现"某一种雷用完不消失"这种只在一个种类上复现的 bug。
  */
 
+import { earthW, earthTiles } from './query.ts';
 import type { GameState, Mark, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 
 /** kind 实现能用的那几件东西（规则层的函数不能直接 import，会绕成环） */
@@ -58,7 +59,17 @@ export interface MarkApi {
     amount: number,
     text?: string | ((dealt: number) => string),
     opts?: { pierce?: boolean },
-  ): number;}
+  ): number;
+  /**
+   * 给踩中留痕的单位贴一条持续状态（会经过负面状态免疫校验；免疫或已有更长时长返回 false）。
+   *
+   * **不在这里再要一个 `s`**：留痕的接口是"这张图上的这个场"，`MarkCtx` 已经带着
+   * `state`，而 `markApi(s)` 在构造时就绑死了它——和 `addBurnLayer` 当时的口径一致。
+   * 反过来给 `MarkApi.putStatus` 再加一个 `s`，等于让扩展有能力"往别的局里贴状态"，
+   * 那是这个接口从来没有过的自由。
+   */
+  putStatus(unit: Unit, key: string, turns: number): boolean;
+}
 
 export interface MarkCtx {
   state: GameState;
@@ -185,7 +196,7 @@ function spend(s: GameState, mark: Mark): boolean {
 
 function terrainOk(kind: MarkKindDef, s: GameState, mark: Mark): boolean {
   if (!kind.on) return true;
-  const tile = s.tiles[mark.y * s.w + mark.x];
+  const tile = earthTiles(s)[mark.y * earthW(s) + mark.x];
   if (!tile) return false;
   return kind.on.includes(tile.terrain);
 }
@@ -263,7 +274,7 @@ export function visibleMarks(
 ): Mark[] {
   const out: Mark[] = [];
   for (const m of marksOf(s)) {
-    const i = m.y * s.w + m.x;
+    const i = m.y * earthW(s) + m.x;
     if (m.owner === p) {
       out.push(m);
       continue;

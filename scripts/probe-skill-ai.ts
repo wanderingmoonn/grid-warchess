@@ -14,9 +14,10 @@
  * 用法：npm run probe:skill-ai
  */
 
+import { boardIdOf } from '../src/core/board.ts';
 import { abilityApi, applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
-import { SKILL_AI_HINTS } from '../src/core/skill-hooks.ts';
+import { skillDeclOf } from '../src/core/skill-decl.ts';
 import type { SkillAiCtx } from '../src/core/skill-hooks.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
 
@@ -60,7 +61,7 @@ function board(foeAt: { x: number; y: number } | null): Board {
   s.units = [];
   s.marks = [];
   // 城要留一座给 B：没有城的席位会被判出局，虽然这一局不跑回合，但状态别留歪的
-  s.cities = [{ id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 }];
+  s.cities = [{ kind: 'city', id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 6, hp: 70, maxHp: 70, armor: 4 }];
   for (let y = 0; y < s.h; y += 1) {
     for (let x = 0; x < s.w; x += 1) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
   }
@@ -107,7 +108,7 @@ console.log('技能 AI 提示探针\n');
 
 /* ── 1. 注册表 ──────────────────────────────────────────────────── */
 console.log('[1] 注册表');
-const hint = SKILL_AI_HINTS[EGG];
+const hint = skillDeclOf(EGG)?.ai;
 check('dragon-egg 已经有人注册提示（不再是核心里的 case）', !!hint);
 if (!hint) {
   console.log('\n没有提示，后面的用例没有意义');
@@ -138,7 +139,7 @@ console.log('\n[3] 射程内没有敌人');
       cheb(king, spot) === 1,
       `距离 ${cheb(king, spot)}`,
     );
-    check('落点能站下卵（规则层的同一套判断）', abilityApi.canStandAt(s, spot.x, spot.y, EGG));
+    check('落点能站下卵（规则层的同一套判断）', abilityApi.canStandAt(s, boardIdOf(king), spot.x, spot.y, EGG));
     check('分数是正的', obj.score > 0, String(obj.score));
 
     /* 真的放一次：这是最硬的一条——AI 提的点必须点得下去 */
@@ -189,7 +190,7 @@ console.log('\n[5] 兜底');
     threw = true;
   }
   // 抛错本身由核心的 try/catch 兜（记一次、按"不放"处理），这里只确认"确实会抛"这个前提，
-  // 真正的兜底在 ai.ts 的 heroSkillCandidate 里
+  // 真正的兜底在 ai.ts 的 skillCandidate 里
   check('坏掉的 api 会抛错——核心那边要靠 try/catch 兜（不是靠提示自己容错）', threw);
 }
 

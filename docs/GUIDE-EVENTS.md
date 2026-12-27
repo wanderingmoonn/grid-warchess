@@ -76,7 +76,7 @@
 | `{ kind: 'doctrine', seat, strategy }` | 改这一席 AI 的打法：`auto` / `rush` / `boom` / `hold` |
 | `{ kind: 'deploy', seat }` | 让"中途登场"的席位上场（放城 + 摆它写好的兵） |
 | `{ kind: 'terrain', zone, to, only? }` | 改地形（炸桥、塌方、水淹） |
-| `{ kind: 'reveal', zone, turns? }` | 点亮一片区域（`turns: -1` = 一直亮） |
+| `{ kind: 'reveal', zone, turns? }` | 点亮一片区域，亮 `turns` 次行动（1~99，默认 1）后重新没入迷雾（`turns: -1` = 一直亮；但关卡里别写负数，写有限手数） |
 | `{ kind: 'gold', seat, amount }` | 加 / 扣金币（负数扣，封底 0） |
 | `{ kind: 'win', seat }` | **直接判这一席胜利**，一局只认第一次 |
 | `{ kind: 'branch', when, then, else? }` | 按条件分两支（下面细说） |

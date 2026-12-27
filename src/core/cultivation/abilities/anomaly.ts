@@ -38,6 +38,7 @@
  * 判定写成 `rank > ANOMALY_MIN_RANK` 而不是"查身上有没有这个能力"——
  * 后者取决于"解锁监听"和"异象监听"谁先注册，是隐式顺序依赖。
  */
+import { earthW, earthH } from '../../query.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { getRank, onRankUp } from '../progression.ts';
@@ -82,8 +83,8 @@ export function anomalyCellsFor(s: GameState, p: PlayerId): number[] {
     if (!isCultivatorUnit(s, u)) continue;
     const spot = anomalySpotOf(u);
     if (!spot) continue;
-    if (spot.x < 0 || spot.y < 0 || spot.x >= s.w || spot.y >= s.h) continue;
-    out.push(spot.y * s.w + spot.x);
+    if (spot.x < 0 || spot.y < 0 || spot.x >= earthW(s) || spot.y >= earthH(s)) continue;
+    out.push(spot.y * earthW(s) + spot.x);
   }
   return out;
 }

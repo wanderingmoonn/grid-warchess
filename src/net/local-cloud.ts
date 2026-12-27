@@ -17,6 +17,8 @@
  * 前端只读自己那几个字段，省下的那点字节远不如少一个 bug 值钱。
  */
 
+import { apiPath } from '../core/channel.ts';
+
 export interface DbError {
   code?: string;
   message?: string;
@@ -34,15 +36,24 @@ const API_BASE = '/api';
 /** 一次请求最多等这么久：手机信号差的时候别让界面挂在那儿转圈 */
 const TIMEOUT_MS = 12_000;
 
-async function post<T>(path: string, body: unknown): Promise<{ data: T | null; error: DbError | null }> {
+/** 只发送程序版本和固定事件名，复用既有问题收集入口。 */
+export async function sendDiagnostic(build: string, event: 'ai-empty' | 'ai-stalled'): Promise<boolean> {
+  const { error } = await post('/db/warchess_snapshots/insert', {
+    rows: [{ build, note: event === 'ai-empty' ? '[diagnostic] ai-empty' : '[diagnostic] ai-stalled' }],
+  }, true);
+  return !error;
+}
+
+async function post<T>(path: string, body: unknown, anonymous = false): Promise<{ data: T | null; error: DbError | null }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(apiPath(`${API_BASE}${path}`), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
       signal: controller.signal,
+      ...(anonymous ? { credentials: 'omit', referrerPolicy: 'no-referrer' } as const : {}),
     });
     const text = await res.text();
     let parsed: { data?: unknown; error?: unknown } = {};
@@ -173,7 +184,9 @@ class Query implements PromiseLike<DbResult> {
       if (this.limitN !== null) body.limit = this.limitN;
     }
 
-    const res = await post<unknown>(path, body);
+    // 分享链接有时包含房间信息，战报与反馈不应携带页面地址或登录凭证。
+    const anonymous = this.table === 'warchess_reports' || this.table === 'warchess_snapshots';
+    const res = await post<unknown>(path, body, anonymous);
     if (res.error) return { data: null, error: res.error };
 
     let data = res.data;

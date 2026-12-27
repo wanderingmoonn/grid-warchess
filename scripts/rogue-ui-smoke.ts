@@ -30,6 +30,7 @@ put('HTMLElement', window.HTMLElement);
 put('Element', window.Element);
 put('Node', window.Node);
 put('MouseEvent', window.MouseEvent);
+put('AbortController', window.AbortController);
 put('localStorage', window.localStorage);
 put('requestAnimationFrame', (cb: FrameRequestCallback): number => window.setTimeout(() => cb(Date.now()), 16));
 put('cancelAnimationFrame', (id: number): void => window.clearTimeout(id));
@@ -62,7 +63,8 @@ const cards = root.querySelectorAll('.rg-strategy');
 check(cards.length >= 3, '方略卡片都在', `${cards.length} 个`);
 check(root.querySelectorAll('.rg-strat-tag').length >= 2, '试验型方略有角标');
 // 扩展接入：可选规则包 / 联动包 + 不接的包（每条都有理由）
-check(root.querySelectorAll('.rg-pack').length >= 10, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
+// 2026-12-20 R2 / B 步：12 个规则小包合成 tactics 一包（一张卡），可选卡少了，下限也跟着改
+check(root.querySelectorAll('.rg-pack').length >= 3, '开局面板列出可选扩展', `${root.querySelectorAll('.rg-pack').length} 个`);
 check(root.querySelectorAll('.rg-dlc-offrow').length >= 8, '不接的扩展也列出来并写明理由', `${root.querySelectorAll('.rg-dlc-offrow').length} 条`);
 check(root.querySelectorAll('.rg-dlc-fixed .rg-pack-chip').length >= 4, '剧情包与固定包单列');
 const onBefore = root.querySelectorAll('.rg-pack.on').length;
@@ -192,6 +194,26 @@ console.log('\n[3] 进战斗：界面元素齐全，认输能回到结算');
 
   check(root.querySelectorAll('#rg-board .tile').length > 0, '棋盘格子已渲染');
   check(root.querySelectorAll('#rg-board .unit').length > 0, '棋子已渲染');
+  const battle = root.querySelector('.rg-battle-app');
+  click(root.querySelector('[data-act="settings"]'));
+  const settings = root.querySelector('[role="dialog"][aria-label="设置"]');
+  check(!!settings && !settings.querySelector('[data-act="new-match"], [data-act="export"]'), '肉鸽战斗内打开共用设置');
+  click(settings?.querySelector('[data-motion="reduced"]') ?? null);
+  check(
+    doc.documentElement.dataset.motion === 'reduced' && settings === root.querySelector('[role="dialog"][aria-label="设置"]'),
+    '设置动效后弹窗就地更新',
+  );
+  click(settings?.querySelector('[data-motion="system"]') ?? null);
+  const volume = settings?.querySelector<HTMLInputElement>('[data-act="chime-range"]');
+  if (volume) {
+    volume.value = '30';
+    volume.dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+  check(window.localStorage.getItem('warchess:chime:v1') === '0.3', '肉鸽设置记住回合提示音量');
+  settings?.querySelector('[data-act="settings-close"]')?.dispatchEvent(
+    new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  check(!root.querySelector('.modal-mask') && battle === root.querySelector('.rg-battle-app'), 'Escape 关闭设置并回到原战斗');
   click(root.querySelector('[data-act="surrender"]'));
   await wait(30);
   check(!!root.querySelector('.rg-over'), '认输后直接进结算');
@@ -338,6 +360,9 @@ console.log('\n[5] 战斗屏的技能栏');
   check(!!heroRow, '我军清单里有英雄');
   click(heroRow ?? null);
   await wait(10);
+  /* 2026-12-21：单位侧栏改成「基础信息｜动作｜背包」三页后，技能在「动作」页 */
+  click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
+  await wait(10);
   const btns = [...host.querySelectorAll<HTMLButtonElement>('[data-act="hero-skill"]')];
   check(btns.length > 0, '选中英雄后列出技能', `${btns.length} 个`);
   check(btns.some((b) => !b.disabled), '刚开局至少有一个技能可用');
@@ -474,6 +499,225 @@ console.log('\n[6b] 守城战：三席面板与守满轮次目标');
   check((host.querySelector('#rg-topbar [data-ref="goal"]')?.textContent ?? '').includes('守住'), '顶栏写「守住 N 轮」');
   stop();
   host.remove();
+}
+
+console.log('\n[6c] 攻坚战：城体命中、强制攻击与预览');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { buildBattle } = await import('../src/roguelike/battle.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { hasAngledUnitArt } = await import('../src/ui/angled-units.ts');
+  const run = startRun(4242, 'frontier');
+  run.layer = 2;
+  const init = {
+    ...battleFor(run, { kind: 'siege', title: '攻坚战', sub: '' }, 617),
+    size: 8, playerArmy: [{ type: 'archer', count: 1 }], enemyTypes: ['militia'],
+    enemyDefense: [], tempUnits: [], neutral: [], bonusAtk: 2,
+  };
+  const battle = buildBattle(init);
+  const city = battle.cities.find((entry) => entry.owner === 'B')!;
+  const archer = battle.units.find((unit) => unit.owner === 'A' && unit.type.startsWith('rg:archer@'))!;
+  const defender = battle.units.find((unit) => unit.owner === 'B')!;
+  const archerArt = battle.unitTypes[archer.type]?.artId;
+  check(archerArt === 'archer' && hasAngledUnitArt(archerArt), '加成弓手继承原兵模');
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const stop = mountBattle(host, init, { onDone: () => {} });
+  try {
+    const pickArcher = () => click(host.querySelector('.rg-armychip.mine'));
+    const wall = () => host.querySelector(`.city-block[data-city-id="${city.id}"]`);
+    const hp = () => Number(wall()?.querySelector('.city-hp')?.textContent?.split('/')[0]);
+    const mark = () => host.querySelector(`.unit[data-id="${archer.id}"] .unit-action-mark`)?.textContent;
+    const undo = () => click(host.querySelector('#rg-battle-status [data-act="undo"]'));
+    const confirm = () => host.querySelector('#rg-combat-preview:not([hidden]) [data-combat="confirm"]');
+    const pointAtWall = (type: 'mouse' | 'touch' | 'pen') => {
+      const target = wall();
+      const down = new window.MouseEvent('pointerdown', { bubbles: true, button: 0 });
+      Object.defineProperty(down, 'pointerType', { value: type });
+      target?.dispatchEvent(down);
+      click(target);
+    };
+    const hpBefore = hp();
+    pickArcher();
+    click(host.querySelector('.tile[data-x="4"][data-y="4"]'));
+    check(mark() === '攻', '走完还可攻击时显示攻标');
+    // 射程只够到右下角。命中城体时渲染器交给点击层的是左上角锚点。
+    click(host.querySelector(`.tile[data-x="${city.x}"][data-y="${city.y}"]`));
+    check(hp() === hpBefore, '精确点远端城格不攻城');
+    pointAtWall('mouse');
+    check(hp() < hpBefore, '点城体从近侧城墙结算伤害');
+    check(mark() === '✓', '耗尽行动后显示完成标记');
+    check(!!host.querySelector('.combat-cues[data-phase="result"] .combat-cue'), '攻城后使用共用伤害提示');
+
+    undo();
+    check(hp() === hpBefore, '撤回恢复城墙耐久');
+    check(mark() === '攻' && !host.querySelector('.combat-cues[data-phase="result"]'), '撤回恢复行动标记并清除结果提示');
+    pickArcher();
+    pointAtWall('touch');
+    check(!!confirm() && hp() === hpBefore, '触屏攻城先确认');
+    click(host.querySelector('[data-combat="cancel"]'));
+    check(!confirm() && hp() === hpBefore, '取消预览不消耗行动');
+    pointAtWall('pen');
+    check(!!confirm() && hp() === hpBefore, '触控笔攻城先确认');
+    click(confirm());
+    check(hp() < hpBefore && !confirm(), '确认一次后扣血并清除预览');
+
+    undo();
+    pickArcher();
+    click(host.querySelector('[data-act="force-attack"]'));
+    click(host.querySelector('[data-act="combat-aim"]'));
+    pointAtWall('mouse');
+    check(confirm()?.textContent === '确认攻城' && hp() === hpBefore, '强制攻击可预览攻城');
+    click(confirm());
+    check(hp() < hpBefore, '确认后扣除城墙耐久');
+    undo();
+    pickArcher();
+    click(host.querySelector(`.unit[data-id="${defender.id}"]`));
+    check(host.querySelector('.combat-cues[data-phase="result"]')?.textContent === '已击杀', '肉鸽棋盘明确显示击杀');
+    check(/28 → 0；已击杀/.test(host.querySelector('#rg-action-feedback')?.textContent ?? ''), '肉鸽击杀详情显示目标生命归零');
+  } finally {
+    stop();
+    host.remove();
+  }
+}
+
+console.log('\n[6d] 不可撤回技能清空已保存的行动');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { buildBattle } = await import('../src/roguelike/battle.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { CULTIVATION_HOOKS } = await import('../src/core/cultivation/hooks.ts');
+  const { addRes } = await import('../src/core/resources.ts');
+  const { reachableTiles } = await import('../src/core/rules.ts');
+  const run = startRun(4242, 'frontier');
+  run.layer = 2;
+  run.world = 'cultivation';
+  const init = {
+    ...battleFor(run, { kind: 'battle', title: '遭遇战', sub: '' }, 999),
+    era: 6,
+    playerArmy: [{ type: 'archer', count: 1 }],
+    playerDefense: [{ type: 'cultivation-teleport-formation', count: 1 }],
+    enemyTypes: ['militia'], neutral: [], tempUnits: [],
+  };
+  const battle = buildBattle(init);
+  const archer = battle.units.find((unit) => unit.owner === 'A' && unit.type.startsWith('rg:archer@'))!;
+  const formation = battle.units.find((unit) => unit.owner === 'A' && unit.type === 'cultivation-teleport-formation')!;
+  const destination = [...reachableTiles(battle, archer).keys()].find((key) => key !== archer.y * battle.w + archer.x)!;
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const onStart = CULTIVATION_HOOKS.onMatchStart;
+  // 只在开局测试夹具中发灵石，技能和撤回走真实入口。
+  CULTIVATION_HOOKS.onMatchStart = (ctx) => {
+    onStart?.(ctx);
+    addRes(ctx.state.players.A, 'spirit-stone', 20);
+  };
+  let stop: (() => void) | undefined;
+  try {
+    stop = mountBattle(host, init, { onDone: () => {} });
+  } finally {
+    CULTIVATION_HOOKS.onMatchStart = onStart;
+  }
+  try {
+    const tile = (x: number, y: number) => host.querySelector(`.tile[data-x="${x}"][data-y="${y}"]`);
+    const undo = host.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
+    const stones = () => host.querySelector('#rg-battle-status [data-res-id="spirit-stone"] b')?.textContent;
+    click(host.querySelector(`[data-pick-unit="${archer.id}"]`));
+    click(tile(destination % battle.w, Math.floor(destination / battle.w)));
+    check(!undo.disabled && stones() === '20', '施法前普通移动可以撤回');
+    click(host.querySelector(`.unit[data-id="${formation.id}"]`));
+    /* 2026-12-21：单位侧栏改成三页签后，技能按钮在「动作」页 */
+    click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
+    click(host.querySelector('[data-skill="teleport-swap"]'));
+    click(tile(formation.x, 0));
+    check(stones() === '10' && undo.disabled, '传送阵扣款并清空之前的撤回记录');
+    host.querySelector('.rg-battle-app')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    check(stones() === '10', '快捷键也无法撤回传送费用');
+  } finally {
+    stop?.();
+    host.remove();
+  }
+}
+
+console.log('\n[6e] 守城战堵门和 AI 回合故障恢复');
+{
+  const { startRun, battleFor } = await import('../src/roguelike/run.ts');
+  const { mountBattle } = await import('../src/roguelike/battle-screen.ts');
+  const { aiEngines } = await import('../src/core/ai-loader.ts');
+  const { CULTIVATION_HOOKS } = await import('../src/core/cultivation/hooks.ts');
+  const { boardOf, EARTH, setBoardTile } = await import('../src/core/board.ts');
+  const { reachableTiles } = await import('../src/core/rules.ts');
+  const loadAi = aiEngines.v1;
+  const engine = await loadAi();
+  const onStart = CULTIVATION_HOOKS.onMatchStart;
+  const onEnd = CULTIVATION_HOOKS.onTurnEnd;
+  const init = {
+    ...battleFor(startRun(4242, 'frontier'), { kind: 'special', title: '守城战', sub: '' }, 88),
+    expansions: ['cultivation'],
+    enemyTypes: ['militia'],
+  };
+  const observed = { blocked: false };
+  CULTIVATION_HOOKS.onMatchStart = (ctx) => {
+    onStart?.(ctx);
+    const foe = ctx.state.units.find((unit) => unit.owner === 'C')!;
+    const grid = boardOf(ctx.state, EARTH);
+    foe.x = Math.floor(grid.w / 2);
+    foe.y = 0;
+    for (const [x, y] of [[foe.x - 1, 0], [foe.x + 1, 0], [foe.x, 1]]) {
+      const i = y * grid.w + x;
+      setBoardTile(grid, i, { ...grid.tiles[i]!, terrain: 'mountain' });
+    }
+    observed.blocked = reachableTiles(ctx.state, foe).size === 0;
+  };
+
+  for (const mode of ['围堵', '决策抛错', '换席暂时失败', '换席连续失败']) {
+    let failuresLeft = mode === '换席暂时失败' ? 1 : mode === '换席连续失败' ? 2 : 0;
+    let decisionErrors = 0;
+    CULTIVATION_HOOKS.onTurnEnd = (ctx) => {
+      if (ctx.player === 'B' && failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error('测试：友军回合末失败');
+      }
+      onEnd?.(ctx);
+    };
+    aiEngines.v1 = async () => ({
+      ...engine,
+      aiNextAction(state, ...args) {
+        if (state.current === 'B' && mode === '决策抛错') {
+          decisionErrors += 1;
+          throw new Error('测试：友军无法计算下一步');
+        }
+        return engine.aiNextAction(state, ...args);
+      },
+    });
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const stop = mountBattle(host, init, { onDone: () => {} });
+    try {
+      const retry = host.querySelector<HTMLButtonElement>('[data-act="retry-ai"]')!;
+      const playerTurn = () => host.querySelector('[data-ref="who"]')?.textContent === '轮到你' &&
+        host.querySelector<HTMLButtonElement>('[data-act="end-turn"]')?.disabled === false;
+      const waitUntil = async (done: () => boolean): Promise<void> => {
+        for (let i = 0; i < 150 && !done(); i += 1) await wait(20);
+      };
+      click(host.querySelector('[data-act="speed"]'));
+      click(host.querySelector('[data-act="end-turn"]'));
+      await waitUntil(() => playerTurn() || !retry.hidden);
+      if (mode === '围堵') check(observed.blocked, '攻方单位没有可移动格');
+      if (mode === '决策抛错') check(decisionErrors === 1, '实际触发友军决策异常');
+      if (mode === '换席连续失败') {
+        check(!retry.hidden && retry.title.includes('友军回合末失败'), '两次失败后保留局面并显示重试入口');
+        click(retry);
+        await waitUntil(playerTurn);
+      }
+      check(playerTurn() && retry.hidden && failuresLeft === 0, `${mode}后正常交回玩家行动权`);
+    } finally {
+      stop();
+      host.remove();
+      aiEngines.v1 = loadAi;
+      CULTIVATION_HOOKS.onTurnEnd = onEnd;
+    }
+  }
+  CULTIVATION_HOOKS.onMatchStart = onStart;
 }
 
 console.log('\n[7] 成长型英雄：角标、属性卡、第 2 层长满');

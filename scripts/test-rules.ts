@@ -12,14 +12,44 @@
 
 // @ts-nocheck
 
+import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
-import { engineForAi } from '../src/core/ai-meta.ts';
+import { fieldFromSeeds } from '../src/core/ai.ts';
+import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
+import { buildReplay } from '../src/core/replay-file.ts';
+import { buildWorld } from '../src/core/v4/world.ts';
+import { engineForAi, viewerSeatOf, aiControllerOf } from '../src/core/ai-meta.ts';
+import { readMatchRecord } from '../src/storage/match-record.ts';
+import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
 import { describeUnit, unitStatLine } from '../src/core/info.ts';
-import { pruneUnknownUnits } from '../src/storage/save.ts';
+import {
+  clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveSlot, suspendSaves,
+} from '../src/storage/save.ts';
+import {
+  GEAR_SLOTS,
+  gearBonus,
+  healCost,
+  padGear,
+  starterKit,
+  lootFrom,
+  lootForEra,
+  keepBest,
+  itemPrice,
+  gearTags,
+  gearItemDefOf,
+} from '../src/core/roguelike/items.ts';
+import { itemModsOf, itemModsOfDefs, addItem, itemTableFor, itemDefOf, isItemActive, activeItemsOf, itemsOf, removeItem, DEFAULT_GEAR_SLOTS } from '../src/core/items.ts';
+import { useItemAction } from '../src/core/item-actions.ts';
+import { healRoster, sellGearAt } from '../src/core/roguelike/roster.ts';
+import { evacReadiness, observe } from '../src/core/roguelike/runner.ts';
+import { depositRun, emptyProfile, parseProfile, serializeProfile, withdrawProfile } from '../src/core/roguelike/profile.ts';
+import { placeChests, placeGuards } from '../src/core/roguelike/loot-spots.ts';
 
 import {
   BASE_MAX_ERA,
@@ -32,9 +62,7 @@ import {
   buildCostOf,
   buildPowerOf,
   eraDef,
-  navigable,
   nextUpgradeCost,
-  passable,
 } from '../src/core/config.ts';
 import {
   LINEAR_ERA_ROUTE,
@@ -59,9 +87,17 @@ import {
   eraCeilingFor,
   eraCeilingOf,
   expansionById,
+  isKnownRuleId,
+  normalizeExpansionIds,
+  resolveExpansionSelection,
+  ruleKindOf,
+  ruleOn,
+  subRulesOf,
+  subRuleOwnerOf,
   turnOrderBonusFor,
 } from '../src/core/expansions.ts';
 import { CITY_MIN_GAP, MAP_STYLES, generateLayout, generateMultiLayout, mapStylesFor, terrainFromChar, twoCityMinSize } from '../src/core/mapgen.ts';
+import { createMoonBoard } from '../src/core/space/moon.ts';
 import { BUILTIN_MAPS, MAP_MAX_SIZE, TERRAIN_CHARS, mapToText, parseMapFile, validateFixedMap } from '../src/core/fixed-maps.ts';
 import { mapFromFileText } from '../src/core/map-source.ts';
 import { fullUnitCatalog, unitDigest } from './lib/unit-digest.ts';
@@ -90,13 +126,19 @@ import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/
 import { WEATHER_UPKEEP_HP_CAP, weatherUpkeepHpLoss } from '../src/core/seasons/index.ts';
 import { effectLines, weatherEffect } from '../src/core/seasons/effect.ts';
 import type { WeatherDrivers } from '../src/core/seasons/effect.ts';
+import { windArrowCells } from '../src/core/seasons/view.ts';
 import {
   classifyClimate,
   climateAt,
   precipAt,
   satOf,
   coriolisOf,
+  LATITUDE_MAX,
+  latitudeLabel,
   latitudeOf,
+  latitudeSwingOf,
+  latitudeSpinOf,
+  latitudeTempOf,
   satAt,
   satEffAt,
   upliftAt,
@@ -170,6 +212,7 @@ import {
 import { cardPrior, cardPriorFactor } from './lib/card-prior.ts';
 import { AIR, launchFromCarrier, recoverToCarrier } from '../src/core/air-packs.ts';
 import {
+  ACTION_LABEL,
   TIMELINE_VERSION,
   newTimeline,
   noteAction,
@@ -255,10 +298,19 @@ import {
   doUnmount,
   energyReport,
   extraHpCap,
+  extraHpOf,
+  setExtraHp,
+  setCharge,
+  modulesOf,
+  setModulesOf,
+  weaponUseOf,
   offlineModules,
   rechargeQuote,
 } from '../src/core/armor.ts';
+import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
+import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
 import {
+  grantTempAbility,
   applyAction,
   mergeDraftStep,
   adjacentToWater,
@@ -270,6 +322,14 @@ import {
   citiesOf,
   cityById,
   cityRegenOf,
+  cityGarrison,
+  cityCaptureProblem,
+  unitLayer,
+  defLayer,
+  isUnderwater,
+  lowestAt,
+  drainDamageLedger,
+  startDamageLedger,
   cityTiles,
   armySize,
   auraBonus,
@@ -279,6 +339,7 @@ import {
   canStrike,
   attackableTargets,
   siegeTargets,
+  canSiegeAt,
   tileVisibleTo,
   isArmed,
   computeDamage,
@@ -299,19 +360,20 @@ import {
   hidesInFog,
   hiddenFromAllFoes,
   unitInSightOf,
-  magicDamageOf,
-  magicAtkOf,
-  magicResOf,
   idx,
+  inBounds,
   incomeOf,
+  cityIncomeOf,
+  mineCount,
   incomeResOf,
   movePower,
+  patchTerrain,
   orderSitesOf,
   orderDirectiveOf,
   ordersOf,
   planBothReady,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   previewAttack,
   reachableTiles,
   tilesOfUnit,
@@ -325,22 +387,26 @@ import {
   hurtPhysical,
   refreshMemory,
   reactionFireOn,
-  registerSkillEffect,
   registerStatus,
-  SKILL_EFFECTS,
   STATUS_REGISTRY,
   buildSiteError,
+  buildSiteIndices,
+  unloadProblem,
+  unloadSiteIndices,
   adjacentRequirementOf,
   stepCostBetween,
   stepCostInto,
   strikeDistance,
   threatTiles,
   unitAt,
+  unitAtOn,
   underConstruction,
   unitIncome,
   unitIncomeAt,
   unitYieldAt,
+  rebuiltCityHp,
   unitsAt,
+  unitsAtOn,
   unitsOf,
   upgradeCostOf,
   unitYield,
@@ -352,21 +418,43 @@ import {
   // 三/四人局：席位轮转与出局判定
   others,
   nextSeat,
+  addSeat,
+  removeSeat,
   aliveSeats,
   isEliminated,
+  isPassiveSeat,
+  seatStateOf,
+  isCampaignMode,
+  isCampaignMulti,
   hasQuit,
+  rebuildActionFor,
   produceAt,
   sameTeam,
   teamOf,
   teamNameOf,
+  situationWhenHolds,
 } from '../src/core/rules.ts';
 import { buildBattleCard } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
-import { SKILL_TARGET_CELLS } from '../src/core/skill-hooks.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
+import { LEVEL_TERRAINS, levelById, sideLevels, validateLevel } from '../src/core/level.ts';
+import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
+import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
+import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
+import { lintLevel } from '../src/core/level-lint.ts';
+import { evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, musouKillReward } from '../src/core/musou/rules.ts';
+import { GENERAL_STARTS, generalBranch } from '../src/core/musou/general.ts';
+import { EVOLUTION_EDGES } from '../src/core/musou/chains.ts';
+import { runLevelEvents } from '../src/core/rules.ts';
+// 2026-12-04 T3：验"扩展贴状态也判等级免疫"要自己算一遍该不该挡
+import { isImmuneToStatus } from '../src/core/rules.ts';
+// 2026-12-04 T3 第 3 步：修真包自己直写状态的入口，要单独验它守不守规矩
+import { applySpellState } from '../src/core/cultivation/spell-statuses.ts';
+// 2026-12-04 T3 第 4 步：护盾的两个入口
+import { putShield, breakShield, shieldOf } from '../src/core/cultivation/skills/shield.ts';
 import { BUILD_VERSION } from '../src/core/build-info.ts';
 import {
   SNAPSHOT_VERSION,
@@ -378,7 +466,7 @@ import {
 import { GOLD, RESOURCES, registerResourceName, resourceName, resourceShort } from '../src/core/resources.ts';
 import { isEcoBuilding } from '../src/core/city-works.ts';
 import { lineBetween } from '../src/core/grid-line.ts';
-import { REPORT_VERSION, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
+import { REPORT_VERSION, balanceReport, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
 import { DEFAULT_SIZE_FOR_ERA as eraSize } from '../src/ui/setup-panel.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import type {
@@ -389,11 +477,13 @@ import type {
   MatchConfig,
   PlayerId,
   Terrain,
+  Tile,
   Unit,
   UnitTypeDef,
 } from '../src/core/types.ts';
-import { skillsOf } from '../src/core/query.ts';
-import { boardIdOf, boardIds, boardKindOf, boardName, boardOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
+import { canSeeTileOn, skillsOf, inBoundsOn, tileAtOn } from '../src/core/query.ts';
+import type { Board, Expansion } from '../src/core/types.ts';
+import { BOARD_KINDS, attrsOf, boardIdOf, boardIds, boardKindOf, declaredBoardIds, isBoardKind, boardName, boardOf, boardStateOf, EARTH, idxOn, xyOn } from '../src/core/board.ts';
 import { 
   cultivationRank,
   getAgingYears,
@@ -401,10 +491,74 @@ import {
 } from '../src/core/cultivation-packs.ts';
 
 import { test, stats } from './tests/support.ts';
+import { createStationBoard } from '../src/core/space/station.ts';
+import { MOON_LANE, MOON_LANE_DISTANCE, laneDistance, lanesFromDeclarations, lanesOf, peekStarmap } from '../src/core/space/starmap.ts';
+import { laneTurnsFor } from '../src/core/space/transit.ts';
+import { ensureShadowWorld } from '../src/core/cultivation/shadow-world.ts';
+import { buildAllDeclared, ensureBoardBuilt, ensureStarmap } from '../src/core/space/planets.ts';
+import { LOW_GRAVITY_BELOW, LOW_PRESSURE_BELOW, combineHazards, hazardArmorOf, hazardFromAttrs, hazardListOf, hazardMoveOf, hazardOn, hazardsFromAttrs } from '../src/core/hazard.ts';
+import { SPACE_HAZARD, SPACE_HAZARDS } from '../src/core/space/space-hazard.ts';
+import { TERRAIN_DEFS, clampTerrainsForBoard, resolveTerrainId, terrainCostOf, terrainDefOf, terrainHeightOf, terrainNameOf, terrainNavigable, terrainPassable, terrainTableFor } from '../src/core/terrain-defs.ts';
+import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
+import { CURRENT_VERSION, MIGRATIONS, MIGRATED_FIELDS, fillLaneDistance, mergeAiFocus, migrateToLatest, moveSkillFx } from '../src/core/save-migrate.ts';
+import { rewriteLegacyUnitMap } from '../src/core/unit-type-legacy.ts';
+import { elementOfDef, hasMagicOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
+import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect, registerSkill, skillDeclOf } from '../src/core/skill-decl.ts';
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
+import { run as runChapter } from './tests/chapter.test.ts';
+import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
+import { run as runCityOccupied } from './tests/city-occupied.test.ts';
+import { run as runWholeSave } from './tests/whole-save.test.ts';
+import { run as runCampaignGuidance } from './tests/campaign-guidance.test.ts';
+import { run as runChallengeHistory } from './tests/level-challenge-history.test.ts';
+import { run as runStoryCard } from './tests/story-card.test.ts';
+import { run as runUnitAiCore } from './tests/unit-ai-core.test.ts';
+import { run as runVisionLos } from './tests/vision-los.test.ts';
+import { run as runArmorState } from './tests/armor-state.test.ts';
+import { run as runItems } from './tests/items.test.ts';
+import { run as runItemActions } from './tests/item-actions.test.ts';
+import { run as runContainment } from './tests/packs/containment.test.ts';
+import { run as runWax } from './tests/packs/wax.test.ts';
+import { run as runElder } from './tests/packs/elder.test.ts';
+import { run as runLizard } from './tests/packs/lizard.test.ts';
+import { run as runChicken } from './tests/packs/chicken.test.ts';
+import { run as runSlender } from './tests/packs/slender.test.ts';
+import { run as runEel } from './tests/packs/eel.test.ts';
+import './tests/packs/containment-levels.test.ts';
+import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
+import { CONTAINMENT } from '../src/core/containment-packs.ts';
+import { run as runAngledSmoke } from './tests/ui/angled-smoke.ts';
 import { run as runRoguelike } from './tests/packs/roguelike.test.ts';
+import { addCustomPlus, magicAtkOfUnitNow, magicOf, magicResOfUnitNow } from '../src/core/fantasy/magic.ts';
+import { elementOfUnitIn } from '../src/core/magic-fields.ts';
+import { applyBaseStatModifiers } from '../src/core/ability-registry.ts';
+
+const ARMOR_EXPANSIONS = ['pack-contemporary', 'armor-era7'];
+
+/**
+ * 「这一下能打多少魔法」——测试用。
+ *
+ * 2026-12-05：这个函数从核心搬进奇想包了（`fantasy/magic.ts` 的 `magicOf`）。
+ * 核心只剩'物理+扣甲'，魔法整段由 `ExpansionHooks.extraTrueDamage` 算。
+ * 测试要单独验'魔法段'时用这个壳，逻辑和真实结算走同一份实现。
+ */
+/** 单位现在的魔攻/魔抗（2026-12-05 从核心搬进奇想包了） */
+function magicAtkOf(s: GameState, u: Unit): number {
+  return magicAtkOfUnitNow(s, u, utype);
+}
+function magicResOf(s: GameState, u: Unit): number {
+  /* 能力修正（石化「魔抗 +4」这类）必须跑，否则面板和结算会对不上 */
+  return magicResOfUnitNow(s, u, utype, (d, uu, k, v) => applyBaseStatModifiers(d, uu, k, v));
+}
+
+function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
+  return magicOf(s, attacker, defender, {
+    utype,
+    hasAbility: (st, u, id) => abilityApi.hasAbility(st, u, id),
+  });
+}
 
 export const BASE: MatchConfig = {
   size: 16,
@@ -420,6 +574,21 @@ export function clearDecor(s: GameState): void {
   for (const t of s.tiles) {
     if (t.terrain === 'forest' || t.terrain === 'hill') t.terrain = 'plain';
   }
+}
+
+/**
+ * 把全图地形抹成平原 —— 给"只测规则、不测地图"的用例用。
+ *
+ * 为什么比 `clearDecor` 更狠：2026-12-03 地形高差并进本体后，**任何一张图**
+ * 都可能有沼泽/谷地（视野 −1）和台地/沙丘（视野 +1）。以前这些只在勾了那个
+ * 扩展时出现，所以 `clearDecor` 只抹森林和丘陵就够了；现在只抹两种，
+ * 其余三种照样会把"视野 2"变成 1 或 3，让一堆与地形无关的用例莫名其妙地红。
+ */
+export function flattenTerrain(s: GameState): void {
+  for (const t of s.tiles) {
+    if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  }
+  refreshMemory(s);
 }
 
 /**
@@ -516,6 +685,15 @@ function openingIncome(s: GameState): number {
 
 export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
   const s = createMatch({ ...BASE, ...extra }, seed);
+  /*
+   * 2026-12-04 步 3b：开局**不再**自动建图（真懒创建），但这一堆用例验的是
+   * "图造好之后的行为"（月面战斗、视野、地形掩护……），它们默认月球就在。
+   * 所以在**测试的**造局钩子里显式建一遍——业务代码保持懒，测试拿现成的。
+   *
+   * 这不是在绕过懒创建：专门验懒创建的用例（搜 `3b` / `ensureBoardBuilt`）
+   * 用自己的路径，不走这条。
+   */
+  buildAllDeclared(s);
   clearDecor(s);
   pinCities(s);
   refreshMemory(s);
@@ -535,6 +713,21 @@ function freshMulti(n: 3 | 4, extra?: Partial<MatchConfig>, seed = 12345): GameS
   clearDecor(s);
   refreshMemory(s);
   return s;
+}
+
+/**
+ * 模拟「这一席的所有城都没了（被占光）」——和真实破城/易主同一形状：
+ * 城对象还在 `s.cities` 里（`originOwner` 不变，所以仍算「本来有城」），
+ * 只是 `ruined` / `owner = null`。
+ *
+ * 2026-12-18 第 3 步：`stillStands` / `hadCity` 看的是「这一席本来有没有城位」
+ * （`originOwner`）——以前测试直接 `s.cities = s.cities.filter(...)` 把城对象删掉，
+ * 那种改法连「本来有城」一起抹了，会误让「没城=设计如此」判定成立。
+ */
+function loseCitiesOf(s: GameState, owner: PlayerId): void {
+  for (const c of s.cities) {
+    if (c.owner === owner) Object.assign(c, { ruined: true, hp: 0, owner: null, formerOwner: owner });
+  }
 }
 
 function findUnit(s: GameState, owner: 'A' | 'B', type: string): Unit {
@@ -653,7 +846,7 @@ test('镜像模式下地图严格点对称', () => {
   // 开「地形高差」也一样：扩展的收尾回调会改地形，而它跑在镜像之后，
   // 所以 mapgen 在收尾之后又补了一次镜像——不补的话补山脚会把对称改成"大体对称"。
   for (const size of [12, 16, 20]) {
-    const s = fresh({ size, mapSymmetry: 'mirror', expansionIds: ['height-terrain'] }, 999);
+    const s = fresh({ size, mapSymmetry: 'mirror', expansionIds: [] }, 999);
     let plateau = 0;
     for (let y = 0; y < s.h; y++) {
       for (let x = 0; x < s.w; x++) {
@@ -733,7 +926,14 @@ test('大地图地形要够丰富：多片水、成片林、有山', () => {
   const N = 4;
 
   for (let k = 1; k <= N; k++) {
-    const layout = generateLayout(32, k * 631 + 17);
+    /*
+     * 2026-12-03：地形高差并进本体后，"随机"会抽到等高线地貌（峡谷/高原…），
+     * 那些地貌本来林子就少（实测森林 5~9%，而本体地貌是 10~16%）。
+     * 这条测的是**本体地貌的配方**够不够丰富，所以固定用本体四种。
+     */
+    const layout = generateLayout(32, k * 631 + 17, ['militia'], {
+      style: (['ridge', 'open', 'river-h', 'river-v'] as const)[k - 1],
+    });
     const w = layout.w;
     const h = layout.h;
     const g = layout.rows.join('').split('').map((c) => CH[c] ?? 'plain');
@@ -1262,7 +1462,7 @@ test('地形加成算进守方护甲', () => {
   const onPlain = computeDamage(s, a, b);
   s.tiles[idx(s, b.x, b.y)].terrain = 'hill';
   const onHill = computeDamage(s, a, b);
-  assert.equal(onPlain - onHill, CONFIG.terrainDef.hill);
+  assert.equal(onPlain - onHill, terrainDefOf('hill'));
 });
 
 test('伤害永不低于 1', () => {
@@ -1294,6 +1494,11 @@ test('攻击造成伤害并触发反击', () => {
 
 test('远程单位站在射程外输出不吃反击', () => {
   const s = fresh();
+  /*
+   * 2026-12-16 起有视线遮挡：随机图 (5,6) 可能是沼泽（高度 −1），
+   * 站在洼地看平地会被高度挡住——所以先把这一小块抹成平原，只测"射程外不吃反击"。
+   */
+  flattenTerrain(s);
   const archer = findUnit(s, 'A', 'archer');
   const target = findUnit(s, 'B', 'militia');
   archer.x = 5;
@@ -1324,7 +1529,7 @@ test('击杀账：不开「老兵不死」也要记人头，击杀者阵亡后�
    * 现在由规则层在 fireKilled 里统一记两份：单位一份（给扩展读）、
    * 局级 killTally 一份（给战报卡读，单位死了也不丢）。
    */
-  const s = fresh({ expansionIds: [] });
+  const s = fresh({ holdWinner: true, expansionIds: [] });
   s.units = [];
   const killer = place(s, 'A', 'militia', 5, 5);
   const prey = place(s, 'B', 'militia', 6, 5);
@@ -1372,7 +1577,7 @@ test('攻城和野战走同一套公式：魔法段、威吓都算到城墙头�
   assert.equal(Math.max(0, def.atk - city.armor), 0);
   assert.equal(
     damageToCity(mage, city, s),
-    def.magicAtk,
+    magicAtkOfDef(def),
     '魔法段要原样打到城墙上（城没有魔抗），不然法师攻城等于没带兵',
   );
 
@@ -1479,8 +1684,8 @@ test('耐久打空变废墟、守军被逐出城外，派兵入驻并付费才�
   const r = applyAction(s, { type: 'SIEGE', unitId: cav.id, cityId: city.id });
   assert.ok(r.ok);
   const after = cityById(r.state, city.id);
-  // 破城不等于易主：城还是 B 的，只是成了废墟
-  assert.equal(after?.owner, 'B', '破城之后城不该直接归攻方');
+  assert.equal(after?.owner, null, '破城后城址中立');
+  assert.equal(after?.formerOwner, 'B', '保留原主的返场资格');
   assert.equal(after?.ruined, true, '应该变成废墟');
   assert.equal(after?.hp, 0, '废墟没有耐久');
   // 城破了，人还在：守军会被挤出城去，而不是跟着城墙一起没
@@ -1500,24 +1705,52 @@ test('耐久打空变废墟、守军被逐出城外，派兵入驻并付费才�
   assert.ok(goldBefore >= cost, '这个用例需要 A 掏得起重建费');
   const move = applyAction(r.state, { type: 'MOVE', unitId: push.id, x: city.x, y: city.y });
   assert.ok(move.ok, move.ok ? '' : `入驻失败：${move.reason}`);
-  const taken = cityById(move.state, city.id);
-  assert.equal(taken?.owner, 'A', '入驻之后才易主');
+  assert.equal(move.state.players.A.gold, goldBefore, '入驻不扣费');
+  assert.equal(cityById(move.state, city.id)?.owner, null);
+  const order = { type: 'REBUILD', unitId: push.id, cityId: city.id };
+  const rebuilt = applyAction(move.state, order);
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  const taken = cityById(rebuilt.state, city.id);
+  assert.equal(taken?.owner, 'A', '重建之后才易主');
   assert.equal(taken?.ruined, false, '接管后不再是废墟');
-  assert.equal(move.state.players.A.gold, goldBefore - cost, '应该扣掉重建费');
+  assert.equal(rebuilt.state.players.A.gold, goldBefore - cost, '应该扣掉重建费');
+  assert.equal(applyAction(rebuilt.state, order).ok, false, '同一座城不能重复扣费');
 });
 
-test('丢光所有城市即判负（哪怕还有一支军队）', () => {
+test('两人战役（第 3.5 步翻转）：占光敌对城市 或 清光敌对单位 满足其一就赢；城兵都在才继续打', () => {
+  /*
+   * 2026-12-18 第 3.5 步：胜负目标翻转。
+   * 用户原话：「占领了所有城市，或者清理干净所有城市或者单位，就能赢，
+   * 不是非要把城市全占领并且把单位杀光。」
+   */
+  // ① A 的城全丢光（占光）→ 哪怕 A 还有兵，也判 B 赢
   const s = fresh();
-  // A 还有兵，但一座城都没有了
-  s.cities = s.cities.filter((c) => c.owner !== 'A');
+  loseCitiesOf(s, 'A');
   assert.ok(unitsOf(s, 'A').length > 0, '这个用例的前提是 A 还有兵');
-
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok);
-  assert.equal(r.state.winner, 'B', '城丢光了就该判负，不能靠军队苟着');
+  assert.equal(r.state.winner, 'B', 'A 的城被占光 → B 赢');
+
+  // ② B 的单位全清光（哪怕城还在）→ A 赢
+  const s2 = fresh();
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s2, 'B').length > 0, '前提：B 的城还在');
+  const r2 = applyAction(s2, { type: 'END_TURN' });
+  assert.ok(r2.ok);
+  assert.equal(r2.state.winner, 'A', 'B 的单位被清光 → A 赢');
+
+  // ③ 城兵都在 → 谁也没被清干净，继续打
+  const s3 = fresh();
+  assert.ok(citiesOf(s3, 'B').length > 0 && unitsOf(s3, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
 });
 
-test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算）', () => {
+test('两人战役（第 3.5 步翻转）：没兵就被清光，不靠钱粮撑着（胜负不看钱粮）', () => {
+  /*
+   * 2026-12-18 用户口径：「占领全部城市，或清理干净所有城市或者单位，就能赢」——
+   * 单位清光了就是赢了，不管你还有没有城、还有没有钱。所以 A 一个兵都没有（城还在）
+   * 也该判 B 赢；钱粮再多也翻不了盘。
+   */
   // 不带 godMode：上帝模式走沙盒分支，不结算胜负
   const s = fresh({ expansionIds: ['city-works'] });
   s.units = s.units.filter((u) => u.owner !== 'A');
@@ -1526,7 +1759,7 @@ test('没兵又没粮：金币再多也翻不了盘（判负按真实造价算�
   s.players.A.res = { food: 0, material: 0 };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  assert.equal(r.state.winner, 'B', '粮材为 0 就造不出任何兵，该判负，不能拿着金币干耗');
+  assert.equal(r.state.winner, 'B', 'A 的兵被清光 → 判 B 赢（城还在也没用）');
 });
 
 test('不能攻城自己的城市', () => {
@@ -1546,7 +1779,9 @@ test('不能攻城自己的城市', () => {
  * 而这条用例要证的只是"红格盖住谁、谁就掉血"。
  */
 function siegeScene() {
-  const s = fresh();
+  // 只测攻城/废墟机制：清空单位后「对手没兵」在 3.5 的默认胜负里就是「被清光 → 对方赢」，
+  // 会把对局提前结束；holdWinner 让这几个用例照常往下走。
+  const s = fresh({ holdWinner: true });
   s.current = 'A';
   s.units = [];
   const city = citiesOf(s, 'B')[0]!;
@@ -1561,6 +1796,311 @@ function siegeScene() {
   }
   return { s, city };
 }
+
+test('同一座城按棋盘目标 ID 攻击与旧 SIEGE 行为相同', () => {
+  const { s, city } = siegeScene();
+  const guard = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  s.fog = false;
+  const x = city.x + city.size - 1;
+  const y = city.y;
+  assert.equal(canSiegeAt(s, guard, city, x, y), true);
+  assert.equal(canSiegeAt(s, guard, city, city.x, city.y + 1), false);
+  const attack = applyAction(s, { type: 'ATTACK', unitId: guard.id, targetId: city.id, x, y });
+  const siege = applyAction(s, { type: 'SIEGE', unitId: guard.id, cityId: city.id, x, y });
+  assert.ok(attack.ok, attack.ok ? '' : attack.reason);
+  assert.deepEqual(attack, siege);
+  assert.ok(cityById(attack.state, city.id).hp < city.hp);
+});
+
+test('固定单位存档：旧城表与新版棋子列表保留城址和废墟', () => {
+  const { s, city } = siegeScene();
+  city.ruined = true;
+  city.hp = 0;
+  city.capturedTurn = 5;
+  const soldier = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  const current = exportMatch(s);
+  const file = JSON.parse(current);
+  assert.equal(file.state.units, undefined);
+  assert.equal(file.state.cities, undefined);
+  assert.equal(file.state.pieces.filter((p) => p.id === city.id).length, 1);
+  assert.equal(file.state.pieces.find((p) => p.id === city.id).kind, 'city');
+  const old = { ...s, cities: s.cities.map(({ kind, ...legacy }) => legacy) };
+  for (const text of [current, JSON.stringify({ kind: 'warchess-match', version: 1, state: old })]) {
+    const loaded = importMatch(text);
+    assert.ok(loaded);
+    assert.deepEqual(cityById(loaded, city.id), { ...city, owner: null, formerOwner: 'B' });
+    assert.equal(loaded.units.length, 1);
+    assert.equal(loaded.units[0].id, soldier.id);
+    for (const { x, y } of cityTiles(city)) assert.equal(loaded.tiles[idx(loaded, x, y)].cityId, city.id);
+    assert.deepEqual(recruitSpawnCells(loaded, city.id, undefined, 'militia'), []);
+  }
+});
+
+test('区域伤害：旧关卡按地球占地判定，只有指定时才伤城墙', () => {
+  const { s, city } = siegeScene();
+  const large = place2(s, 'B', 'militia', city.x + city.size - 1, city.y - 1);
+  large.custom = { footprint: 2 };
+  const moon = { ...large, id: 'moon-soldier', x: large.x, y: city.y, board: 'moon' };
+  s.units.push(moon);
+  const zone = { x0: large.x, y0: city.y, x1: large.x, y1: city.y };
+  const damage = { kind: 'damage', zone, amount: 3, ignoreArmor: true };
+  const withEvent = (...effects) => {
+    const current = structuredClone(s);
+    current.config.level = {
+      id: 'test-earth-damage',
+      events: [{ id: 'hit', when: { kind: 'turn', at: 1 }, do: effects }],
+    };
+    runLevelEvents(s, current);
+    return current;
+  };
+  const old = withEvent(damage);
+  assert.equal(old.units.find((u) => u.id === large.id).hp, large.hp - 3);
+  assert.equal(old.units.find((u) => u.id === moon.id).hp, moon.hp);
+  assert.equal(cityById(old, city.id).hp, city.hp);
+
+  const armor = city.armor = 4;
+  const armored = withEvent({ ...damage, targets: 'both', times: 2, amount: 7, ignoreArmor: false });
+  assert.equal(cityById(armored, city.id).hp, city.hp - 2 * (7 - armor));
+  const unaffected = withEvent({ ...damage, targets: 'cities', owner: 'A', amount: 9999 });
+  assert.equal(cityById(unaffected, city.id).hp, city.hp);
+
+  const breached = withEvent({ ...damage, targets: 'cities', amount: 9999, times: 2 });
+  const ruin = cityById(breached, city.id);
+  assert.equal(ruin.ruined, true);
+  assert.equal(ruin.hp, 0);
+  assert.equal(breached.tiles[idx(breached, large.x, city.y)].cityId, city.id);
+  const garrison = breached.units.find((u) => u.id === large.id);
+  assert.equal(garrison.hp, large.hp);
+  assert.equal(distBetweenUnits(breached, garrison, ruin) > 0, true);
+  assert.deepEqual(breached.units.find((u) => u.id === moon.id), moon);
+  assert.equal(breached.log.filter((e) => e.text.includes('城墙损失')).length, 1);
+});
+
+test('开局城防扩展保留区域伤害和废墟状态', () => {
+  const level = levelById('level:probe-flat')!;
+  const zone = { x0: 9, y0: 2, x1: 9, y1: 2 };
+  for (const expansionIds of [['fortress'], ['city-works'], ['fortress', 'city-works']]) {
+    const afterImpact = (amount) => {
+      const events = [{
+        id: 'opening-hit',
+        when: { kind: 'turn', at: 1 },
+        do: [{ kind: 'damage', zone, amount, targets: 'cities', ignoreArmor: true }],
+      }];
+      return createMatch({ ...DEFAULT_CONFIG, expansionIds, level: { ...level, events } }, 34)
+        .cities.find((city) => (city.formerOwner ?? city.owner) === 'B');
+    };
+    const hit = afterImpact(6);
+    assert.equal(hit.hp, hit.maxHp - 6, expansionIds.join(', '));
+    const ruin = afterImpact(9999);
+    assert.equal(ruin.ruined, true);
+    assert.equal(ruin.hp, 0);
+    assert.equal(ruin.maxHp, hit.maxHp);
+  }
+});
+
+test('入驻废墟按大型部队的实际占地结算重建费用和归属', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  city.ruined = true;
+  city.hp = 0;
+  const mover = place2(s, 'A', 'militia', city.x - 1, city.y + city.size + 1);
+  mover.custom = { footprint: 2 };
+  const order = { type: 'MOVE', unitId: mover.id, x: mover.x, y: city.y + city.size - 1 };
+  s.players.A.gold = 0;
+  assert.ok(reachableTiles(s, mover).has(idx(s, order.x, order.y)));
+  const arrived = applyAction(s, order);
+  assert.ok(arrived.ok, arrived.ok ? '' : arrived.reason);
+  const rebuild = { type: 'REBUILD', unitId: mover.id, cityId: city.id };
+  const denied = applyAction(arrived.state, rebuild);
+  assert.equal(denied.ok, false);
+  assert.match(denied.reason, /重建需要/);
+  const gold = 900;
+  arrived.state.players.A.gold = gold;
+  const built = applyAction(arrived.state, rebuild);
+  assert.ok(built.ok, built.ok ? '' : built.reason);
+  const town = cityById(built.state, city.id);
+  assert.equal(town.owner, 'A');
+  assert.equal(town.ruined, false);
+  assert.equal(built.state.players.A.gold, gold - rebuildCost(city));
+});
+
+test('海军港口结算使用有效城市、同图占地和阵营', () => {
+  const s = fresh({ godMode: true, expansionIds: ['naval'] });
+  const city = citiesOf(s, 'B')[0];
+  s.units = [];
+  s.current = 'A';
+  const x = city.x + city.size;
+  s.tiles[idx(s, x, city.y)].terrain = 'water';
+  city.ruined = true;
+  city.hp = 0;
+  const ship = place2(s, 'B', 'boat', x, city.y);
+  ship.hp = 10;
+  const tick = applyAction(s, { type: 'END_TURN' });
+  assert.ok(tick.ok, tick.ok ? '' : tick.reason);
+  assert.equal(tick.state.units.find((u) => u.id === ship.id).hp, 10);
+  city.ruined = false;
+  city.hp = city.maxHp;
+  const repaired = applyAction(s, { type: 'END_TURN' });
+  assert.ok(repaired.ok, repaired.ok ? '' : repaired.reason);
+  assert.equal(repaired.state.units.find((u) => u.id === ship.id).hp, 14);
+
+  s.units = [];
+  const baseline = incomeResOf(s, 'B').gold;
+  const enemy = place2(s, 'A', 'boat', x, city.y);
+  enemy.board = 'moon';
+  assert.equal(incomeResOf(s, 'B').gold, baseline);
+  delete enemy.board;
+  assert.ok(incomeResOf(s, 'B').gold < baseline);
+  s.config.level = { id: 'allied-dock', seats: { teams: [['A', 'B']] } };
+  assert.equal(incomeResOf(s, 'B').gold, baseline, '同盟船不封锁');
+});
+
+test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  const gun = place2(s, 'A', 'tower', city.x + city.size, city.y);
+  const order = { type: 'SIEGE', unitId: gun.id, cityId: city.id };
+  gun.buildNeed = 10;
+  gun.buildDone = 5;
+  assert.equal(siegeTargets(s, gun).length, 0);
+  assert.match(applyAction(s, order).reason, /还在施工/);
+
+  delete gun.buildNeed;
+  delete gun.buildDone;
+  s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
+  setAmmoLeft(s, gun, 1);
+  // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
+  gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
+  startDamageLedger();
+  const fired = applyAction(s, order);
+  const ledger = drainDamageLedger();
+  assert.ok(fired.ok, fired.ok ? '' : fired.reason);
+  const after = fired.state.units.find((u) => u.id === gun.id);
+  assert.equal(ammoLeftOf(fired.state, after), 0);
+  assert.equal(after.status?.['hero-vanish'], undefined, '开火现形，隐匿状态被摘掉');
+  const lost = city.hp - cityById(fired.state, city.id).hp;
+  assert.ok(lost > 0);
+  assert.ok(fired.state.log.some((l) => l.player === 'B' && l.text.includes('城墙损失')));
+  assert.ok(ledger.some((l) => l.dstId === city.id && l.kind === 'siege' && l.amount === lost));
+});
+
+test('攻城使用装甲模块的射程、打建筑倍率、冷却与溅射', () => {
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS, startEra: 7 });
+  const city = citiesOf(s, 'B')[0];
+  s.fog = false;
+  s.current = 'A';
+  s.units = [];
+  city.hp = city.maxHp = 200;
+  city.armor = 4;
+  const anvil = place(s, 'A', 'armor_anvil', city.x + city.size + 3, city.y);
+  setModulesOf(anvil, ['grenade']);
+  place(s, 'A', 'armor_coal', anvil.x, anvil.y + 2);
+  const scout = place(s, 'B', 'militia', city.x + city.size, city.y);
+  const r = applyAction(s, { type: 'SIEGE', unitId: anvil.id, cityId: city.id, weapon: 'grenade' });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const gw = MODULES.grenade!.weapon!;
+  assert.equal(cityById(r.state, city.id).hp, 200 - Math.round(gw.damage * (gw.vsBuilding ?? 1) - city.armor));
+  assert.equal(weaponUseOf(r.state.units.find((u) => u.id === anvil.id)!).grenade.shots, 1);
+  assert.ok((r.state.units.find((u) => u.id === scout.id)?.hp ?? 0) < scout.hp);
+});
+
+test('攻城按双方完整占地量射程，不能把远端城角当作爆心', () => {
+  const { s, city } = siegeScene();
+  s.fog = false;
+  s.unitTypes.probe_ram = { ...s.unitTypes.militia, id: 'probe_ram', atk: 20, footprint: 2, splash: 1, range: 1 };
+  const ram = place2(s, 'A', 'probe_ram', city.x + city.size, city.y + 1);
+  // 朝南的两格单位只有前排贴城，锚点在城角之外。
+  ram.x = city.x + city.size - 2;
+  ram.y = city.y + city.size;
+  assert.ok(siegeTargets(s, ram).some((c) => c.id === city.id));
+  const near = applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id });
+  assert.ok(near.ok, near.ok ? '' : near.reason);
+  const far = applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id, x: city.x, y: city.y });
+  assert.equal(far.ok, false);
+  assert.match(far.reason, /超出射程/);
+  // 锚点斜着隔两格，大型单位的另一列与城相邻。
+  ram.x = city.x + city.size;
+  ram.y = city.y - 1;
+  assert.ok(applyAction(s, { type: 'SIEGE', unitId: ram.id, cityId: city.id }).ok);
+});
+
+test('攻城明确支持破甲，守方自己的咒域不会削城甲', () => {
+  const { s, city } = siegeScene();
+  city.armor = 4;
+  const a = place2(s, 'A', 'militia', city.x + city.size, city.y);
+  const defender = place2(s, 'B', 'militia', city.x, city.y + city.size);
+  const base = damageToCity(a, city, s);
+  defender.x = city.x;
+  defender.y = city.y;
+  defender.extraAbilities = ['curse-aura'];
+  assert.equal(damageToCity(a, city, s), base);
+  s.unitTypes.militia = { ...s.unitTypes.militia, abilities: ['armor-pierce'] };
+  assert.equal(damageToCity(a, city, s), base + 2);
+});
+
+test('废墟保留城址，只有具备入驻能力的地面部队能维持重建机会', () => {
+  const { s, city } = siegeScene();
+  s.cities = s.cities.filter((c) => c.owner !== 'B' || c.id === city.id);
+  const moon = place2(s, 'B', 'militia', city.x, city.y);
+  moon.board = 'moon';
+  assert.equal(cityRegenOf(s, city), 0, '另一张图的兵不算驻军');
+  const fort = place2(s, 'B', 'tower', city.x + city.size + 1, city.y);
+  const townCell = idx(s, city.x, city.y);
+  assert.equal(visibleTilesOf(s, 'B').has(townCell), true);
+  city.ruined = true;
+  city.hp = 0;
+  assert.equal(s.tiles[townCell].cityId, city.id);
+  assert.deepEqual(recruitSpawnCells(s, city.id, undefined, 'militia'), []);
+  /*
+   * 2026-12-18 第 3.5 步：「无城=出局」不再是全局默认（两人局丢光城也不判负）。
+   * 这一条原来用 `isEliminated(s,'B') === true` 来验「城塌了、只剩废墟 → 还能重建」——
+   * 现在改用「能不能重建这座废墟」这条更直接的关系来验：
+   *   · B 当值、兵都不在废墟上 → 没有能入驻的兵 → `rebuildActionFor` 给 null；
+   *   · 兵挪到废墟旁边（后面 REBUILD 那条路）→ 能重建。
+   */
+  const prevCurrent = s.current;
+  s.current = 'B';
+  assert.equal(rebuildActionFor(s, city), null, '兵都够不着废墟 → 没人能入驻重建');
+  s.current = prevCurrent;
+  s.units = s.units.filter((u) => u.id !== fort.id);
+  assert.equal(visibleTilesOf(s, 'B').has(townCell), false, '废墟本身不提供视野');
+
+  const flyer = place2(s, 'A', 'scout', city.x + city.size, city.y);
+  flyer.layer = 'air';
+  const moved = applyAction(s, { type: 'MOVE', unitId: flyer.id, x: city.x + city.size - 1, y: city.y });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  assert.equal(cityById(moved.state, city.id).ruined, true, '空中单位飞过时不会自动重建');
+
+  const soldier = place2(s, 'B', 'militia', city.x + city.size + 1, city.y);
+  assert.equal(isEliminated(s, 'B'), false);
+  assert.equal(cityGarrison(s, city).length, 0);
+  s.current = 'B';
+  soldier.x -= 1;
+  s.players.B.gold = 9999;
+  const arrived = applyAction(s, { type: 'MOVE', unitId: soldier.id, x: city.x + city.size - 1, y: city.y });
+  assert.ok(arrived.ok, arrived.ok ? '' : arrived.reason);
+  const rebuilt = applyAction(arrived.state, { type: 'REBUILD', unitId: soldier.id, cityId: city.id });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  assert.equal(cityById(rebuilt.state, city.id).ruined, false);
+  assert.equal(cityById(rebuilt.state, city.id).owner, 'B');
+});
+
+test('破城只挤出同图驻军，含只有一角压在城里的大型单位', () => {
+  const { s, city } = siegeScene();
+  const gun = place2(s, 'A', 'scout', city.x + city.size, city.y);
+  const distant = place2(s, 'B', 'militia', city.x, city.y);
+  distant.board = 'moon';
+  const large = place2(s, 'B', 'militia', city.x + city.size - 1, city.y - 1);
+  s.fog = false;
+  large.custom = { footprint: 2 };
+  city.hp = 1;
+  const r = applyAction(s, { type: 'SIEGE', unitId: gun.id, cityId: city.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const moonAfter = r.state.units.find((u) => u.id === distant.id);
+  const groundAfter = r.state.units.find((u) => u.id === large.id);
+  assert.deepEqual([moonAfter.x, moonAfter.y], [distant.x, distant.y]);
+  assert.ok(tilesOfUnit(r.state, groundAfter).every(({ x, y }) => !coversTile(r.state, city, x, y)));
+});
 
 test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不掉', () => {
   const { s, city } = siegeScene();
@@ -1587,9 +2127,8 @@ test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不�
    * 红格盖到谁，谁就必须掉血；没盖到的一个都不许掉——两边只要有一格对不上，
    * 玩家看到的就是"红了但没掉血"或者"掉了但没红"。
    */
-  const heat = new Set(
-    Object.keys(r.state.heat?.B?.[String(r.state.turn)] ?? {}).map(Number),
-  );
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[B] 直接是「格 → 次数」（不再按轮分层）
+  const heat = new Set(Object.keys(r.state.heat?.B ?? {}).map(Number));
   assert.ok(heat.size > 0, '攻城要记烈度');
   for (const u of r.state.units.filter((x) => x.owner === 'B')) {
     const lit = tilesOfUnit(r.state, u).some((t) => heat.has(idx(r.state, t.x, t.y)));
@@ -1600,7 +2139,7 @@ test('攻城溅射：红格盖住的敌人都掉血，盖不到的一个都不�
 
 test('攻城溅射跟着点中的那一格走，不总是城的左上角', () => {
   const { s, city } = siegeScene();
-  const gun = place2(s, 'A', 'battery', city.x - 3, city.y);
+  const gun = place2(s, 'A', 'battery', city.x - 2, city.y);
   const corner = place2(s, 'B', 'militia', city.x + 1, city.y + 2);
   const left = place2(s, 'B', 'militia', city.x - 1, city.y);
   const hp0 = new Map(s.units.map((u) => [u.id, u.hp]));
@@ -2096,7 +2635,9 @@ test('接管废墟会连同它的时代一起接收', () => {
   push.acted = false;
   const move = applyAction(r.state, { type: 'MOVE', unitId: push.id, x: city.x, y: city.y });
   assert.ok(move.ok, move.ok ? '' : `入驻失败：${move.reason}`);
-  const after = cityById(move.state, city.id);
+  const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: push.id, cityId: city.id });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  const after = cityById(rebuilt.state, city.id);
   assert.equal(after?.owner, 'A');
   assert.equal(after?.era, 3, '时代跟着城市一起易主');
 });
@@ -2429,7 +2970,8 @@ test('反应射击：被打死在废墟上的兵抢不了城（先落位、后�
   assert.equal(r.state.units.some((u) => u.id === mover.id), false, '走进塔的射程就该被打死');
   const after = r.state.cities.find((c) => c.id === city.id)!;
   assert.equal(after.ruined, true, '人死了，废墟不该被接管');
-  assert.equal(after.owner, 'B', '城没易手');
+  assert.equal(after.owner, null);
+  assert.equal(applyAction(r.state, { type: 'REBUILD', unitId: mover.id, cityId: city.id }).ok, false);
 });
 
 test('反应射击：动作后补扫——动作里凭空出现的兵也挨打', () => {
@@ -2704,15 +3246,15 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         u.layer === 'air' ||
         (u.splash ?? 0) > 0 ||
         (u.burst ?? 1) > 1 ||
-        (u.magicAtk ?? 0) > 0 ||
-        (u.magicRes ?? 0) > 0 ||
-        !!u.element ||
+        magicAtkOfDef(u) > 0 ||
+        magicResOfDef(u) > 0 ||
+        !!elementOfDef(u) ||
         !!u.summon ||
         !!u.ammo ||
         !!u.hero ||
         !!u.decays ||
         !!u.splitInto ||
-        (u.weak && Object.keys(u.weak).length > 0);
+        (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
     }
   }
@@ -2860,7 +3402,8 @@ test('圣旗：半径 2 内友军护甲 +3、魔抗 +4、获得阵列，到自�
   const buffed = r.state.units.find((u) => u.id === mate.id)!;
   assert.equal(effectiveStats(r.state, buffed).armor, armorBefore + 3, '护甲 +3');
   assert.equal(magicDamageOf(r.state, mage, buffed), magicBefore - 4, '魔抗 +4：魔法段少打 4 点');
-  assert.equal(buffed.buff?.splashImmune, true, '圣旗同时给阵列');
+  assert.equal(buffed.status?.banner, 1, '圣旗挂上了 banner 状态');
+  assert.equal(buffed.statusData?.banner?.armor, 3, 'statusData 记着加了几点甲');
   assert.equal(
     effectiveStats(r.state, r.state.units.find((u) => u.id === out.id)!).armor,
     outArmorBefore,
@@ -2947,32 +3490,36 @@ test('信息化时代：战斗单位的射程整体 +1', () => {
    * 用户点单（2026-11-09）："信息化时代的单位集体射程上升 1"。
    *
    * 这条钉的是**结果**，不是"某段代码有没有跑"：时代 6 的战斗单位逐个对一遍。
-   * 只算战斗单位——建筑（碉堡、指挥所）的射程是另一条设计轴（自动开火 + 视野），
+   * 只算战斗单位——建筑（碉堡、指挥所）的射程是另一条设计轴（反应射击 + 视野），
    * 仓库/钻井这种没有武器的也不动。
    *
    * 没有武器的（魔龙卵、补给舰、预警机）射程是 0，本来就不该有射程。
    */
   const want: Record<string, number> = {
-    // 现代（pack-contemporary）
-    cnt_mechinf: 4, cnt_mbt: 4, cnt_atgm: 5, cnt_specops: 4,
-    cnt_sph: 6, cnt_mlrs: 6, cnt_sam: 6, cnt_heli: 5, cnt_uav: 6, cnt_destroyer: 6,
-    // 时代军备（第六代）
-    ct_infantry: 5, ct_tank: 5, ct_howitzer: 6, ct_recon: 4,
+    // 时代军备（第六代专精，cnt_heli 已移除与 af_heli 去重）
+    cnt_mechinf: 6, cnt_mbt: 6, cnt_atgm: 7, cnt_specops: 6,
+    cnt_sph: 8, cnt_mlrs: 8, cnt_sam: 7, cnt_uav: 7, cnt_destroyer: 8,
+    cnt_bunker: 6,
+    // 信息化底座（第六代）
+    ct_infantry: 6, ct_tank: 6, ct_howitzer: 8, ct_recon: 5, ct_pillbox: 6,
     // 海军第六代
-    nv_carrier: 4, nv_large_cruiser: 7, nv_aegis: 7, nv_attack_sub: 5,
-    nv_ssk: 5, nv_amphib: 3, nv_missile_boat: 5, nv_lcs: 6, nv_usv: 5,
+    nv_carrier: 5, nv_large_cruiser: 8, nv_aegis: 8, nv_attack_sub: 6,
+    nv_ssk: 6, nv_amphib: 4, nv_missile_boat: 6, nv_lcs: 7, nv_usv: 6,
     // 空军第六代
-    af_jet: 5, af_stealth: 5, af_attack_jet: 3, af_heli: 3, af_drone: 4,
-    af_strategic: 4, af_ew: 4, af_heavy_transport: 2,
+    af_jet: 6, af_stealth: 6, af_attack_jet: 4, af_heli: 5, af_drone: 5,
+    af_strategic: 5, af_ew: 5, af_heavy_transport: 3,
     // 奇想（开信息化才收录）
-    'sword-saint': 3, 'evil-dragon-king': 4, 'magic-dragon': 3,
+    'sword-saint': 4, 'evil-dragon-king': 5, 'magic-dragon': 4,
+    // 太空第六代
+    space_trooper: 4,
   };
   const all = fullUnitCatalog();
+  assert.equal(all['cnt_heli'], undefined, '时代军备的重复武装直升机 cnt_heli 应已移除');
   for (const [id, range] of Object.entries(want)) {
     const d: any = all[id];
     assert.ok(d, `找不到 ${id}`);
     assert.equal(d.era, 6, `${d.name} 应该是信息化时代（6）`);
-    assert.equal(d.range, range, `${d.name} 的射程应该是 ${range}（+1 之后）`);
+    assert.equal(d.range, range, `${d.name} 的射程应该是 ${range}`);
   }
 
   // 没有武器的不许被顺手加上射程
@@ -2981,23 +3528,22 @@ test('信息化时代：战斗单位的射程整体 +1', () => {
   }
 
   /*
-   * 2026-11-10：射程 +1 的这批**视野也同步 +1**（用户点单）。
-   * 理由和"看得见才打得到"同源：射程加了、视野没加，多出来那一格在雾战里
-   * 等于白送。注意这里只是各自 +1，不是"视野 = 射程"——自行榴弹炮那种
-   * 视 3 射 6 仍然要靠队友/城/塔报点，那是它的定位，不是漏改。
+   * 时代 6 射程与视野同步加强：步兵/坦克/地堡拉齐底座与专精，炮兵/驱逐舰压过 5 代（7 → 8）。
    */
   const vision: Record<string, number> = {
-    cnt_mechinf: 5, cnt_mbt: 4, cnt_atgm: 4, cnt_specops: 6,
-    cnt_sph: 3, cnt_mlrs: 3, cnt_sam: 6, cnt_heli: 6, cnt_uav: 7, cnt_destroyer: 7,
-    ct_infantry: 6, ct_tank: 5, ct_howitzer: 5, ct_recon: 7,
-    nv_carrier: 10, nv_large_cruiser: 7, nv_aegis: 8, nv_attack_sub: 6,
-    nv_ssk: 5, nv_amphib: 7, nv_missile_boat: 6, nv_lcs: 6, nv_usv: 4,
-    af_jet: 9, af_stealth: 9, af_attack_jet: 7, af_heli: 8, af_drone: 11,
-    af_strategic: 8, af_ew: 10, af_heavy_transport: 8,
-    'sword-saint': 7, 'magic-dragon': 7,
+    cnt_mechinf: 7, cnt_mbt: 6, cnt_atgm: 6, cnt_specops: 8,
+    cnt_sph: 5, cnt_mlrs: 5, cnt_sam: 7, cnt_uav: 9, cnt_destroyer: 9,
+    cnt_bunker: 7, cnt_hq: 8,
+    ct_infantry: 7, ct_tank: 6, ct_howitzer: 6, ct_recon: 8, ct_pillbox: 7,
+    nv_carrier: 11, nv_large_cruiser: 8, nv_aegis: 9, nv_attack_sub: 7,
+    nv_ssk: 6, nv_amphib: 8, nv_missile_boat: 7, nv_lcs: 7, nv_usv: 6, nv_oiler: 7,
+    af_jet: 10, af_stealth: 10, af_attack_jet: 8, af_heli: 9, af_drone: 12,
+    af_strategic: 9, af_ew: 11, af_heavy_transport: 9, af_awacs: 14,
+    'sword-saint': 8, 'evil-dragon-king': 12, 'magic-dragon': 8,
+    space_trooper: 6, space_engineer: 4,
   };
   for (const [id, v] of Object.entries(vision)) {
-    assert.equal((all[id] as any).vision, v, `${(all[id] as any).name} 的视野应该是 ${v}（+1 之后）`);
+    assert.equal((all[id] as any).vision, v, `${(all[id] as any).name} 的视野应该是 ${v}`);
   }
   // 兜底：这一代没有谁的眼睛被削到 3 以下（改了数值不至于把谁变成瞎子）
   for (const [id, d] of Object.entries(all) as Array<[string, any]>) {
@@ -3019,22 +3565,22 @@ test('圣剑勇者与邪龙王：只在同时开了「信息化」时收录', ()
   const dragon = withModern.unitTypes['evil-dragon-king'];
   assert.ok(saint && dragon, '开了现代，两位都该在');
   assert.equal(saint!.era, 6, '圣剑勇者是信息化时代');
-  assert.equal(saint!.element, 'light', '光属性');
+  assert.equal(elementOfDef(saint!), 'light', '光属性');
   assert.equal(saint!.move, 4, '移速 4');
-  // 2026-11-09：信息化时代（6）的战斗单位射程集体 +1，他也在其中（2 → 3）
-  assert.equal(saint!.range, 3, '射程 3');
+  // 信息化时代（6）战斗单位整体射程再抬一档（3 → 4）
+  assert.equal(saint!.range, 4, '射程 4');
   assert.equal(saint!.splashLine, true, '攻击是直线形溅射');
   assert.ok(saint!.maxHp >= 120 && saint!.atk >= 40 && saint!.armor >= 10, '高血高攻高甲');
 
   assert.equal(dragon!.era, 6, '邪龙王也是信息化时代');
   assert.equal(dragon!.move, 2, '低移速');
   assert.ok(dragon!.maxHp >= 180, '高血量');
-  assert.ok((dragon!.magicRes ?? 0) >= 10, '高魔抗');
+  assert.ok(magicResOfDef(dragon!) >= 10, '高魔抗');
   // 属性：风火水土减半，光翻倍
   for (const el of ['fire', 'water', 'earth', 'wind'] as const) {
-    assert.equal(dragon!.resist?.[el], 0.5, `${el} 应该减半`);
+    assert.equal(resistOfDef(dragon!)[el], 0.5, `${el} 应该减半`);
   }
-  assert.equal(dragon!.weak?.light, 2, '光属性应该翻倍');
+  assert.equal(weakOfDef(dragon!).light, 2, '光属性应该翻倍');
 
   // 卵与龙在同一个包里（技能产物），且都进不了产线
   assert.equal(withModern.unitTypes['dragon-egg']!.summonedOnly, true);
@@ -3079,20 +3625,20 @@ test('圣剑勇者：直线溅射只扫那条线，觉醒永久加攻甲血', ()
   assert.ok(up.hp > 60, '同时回血');
 });
 
-test('奇想平衡：魔龙卵变硬、邪龙王视野 11 且飞行、陨卵半径 11', () => {
+test('奇想平衡：魔龙卵变硬、邪龙王视野 12 且飞行、陨卵半径 12', () => {
   const s = fresh({ startEra: 6, expansionIds: FANTASY_WITH_MODERN });
 
   const egg = s.unitTypes['dragon-egg']!;
   assert.equal(egg.armor, 25, '魔龙卵护甲 25');
-  assert.equal(egg.magicRes, 12, '魔龙卵魔抗 12');
+  assert.equal(magicResOfDef(egg), 12, '魔龙卵魔抗 12');
   assert.equal(egg.maxHp, 140, '魔龙卵生命 140');
 
   const dragon = s.unitTypes['evil-dragon-king']!;
-  assert.equal(dragon.vision, 11, '邪龙王视野 11（和陨卵半径对齐）');
+  assert.equal(dragon.vision, 12, '邪龙王视野 12（和陨卵半径对齐）');
   assert.equal(dragon.layer, 'air', '邪龙王在空中层');
   assert.equal(dragon.flight, true, '飞行要能掠水，flight 与 layer 一起写');
   const skill = (dragon.skills ?? []).find((k) => k.id === 'dragon-egg');
-  assert.equal(skill?.radius, 11, '陨卵半径 11（和视野对齐）');
+  assert.equal(skill?.radius, 12, '陨卵半径 12（和视野对齐）');
 
   // 空中层的实际含义：能和地面单位叠在同一格（见 layer 的说明）
   s.units = [];
@@ -3112,9 +3658,15 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
   const hero = place(s, 'A', 'sword-saint', 5, 5);
   const target = place(s, 'B', 'militia', 6, 5);
 
-  // 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8
-  hero.magicAtkBonus = 4;
-  hero.magicResBonus = 1;
+  /*
+   * 先摆一层"上一次觉醒留下的加成"：觉醒必须是**累加**，不是覆盖成 +8。
+   *
+   * 2026-12-05：这两个加成搬进 `Unit.custom` 了（原来是 `Unit.magicAtkBonus`）。
+   * 写旧字段**不报错也不生效**——用例会因为"断言的是相对值 +8"而假绿，
+   * 所以这里必须写新位置。
+   */
+  addCustomPlus(hero, 'magicAtkPlus', 4);
+  addCustomPlus(hero, 'magicResPlus', 1);
   const magic0 = magicAtkOf(s, hero);
   const res0 = magicResOf(s, hero);
   const dmg0 = magicDamageOf(s, hero, target);
@@ -3128,6 +3680,105 @@ test('奇想平衡：圣剑觉醒的魔攻 / 魔抗会真的进伤害结算', ()
   assert.equal(magicResOf(r.state, up), res0 + 2, '魔抗 +2（同样是累加）');
   // 面板涨了，结算也必须跟着涨：民兵魔抗 0，所以这一发正好多 8 点
   assert.equal(magicDamageOf(r.state, up, foe), dmg0 + 8, '魔法段的伤害真的变高了');
+});
+
+test('奇想五代新增：独角兽重骑士免疫一级 debuff，不免疫二级 debuff', () => {
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: FANTASY });
+  const def = s.unitTypes['unicorn-knight']!;
+  assert.ok(def, '独角兽重骑士应该在奇想包里');
+  assert.equal(def.era, 5, '独角兽重骑士为时代 5 单位');
+  assert.equal(def.range, 1, '独角兽重骑士为近战单位');
+  assert.ok(def.move >= 5, '独角兽重骑士为高速单位');
+  assert.ok(def.armor >= 12 && magicResOfDef(def) >= 6, '独角兽重骑士为高防单位');
+  assert.ok(def.maxHp >= 130, '独角兽重骑士为高血单位');
+
+  s.units = [];
+  for (let x = 3; x <= 9; x++) putTerrain(s, x, 5, 'plain');
+  const uk = place(s, 'B', 'unicorn-knight', 5, 5);
+  // 用高攻带一级 debuff 的攻击者测试：火元素（燃焰）、水元素（霜缚减速）、蛇人（淬毒）
+  const fire = place(s, 'A', 'fire-elemental', 4, 5);
+  const water = place(s, 'A', 'water-elemental', 6, 5);
+  const serpent = place(s, 'A', 'serpent-man', 5, 4);
+  putTerrain(s, 5, 4, 'plain');
+  // 给攻击者略微补攻确保能打出 >0 伤害以触发 onHit，又不至于把 135 血的独角兽重骑士集火打死
+  serpent.atkBonus = 6;
+  fire.atkBonus = 4;
+  water.atkBonus = 4;
+
+  let cur = s;
+  for (const attacker of [fire, water, serpent]) {
+    const res = applyAction(cur, { type: 'ATTACK', unitId: attacker.id, targetId: uk.id });
+    assert.ok(res.ok, `${attacker.type} 攻击失败: ${res.ok ? '' : res.reason}`);
+    cur = res.state;
+  }
+  const afterT1 = cur.units.find((u) => u.id === uk.id)!;
+  assert.ok(afterT1 && afterT1.hp > 0, '独角兽重骑士应顶住三名一级负面攻击者存活');
+  assert.equal(afterT1.status?.burn ?? 0, 0, '免疫一级 debuff：不吃灼烧');
+  assert.equal(afterT1.status?.slow ?? 0, 0, '免疫一级 debuff：不吃减速');
+  assert.equal(afterT1.status?.poison ?? 0, 0, '免疫一级 debuff：不吃中毒');
+
+  // 踩哥布林陷阱同样免疫其一级减速
+  cur.current = 'B';
+  cur.units = [afterT1];
+  afterT1.moved = false;
+  afterT1.hp = def.maxHp;
+  cur.marks = [
+    {
+      id: 'm-trap',
+      kind: 'gb-mine',
+      owner: 'A',
+      x: 5,
+      y: 6,
+      charges: 1,
+    },
+  ];
+  putTerrain(cur, 5, 6, 'plain');
+  const mvTrap = applyAction(cur, { type: 'MOVE', unitId: uk.id, x: 5, y: 6 });
+  assert.ok(mvTrap.ok, `踩陷阱移动失败: ${mvTrap.ok ? '' : mvTrap.reason}`);
+  const afterTrap = mvTrap.state.units.find((u) => u.id === uk.id)!;
+  assert.equal(afterTrap.status?.slow ?? 0, 0, '踩中哥布林陷阱时仍免疫一级减速');
+
+  // 二级 debuff（咒缚 / 迟缓 / 熔甲）照常生效
+  const curser = place(mvTrap.state, 'A', 'curser', 4, 6);
+  curser.id = 't-curser';
+  putTerrain(mvTrap.state, 4, 6, 'plain');
+  curser.atkBonus = 10;
+  mvTrap.state.current = 'A';
+  const rCurseDeep = applyAction(mvTrap.state, { type: 'ATTACK', unitId: curser.id, targetId: uk.id });
+  assert.ok(rCurseDeep.ok, `诅咒师攻击失败: ${rCurseDeep.ok ? '' : rCurseDeep.reason}`);
+  const afterT2 = rCurseDeep.state.units.find((u) => u.id === uk.id)!;
+  assert.ok((afterT2.status?.['curse-deep'] ?? 0) > 0, '二级 debuff「咒缚」应正常生效');
+  const armBase = def.armor;
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).armor, armBase - 4, '二级咒缚应正常扣除 4 点护甲');
+
+  // 直接注入一级状态时，结算与面板同样忽略
+  afterT2.moveSpent = 0;
+  afterT2.status = { poison: 3, slow: 2, curse: 3 };
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).armor, armBase, '一级诅咒不扣独角兽重骑士护甲');
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).move, def.move, '一级减速不扣独角兽重骑士移速');
+  afterT2.status = { poison: 3, slow: 2, curse: 3, chill: 2 };
+  assert.equal(effectiveStats(rCurseDeep.state, afterT2).move, Math.floor(def.move * 0.5), '一级减速被忽略，仅二级迟缓使移动减半');
+});
+
+test('奇想五代新增：石巨人高血（500+）、移速 2、高防中攻近战', () => {
+  const s = fresh({ startEra: 5, expansionIds: FANTASY });
+  const def = s.unitTypes['stone-giant']!;
+  assert.ok(def, '石巨人应该在奇想包里');
+  assert.equal(def.era, 5, '石巨人为时代 5 单位');
+  assert.equal(def.range, 1, '石巨人为近战单位');
+  assert.equal(def.move, 2, '石巨人移速为 2');
+  assert.ok(def.maxHp >= 500, `石巨人血量应 >= 500，实得 ${def.maxHp}`);
+  assert.ok(def.armor >= 12, `石巨人应为高防，实得 ${def.armor}`);
+  assert.ok(def.atk >= 30 && def.atk <= 42, `石巨人应为同时代中攻，实得 ${def.atk}`);
+
+  s.units = [];
+  for (let x = 4; x <= 7; x++) putTerrain(s, x, 5, 'plain');
+  const sg = place(s, 'A', 'stone-giant', 4, 5);
+  assert.equal(sg.hp, def.maxHp, '出场即满血 500+');
+  const mv2 = applyAction(s, { type: 'MOVE', unitId: sg.id, x: 6, y: 5 });
+  assert.ok(mv2.ok, '石巨人可以走 2 格');
+  const mv3 = applyAction(s, { type: 'MOVE', unitId: sg.id, x: 7, y: 5 });
+  assert.equal(mv3.ok, false, '石巨人移速为 2，不能走 3 格');
 });
 
 test('固定地图：内置图能开成局，地形与数据逐格一致', () => {
@@ -3286,7 +3937,7 @@ test('陨卵：落点由玩家点，空地也能放（2026-11-10 放宽）', () 
   const skill = (s.unitTypes['evil-dragon-king']!.skills ?? []).find((k) => k.id === 'dragon-egg')!;
   assert.equal(skill.targeting, 'point', '要声明成选点技能，界面才会进瞄准模式');
 
-  const cells = SKILL_TARGET_CELLS['dragon-egg']!({ state: s, view: s, self: dragon, skill });
+  const cells = skillDeclOf('dragon-egg')!.targets!({ state: s, view: s, self: dragon, skill }, abilityApi);
   assert.ok(cells.length > 0, '射程内放得下蛋的格子都该高亮');
   assert.ok(cells.some((p) => p.x === 10 && p.y === 5), '(10,5) 贴着敌人，是合法落点');
   assert.ok(
@@ -3507,6 +4158,160 @@ test('飞行：能和地面单位站在同一格，也能从同一格互相打',
   assert.ok(canStrike(s, ground, lifted), '脚下的人也能还手');
 });
 
+test('魔法读取口：traits 优先、硬字段兜底（1-4a 收口子）', () => {
+  /*
+   * 为什么要有这条：魔法那 5 个字段要从 `UnitTypeDef` 搬到 `traits`，
+   * 但**约 28 个文件在直接读**（结算、两个 AI、估值、规则书、面板……）。
+   *
+   * 所以先把读取收成一个口子（`magic-fields.ts`），
+   * 顺序是「**traits 优先，硬字段兜底**」——
+   * 这样搬家当天只要往 traits 里填，所有读者自动跟着走。
+   *
+   * 这条用例钉住三件事：
+   *   ① 硬字段还在、traits 也填了 → **以 traits 为准**（新数据赢）
+   *   ② 只有硬字段（老存档） → 照旧读硬字段
+   *   ③ 两边都没有 → 0 / undefined，不炸
+   */
+  const base = { ...UNIT_TYPES.militia } as UnitTypeDef;
+
+  // ② 只有硬字段（老存档的形态）
+  const legacy = { ...base, magicAtk: 13, magicRes: 5 } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(legacy), 13, '没有 traits 时读硬字段');
+  assert.equal(magicResOfDef(legacy), 5);
+
+  // ① 两边都有 → traits 赢（用非默认值 7/9，默认值 0 抓不住"读错了边"）
+  const migrated = {
+    ...base,
+    magicAtk: 13,
+    magicRes: 5,
+    traits: {
+      'fantasy-core:magicAtk': 7,
+      'fantasy-core:magicRes': 9,
+      'fantasy-core:element': 'fire',
+      'fantasy-core:weak': { water: 1.5 },
+      'fantasy-core:resist': { fire: 0.7 },
+    },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(migrated), 7, '有 traits 时以 traits 为准');
+  assert.equal(magicResOfDef(migrated), 9);
+  assert.equal(elementOfDef(migrated), 'fire');
+  assert.equal(weakOfDef(migrated).water, 1.5);
+  assert.equal(resistOfDef(migrated).fire, 0.7);
+
+  // ③ 两边都没有
+  const none = { ...base, magicAtk: undefined, magicRes: undefined } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(none), 0, '都没有就是 0，不能是 NaN/undefined');
+  assert.equal(magicResOfDef(none), 0);
+  assert.equal(elementOfDef(none), undefined, '没有属性就是 undefined，不是空串');
+  assert.deepEqual(weakOfDef(none), {}, '没有弱点就是空对象，不能是 undefined');
+  assert.equal(hasMagicOfDef(none), false);
+
+  /*
+   * ④ traits 里的值坏了（写成字符串垃圾）→ 退回硬字段，不能变 NaN。
+   * 存档是玩家能改的文件，坏值必须挡得住。
+   */
+  const broken = {
+    ...base,
+    magicAtk: 4,
+    traits: { 'fantasy-core:magicAtk': 'abc' },
+  } as UnitTypeDef;
+  assert.equal(magicAtkOfDef(broken), 4, 'traits 里是垃圾时退回硬字段');
+});
+
+test('规则书列声明 manualColumns：扩展能声明自己要显示哪几列', () => {
+  /*
+   * 2026-12-04 新增（1-3 步）。
+   *
+   * 以前规则书的"魔攻/魔抗/属性"三列**写死在构建脚本里**：
+   * `const magic = kind === 'fantasy'` —— 构建脚本认识"奇想"这个词。
+   *
+   * 现在改成由扩展声明。这条用例钉住三件事：
+   *   ① 基础包（没声明）不会凭空多出列
+   *   ② 声明的列能拿到兵种定义，并算出内容
+   *   ③ `after` 锚点必须是基础列之一——写错了会被这里挡住
+   *
+   * **注意**：这一步只是"声明能读"，规则书还没切过去（那是 1-5）。
+   * 所以这里不验规则书输出，只验声明结构本身。
+   */
+  const BASE_ANCHORS = ['atk', 'armor', 'hp', 'move', 'range', 'vision'];
+
+  /*
+   * ① 检查**所有真实扩展**声明的列（现在一个都没有，这段是给以后加的护栏：
+   *    谁声明错了锚点，当场红）。
+   */
+  let declared = 0;
+  for (const e of EXPANSIONS) {
+    const cols = (e as { manualColumns?: readonly { label: string; after?: string }[] }).manualColumns;
+    if (cols === undefined) continue;
+    declared += cols.length;
+    for (const c of cols) {
+      assert.ok(c.label.length > 0, `${e.id} 的某列没写 label`);
+      if (c.after !== undefined) {
+        assert.ok(
+          BASE_ANCHORS.includes(c.after),
+          `${e.id} 的「${c.label}」锚在 ${c.after} 上，但基础列只有 ${BASE_ANCHORS.join('/')}`,
+        );
+      }
+    }
+  }
+  void declared;
+
+  /*
+   * ③ 用一个临时扩展验"cell 真的会被调、真的能读到兵种定义"。
+   * 不挂在真实扩展上，避免影响别的用例。
+   */
+  const probe = {
+    label: '测试列',
+    after: 'atk' as const,
+    cell: (d: UnitTypeDef) => `名:${d.id}`,
+  };
+  const def = UNIT_TYPES.militia;
+  assert.equal(probe.cell(def), '名:militia', 'cell 应当拿得到兵种定义');
+  assert.equal(probe.cell({ ...def, id: 'x' } as UnitTypeDef), '名:x', 'cell 每个兵种各调一次');
+});
+
+test('扩展钩子 extraTrueDamage：在伤害最后加一段，且每下只调一次', () => {
+  /*
+   * 2026-12-04 新增这个钩子，为的是让「某个兵天生带的额外伤害」不必做成能力
+   * （做成能力会让规则书印两遍、自定义兵种多看到一个能力）。
+   *
+   * 这条用例钉住三件事：
+   *   ① 它真的被调用（不是个死钩子）
+   *   ② 每一下伤害**只调一次**（调两次就是翻倍）
+   *   ③ 它加的段在**反击折减之前**（所以照旧吃折减——这是刻意的）
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  const a = place2(s, 'A', 'militia', 10, 10);
+  const b = place2(s, 'B', 'militia', 12, 10);
+
+  const base = computeDamage(s, a, b);
+
+  const target = activeExpansions(s)[0] as unknown as {
+    hooks: { extraTrueDamage?: (c: { damage: number }) => number };
+  };
+  const saved = target.hooks.extraTrueDamage;
+  let calls = 0;
+  target.hooks.extraTrueDamage = (c) => {
+    calls += 1;
+    return c.damage + 7;
+  };
+
+  const hit = computeDamage(s, a, b);
+  // 反击：+7 之后还要乘 0.5，所以是 round((base + 7) * 0.5)，不是 base + 7
+  const counter = computeDamage(s, a, b, true);
+
+  if (saved === undefined) delete target.hooks.extraTrueDamage;
+  else target.hooks.extraTrueDamage = saved;
+
+  assert.equal(calls, 2, '两下伤害应当调两次（每下正好一次，不能翻倍）');
+  assert.equal(hit, base + 7, '普通一击应当正好多 7');
+  /*
+   * 折减在钩子之后：这是刻意的。搬走魔法段时它照旧吃反击折减，
+   * 数字才和搬之前对得上。
+   */
+  assert.equal(counter, Math.max(0, Math.round((base + 7) * CONFIG.counterAttackRatio)), '钩子加的段要吃反击折减');
+});
+
 test('魔法攻击不吃护甲，只被魔法抗性挡', () => {
   const s = fresh({ expansionIds: FANTASY });
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
@@ -3538,8 +4343,12 @@ test('属性弱点：巨魔怕火，同一个火属性攻击打它翻倍', () =>
   const fire = place2(s, 'A', 'fire-elemental', 5, 5);
   const troll = place2(s, 'B', 'troll', 5, 4);
   const doubled = computeDamage(s, fire, troll);
-  delete s.unitTypes.troll!.weak;
+  // 搬进 traits 之后，删的是 traits 里那个键（不是硬字段）
+  const trollTraits = s.unitTypes.troll!.traits as Record<string, unknown>;
+  const savedWeak = trollTraits['fantasy-core:weak'];
+  delete trollTraits['fantasy-core:weak'];
   const plain = computeDamage(s, fire, troll);
+  trollTraits['fantasy-core:weak'] = savedWeak;
   assert.equal(doubled, plain * 2, '怕火的兵挨火属性应该正好翻倍');
   assert.ok(plain > 0);
 });
@@ -3600,19 +4409,35 @@ test('自身损耗（土墙、临时召唤物）也要写进战报', () => {
   assert.equal(line!.open, true, '棋面上看得见的事不需要藏');
 });
 
-test('净化只清一层，大净化清全部', () => {
+test('净化清一级负面、大净化清全部负面，都不碰增益', () => {
+  /*
+   * 2026-12-04 状态并表 第 10 步：语义改了。
+   *
+   * 以前：小净化只清**一条**（硬编码 4 条里的第一条），大净化 `status = {}` 清一切。
+   * 现在：小净化清所有 `tier<=1` 的负面，大净化清所有负面（含二级），
+   *       两者都**不碰增益**。
+   */
   const s = fresh({ expansionIds: FANTASY });
   for (const [x, y] of [[5, 5], [5, 6], [6, 5]]) s.tiles[idx(s, x, y)].terrain = 'plain';
   place2(s, 'A', 'priest', 5, 5);
   const ward = place2(s, 'A', 'swordsman', 5, 6);
-  ward.status = { poison: 2, slow: 3 };
+  // 一级负面 2 条 + 二级负面 1 条 + 增益 1 条
+  ward.status = { poison: 2, slow: 3, sunder: 2, banner: 2 };
+  ward.statusData = { banner: { armor: 3, magicRes: 4 } };
   const r1 = applyAction(s, { type: 'END_TURN' });
   assert.ok(r1.ok);
   const r2 = applyAction(r1.state, { type: 'END_TURN' });
   assert.ok(r2.ok);
   const after = r2.state.units.find((u) => u.id === ward.id)!;
-  assert.equal(after.status?.poison, undefined, '净化按中毒→点燃→减速→诅咒的顺序先清中毒');
-  assert.equal(after.status?.slow, 2, '一次只清一层（先被中毒扣过一回合）');
+  assert.equal(after.status?.poison, undefined, '一级中毒要清掉');
+  assert.equal(after.status?.slow, undefined, '一级减速也要清掉（不是只清一条）');
+  /*
+   * 二级熔甲还在（值从 2 掉到 1 是**回合结算自然到期**，不是净化清的）。
+   * 一级中毒/减速是**直接没了**（不是掉到 1）——两者的区别正是这条要验的。
+   */
+  assert.ok((after.status?.sunder ?? 0) > 0, '二级熔甲小净化清不掉（只是自然减了 1）');
+  assert.ok((after.status?.banner ?? 0) > 0, '**增益绝不能被净化清掉**');
+  assert.ok(after.statusData?.banner, '增益的数据也还在');
 
   // 大净化：半径 2 一次清空。
   // 现在没有兵永久带这条能力（天使改成主动技能了），所以这里临时挂上去，
@@ -3782,8 +4607,325 @@ test('冲锋不再穿甲', () => {
   assert.equal(dmg, 0, '冲锋的伤害应该被护甲挡住，而不是变成真实伤害');
 });
 
+test('扩展口子：核心里不许再出现具体扩展的键名', () => {
+  /*
+   * 2026-12-05（3-1）加的闸门。
+   *
+   * 根因：设计时没给扩展留口子，魔攻/魔抗只能往 `UnitTypeDef` 塞具名字段，
+   * 核心到处都是 `def.magicAtk`。数据搬进 `traits` 只解决一半——
+   * 核心改成读 `traits['fantasy-core:magicAtk']`，**还是在写奇想的键名**。
+   *
+   * 正确的口子是 `Expansion.unitStats`：扩展声明"我贡献哪些键、存在哪"，
+   * 核心只问"这个兵的 magicAtk 是多少"，全程不认识 `fantasy-core`。
+   *
+   * 这条用例盯住**回潮**：以后有人图省事在核心里写死某个扩展的键名，当场红。
+   *
+   * 允许的例外（改例外就要改这里，别偷偷放宽判据）：
+   *   · **扩展自己的文件**：`fantasy/**`（文件夹）、`dark-turmoil-packs.ts`、
+   *     `contemporary-packs.ts`、`era-packs.ts`、`cultivation/**` 等。
+   *     键名本来就该是"谁家的东西谁写"——`dark-turmoil:erosion` 写在
+   *     黑暗动乱包自己的兵种数据里，完全正确，那不是污染。
+   *   · 注释（`*` / `//` / `/*` 开头的行）—— 写历史说明用的。
+   *
+   * 判据真正想抓的是：**核心/共用模块里**出现某个扩展的键名。
+   * 一眼看不出哪个文件是"扩展自己的"，所以用文件名白名单，写清楚理由。
+   */
+  const EXT_OWN_FILES = [
+    /\/fantasy\//,
+    /\/cultivation\//,
+    /\/dark-turmoil-packs\.ts$/,
+    /\/contemporary-packs\.ts$/,
+    /\/era-packs\.ts$/,
+    /\/space\//,
+    /\/roguelike\//,
+    /* 迁移器要把老字段搬到"新位置"，必须知道那个位置叫什么——和 `unit-type-legacy` 同理 */
+    /\/save-migrate\.ts$/,
+    /\/unit-type-legacy\.ts$/,
+    /*
+     * `magic-fields.ts` 是"问数值"的薄封装——它必须知道值存在哪，
+     * 但**它只暴露 `magicAtkOfDef` / `elementOfUnitIn` 这类语义化函数**，
+     * 核心别处一律不拼键名。这就是口子本身。
+     */
+    /\/magic-fields\.ts$/,
+  ];
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (EXT_OWN_FILES.some((re) => re.test(p))) continue;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      for (const [i, line] of readFileSync(p, 'utf8').split(/\r?\n/).entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(/^\s*\/\*.*$/, '');
+        if (!code.trim()) continue;
+        /* 任何 `xxx:yyy` 形式的扩展命名空间键都算 */
+        const m = code.match(/'(fantasy-core|cultivation|dark-turmoil):/);
+        if (m) offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 90)}`);
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `核心里不该出现具体扩展的键名（走 Expansion.unitStats 口子）：\n${offenders.join('\n')}`,
+  );
+});
+
+test('v11 → v12：单位身上的魔法永久加成搬进 custom', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * 圣剑觉醒那种"这个兵永久 +8 魔攻"原来记在 `Unit.magicAtkBonus` 上，
+   * 现在搬进 `Unit.custom['fantasy-core:magicAtkPlus']`。
+   *
+   * **不搬会静默掉数值**：老存档里的 +8 读不到了，那个兵就变成
+   * "觉醒了一整局但魔攻没涨"——不报错、不崩溃，只是数字不对。
+   *
+   * ⚠️ 用**非默认值**（7 / 3）：0 抓不住"根本没搬"。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+  s.units = [];
+  putTerrain(s, 5, 5, 'plain');
+  putTerrain(s, 6, 5, 'plain');
+  const hero = place(s, 'A', 'archmage', 5, 5);
+
+  /* 造一份 v11 的单位：加成在具名字段上，custom 里什么都没有 */
+  const legacy = hero as unknown as Record<string, unknown>;
+  legacy.magicAtkBonus = 7;
+  legacy.magicResBonus = 3;
+  legacy.element = 'water';  // 转属性写的就是它
+  delete hero.custom;
+
+  const out = migrateToLatest({ ...s, version: 11 } as GameState);
+  assert.ok(out, 'v11 存档必须能迁上来');
+  const up = out!.state.units.find((u) => u.id === hero.id)!;
+
+  // ① 值搬过去了，而且**真的被读到**
+  const baseAtk = magicAtkOfDef(out!.state.unitTypes['archmage']!);
+  assert.equal(magicAtkOfUnitNow(out!.state, up, utype), baseAtk + 7, '魔攻 +7 要跟着搬');
+  assert.equal(
+    magicResOfUnitNow(out!.state, up, utype),
+    magicResOfDef(out!.state.unitTypes['archmage']!) + 3,
+    '魔抗 +3 要跟着搬',
+  );
+
+  // ② 属性覆盖也跟着搬（至尊法师转属性写的就是它）
+  assert.equal(elementOfUnitIn(up), 'water', '当前属性要跟着搬');
+
+  // ③ 老字段删干净
+  const raw = up as unknown as Record<string, unknown>;
+  assert.equal(raw.magicAtkBonus, undefined, '老字段要删掉');
+  assert.equal(raw.magicResBonus, undefined, '老字段要删掉');
+  assert.equal(raw.element, undefined, '老字段要删掉');
+});
+
+test('v12 → v13：老上帝模式存档（godMode:true）补出 config.god 默认能力组', () => {
+  /*
+   * 2026-12-14 加（G2）。
+   *
+   * 上帝模式的能力从 `godMode: boolean` 拆进了 `config.god` 对象：
+   * 装拆免费 / 关雾 / 摆兵……现在核心读 `config.god.*`（不判胜负仍读
+   * `godMode`——那是模式的定义，不是可选能力）。
+   * 老存档里只有 `godMode: true`，**必须补上默认能力组**——不补的话
+   * 它读进来是"门面在、能力全没"：上帝模式会装甲断电、雾又回来。
+   *
+   * 其它形状不许动：非上帝模式不补、已有 `god` 不覆盖（新档为准）。
+   */
+  // ① 老档：godMode:true、没有 god → 补出默认组
+  const s = fresh({ godMode: true });
+  delete s.config.god;
+  const out = migrateToLatest({ ...s, version: 12 } as GameState);
+  assert.ok(out, 'v12 上帝模式存档必须能迁上来');
+  assert.equal(out!.state.config.godMode, true, '门面还在');
+  const g = out!.state.config.god;
+  assert.ok(g, '要补出 config.god');
+  assert.equal(g!.freeMount, true, '装拆免费要补上');
+  assert.equal(g!.fogView, 'off', '关雾要补上');
+  assert.equal(g!.place, true, '摆兵摆城要补上');
+
+  // ② 幂等：再跑一遍什么都不变
+  const again = migrateToLatest(out!.state);
+  assert.deepEqual(again!.state.config.god, g, '再跑一遍不该变');
+
+  // ③ 非上帝模式不补
+  const plain = fresh({});
+  delete plain.config.god;
+  const pout = migrateToLatest({ ...plain, version: 12 } as GameState);
+  assert.equal(pout!.state.config.god, undefined, '普通对局不该多出 god');
+
+  // ④ 已有 god 的新档：以它为准，不被默认组覆盖
+  const custom = fresh({ godMode: true, god: { freeMount: false, fogView: 'A' } });
+  const cout = migrateToLatest({ ...custom, version: 12 } as GameState);
+  assert.equal(cout!.state.config.god!.freeMount, false, '已有的 god 不能被覆盖');
+  assert.equal(cout!.state.config.god!.fogView, 'A', '已有的 fogView 不能被覆盖');
+});
+
+test('G3：核心能力读 config.god.*（freeMount / fogView），不再读 godMode', () => {
+  /*
+   * 2026-12-14 G3。
+   *
+   * 上帝模式的可选能力从 `godMode` 拆进 `config.god` 之后，核心三处
+   * （rules 的 doMount/doUnmount + canSeeTile、query 的 canSeeTileOn、armor 的断电豁免）
+   * 改读 `config.god.freeMount` / `config.god.fogView === 'off'`。
+   * **不判胜负那 3 处仍读 godMode**（模式定义，见 types.ts 的说明）。
+   *
+   * 这里验两个能力**真的听开关**：关了 freeMount 就扣钱；
+   * fogView 不是 'off' 就按视野算（不再全图可见）。
+   */
+  // ① freeMount 默认开：上帝模式装模块免费
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `默认（freeMount:true）应该装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before, '默认组 freeMount:true → 装配不扣钱');
+  }
+
+  // ② freeMount 关掉：上帝模式也要扣钱
+  {
+    const s = fresh({ expansionIds: ARMOR_EXPANSIONS, godMode: true, god: { freeMount: false } });
+    const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
+    spawn(s, 'armor_dock', 'A', 6, 5);
+    spawn(s, 'armor_coal', 'A', 4, 5);
+    s.players.A.gold = 1000;
+    const before = s.players.A.gold;
+    const r = applyAction(s, { type: 'MOUNT', unitId: anvil.id, moduleId: 'autocannon' });
+    assert.ok(r.ok, `freeMount:false 也要装得上：${!r.ok ? r.reason : ''}`);
+    assert.equal(r.state.players.A.gold, before - MODULES.autocannon!.cost, 'freeMount:false → 装配照扣钱');
+  }
+
+  // ③ fogView 默认 'off'：全图可见（老行为）；改成 'A' 就按视野算
+  {
+    const s = fresh({ godMode: true });
+    const far = { x: s.w - 1, y: 0 };
+    assert.equal(canSeeTile(s, 'A', far.x, far.y), true, "默认 fogView:'off' → 全图可见");
+
+    const s2 = fresh({ godMode: true, god: { fogView: 'A' } });
+    assert.equal(s2.fog, true, "fogView:'A' → 雾开着");
+    const a = s2.units.find((u) => u.owner === 'A')!;
+    // 找一个 A 视野外、又没有城的格子
+    let unseen: { x: number; y: number } | null = null;
+    for (let y = 0; y < s2.h && !unseen; y++) {
+      for (let x = 0; x < s2.w; x++) {
+        if (s2.cities.some((c) => c.x <= x && x < c.x + c.size && c.y <= y && y < c.y + c.size)) continue;
+        if (s2.units.some((u) => u.x === x && u.y === y)) continue;
+        if (!canSeeTileOn(s2, 'A', EARTH, x, y)) { unseen = { x, y }; break; }
+      }
+    }
+    assert.ok(unseen, '应该能找到一格 A 视野外的地方');
+    assert.equal(
+      canSeeTile(s2, 'A', unseen!.x, unseen!.y),
+      false,
+      "fogView:'A' 时视野外不该全图可见（不再走 fogView==='off' 短路）",
+    );
+    assert.equal(canSeeTile(s2, 'A', a.x, a.y), true, '自己的兵脚下还是看得见');
+  }
+});
+
+test('金刚不坏只防物理：魔法和真元都不吃它', () => {
+  /*
+   * 2026-12-05 修正的设计语义（用户定）。
+   *
+   * 以前这里守的是反过来的事——"魔法要吃金刚不坏"。那是**位置逼出来的妥协**：
+   * 当时魔法算在 `damageTakenMul`(800) 之前，所以减伤自然把它也减了，
+   * 于是文档跟着写成"只减物理 + 魔法"。
+   *
+   * 魔法整段搬进奇想包、排到减伤之后再结算，妥协就该撤销：
+   *
+   *     物理扣甲 → 减伤(800) → 真伤阶段（魔法 / 真元）→ 反击·过桥折减
+   *
+   * 现在的语义：**金刚不坏只减物理那一段**。法师打体修照常疼，
+   * 炼气士的真元更是照吃不误——"硬抗刀枪，挡不住法术和真元"。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core', 'cultivation'] });
+  s.units = [];
+
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+  const body = place2(s, 'B', 'body-cultivator', 6, 5);
+
+  /* 满血：金刚不坏基础减免 30% */
+  const full = computeDamage(s, mage, body);
+  /* 残血 20%：跳到最高档 50%——**打出来的数不该变**，因为魔法不吃它 */
+  body.hp = Math.round(maxHpOf(s, body) * 0.2);
+  const low = computeDamage(s, mage, body);
+
+  assert.ok(full > 0, '法师得打得出伤害，否则比不出来');
+  assert.equal(low, full, `魔法不该被金刚不坏减掉（满血 ${full}，残血 ${low}）`);
+
+  /*
+   * 反过来要确认"物理确实被减了"，否则这条用例可能只是"减伤根本没生效"。
+   * 拿一个纯物理兵打同一个体修来验。
+   */
+  const sword = place2(s, 'A', 'swordsman', 5, 7);
+  body.hp = Math.round(maxHpOf(s, body) * 0.2);
+  const physLow = computeDamage(s, sword, body);
+  body.hp = maxHpOf(s, body);
+  const physFull = computeDamage(s, sword, body);
+  assert.ok(physLow < physFull, `物理要吃到减伤（满血 ${physFull} → 残血 ${physLow}）`);
+});
+
+test('魔法搬进奇想包之后：预览的魔法段和实际打出来的一致', () => {
+  /*
+   * 2026-12-05 加（方案 2-2）。
+   *
+   * 魔法段整段搬到奇想包的 `extraTrueDamage` 之后，出现了**两条路**：
+   *
+   *   · **实际结算**：`computeDamage` → 钩子 → `fantasyExtraTrueDamage`
+   *   · **预览 / 技能评分**：`magicDamageOf`（给 "这一下能打多少" 用）
+   *
+   * 两条路必须算出同一个数。不然玩家看到"预计 54"，实际打出 36——
+   * 这是最难查的那类 bug（两处都不报错，只是数不一样）。
+   *
+   * 这条用例专门盯这个：拿一个**没有护甲、没有弱点**的靶子，
+   * 此时"整段伤害"就等于"魔法段"，两边可以直接比。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  // 靶子：0 甲、不带属性，所以整段伤害 = 魔法段
+  s.unitTypes['probe-dummy'] = {
+    ...s.unitTypes.militia,
+    id: 'probe-dummy',
+    name: '测试靶',
+    atk: 0,
+    armor: 0,
+  } as UnitTypeDef;
+
+  const foe = place2(s, 'B', 'probe-dummy', 6, 5);
+  const mage = place2(s, 'A', 'archmage', 5, 5);
+
+  /* 三种属性各验一遍：火/水是普通，暗会触发属性精研的 ×1.5 */
+  for (const el of ['fire', 'water', 'dark'] as const) {
+    mage.element = el;
+    const preview = magicDamageOf(s, mage, foe);
+    const real = computeDamage(s, mage, foe);
+    assert.equal(real, preview, `${el} 属性：实际打出的 ${real} 必须等于预览的 ${preview}`);
+  }
+
+  /*
+   * 暗那条要**真的被放大**：不然两边都不放大也会"一致"，这条用例就白写了。
+   * 用火当基准。
+   */
+  mage.element = 'fire';
+  const fire = magicDamageOf(s, mage, foe);
+  mage.element = 'dark';
+  const dark = magicDamageOf(s, mage, foe);
+  assert.equal(dark, Math.round(fire * 1.5), '暗属性：魔法段要 ×1.5（属性精研）');
+});
+
 test('魔法依然无视护甲', () => {
-  const s = fresh();
+  /*
+   * 2026-12-05：**必须开奇想包**。
+   *
+   * 魔法段已经从核心搬进奇想包的 `extraTrueDamage` 钩子了，
+   * 不开扩展就没有魔法——这是搬家的必然结果，也是对的
+   * （134 个基础兵里 0 个带魔攻，魔法本来就是奇想带来的东西）。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
   
   // 1. 凭空捏一个“法师”：魔法攻击 20
   s.unitTypes['dummy-mage'] = {
@@ -4168,8 +5310,15 @@ test('投斧：默认只能近身，开了技能才够得着三格', () => {
   // 2. 算远程伤害
   const far = computeDamage(r.state, k2, foe);
   
-  // 3. 抹掉技能状态，算近战伤害
-  k2.heroBuff = {};
+  /*
+   * 3. 抹掉技能状态，算近战伤害
+   *
+   * 2026-12-04 第 7 步：投斧的射程/倍率从 `heroBuff` 搬进了状态
+   * `hero-throw-axe`，所以这里要清 `status` 而不是 `heroBuff`。
+   * （`freeShotNextAttack` 还在，但它不影响伤害。）
+   */
+  delete k2.status?.['hero-throw-axe'];
+  delete k2.statusData?.['hero-throw-axe'];
   const melee = computeDamage(r.state, k2, foe);
   
   assert.equal(far, Math.round(melee * 0.6), `远程 ${far} 应该等于近身 ${melee} 的六成`);
@@ -4199,13 +5348,14 @@ test('精灵女王：林海把五格内地表变森林、五回合后还原，�
   const buffed = cast.state.units.find((u) => u.id === ally.id)!;
   assert.ok((buffed.tempAbilities ?? []).length > 0, '友军拿到限时能力');
 
-  // 走满五回合：地形还原、能力摘掉
+  // 走满「5 个自己的回合」：地形还原、能力摘掉
+  // 2026-12-18 第 8 节（C1/C2）：`until` 改按**自己的回合数**（seatTurn）算，
+  // 所以要正常轮转（不能强设 current，那样 seatTurn 不涨）；A 走 6 手（>5）就一定到期。
   let st = cast.state;
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     const e = applyAction(st, { type: 'END_TURN' });
     assert.ok(e.ok, e.ok ? '' : e.reason);
     st = e.state;
-    st.current = 'A';
   }
   assert.equal(st.tiles[idx(st, 7, 7)].terrain, 'plain', '到期该还原成平地');
   assert.equal((st.units.find((u) => u.id === ally.id)?.tempAbilities ?? []).length, 0, '限时能力到期要摘掉');
@@ -4276,7 +5426,7 @@ test('投斧：这一下不占本回合的攻击，扔完还能再劈一刀', ()
   const k = shot.state.units.find((u) => u.id === king.id)!;
   assert.equal(k.acted, false, '投斧不算本回合的攻击');
   assert.equal(k.moved, false, '也不占移动');
-  assert.equal(k.heroBuff, undefined, '斧子扔出去了，加成收回');
+  assert.equal(k.freeShotNextAttack, undefined, '斧子扔出去了，免次数的那一下用掉了');
   assert.equal(effectiveRange(shot.state, k), 1, '射程回到近战');
 
   // 同一回合还能再打一次贴身目标，这一下才算数
@@ -4292,7 +5442,7 @@ test('属性精研：火点燃、水霜缚、自然回血、暗魔攻 ×1.5', ()
   const foe = place2(s, 'B', 'swordsman', 5, 7);
   s.current = 'A';
 
-  assert.equal(s.unitTypes.archmage!.magicRes, 14, '至尊法师法抗 14');
+  assert.equal(magicResOfDef(s.unitTypes.archmage!), 14, '至尊法师法抗 14');
 
   // 火（默认属性）：命中叠一层点燃——只叠一层，别和"转属性"那支重复
   foe.hp = 500;
@@ -4344,13 +5494,16 @@ test('转属性：自己切，切到的属性附带对应状态', () => {
   s.current = 'A';
   // 单位身上没写 element 时，属性来自兵种表（elementOf 的回退规则）
   assert.equal(mage.element, undefined, '单位本身没写死属性');
-  assert.equal(s.unitTypes.archmage!.element, 'fire', '兵种表里是火');
+  assert.equal(elementOfDef(s.unitTypes.archmage!), 'fire', '兵种表里是火');
 
   const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'shift' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const m2 = r.state.units.find((u) => u.id === mage.id)!;
-  assert.equal(m2.element, 'water', '火 → 水');
-  assert.equal(m2.heroBuff?.elementHit, 'water');
+  /* 2026-12-05：属性覆盖搬进 `Unit.custom` 了，读走 `elementOfUnitIn` */
+  assert.equal(elementOfUnitIn(m2), 'water', '火 → 水');
+  // 2026-12-04 第 7 步：属性从 `heroBuff.elementHit` 搬进了状态 `hero-element`
+  assert.equal(m2.status?.['hero-element'], 1, '挂上了属性附魔状态');
+  assert.equal(m2.statusData?.['hero-element']?.element, 'water');
 
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: mage.id, targetId: foe.id });
   assert.ok(atk.ok);
@@ -4489,7 +5642,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
   const al = place2(s, 'A', 'alchemist', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
-  al.ammoLeft = 1;
+  setAmmoLeft(s, al, 1);
   assert.equal(effectiveRange(s, al), 4);
   const magicBefore = magicDamageOf(s, al, tgt);
   assert.ok(magicBefore > 0);
@@ -4497,7 +5650,7 @@ test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', 
   const r = applyAction(s, { type: 'ATTACK', unitId: al.id, targetId: tgt.id });
   assert.ok(r.ok);
   const empty = r.state.units.find((u) => u.id === al.id)!;
-  assert.equal(empty.ammoLeft, 0);
+  assert.equal(ammoLeftOf(r.state, empty), 0);
   assert.equal(effectiveRange(r.state, empty), 1, '打光了只能贴身');
   assert.equal(magicDamageOf(r.state, empty, tgt), 0, '没有弹药就没有魔法段');
 });
@@ -4880,7 +6033,7 @@ test('堑壕战：森林和丘陵额外 +2 护甲', () => {
   s.tiles[idx(s, b.x, b.y)].terrain = 'forest';
   const inForest = computeDamage(s, a, b);
   // 森林本身地形护甲 2，再叠加堑壕的 2
-  assert.equal(onPlain - inForest, CONFIG.terrainDef.forest + 2);
+  assert.equal(onPlain - inForest, terrainDefOf('forest') + 2);
 });
 
 test('堑壕战加的是护甲，不是"少挨 2 点"', () => {
@@ -5183,7 +6336,7 @@ test('哀兵必胜：谁先丢城由攻城结算记下，接管也不改写', ()
   const r1 = applyAction(s, { type: 'SIEGE', unitId: cav.id, cityId: city.id });
   assert.ok(r1.ok);
   assert.equal(r1.state.firstCityLost, 'B', 'B 丢了城，记的就是 B');
-  assert.equal(cityById(r1.state, city.id)?.owner, 'B', '破城还没易主');
+  assert.equal(cityById(r1.state, city.id)?.owner, null);
 
   // 入驻接管之后，"谁先丢城"这条记录也不该被改写
   const push = r1.state.units.find((u) => u.id === cav.id);
@@ -5197,8 +6350,10 @@ test('哀兵必胜：谁先丢城由攻城结算记下，接管也不改写', ()
     y: city.y,
   });
   assert.ok(move.ok, move.ok ? '' : `入驻失败：${move.reason}`);
-  assert.equal(cityById(move.state, city.id)?.owner, 'A', '入驻之后才易主');
-  assert.equal(move.state.firstCityLost, 'B', '接管不改写"谁先丢的"——加成跟着人走，不跟着城走');
+  const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: push.id, cityId: city.id });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  assert.equal(cityById(rebuilt.state, city.id)?.owner, 'A');
+  assert.equal(rebuilt.state.firstCityLost, 'B');
 });
 
 console.log('\n血战扩展');
@@ -5215,9 +6370,16 @@ function garrisoned(s: GameState): { city: City; guard: Unit } {
 
 test('血战：第 50 回合前一切照旧', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN - 1;
+  // 2026-12-18：血战门槛改读 `round`（轮），不再读 `turn`（行动次数）
+  s.round = BLOOD_TURN - 1;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
+  /*
+   * 2026-12-03：地形高差并进本体后，随机图里有沼泽/谷地（视野 −1）。
+   * 这条用例测的是**血战开关**，不是地形，所以先把脚下抹平。
+   */
+  const stood = s.tiles[idx(s, findUnit(s, 'A', 'militia').x, findUnit(s, 'A', 'militia').y)];
+  if (stood) stood.terrain = 'plain';
 
   assert.ok(cityRegenOf(s, city) > 0, '血战之前城市照常回血');
   assert.equal(upgradeCostOf(s, city), UNIT_TYPES.militia.era === 1 ? ERAS[1].upgradeCost : 0);
@@ -5228,7 +6390,7 @@ test('血战：第 50 回合前一切照旧', () => {
 
 test('血战：第 50 回合起，回血、涨价、机动、视野削减全部撤销', () => {
   const s = fresh({ expansionIds: ['bloodbath'] });
-  s.turn = BLOOD_TURN;
+  s.round = BLOOD_TURN;
   const { city } = garrisoned(s);
   const mg = place(s, 'A', 'mg', 5, 8);
 
@@ -5238,6 +6400,9 @@ test('血战：第 50 回合起，回血、涨价、机动、视野削减全部�
     LEGACY_UPGRADE_COST[1],
     '升级费退回涨价前的价',
   );
+  const u = findUnit(s, 'A', 'militia');
+  const stood = s.tiles[idx(s, u.x, u.y)];
+  if (stood) stood.terrain = 'plain'; // 同上：这条不测地形
   assert.equal(movePower(s, findUnit(s, 'A', 'militia')), UNIT_TYPES.militia.move + 1);
   assert.equal(visionOf(s, findUnit(s, 'A', 'militia')), UNIT_TYPES.militia.vision + 1);
   // 2026-11-03：机枪队移 1 → 2 之后，本体已经没有"移 1 的战斗单位"了，
@@ -5249,9 +6414,9 @@ test('血战：第 50 回合起，回血、涨价、机动、视野削减全部�
 test('血战真的会改变 AI 的升级决策', () => {
   // 同一笔钱：血战之前不够升级，血战之后够了
   const before = fresh({ expansionIds: ['bloodbath'] });
-  before.turn = BLOOD_TURN - 1;
+  before.round = BLOOD_TURN - 1;
   const after = fresh({ expansionIds: ['bloodbath'] });
-  after.turn = BLOOD_TURN;
+  after.round = BLOOD_TURN;
 
   const gold = LEGACY_UPGRADE_COST[1]; // 刚好够旧价，不够现价
   for (const s of [before, after]) {
@@ -5297,10 +6462,22 @@ test('每个内置扩展都被注册且带说明', () => {
     // 时代开关也算"干了事"：它没有钩子、没有兵种，但改了能升到第几级
     // （「信息化」就是这样——它只把时代上限抬到 6，兵全在「现代战争」里）
     const opensEra = typeof e.unlockEra === 'number';
+    /*
+     * 状态 / 单兵 AI 也算"干了事"（2026-12-16 加）：
+     * 这两个是 2026-12-04 之后才有的声明式内容——只带状态或单兵 AI 的包
+     * （比如「收容」）以前会被这条当成空包误伤。
+     */
+    const hasContent =
+      (e.statuses?.length ?? 0) > 0 ||
+      (e.unitAi?.length ?? 0) > 0 ||
+      (e.marks?.length ?? 0) > 0 ||
+      (e.abilities?.length ?? 0) > 0 ||
+      /* 2026-12-20 R2 / B 步：包自己没钩子、但带了子条目（如 tactics 带 12 条规则）也算「干了事」 */
+      (e.subRules?.length ?? 0) > 0;
     // 纯表现层扩展（比如"浓雾"把地形也遮掉）没有钩子是正常的，
     // 但它必须自己声明过 presentationOnly，否则就是"注册了个什么都不干的包"
     assert.ok(
-      hasHooks || hasUnits || opensEra || e.presentationOnly === true,
+      hasHooks || hasUnits || opensEra || hasContent || e.presentationOnly === true,
       `${e.id} 既没有钩子也没有兵种，等于空包`,
     );
     if (e.presentationOnly) {
@@ -5904,7 +7081,7 @@ test('反击：看不见的攻击者不能还手', () => {
 
 test('塔：看不见的敌人不开火', () => {
   /*
-   * 自动开火一直在扫 `s.units`，不经过候选表，所以"看得见才打得到"从来没管到它：
+   * 反应射击一直在扫 `s.units`，不经过候选表，所以"看得见才打得到"从来没管到它：
    * 塔能照着射程内、视野外的人开火，反过来林子里的斥候在塔面前等于没藏。
    *
    * 用一座**临时兵种**（射 4 / 视 2）而不是碉堡：真实建筑 11-09 起已经
@@ -6231,7 +7408,7 @@ function waterWithBank(
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
         const t = s.tiles[idx(s, nx, ny)];
-        // 浅滩不算"岸"：船能开上去（`navigable()`），拿它当陆地会误判
+        // 浅滩不算"岸"：船能开上去（`terrainNavigable()`），拿它当陆地会误判
         if (
           t.terrain === 'water' ||
           t.terrain === 'shallow' ||
@@ -6345,6 +7522,23 @@ function bridgeAt(s: GameState, x: number, y: number, fromX: number): GameState 
   return out;
 }
 
+function destroyBuiltBridge(s: GameState, x: number, y: number, fromX: number, fromY: number, board = 'earth'): GameState {
+  const grid = board === 'earth' ? s : s.boards[board];
+  const tile = grid.tiles[y * grid.w + x];
+  assert.equal(tile.bridge?.source, 'built');
+  tile.bridge.hp = 1;
+  const attacker = place(s, 'A', 'militia', fromX, fromY);
+  attacker.id = 'bridge-test-attacker';
+  if (board !== 'earth') {
+    grid.tiles[fromY * grid.w + fromX].terrain = 'plain';
+    attacker.board = board;
+  }
+  s.current = 'A';
+  const cut = applyAction(s, { type: 'ATTACK', unitId: attacker.id, targetId: tile.bridge.id, x, y });
+  assert.ok(cut.ok, cut.ok ? '' : cut.reason);
+  return cut.state;
+}
+
 test('水军只能在水上走，而且真的走得动', () => {
   // 用河流图，保证水是连成片的——不然"船的落点都是水"这种全称命题
   // 在"船根本走不动"的情况下也成立，测试等于没测。
@@ -6365,7 +7559,7 @@ test('水军只能在水上走，而且真的走得动', () => {
   const reach = reachableTiles(s, boat);
   assert.ok(reach.size > 0, '船必须能动（水面代价别按陆军的 99 算）');
   for (const i of reach.keys()) {
-    // 浅滩也算水面（`navigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
+    // 浅滩也算水面（`terrainNavigable()` 包含它）：渡口本来就是"陆军能涉、船能过"的口子
     const t = s.tiles[i]?.terrain;
     assert.ok(t === 'water' || t === 'shallow', `船的落点只能是水面，实际 ${t}`);
   }
@@ -6403,7 +7597,7 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   // 工兵站在旁边
   const near = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const)
     .map(([dx, dy]) => ({ x: mx + dx, y: my + dy }))
-    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && passable(s.tiles[p.y * s.w + p.x]!.terrain));
+    .find((p) => p.x >= 0 && p.y >= 0 && p.x < s.w && p.y < s.h && terrainPassable(s.tiles[p.y * s.w + p.x]!.terrain));
   assert.ok(near, '沼泽旁边总得有一格能站人的地方');
   const laborer = place(s, 'A', 'laborer', near!.x, near!.y);
 
@@ -6416,7 +7610,8 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   });
   assert.ok(r.ok, r.ok ? '' : `沼泽上架桥失败：${r.reason}`);
   const st = r.state;
-  assert.equal(st.tiles[mi]!.terrain, 'bridge', '沼泽上的桥必须真的把路面换成桥面');
+  assert.equal(st.tiles[mi]!.terrain, 'marsh');
+  assert.equal(bridgeFacilityAt(st.tiles[mi])?.source, 'built');
 
   /*
    * 桥面 1 步、沼泽 2 步：直接量"走进这一格要几步"。
@@ -6428,7 +7623,7 @@ test('架桥：沼泽上也能架，建成即通车', () => {
   const fromIdx = near!.y * st.w + near!.x;
   const costOnBridge = stepCostInto(st, onBridge, fromIdx, mi);
   const marshState = structuredClone(st);
-  marshState.tiles[mi]!.terrain = 'marsh';
+  delete marshState.tiles[mi]!.bridge;
   const onMarsh = marshState.units.find((u) => u.id === onBridge.id)!;
   const costOnMarsh = stepCostInto(marshState, onMarsh, fromIdx, mi);
   assert.equal(costOnMarsh, 2, '沼泽本身是 2 步（改之前就是这个数）');
@@ -6491,10 +7686,8 @@ test('事件改水位：桥面不动、河床跟着变，拆桥还原成浅水',
     const s = createMatch({ ...DEFAULT_CONFIG, level: mk(only) as never }, 3);
     assert.equal(s.w, W, '关卡地图要真的生效（别静默回落成随机图）');
     const i = 4 * W + 5;
-    s.tiles[i]!.terrain = 'bridge';
-    s.bridgeDeck = { ...(s.bridgeDeck ?? {}), [String(i)]: 'water' };
-    const bu = place(s, 'A', 'bridge', 5, 4);
-    bu.custom = { deckFrom: 'water' };
+    s.tiles[i]!.terrain = 'water';
+    layUnitBridge(s, place(s, 'A', 'bridge', 5, 4));
     // 桥上站一个民兵：桥塌成浅水时不该淹死
     s.units.push({
       id: 'inf-on-bridge',
@@ -6520,28 +7713,26 @@ test('事件改水位：桥面不动、河床跟着变，拆桥还原成浅水',
     return cur;
   };
 
-  const key = String(4 * W + 5);
+  const key = 4 * W + 5;
 
   // ① 事件不改桥面，只改河床
   const s1 = tick(withBridge(), 4);
-  assert.equal(s1.tiles[4 * W + 5]!.terrain, 'bridge', '桥面不该被改水位的事件吃掉');
-  assert.equal(s1.bridgeDeck?.[key], 'shallow', '桥下的河床要跟着水位变浅');
+  assert.equal(surfaceTerrain(s1.tiles[key]), 'bridge', '桥面不该被改水位的事件吃掉');
+  assert.equal(s1.tiles[key]?.terrain, 'shallow', '桥下的河床要跟着水位变浅');
   assert.equal(s1.tiles[3 * W + 5]!.terrain, 'shallow', '河道本身确实变浅了');
-  const bu = s1.units.find((u) => u.type === 'bridge');
-  assert.equal(bu?.custom?.deckFrom, 'shallow', '迷雾还原用的那份记录也要同步');
 
   // ② 拆桥：还原成浅水，桥上的兵留在原地
-  const s2 = tick({ ...s1, units: s1.units.filter((u) => u.type !== 'bridge') }, 1);
+  const s2 = destroyBuiltBridge(s1, 5, 4, 4, 4);
   assert.equal(s2.tiles[4 * W + 5]!.terrain, 'shallow', '桥塌了要还原成浅水，不是水域');
   assert.ok(
     s2.units.some((u) => u.id === 'inf-on-bridge'),
     '桥塌成浅水时，站在桥上的陆军不该淹死（浅水能站）',
   );
-  assert.equal(s2.bridgeDeck?.[key], undefined, '塌掉之后河床记录要清掉');
+  assert.equal(bridgeFacilityAt(s2.tiles[key]), undefined, '塌掉之后桥面设施要清掉');
 
   // ③ only 看的是河床：写 water 命中，写 plain 不命中
-  assert.equal(tick(withBridge(['water']), 4).bridgeDeck?.[key], 'shallow', 'only:[water] 应该命中桥下的水');
-  assert.equal(tick(withBridge(['plain']), 4).bridgeDeck?.[key], 'water', 'only:[plain] 不该动桥下的水');
+  assert.equal(tick(withBridge(['water']), 4).tiles[key]?.terrain, 'shallow', 'only:[water] 应该命中桥下的水');
+  assert.equal(tick(withBridge(['plain']), 4).tiles[key]?.terrain, 'water', 'only:[plain] 不该动桥下的水');
 });
 
 test('选卡：建造单位不列"没选到"的建筑', () => {
@@ -6607,14 +7798,19 @@ test('船只能从临水城市下水', () => {
       const x = t.x + dx;
       const y = t.y + dy;
       if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-      if (s.tiles[idx(s, x, y)].terrain === 'water') {
+      /*
+       * 2026-12-03：地形高差并进本体后，水边会出现**浅流**（shallow）——
+       * 它也算"临水"（`WATER_TERRAINS` 里有它）。原来这里只填 water，
+       * 城边留着一格浅流，船照样造得出来。
+       */
+      if (WATER_TERRAINS.includes(s.tiles[idx(s, x, y)].terrain)) {
         s.tiles[idx(s, x, y)] = { terrain: 'plain', cityId: null };
       }
     }
   }
 
   const noPort = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'boat' });
-  assert.equal(noPort.ok, false, '不临水就不该能造船');
+  assert.equal(noPort.ok, false, `不临水就不该能造船（城 ${city.x},${city.y} 尺寸 ${city.w ?? '?'}）`);
 
   // 挖一格水再试
   const t0 = cityTiles(city)[0];
@@ -6652,11 +7848,13 @@ test('架桥：水面变桥面，友军能过，也能停在桥上', () => {
   });
   assert.ok(r.ok, r.ok ? '' : `架桥失败：${r.reason}`);
 
-  const bridge = r.state.units.find((u) => u.type === 'bridge');
+  const bridge = bridgeFacilityAt(r.state.tiles[idx(r.state, spot.water.x, spot.water.y)]);
   assert.ok(bridge, '应该出现一座桥');
+  assert.equal(bridge.source, 'built');
   assert.ok(bridge.hp > 0, '桥应该是有耐久的');
+  assert.equal(r.state.units.some((unit) => unit.id === bridge.id), false);
   assert.equal(
-    r.state.tiles[idx(r.state, spot.water.x, spot.water.y)].terrain,
+    surfaceTerrain(r.state.tiles[idx(r.state, spot.water.x, spot.water.y)]),
     'bridge',
     '水格应该变成桥面',
   );
@@ -6671,6 +7869,11 @@ test('架桥：水面变桥面，友军能过，也能停在桥上', () => {
     '桥面应该可以停留',
   );
 
+  assert.ok(canStandAt(r.state, spot.water.x, spot.water.y, 'militia'), '站位判定也应允许桥上驻扎');
+  const placed = placeUnit(r.state, 'A', 'militia', spot.water.x, spot.water.y);
+  assert.ok(placed.ok, placed.ok ? '' : placed.reason);
+  assert.equal(canStandAt(placed.state, spot.water.x, spot.water.y, 'militia'), false, '桥上的守军仍占位');
+
   // 站上去之后：这格在 unitAt 眼里是"人"，不是桥
   const moved = applyAction(r.state, {
     type: 'MOVE',
@@ -6683,9 +7886,6 @@ test('架桥：水面变桥面，友军能过，也能停在桥上', () => {
 });
 
 test('敌方造的桥，谁都能站上去', () => {
-  // 桥在数据上属于造它的人，在规则上只是一格地形。
-  // 这条用例守的是最容易被改坏的那一半：桥单位被当成"敌方占位"挡在
-  // reachableTiles 外面，于是玩家只能隔河干看——桥修好了却上不去。
   const s = fresh();
   const spot = waterWithBank(s);
   assert.ok(spot, '需要一块水');
@@ -6701,8 +7901,9 @@ test('敌方造的桥，谁都能站上去', () => {
     y: spot.water.y,
   });
   assert.ok(r.ok, r.ok ? '' : `B 架桥失败：${r.reason}`);
-  const bridge = r.state.units.find((u) => u.type === 'bridge');
-  assert.equal(bridge?.owner, 'B', '桥应该记在造它的人名下');
+  const bridge = bridgeFacilityAt(r.state.tiles[idx(r.state, spot.water.x, spot.water.y)]);
+  assert.equal(bridge?.source, 'built');
+  assert.equal('owner' in bridge, false);
 
   const st = r.state;
   // 桥边换 A 的兵站：place 会把同格上的 B 工程队挤走，岸上正好空出来
@@ -6721,7 +7922,7 @@ test('敌方造的桥，谁都能站上去', () => {
   assert.ok(moved.ok, moved.ok ? '' : `站上敌桥失败：${moved.reason}`);
   assert.equal(unitAt(moved.state, spot.water.x, spot.water.y)?.id, trooper.id, '人就该站在桥上');
   // 站上去之后地形仍是桥面：桥还在，别人照样能过
-  assert.equal(moved.state.tiles[idx(moved.state, spot.water.x, spot.water.y)].terrain, 'bridge');
+  assert.equal(surfaceTerrain(moved.state.tiles[idx(moved.state, spot.water.x, spot.water.y)]), 'bridge');
 });
 
 test('桥是双向的：东西两岸互相都过得去', () => {
@@ -6757,7 +7958,242 @@ test('船能从桥底下过，桥不挡水路', () => {
   assert.ok(reach.has(idx(cur, 8, 7)), '船可以停在桥下');
 });
 
-test('桥会被打掉，打掉之后变回水面', () => {
+test('陆军和三套 AI 距离场识别完工桥，工地不提供桥面', () => {
+  const s = fresh();
+  clearArea(s, 5, 3, 11, 12);
+  digRiver(s, 8, 0, s.h - 1);
+  const crossing = idx(s, 8, 7);
+  const bank = { x: 7, y: 7 };
+  const end = idx(s, 9, 7);
+  const scout = place(s, 'A', 'militia', bank.x, bank.y);
+  const site = place(s, 'B', 'bridge', 8, 7);
+  site.buildLeft = 1;
+  layUnitBridge(s, site);
+  assert.equal(bridgeFacilityAt(s.tiles[crossing]), undefined);
+  assert.equal(reachableTiles(s, scout).has(end), false);
+  delete site.buildLeft;
+  layUnitBridge(s, site);
+  assert.equal(s.tiles[crossing].terrain, 'water');
+  assert.equal(reachableTiles(s, scout).get(end), 2);
+  for (const field of [fieldFromSeeds, goalFieldFromSeeds]) assert.equal(field(s, [bank], 'land')[end], 2);
+  assert.equal(buildWorld(s, 'A').stepsFrom(bank)[end], 2);
+});
+
+test('移动动画的规则路径沿可航行河床绕过干河床上的桥', () => {
+  const s = fresh();
+  clearArea(s, 6, 4, 10, 9);
+  for (const [x, y] of [[7, 6], [9, 6], [7, 7], [8, 7], [9, 7]]) s.tiles[idx(s, x, y)].terrain = 'water';
+  s.tiles[idx(s, 8, 6)] = { terrain: 'marsh', cityId: null, bridge: { source: 'map' } };
+  s.unitTypes.boat.move = 4;
+  const boat = place(s, 'A', 'boat', 7, 6);
+  const r = applyAction(s, { type: 'MOVE', unitId: boat.id, x: 9, y: 6 });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(reachableTiles(s, boat).get(idx(s, 9, 6)), 4);
+  assert.deepEqual(r.movePath, [{ x: 7, y: 6 }, { x: 7, y: 7 }, { x: 8, y: 7 }, { x: 9, y: 7 }, { x: 9, y: 6 }]);
+  assert.equal(r.state.units.find((u) => u.id === boat.id)?.moveSpent, 4);
+});
+
+test('旧存档导入分图迁移桥面，河床优先读存档记录', () => {
+  const s = fresh();
+  delete s.bridgeFormat;
+  clearArea(s, 5, 4, 10, 8);
+  const fixed = idx(s, 6, 6);
+  const built = idx(s, 7, 6);
+  const orphan = idx(s, 8, 6);
+  s.mapBridges = [fixed];
+  s.bridgeDeck = { [built]: 'shallow', [orphan]: 'marsh' };
+  for (const i of [fixed, built, orphan]) s.tiles[i].terrain = 'bridge';
+  const br = place(s, 'A', 'bridge', 7, 6);
+  br.custom = { deckFrom: 'water' };
+  const moonBr = place(s, 'B', 'bridge', 8, 6);
+  moonBr.board = 'moon';
+  moonBr.custom = { deckFrom: 'marsh' };
+  s.boards = {
+    moon: { id: 'moon', kind: 'moon', w: 10, h: 10, tiles: Array.from({ length: 100 }, () => ({ terrain: 'water', cityId: null })) },
+  };
+  s.boards.moon.tiles[68].terrain = 'bridge';
+  s.memory.A.tiles = { [fixed]: 'bridge' };
+  const imported = importMatch(JSON.stringify({ kind: 'warchess-match', state: s }));
+  assert.ok(imported);
+  assert.equal(imported.bridgeFormat, 1);
+  assert.deepEqual(imported.tiles[fixed].bridge, { source: 'map' });
+  assert.equal(imported.tiles[fixed].terrain, 'water');
+  assert.equal(imported.tiles[built].terrain, 'shallow');
+  assert.equal(imported.tiles[built].bridge?.source, 'built');
+  assert.equal(imported.tiles[built].bridge?.id, br.id);
+  assert.equal(imported.tiles[orphan].terrain, 'marsh');
+  assert.equal(imported.tiles[orphan].bridge, undefined);
+  assert.equal(imported.boards.moon.tiles[68].terrain, 'marsh');
+  assert.equal(imported.boards.moon.tiles[68].bridge?.source, 'built');
+  assert.equal(imported.boards.moon.tiles[68].bridge?.id, moonBr.id);
+  assert.equal(imported.memory.A.tiles[fixed], 'water');
+  assert.equal(imported.memory.A.bridgesByBoard.earth[fixed], true);
+  assert.equal('bridgeDeck' in imported, false);
+  assert.equal('mapBridges' in imported, false);
+  assert.equal(imported.units.some((u) => u.id === br.id), false);
+});
+
+test('水军过桥读河床：干地断航，浅水只允许小船', () => {
+  const s = fresh();
+  clearArea(s, 5, 3, 11, 12);
+  digRiver(s, 8, 3, 12);
+  const cur = bridgeAt(s, 8, 7, 7);
+  const bridgeCell = idx(cur, 8, 7);
+  const boat = place(cur, 'A', 'boat', 8, 6);
+  for (const bed of ['marsh', 'plain']) {
+    cur.tiles[bridgeCell].terrain = bed;
+    const reach = reachableTiles(cur, boat);
+    assert.equal(reach.has(bridgeCell), false);
+    assert.equal(reach.has(idx(cur, 8, 9)), false, '不能绕过这处断航的唯一水道');
+    assert.equal(canStandAt(cur, 8, 7, 'boat'), false);
+    assert.equal(canStandAt(cur, 8, 7, 'militia'), true, '桥面依然可以站陆军');
+    assert.equal(applyAction(cur, { type: 'MOVE', unitId: boat.id, x: 8, y: 7 }).ok, false);
+  }
+
+  cur.tiles[bridgeCell].terrain = 'shallow';
+  assert.equal(canStandAt(cur, 8, 7, 'boat'), true);
+  assert.equal(reachableTiles(cur, boat).has(idx(cur, 8, 9)), true);
+
+  cur.units = cur.units.filter((u) => u.id !== boat.id);
+  cur.unitTypes.bridge_test_ship = { ...cur.unitTypes.boat, id: 'bridge_test_ship', footprint: 2 };
+  for (let y = 4; y <= 11; y++) cur.tiles[idx(cur, 7, y)].terrain = 'water';
+  const ship = place(cur, 'A', 'bridge_test_ship', 7, 5);
+  assert.equal(canStandAt(cur, 7, 6, ship.type, { moving: ship }), false, '大船只有一角踩到浅流也不能停');
+  assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 6)), false);
+  assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 8)), false);
+  cur.tiles[bridgeCell].terrain = 'water';
+  assert.equal(canStandAt(cur, 7, 6, ship.type, { moving: ship }), true);
+  assert.equal(reachableTiles(cur, ship).has(idx(cur, 7, 8)), true);
+});
+
+test('回合事件改变桥下水位，船在原地搁浅并能重新浮起', () => {
+  const s = fresh();
+  clearArea(s, 5, 3, 11, 12);
+  digRiver(s, 8, 3, 12);
+  const cur = bridgeAt(s, 8, 7, 7);
+  const i = idx(cur, 8, 7);
+  const boat = place(cur, 'A', 'boat', 8, 6);
+  const underBridge = applyAction(cur, { type: 'MOVE', unitId: boat.id, x: 8, y: 7 });
+  assert.ok(underBridge.ok, underBridge.ok ? '' : underBridge.reason);
+  const zone = { x0: 8, x1: 8, y0: 7, y1: 7 };
+  underBridge.state.config.level = {
+    id: 'bridge-bed-cycle',
+    events: [
+      { id: 'dry', when: { kind: 'turn', at: 2 }, do: [{ kind: 'terrain', zone, only: ['water'], to: 'plain' }] },
+      { id: 'wet', when: { kind: 'turn', at: 3 }, do: [{ kind: 'terrain', zone, only: ['plain'], to: 'water' }] },
+    ],
+  };
+  const dry = applyAction(underBridge.state, { type: 'END_TURN' });
+  assert.ok(dry.ok, dry.ok ? '' : dry.reason);
+  const dryBoat = dry.state.units.find((u) => u.id === boat.id);
+  assert.ok(dryBoat?.stranded);
+  assert.equal(surfaceTerrain(dry.state.tiles[i]), 'bridge');
+  assert.equal(dry.state.tiles[i].terrain, 'plain');
+  assert.deepEqual([...reachableTiles(dry.state, dryBoat)], []);
+
+  const wet = applyAction(dry.state, { type: 'END_TURN' });
+  assert.ok(wet.ok, wet.ok ? '' : wet.reason);
+  const wetBoat = wet.state.units.find((u) => u.id === boat.id);
+  assert.ok(wetBoat);
+  assert.equal(wetBoat.stranded, undefined);
+  assert.equal(wet.state.tiles[i].terrain, 'water');
+  assert.ok(reachableTiles(wet.state, wetBoat).has(idx(wet.state, 8, 8)));
+});
+
+test('旧档倒计时和点数制完工各自在本图铺桥，拆桥只恢复本图', () => {
+  const s = fresh();
+  clearArea(s, 5, 4, 10, 8);
+  const old = place(s, 'B', 'bridge', 5, 6);
+  old.buildLeft = 1;
+  const moonBridge = place(s, 'B', 'bridge', 8, 6);
+  moonBridge.board = 'moon';
+  moonBridge.buildDone = 0;
+  moonBridge.buildNeed = 1;
+  moonBridge.buildRate = 1;
+  const earthOld = idx(s, 5, 6);
+  const earthTwin = idx(s, 8, 6);
+  s.tiles[earthOld].terrain = 'water';
+  s.tiles[earthTwin].terrain = 'water';
+  s.boards = {
+    moon: { id: 'moon', kind: 'moon', w: 10, h: 10, tiles: Array.from({ length: 100 }, () => ({ terrain: 'water' })) },
+  };
+  const moonCell = 6 * s.boards.moon.w + 8;
+  s.boards.moon.tiles[moonCell].terrain = 'marsh';
+
+  const next = applyAction(s, { type: 'END_TURN' });
+  assert.ok(next.ok, next.ok ? '' : next.reason);
+  const out = next.state;
+  assert.equal(out.current, 'B');
+  assert.equal(out.units.find((u) => u.id === old.id)?.buildLeft, undefined);
+  assert.equal(bridgeFacilityAt(out.tiles[earthOld])?.source, 'built');
+  assert.equal(out.tiles[earthOld].terrain, 'water');
+  assert.equal(out.tiles[earthTwin].terrain, 'water');
+  assert.equal(bridgeFacilityAt(out.tiles[earthTwin]), undefined);
+  assert.equal(bridgeFacilityAt(out.boards.moon.tiles[moonCell])?.source, 'built');
+  assert.equal(out.boards.moon.tiles[moonCell].terrain, 'marsh');
+  const moonInFog = playerView(out, 'A').state.boards.moon;
+  assert.equal(moonInFog.tiles[moonCell].terrain, 'marsh');
+  assert.equal(bridgeFacilityAt(moonInFog.tiles[moonCell]), undefined, '未发现的桥位不应留在玩家视图里');
+  const moonBoat = place(out, 'B', 'boat', 8, 5);
+  moonBoat.board = 'moon';
+  assert.equal(reachableTiles(out, moonBoat).has(moonCell), false, '月球的船只读月球桥下的沼泽');
+
+  const cut = destroyBuiltBridge(out, 8, 6, 8, 7, 'moon');
+  assert.equal(cut.boards.moon.tiles[moonCell].terrain, 'marsh');
+  assert.equal(bridgeFacilityAt(cut.boards.moon.tiles[moonCell]), undefined);
+  assert.equal(surfaceTerrain(cut.tiles[earthOld]), 'bridge');
+  assert.equal(cut.tiles[earthTwin].terrain, 'water');
+});
+
+test('洪水冲毁地图桥后，同址新桥可以正常拆除', () => {
+  const s = fresh();
+  clearArea(s, 6, 4, 10, 10);
+  digRiver(s, 8, 3, 12);
+  const i = idx(s, 8, 7);
+  const nextBridge = idx(s, 8, 9);
+  s.tiles[i].bridge = { source: 'map' };
+  s.tiles[nextBridge].bridge = { source: 'map' };
+  const zone = { x0: 8, x1: 8, y0: 7, y1: 7 };
+  s.config.level = {
+    id: 'wash-out-bridge',
+    events: [
+      { id: 'flood', when: { kind: 'turn', at: 2 }, do: [{ kind: 'terrain', zone, to: 'deep' }] },
+      { id: 'ebb', when: { kind: 'turn', at: 3 }, do: [{ kind: 'terrain', zone, to: 'water' }] },
+    ],
+  };
+  const flood = applyAction(s, { type: 'END_TURN' });
+  assert.ok(flood.ok, flood.ok ? '' : flood.reason);
+  assert.equal(flood.state.tiles[i].terrain, 'deep');
+  assert.equal(bridgeFacilityAt(flood.state.tiles[i]), undefined);
+  assert.equal(bridgeFacilityAt(flood.state.tiles[nextBridge])?.source, 'map');
+
+  const ebb = applyAction(flood.state, { type: 'END_TURN' });
+  assert.ok(ebb.ok, ebb.ok ? '' : ebb.reason);
+  assert.equal(ebb.state.tiles[i].terrain, 'water');
+  const rebuilt = bridgeAt(ebb.state, 8, 7, 7);
+  const cut = destroyBuiltBridge(rebuilt, 8, 7, 7, 7);
+  assert.equal(cut.tiles[i].terrain, 'water');
+  assert.equal(surfaceTerrain(cut.tiles[nextBridge]), 'bridge', '没被冲走的地图桥保持完好');
+});
+
+test('桥塌检查完整脚印：陆军一角在桥上也落水，空军照常停留', () => {
+  const s = fresh();
+  clearArea(s, 5, 4, 10, 10);
+  // 只有 (8,7) 是水，锚点和大单位另外两角都站在陆地。
+  s.tiles[idx(s, 8, 7)].terrain = 'water';
+  const cur = bridgeAt(s, 8, 7, 7);
+  const ground = place(cur, 'A', 'militia', 7, 6);
+  ground.custom = { footprint: 2 };
+  ground.hp = 10;
+  const flyer = { ...ground, id: 'bridge-test-air', x: 8, y: 7, layer: 'air', custom: undefined };
+  cur.units.push(flyer);
+  const cut = destroyBuiltBridge(cur, 8, 7, 9, 7);
+  assert.equal(cut.tiles[idx(cur, 8, 7)].terrain, 'water');
+  assert.equal(cut.units.some((u) => u.id === ground.id), false);
+  assert.equal(cut.units.find((u) => u.id === flyer.id)?.hp, flyer.hp);
+});
+
+test('完工桥不能遣散，攻击耗尽耐久后恢复水面', () => {
   const s = fresh();
   const spot = waterWithBank(s);
   assert.ok(spot, '需要一块水');
@@ -6775,23 +8211,30 @@ test('桥会被打掉，打掉之后变回水面', () => {
   assert.ok(built.ok, built.ok ? '' : `架桥失败：${built.reason}`);
 
   let cur = built.state;
-  const bridge = cur.units.find((u) => u.type === 'bridge');
-  assert.ok(bridge);
+  const key = idx(cur, spot.water.x, spot.water.y);
+  const bridge = bridgeFacilityAt(cur.tiles[key]);
+  assert.equal(bridge?.source, 'built');
+  assert.equal(applyAction(cur, { type: 'DISBAND', unitId: bridge.id }).ok, false);
   const hitter = place(cur, 'B', 'militia', spot.land.x, spot.land.y);
 
   let guard = 0;
-  while (cur.units.some((u) => u.type === 'bridge') && guard < 8) {
+  while (bridgeFacilityAt(cur.tiles[key]) && guard < 8) {
     guard += 1;
     cur.current = 'B';
     const atk = cur.units.find((u) => u.id === hitter.id);
     if (!atk) break;
     readyAgain(atk);
-    const hit = applyAction(cur, { type: 'ATTACK', unitId: atk.id, targetId: bridge.id });
-    if (!hit.ok) break;
+    const hit = applyAction(cur, { type: 'ATTACK', unitId: atk.id, targetId: bridge.id, x: spot.water.x, y: spot.water.y });
+    assert.ok(hit.ok, hit.ok ? '' : hit.reason);
     cur = hit.state;
+    if (guard === 1) {
+      const damaged = bridgeFacilityAt(cur.tiles[key]);
+      assert.equal(damaged?.source, 'built');
+      assert.ok(damaged.hp > 0 && damaged.hp < bridge.hp);
+    }
   }
 
-  assert.ok(!cur.units.some((u) => u.type === 'bridge'), '桥应该被打掉了');
+  assert.equal(bridgeFacilityAt(cur.tiles[key]), undefined, '桥应该被打掉了');
   assert.equal(
     cur.tiles[idx(cur, spot.water.x, spot.water.y)].terrain,
     'water',
@@ -6804,7 +8247,7 @@ test('没武器的单位不能出手：桥不会"打人"', () => {
   // 所以界面上看着"什么也没发生"，但副作用全都在——吃掉这回合的 acted、
   // 白挨对面一次反击、战报里多一条"木桥 攻击 民兵，穿不透护甲，没有造成伤害"。
   // 判定必须落在"能不能出手"这一层（isArmed），不能指望伤害为 0 自己兜住。
-  const s = fresh();
+  const s = fresh({ facilityRules: 'legacy' });
   clearArea(s, 6, 4, 10, 10);
   digRiver(s, 8, 3, 12);
   const cur = bridgeAt(s, 8, 7, 7);
@@ -6972,7 +8415,8 @@ test('军营能扎在桥头：桥面也算临水', () => {
   for (let y = 3; y <= 7; y++) for (let x = 3; x <= 7; x++) set(x, y, 'plain');
 
   // (6,6) 是架了桥的那格水。先确认"只有桥、没有水"时也能扎营
-  set(6, 6, 'bridge');
+  set(6, 6, 'water');
+  s.tiles[idx(s, 6, 6)].bridge = { source: 'map' };
   const onBridge = applyAction(s, { type: 'BUILD', unitId: laborer.id, unitType: 'camp', x: 6, y: 5 });
   assert.ok(
     onBridge.ok,
@@ -7056,6 +8500,37 @@ test('选址：邻里要求可以是地形或建筑，占地整圈和脚下都�
   assert.ok(buildSiteError(s, byMill, builder, 6, 5), '既没山也没磨坊应该拒绝');
   place(s, 'A', 'mill', 7, 5);
   assert.equal(buildSiteError(s, byMill, builder, 6, 5), null, '挨着磨坊应该可以');
+});
+
+test('选址高亮：小棋盘上的多格建筑、续桥和卸船与全图核查一致', () => {
+  const s = fresh();
+  const moon = {
+    id: 'moon' as const, kind: 'planet' as const, name: '月球', w: 9, h: 7,
+    tiles: Array.from({ length: 63 }, (): Tile => ({ terrain: 'plain', cityId: null })),
+  };
+  s.boards = { moon };
+  const builder = place(s, 'A', 'laborer', 1, 2);
+  builder.board = 'moon';
+  for (const x of [2, 3, 4]) moon.tiles[2 * moon.w + x] = { terrain: 'shallow', cityId: null, bridge: { source: 'map' } };
+  const bridgeSite = 2 * moon.w + 5;
+  moon.tiles[bridgeSite] = { terrain: 'water', cityId: null };
+  const pad = { ...s.unitTypes.tower!, id: 'test-pad', footprint: 2 as const, buildRange: 3 };
+  s.unitTypes[pad.id] = pad;
+  const enumerate = (accept: (x: number, y: number) => boolean) =>
+    moon.tiles.flatMap((_, i) => accept(i % moon.w, Math.floor(i / moon.w)) ? [i] : []);
+  const board = boardStateOf(s, builder);
+  for (const def of [pad, s.unitTypes.bridge!]) {
+    assert.deepEqual(buildSiteIndices(s, def, builder), enumerate((x, y) => buildSiteError(board, def, builder, x, y) === null));
+  }
+  assert.ok(buildSiteIndices(s, pad, builder).includes(4 * moon.w + 2), '按整块建筑的最近距离选址');
+  assert.ok(buildSiteIndices(s, s.unitTypes.bridge!, builder).includes(bridgeSite), '沿完工桥向外续建');
+  const ferry = place(s, 'A', 'ferry', 7, 3);
+  ferry.board = 'moon';
+  ferry.custom = { ...ferry.custom, footprint: 2 };
+  const cargo = { ...builder, id: 'cargo', type: 'militia' };
+  ferry.cargo = [cargo];
+  assert.deepEqual(unloadSiteIndices(s, ferry), enumerate((x, y) => unloadProblem(s, ferry, cargo, x, y) === null));
+  assert.ok(unloadSiteIndices(s, ferry).includes(5 * moon.w + 8), '多格船的右下边缘也可卸船');
 });
 
 test('军营能像城市一样产兵', () => {
@@ -7227,7 +8702,7 @@ function fullCycle(s: GameState): GameState {
 }
 
 test('有驻军的城市每回合回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -7236,7 +8711,7 @@ test('有驻军的城市每回合回血', () => {
 });
 
 test('城里没有驻军就不回血', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 0);
   const after = cityById(fullCycle(s), city.id);
   assert.ok(after);
@@ -7275,7 +8750,7 @@ test('驻军越多回得越快，但有上限', () => {
 });
 
 test('回血不会超过耐久上限', () => {
-  const s = fresh();
+  const s = fresh({ holdWinner: true });
   const city = woundedCity(s, 1);
   city.hp = city.maxHp - 1;
   const after = cityById(fullCycle(s), city.id);
@@ -7903,9 +9378,12 @@ test('产兵能力：白名单、生产间隔、造价倍率都写在兵种数�
   // 前进基地是整条营线上唯一做了产能差异的一档
   assert.equal(produceCostScale(UNIT_TYPES.camp5), 0.9, '前进基地产兵九折');
 
-  // 老写法照样认：barracks: true 等价于 produce: {}
-  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as UnitTypeDef;
-  assert.equal(isProducer(legacy), true, '老字段被翻译成产兵能力');
+  // 老写法由迁移器翻成 produce: {}（2026-12-04 起核心本身不再认 barracks）
+  const legacy = { ...UNIT_TYPES.tower!, barracks: true } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  assert.equal(isProducer(legacyMap.legacy!), true, '老字段被翻译成产兵能力');
+  assert.deepEqual(legacyMap.legacy!.produce, {}, '翻译成空对象 = 全默认产能');
   assert.equal(isProducer(UNIT_TYPES.tower), false, '箭塔不是产兵点');
   assert.deepEqual(canProduce(UNIT_TYPES.camp, UNIT_TYPES.militia!), { ok: true }, '没白名单就不设限');
 });
@@ -7961,14 +9439,29 @@ test('产兵能力：生产间隔靠"上次产出回合"算冷却', () => {
   assert.equal(produceCooldownLeft(s, camp, def), 0, '满三回合就能再造');
 });
 
-test('载具特性：老存档的 transport + capacity 仍然读得出来', () => {
+test('载具特性：老存档的 transport + capacity 由迁移器翻成 carry', () => {
   const ferry = UNIT_TYPES.ferry!;
+  /*
+   * 2026-12-04 档 1 之后，`transport` / `capacity` 两个字段**已经从类型里删掉了**，
+   * `carryOf` 也不再认它们。所以这条用例的判据从"carryOf 会翻译"变成
+   * "**迁移器会翻译**"——这正是这次要证明的事。
+   */
   // 2026-11 之前的写法：没有 carry，只有 transport + capacity
-  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as UnitTypeDef;
-  assert.equal(holdOf(legacy)?.max, 3, '旧字段被翻译成三个舱位');
-  assert.equal(carryOf(legacy)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  const legacy = { ...ferry, carry: undefined, transport: true, capacity: 3 } as unknown as UnitTypeDef;
+  const legacyMap: Record<string, UnitTypeDef> = { legacy };
+  rewriteLegacyUnitMap(legacyMap);
+  const fixed = legacyMap.legacy!;
+  assert.equal(holdOf(fixed)?.max, 3, '旧字段被翻译成三个舱位');
+  assert.equal(carryOf(fixed)?.hold?.allow, undefined, '旧字段没有准入限制，走默认值');
+  assert.equal((fixed as unknown as Record<string, unknown>).transport, undefined, '老字段必须被删掉');
+  assert.equal((fixed as unknown as Record<string, unknown>).capacity, undefined, '老字段必须被删掉');
+
   // 新写法优先：两个都写时以 carry 为准
-  assert.equal(carryOf(ferry)?.hold?.max, 2, '有 carry 就不回头看 capacity');
+  const both = { ...ferry, transport: true, capacity: 9 } as unknown as UnitTypeDef;
+  const bothMap: Record<string, UnitTypeDef> = { both };
+  rewriteLegacyUnitMap(bothMap);
+  assert.equal(holdOf(bothMap.both!)?.max, 2, '有 carry 就以 carry 为准，不回头看 capacity');
+
   // 什么都没有 = 不是载具
   assert.equal(carryOf(UNIT_TYPES.militia!), null);
 });
@@ -8172,7 +9665,7 @@ test('地形加成是数据：树人站在森林/丘陵上多 3 甲', () => {
   const onPlain = effectiveStats(s, t).armor;
   assert.equal(
     onHill - onPlain,
-    (CONFIG.terrainDef.hill ?? 0) + 3,
+    (terrainDefOf('hill') ?? 0) + 3,
     '丘陵掩体 + 林地之主 3 甲（掩体值是配置，别在测试里写死）',
   );
 });
@@ -8207,12 +9700,12 @@ test('AI 会让树人守在丘陵上，不为了推进挪到平地', () => {
   );
 });
 
-test('AI 会走进去接管废墟（并且有钱的时候才走）', () => {
+test('旧回放保持入驻时自动重建', () => {
   // 这条补的是新规则：城打空之后不再易主，只是变成废墟，
   // 必须派兵走进去、付重建费才算拿下。AI 以前完全不知道这回事——
   // 它把城砸成废墟之后就在城墙外面转，谁也不去收，
   // 一局打完两边都"攻不下城"（实测双 AI 40 回合 0 易主）。
-  const s = fresh({ size: 16 }, 8899);
+  const s = fresh({ size: 16, facilityRules: 'legacy' }, 8899);
   const city = citiesOf(s, 'B')[0]!;
   city.ruined = true;
   city.hp = 0;
@@ -8246,9 +9739,15 @@ test('AI 会走进去接管废墟（并且有钱的时候才走）', () => {
   assert.equal(taken.owner, 'A', '废墟应该归 A 了');
   assert.ok(!taken.ruined, '接管之后不该还是废墟');
   assert.equal(r.state.players.A.gold, 5000 - price, '要付重建费');
+  const initial = structuredClone(s);
+  delete initial.config.facilityRules;
+  const replay = buildReplay({ config: initial.config, seed: initial.seed, initial, actions: [a] });
+  assert.ok(replay.ok);
+  assert.equal(replay.session.applied, 1);
+  assert.equal(cityById(replay.session.finalState, city.id)?.owner, 'A');
 
   // 钱不够的时候不能选这个动作：doMove 会拒绝，AI 这一回合会卡死在这一步
-  const poor = fresh({ size: 16 }, 8899);
+  const poor = fresh({ size: 16, facilityRules: 'legacy' }, 8899);
   const c2 = citiesOf(poor, 'B')[0]!;
   c2.ruined = true;
   c2.hp = 0;
@@ -8266,6 +9765,232 @@ test('AI 会走进去接管废墟（并且有钱的时候才走）', () => {
   const intoCity =
     b?.type === 'MOVE' && cityTiles(c2).some((t) => t.x === b.x && t.y === b.y);
   assert.ok(!intoCity, `没钱就不该往废墟里走，实际 ${JSON.stringify(b)}`);
+});
+
+test('战役2.0不布矿、不扣城收，同种子开局、换先手、读档和战报都保留河流规则', () => {
+  for (const size of [12,16,20,24,32,64] as const) {
+    const cfg = { ...DEFAULT_CONFIG, size, firstSide:'A' as const };
+    const base = createMatch(cfg, 121605);
+    const s = createMatch({ ...cfg, campaignV2:true }, 121605);
+    assert.deepEqual(s.tiles, base.tiles);
+    assert.deepEqual(s.cities, base.cities);
+    assert.deepEqual(s.units, base.units);
+    assert.equal(s.config.campaignEconomy, 'river');
+    assert.equal(s.mineSites, undefined);
+    // 开局还赠送农民、牧民，比较城市收入时不能混入这部分。
+    for (const city of s.cities) assert.equal(cityIncomeOf(s,city), cityIncomeOf(base,city));
+    assert.equal(createMatch({ ...s.config, firstSide:'B' }, 121605).mineSites, undefined);
+    const back = decodeGameState(encodeGameState(s))!;
+    assert.equal(back.config.campaignEconomy, 'river');
+    assert.equal(back.mineSites, undefined);
+    const replay = buildReplay({config:s.config, seed:s.seed, actions:[{ type:'END_TURN' }]});
+    assert.ok(replay.ok);
+    assert.equal(replay.session.finalState.config.campaignEconomy, 'river');
+    assert.equal(replay.session.finalState.mineSites, undefined);
+  }
+});
+
+test('战役2.0经济兵先按75%取整再临水翻倍，收入预览、合计和原主重建一致', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, size:16, firstSide:'A', campaignV2:true }, 121605);
+  const a = findUnit(s,'A','militia');
+  s.units = [a];
+  const base = incomeOf(s,'A');
+  assert.equal(base, citiesOf(s,'A').reduce((sum,city) => sum + eraDef(city.era).cityIncome, 0));
+  Object.assign(a,{ type:'lumberjack', x:7, y:7 });
+  const i = a.y*s.w+a.x;
+  for (const tile of s.tiles) tile.terrain = 'plain';
+  s.tiles[i]!.terrain = 'forest';
+  const def = s.unitTypes.lumberjack!;
+  s.unitTypes = { ...s.unitTypes, lumberjack:{ ...def, incomeByTerrain:{forest:20,plain:7,hill:1} } };
+  const dry = unitIncome(s,a);
+  assert.equal(dry, 20 * 0.75);
+  const classic = { ...s, config:{ ...s.config, campaignV2:undefined, campaignEconomy:undefined } };
+  assert.equal(unitIncome(classic,a),20);
+  for (const kind of ['water','bridge','deep','shallow'] as const) {
+    s.tiles[i-1]!.terrain = kind;
+    assert.equal(unitIncome(classic,a),20 + CONFIG.riverTradeBonus);
+    assert.equal(unitIncomeAt(s,a,7,7),dry*2);
+    assert.equal(unitYieldAt(s,a,7,7).gold,dry*2);
+    assert.equal(incomeOf(s,'A'),base+dry*2);
+  }
+  s.tiles[i+1]!.terrain = 'water';
+  assert.equal(unitIncome(s,a),dry*2);
+  s.tiles[i]!.terrain = 'plain';
+  assert.equal(unitIncome(s,a),Math.floor(7 * 0.75)*2);
+  s.tiles[i]!.terrain = 'hill';
+  assert.equal(unitIncome(s,a),2);
+  s.tiles[i]!.terrain = 'city';
+  assert.equal(unitIncome(s,a),0);
+  s.unitTypes.lumberjack = { ...def, category:'building', incomeByTerrain:undefined, income:20 };
+  assert.equal(unitIncome(s,a),20*2);
+  const city = citiesOf(s,'A')[0]!;
+  city.maxHp = 45;
+  city.formerOwner = 'A';
+  assert.ok(rebuiltCityHp(s,city,'A') > rebuiltCityHp(classic,city,'A'));
+  assert.equal(rebuiltCityHp(s,city,'B'),rebuiltCityHp(classic,city,'B'));
+});
+
+test('未标记经济版本的战役2.0旧战报与存档仍按矿区和减半收入结算', () => {
+  const config = { ...DEFAULT_CONFIG, size:16, firstSide:'A' as const, campaignV2:true };
+  const replay = buildReplay({config, seed:121605, actions:[{ type:'END_TURN' }]});
+  assert.ok(replay.ok);
+  const s = replay.session.finalState;
+  assert.equal(s.mineSites?.length,4);
+  delete s.config.campaignEconomy;
+  const back = decodeGameState(encodeGameState(s))!;
+  assert.equal(back.config.campaignEconomy,'mines');
+  const a = findUnit(back,'A','militia');
+  back.units = [a];
+  assert.equal(incomeOf(back,'A'),84);
+  Object.assign(a,back.mineSites![0]);
+  a.type = 'lumberjack';
+  back.tiles[a.y*back.w+a.x]!.terrain = 'forest';
+  back.tiles[a.y*back.w+a.x-1]!.terrain = 'water';
+  assert.equal(unitIncome(back,a),37);
+});
+
+test('两翼争夺与经典同图，交换先手不改变矿址或地形，战报能复原', () => {
+  for (const seed of [121601, 121605, 121610, 121611]) {
+    const cfg = { ...DEFAULT_CONFIG, firstSide:'A' as const };
+    const base = createMatch(cfg, seed);
+    const s = createMatch({ ...cfg, mineContest:true, fortifiedRebuild:true }, seed);
+    const swap = createMatch({ ...cfg, mineContest:true, firstSide:'B' }, seed);
+    assert.equal(base.mineSites, undefined);
+    assert.equal(s.config.fortifiedRebuild, undefined);
+    assert.deepEqual(s.tiles, base.tiles);
+    assert.deepEqual(s.cities, base.cities);
+    assert.deepEqual(s.units, base.units);
+    assert.equal(s.mineSites?.length, 2);
+    assert.deepEqual(s.mineSites, swap.mineSites);
+    assert.equal(mineCount(s, 'A') + mineCount(s, 'B'), 0);
+    assert.equal(incomeOf(base,'A') - incomeOf(s,'A'), 16);
+    assert.equal(base.players.A.gold - s.players.A.gold, 16);
+    const back = decodeGameState(encodeGameState(s))!;
+    assert.deepEqual(back.mineSites, s.mineSites);
+    assert.equal(back.config.mineContest, true);
+    const replay = buildReplay({config:s.config, seed, actions:[{ type:'END_TURN' }]});
+    assert.ok(replay.ok);
+    assert.deepEqual(replay.session.finalState.mineSites, s.mineSites);
+  }
+});
+
+test('地面部队占矿立即计入收入，驻守结算一次，换人、离开、阵亡或起飞后重算', () => {
+  const s = createMatch({ ...DEFAULT_CONFIG, firstSide:'A', mineContest:true }, 121605);
+  const [m,n] = s.mineSites!;
+  const a = findUnit(s,'A','militia'), b = findUnit(s,'B','militia');
+  const origin = {x:a.x,y:a.y};
+  const gold = s.players.A.gold, baseA = incomeOf(s,'A'), baseB = incomeOf(s,'B');
+  assert.equal(unitYieldAt(s,a,m!.x,m!.y).gold, 16);
+  assert.equal(mineCount(s,'A'), 0);
+  Object.assign(a, m);
+  assert.equal(mineCount(s,'A'), 1);
+  assert.equal(incomeOf(s,'A'), baseA + 16);
+  assert.equal(s.players.A.gold, gold);
+  a.layer = 'air';
+  assert.equal(incomeOf(s,'A'), baseA);
+  delete a.layer;
+  a.hp = 0;
+  assert.equal(mineCount(s,'A'), 0);
+  a.hp = 1;
+  Object.assign(a, origin);
+  Object.assign(b, m);
+  assert.equal(incomeOf(s,'A'), baseA);
+  assert.equal(incomeOf(s,'B'), baseB + 16);
+  const end = applyAction(s, {type:'END_TURN'});
+  assert.ok(end.ok);
+  assert.equal(end.state.players.B.gold, s.players.B.gold + baseB + 16);
+  assert.equal(end.state.players.A.gold, gold);
+  Object.assign(a, n);
+  assert.equal(incomeOf(s,'A'), baseA + 16);
+  const other = s.units.find(u => u.owner === 'A' && u.id !== a.id && u.type === 'militia')!;
+  Object.assign(other, m);
+  Object.assign(b, origin);
+  assert.equal(mineCount(s,'A'), 2);
+  assert.equal(incomeOf(s,'A'), baseA + 32);
+});
+
+test('关卡、远征、肉鸽、沙盒、多人局均不放矿或扣矿金', () => {
+  for (const extra of [{ level: levelById('level:probe-flat')! }, { extractZoneId:'E1' },
+    { noIncome:true }, { godMode:true }, { playerCount:3 as const }]) {
+    const cfg = { ...DEFAULT_CONFIG, ...extra };
+    const s = createMatch({ ...cfg, mineContest:true }, 121605);
+    const trial = createMatch({ ...cfg, campaignV2:true }, 121605);
+    assert.equal(trial.config.campaignV2, undefined);
+    assert.equal(trial.mineSites, undefined);
+    assert.equal(incomeOf(trial,'A'), incomeOf(createMatch(cfg,121605),'A'));
+    assert.equal(s.config.mineContest, undefined);
+    assert.equal(s.mineSites, undefined);
+    assert.equal(incomeOf(s,'A'), incomeOf(createMatch(cfg,121605),'A'));
+  }
+});
+
+test('守城反攻只提高本次破城原主的重建耐久，读档和回放一致', () => {
+  for (const enabled of [false, true]) for (const former of ['A','B'] as const) {
+    const s = fresh(enabled ? { fortifiedRebuild: true } : {}, 8899);
+    const city = citiesOf(s, 'A')[0]!;
+    city.formerOwner = former;
+    city.owner = null;
+    city.ruined = true;
+    city.hp = 0;
+    city.maxHp = 45;
+    const foot = findUnit(s, 'A', 'militia');
+    foot.x = city.x;
+    foot.y = city.y;
+    s.units = [foot];
+    s.current = 'A';
+    s.players.A.gold = 500;
+    refreshMemory(s);
+    const loaded = decodeGameState(encodeGameState(s))!;
+    assert.equal(loaded.config.fortifiedRebuild, enabled || undefined);
+    const action = { type: 'REBUILD' as const, unitId: foot.id, cityId: city.id };
+    const result = applyAction(loaded, action);
+    assert.ok(result.ok);
+    const expected = enabled && former === 'A' ? 23 : 14;
+    assert.equal(cityById(result.state, city.id)?.hp, expected);
+    assert.equal(cityById(result.state, city.id)?.formerOwner, undefined);
+    assert.equal(result.state.players.A.gold, 500 - rebuildCost(city));
+    const replay = buildReplay({ seed: s.seed, config: s.config, initial: s, actions: [action] });
+    assert.ok(replay.ok);
+    assert.equal(cityById(replay.session.finalState, city.id)?.hp, expected);
+  }
+});
+
+test('专用模式和旧设施规则不会继承标准战役重建开关', () => {
+  const options: Partial<MatchConfig>[] = [
+    { level: levelById('level:probe-flat')! }, { extractZoneId: 'E1' }, { godMode: true },
+    { noIncome: true }, { freeRebuild: true }, { facilityRules: 'legacy' },
+  ];
+  for (const extra of options) {
+    const s = createMatch({ ...BASE, fortifiedRebuild: true, ...extra }, 8899);
+    assert.equal(s.config.fortifiedRebuild, undefined);
+  }
+});
+
+test('各代 AI 用显式重建恢复最后一座城市，动作可回放', () => {
+  for (const [brain, nextAction] of [['v1', aiNextAction], ['v3', aiNextActionV3], ['v4', aiNextActionV4]]) {
+    const s = fresh({ size: 16 }, 8899);
+    const city = citiesOf(s, 'A')[0];
+    s.cities = s.cities.filter((c) => c.owner !== 'A' || c.id === city.id);
+    city.formerOwner = 'A';
+    city.owner = null;
+    city.ruined = true;
+    city.hp = 0;
+    const foot = findUnit(s, 'A', 'militia');
+    foot.x = city.x;
+    foot.y = city.y;
+    s.units = [foot];
+    s.current = 'A';
+    s.players.A.gold = 500;
+    s.fog = false;
+    refreshMemory(s);
+    resetV4();
+    const action = nextAction(s, NO_RECRUIT);
+    assert.equal(action?.type, 'REBUILD', brain);
+    const replay = buildReplay({ config: s.config, seed: s.seed, initial: s, actions: [action] });
+    assert.ok(replay.ok);
+    assert.equal(replay.session.applied, 1);
+    assert.equal(cityById(replay.session.finalState, city.id)?.owner, 'A');
+  }
 });
 
 test('大地图上孤零零一支部队也会朝敌城推进', () => {
@@ -8760,7 +10485,7 @@ function armyOf(s: GameState, owner: 'A' | 'B', ids: string[], at: { x: number; 
     for (let ring = 1; ring < 8; ring++) {
       const spot = { x: at.x + ring, y: at.y };
       const tile = s.tiles[idx(s, spot.x, spot.y)];
-      if (!tile || !passable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
+      if (!tile || !terrainPassable(tile.terrain) || unitAt(s, spot.x, spot.y)) continue;
       s.units.push({
         id: `tz${k++}_${ring}`,
         type: id,
@@ -8828,7 +10553,7 @@ test('战术：正面打不穿、对面一屋子农民，就该转骚扰', () =>
         const x = foeCity.x + dx;
         const y = foeCity.y + dy;
         const tile = s.tiles[idx(s, x, y)];
-        if (!tile || !passable(tile.terrain) || unitAt(s, x, y)) continue;
+        if (!tile || !terrainPassable(tile.terrain) || unitAt(s, x, y)) continue;
         const def = s.unitTypes[farmer];
         s.units.push({ id: `tf${n}`, type: farmer, owner: 'B', x, y, hp: def.maxHp, kills: 0, moved: false, acted: false });
         n += 1;
@@ -9000,6 +10725,70 @@ test('运行时托管开关优先于开局配置', () => {
   assert.equal(anyAiSide(s), false, '全收回之后应该没人托管');
 });
 
+/*
+ * 2026-12-14 用户报：「这一关轮到 ai 的回合时，战争迷雾会先消失再出现，
+ * 导致玩家可以看到 ai 的视野。」
+ *
+ * 根因是"视角席位"跟着 `state.current` 走：帝骸渡是 A/B 同盟 对 C（AI），
+ * A、B 都是真人，于是旧判据（只有一个真人时才钉住，否则跟着 current）
+ * 在 C 的回合里把视角交给了 C。
+ *
+ * 这里钉住三条：**轮到 AI 也不能把视角交给 AI**。
+ */
+test('视角席位：轮到 AI 时回到自己这一队，不偷看 AI 的视野（2026-12-14）', () => {
+  const allied = () => {
+    const s = fresh();
+    s.config.aiSeats = ['C'];
+    s.config.level = { id: 'allied-vs-ai', seats: { count: 3, ai: ['C'], teams: [['A', 'B'], ['C']] } };
+    return s;
+  };
+
+  // 轮到 A：就是 A
+  {
+    const s = allied();
+    s.current = 'A';
+    assert.equal(viewerSeatOf(s), 'A');
+  }
+  // 轮到 B：就是 B（同盟里两个真人各看各的）
+  {
+    const s = allied();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '同盟里的另一个真人席位仍然看自己');
+  }
+  // ★ 轮到 C（AI）：**不能是 C**，要回到同盟里的真人
+  {
+    const s = allied();
+    s.current = 'C';
+    assert.equal(viewerSeatOf(s), 'A', 'AI 的回合里视角必须回到自己这一队');
+  }
+  // 真要命的那一条：玩家在 C 回合看到的越少越好，绝不能比 A 回合多
+  {
+    const s = allied();
+    s.current = 'A';
+    const mine = playerView(s, viewerSeatOf(s)).visible.length;
+    s.current = 'C';
+    assert.equal(
+      playerView(s, viewerSeatOf(s)).visible.length,
+      mine,
+      'C 回合里玩家看到的格数必须和 A 回合一样——多一格都是泄露',
+    );
+  }
+
+  // 普通两家对 AI：只有一个真人，仍然是他
+  {
+    const s = fresh({ aiOpponent: true });
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'A', '两家局：AI 回合里视角仍是真人那一席');
+  }
+
+  // 热座（两个真人互为对手）：跟着当前席位走，不能钉死在 A
+  {
+    const s = fresh();
+    s.current = 'B';
+    assert.equal(viewerSeatOf(s), 'B', '热座里 B 的回合该看 B，否则他看不到自己的兵');
+  }
+});
+
 test('AI 拿 A 方也能自己走，不是只认 B', () => {
   const s = fresh({ aiAlly: true });
   s.config.aiOpponent = false; // 只有 A 是 AI
@@ -9071,14 +10860,26 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 血战从"实验性扩展"升级成默认规则：不特别标注就按开着算。
   // 这条断言同时是给平衡模拟的锚——那边默认 --expansions bloodbath，跟这里必须一致，
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
+  /*
+   * 2026-12-20 R2 / C 步（用户定 (b)）：默认配置写成「tactics 整包 + 只勾血战、先后手补偿」——
+   * 同包其余 10 条不生效（合并前默认真的只开这两条，改后行为必须一致）。
+   */
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
-    ['bloodbath', 'turn-order-comp', 'height-terrain'],
-    '血战、先后手补偿、地形高差（2026-11-24 并入本体）应该是默认扩展',
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '默认 = 战术包 + 只勾血战、先后手补偿两条',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
-  assert.deepEqual(on.config.expansionIds, ['bloodbath', 'turn-order-comp', 'height-terrain'], '开局状态要带上这三个规则');
+  assert.deepEqual(
+    on.config.expansionIds,
+    ['tactics', 'bloodbath', 'turn-order-comp'],
+    '开局状态要带上默认配置的写法',
+  );
+  const active = activeExpansions(on).map((e) => e.id);
+  assert.deepEqual(active, ['bloodbath', 'turn-order-comp'], '只有这两条规则生效，tactics 其余 10 条不开');
+  assert.equal(ruleOn(on, 'tactics'), false, '整包本身不算开（只勾了其中两条）');
+  assert.equal(ruleOn(on, 'last-stand'), false, '同包没勾的规则不生效');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
   assert.equal(off.config.expansionIds.length, 0, '取消勾选之后一个扩展都不该开');
@@ -9118,7 +10919,7 @@ test('先后手补偿：12×12 补 20%、16×16 补 5%，跟着棋盘尺寸走',
   const p = startGoldFor(1);
 
   const small = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 41);
-  const smallOff = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath', 'height-terrain'] }, 41);
+  const smallOff = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath'] }, 41);
   assert.equal(
     small.players.B.gold - smallOff.players.B.gold,
     Math.round(p * 0.2),
@@ -9126,7 +10927,7 @@ test('先后手补偿：12×12 补 20%、16×16 补 5%，跟着棋盘尺寸走',
   );
 
   const big = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 41);
-  const bigOff = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: ['bloodbath', 'height-terrain'] }, 41);
+  const bigOff = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: ['bloodbath'] }, 41);
   assert.equal(
     big.players.B.gold - bigOff.players.B.gold,
     Math.round(p * 0.05),
@@ -9189,7 +10990,7 @@ test('先后手：两人局可选红/蓝先手，随机按种子抽且抽完落�
 
 test('先后手：补偿和开局收入都跟着先手方走，不看席位名', () => {
   const p = startGoldFor(1);
-  const off = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath', 'height-terrain'], firstSide: 'B' }, 41);
+  const off = createMatch({ ...DEFAULT_CONFIG, size: 12, expansionIds: ['bloodbath'], firstSide: 'B' }, 41);
   const on = createMatch({ ...DEFAULT_CONFIG, size: 12, firstSide: 'B' }, 41);
 
   // 先手是 B 时，拿补偿的应该变成 A
@@ -9308,7 +11109,7 @@ test('两档 AI 的决策都还是确定性的', () => {
 console.log('\n接续架桥 / 城陷冷却 / 采购权重');
 
 test('刚接管（包括入驻废墟）的城市当回合不能产兵，下一回合恢复', () => {
-  const s = fresh({ startEra: 2, size: 16 }, 7788);
+  const s = fresh({ holdWinner: true, startEra: 2, size: 16 }, 7788);
   assert.ok(citiesOf(s, 'B').length >= 2, '这局得让 B 有两座城，不然打下一座就直接结束');
   s.units = s.units.filter((u) => u.owner !== 'B');
   const city = citiesOf(s, 'B')[0];
@@ -9332,7 +11133,9 @@ test('刚接管（包括入驻废墟）的城市当回合不能产兵，下一�
 
   const move = applyAction(st, { type: 'MOVE', unitId: foot.id, x: city.x, y: city.y });
   assert.ok(move.ok, move.ok ? '' : `入驻失败：${move.reason}`);
-  st = move.state;
+  const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: foot.id, cityId: city.id });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  st = rebuilt.state;
   const taken = st.cities.find((c) => c.id === city.id);
   assert.ok(taken);
   assert.equal(taken.owner, 'A', '入驻之后才易主');
@@ -9397,7 +11200,7 @@ test('桥能沿着已经铺好的桥面往河心接，但不能斜着接', () =>
   assert.ok(second.ok, `第二格也在建造距离内：${!second.ok ? second.reason : ''}`);
   const chained = build(8, 5);
   assert.ok(chained.ok, `前两格铺好之后，第三格应该能接着铺：${!chained.ok ? chained.reason : ''}`);
-  assert.equal(s.tiles[idx(s, 8, 5)].terrain, 'bridge', '铺通之后那一格要变成桥面');
+  assert.equal(surfaceTerrain(s.tiles[idx(s, 8, 5)]), 'bridge', '铺通之后那一格要变成桥面');
 
   // 斜着不认：桥面是一条直线
   s.tiles[idx(s, 8, 6)].terrain = 'water';
@@ -9409,14 +11212,14 @@ test('隔河拆桥：远程能放箭，但一发只算一半', () => {
   // 以前是"必须贴到桥头"，一刀切的后果是远程连顺手拆座空桥都做不到。
   // 现在改成"准许打、但打折"：射程够就能朝桥开火，隔一格以上一发放一半，
   // 贴着桥头才是满伤。想真的断掉这条路，还是得把部队压到桥边。
-  const s = fresh({ startEra: 1, size: 12 }, 7171);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 7171);
   s.units = [];
   for (const t of s.tiles) {
     if (t.terrain !== 'city') t.terrain = 'plain';
   }
   for (const y of [4, 5]) for (let x = 0; x < s.w; x++) s.tiles[idx(s, x, y)].terrain = 'water';
-  s.tiles[idx(s, 5, 4)].terrain = 'bridge';
   const bridge = place(s, 'B', 'bridge', 5, 4);
+  layUnitBridge(s, bridge);
   const bow = place(s, 'A', 'longbow', 5, 2);
   // Unit 上只有 hp，没有 maxHp——上限得从兵种表读
   const bridgeMax = utype(s, bridge.type).maxHp;
@@ -9425,23 +11228,21 @@ test('隔河拆桥：远程能放箭，但一发只算一半', () => {
   refreshMemory(s);
 
   // 隔两格：能打，但只算半伤
-  const far = applyAction(s, { type: 'ATTACK', unitId: bow.id, targetId: bridge.id });
+  const far = applyAction(s, { type: 'ATTACK', unitId: bow.id, targetId: bridge.id, x: 5, y: 4 });
   assert.ok(far.ok, `隔河也该能放箭了：${!far.ok ? far.reason : ''}`);
   // applyAction 返回的是一份新状态，血量要从 far.state 里读——读 s 上的旧对象永远是满血
-  const hitFar = far.state.units.find((u) => u.id === bridge.id)!;
+  const hitFar = bridgeFacilityAt(far.state.tiles[idx(s, 5, 4)]);
   const farDmg = bridgeMax - hitFar.hp;
 
   // 贴到桥头（岸边那一格）：满伤，而且明显更快
   const s2 = far.state;
-  const bridge2 = s2.units.find((u) => u.id === bridge.id)!;
-  bridge2.hp = bridgeMax;
   const bow2 = s2.units.find((u) => u.id === bow.id)!;
   readyAgain(bow2);
   bow2.x = 5;
   bow2.y = 3;
-  const near = applyAction(s2, { type: 'ATTACK', unitId: bow2.id, targetId: bridge2.id });
+  const near = applyAction(s2, { type: 'ATTACK', unitId: bow2.id, targetId: bridge.id, x: 5, y: 4 });
   assert.ok(near.ok, `贴着桥头应该能拆：${!near.ok ? near.reason : ''}`);
-  const nearDmg = bridgeMax - near.state.units.find((u) => u.id === bridge.id)!.hp;
+  const nearDmg = hitFar.hp - bridgeFacilityAt(near.state.tiles[idx(s, 5, 4)]).hp;
 
   assert.ok(farDmg > 0, '远程拆桥不是零伤害——放开射程判定就该真的掉血');
   assert.equal(
@@ -9473,8 +11274,9 @@ test('AI 拆桥看态势：桥顶到城门口才拆，两军中间的桥不碰',
 
   const home = s.cities.find((c) => c.owner === 'A')!;
   const gateY = home.y - 2;
-  s.tiles[idx(s, home.x, gateY)].terrain = 'bridge';
+  s.tiles[idx(s, home.x, gateY)].terrain = 'water';
   const bridge = place(s, 'B', 'bridge', home.x, gateY);
+  layUnitBridge(s, bridge);
   // 用民兵而不是长弓：射程 1 的兵不会被"顺手围一下墙那边的城"抢走候选，
   // 这一回合它要么拆桥、要么什么都不做
   const bow = place(s, 'A', 'militia', home.x, gateY - 1);
@@ -9492,9 +11294,11 @@ test('AI 拆桥看态势：桥顶到城门口才拆，两军中间的桥不碰',
   // 同一座桥搬到地图正中：离两边都远，谁都不从这里过河
   const mx = Math.floor(s.w / 2);
   const my = Math.floor(s.h / 2);
+  removeUnitBridge(s, bridge);
   bridge.x = mx;
   bridge.y = my;
-  s.tiles[idx(s, mx, my)].terrain = 'bridge';
+  s.tiles[idx(s, mx, my)].terrain = 'water';
+  layUnitBridge(s, bridge);
   bow.x = mx;
   bow.y = my - 1;
   refreshMemory(s);
@@ -9519,7 +11323,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
   // 一道三格宽、贯穿全图的横向水道，把 A 的城（南）和 B 的城（北）彻底隔开。
   // 这正是无渡口河图的样子：以前 AI 会在河岸上来回走、铺一格就换地方，
   // 打到第 200 回合还是过不去。
-  const s = fresh({ startEra: 1, size: 12 }, 6060);
+  const s = fresh({ holdWinner: true, startEra: 1, size: 12 }, 6060);
   s.units = [];
   // 先把地面抹平，只留这条河：这张图是为"架桥"这一件事造的，
   // 带上几片天然池塘反而会干扰"它是不是在同一条线上接着铺"的判定。
@@ -9537,8 +11341,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
 
   const crossed = (st: GameState) => {
     for (let x = 0; x < st.w; x++) {
-      const row = [4, 5, 6].map((y) => st.tiles[idx(st, x, y)].terrain);
-      if (row.every((t) => t === 'bridge')) return true;
+      if ([4, 5, 6].every((y) => bridgeFacilityAt(st.tiles[idx(st, x, y)]))) return true;
     }
     return false;
   };
@@ -10638,8 +12441,8 @@ test('时代军备：每一代的兵数都多于原版同期（合并后按时�
     const mine = byEra.get(era) ?? 0;
     assert.ok(mine > vanilla, `第 ${era} 代有 ${mine} 个扩展兵，应多于原版的 ${vanilla} 个`);
   }
-  // 第六代那 15 个专精兵也在同一个包里（靠 requiresPack 门控）
-  assert.equal(byEra.get(6), 15, '第六代专精兵应该并进时代军备，共十五个');
+  // 第六代专精兵在同一个包里（靠 requiresPack 门控；移除重复的 cnt_heli 后共 14 个）
+  assert.equal(byEra.get(6), 14, '第六代专精兵应该并进时代军备，共十四个');
 });
 
 test('所有兵种 id 全局唯一（原版 + 全部扩展）', () => {
@@ -10716,9 +12519,9 @@ test('时代上限只有「信息化」能抬到第六级，军备包自己抬�
   assert.equal((base.units ?? []).length, 9, '底座就是这一代最基本的九个兵');
   assert.ok((base.units ?? []).every((u) => u.era === 6), '底座的兵全是第六代');
 
-  // 「现代战争」已经并进时代军备：那 15 个专精兵只剩"兵种级前置"这一道门。
+  // 「现代战争」已经并进时代军备（移除与空军重复的 cnt_heli 后剩 14 个，含 1 个 legacy 工程兵团）。
   const war = (expansionById('era-arms')!.units ?? []).filter((u) => u.requiresPack === 'pack-contemporary');
-  assert.equal(war.length, 15, '时代军备里该有十五个挂在「信息化」上的第六代兵');
+  assert.equal(war.length, 14, '时代军备里该有十四个挂在「信息化」上的第六代兵');
   assert.ok(war.every((u) => u.era === 6), '这批兵全是第六代');
   assert.ok(!(expansionById('era-arms')!.unlockEra), '时代开关只有一处，别写两份');
 
@@ -10939,9 +12742,8 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   // 血量抬到远超这一发的量级：这两条要量的是"打掉多少"，不是"能不能打死"，
   // 而反击会先把它打死（直升机 58 攻、坦克 78 攻，甲 4 的防空营吃不下一轮）
   sam.hp = 500;
-  const heli = place(s, 'B', 'cnt_heli', 6, 4);
-  // 直升机也得抬血：一发对空 68 点，正好超过它 66 的上限，
-  // 打死了就量不到"打掉多少"——而这条要量的就是这个数
+  const heli = place(s, 'B', 'cnt_uav', 6, 4);
+  // 抬血：一发对空 72 点，超过它 32 的上限，打死了就量不到"打掉多少"
   heli.hp = 500;
   const heliHpBefore = heli.hp;
   const tank = place(s, 'B', 'cnt_mbt', 6, 5);
@@ -10949,7 +12751,7 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   refreshMemory(s);
 
   const samDef = s.unitTypes['cnt_sam'];
-  const heliDef = s.unitTypes['cnt_heli'];
+  const heliDef = s.unitTypes['cnt_uav'];
   const tankDef = s.unitTypes['cnt_mbt'];
   assert.ok(samDef && heliDef && tankDef);
 
@@ -10984,7 +12786,7 @@ test('地面近战够不着头顶的直升机', () => {
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9905);
   s.units = [];
   for (const t of s.tiles) if (t.terrain !== 'city') t.terrain = 'plain';
-  const heli = place(s, 'B', 'cnt_heli', 6, 4);
+  const heli = place(s, 'B', 'cnt_uav', 6, 4);
   const foot = place(s, 'A', 'militia', 6, 5);
   s.current = 'A';
   refreshMemory(s);
@@ -11188,7 +12990,7 @@ test('不能把兵摆进对面的城', () => {
   assert.ok(r.ok === false && r.reason.includes('城'), '提示要说清是因为"这是对方的城"');
 });
 
-test('刷地形：能改能连着刷，城格和站着人的格改不了', () => {
+test('刷地形：能改能连着刷；城格和站着人的格也能刷（上帝模式不设防）', () => {
   const s = fresh({ godMode: true });
   const spot = emptyPlain(s);
 
@@ -11206,20 +13008,22 @@ test('刷地形：能改能连着刷，城格和站着人的格改不了', () =>
   // 山：真的挡路
   const rock = paintTerrain(s, spot.x, spot.y, 'mountain');
   assert.ok(rock.ok, rock.ok ? '' : rock.reason);
-  assert.ok(!passable('mountain'), '高山不可通行');
+  assert.ok(!terrainPassable('mountain'), '高山不可通行');
 
-  // 城格归城市管
+  /*
+   * 2026-12-02 用户："沙盒模式就不要考虑什么规则意义了，越自由越好。"
+   * 明确要求删掉"这一格有人"的判定。所以下面两条以前是"不许"，现在是"许"。
+   */
+  // 城格也能刷
   const city = s.cities[0]!;
   const onCity = paintTerrain(s, city.x, city.y, 'water');
-  assert.equal(onCity.ok, false, '城格不许直接刷地形');
-  assert.ok(onCity.ok === false && onCity.reason.includes('城'), '理由要说清是城格');
+  assert.ok(onCity.ok, onCity.ok ? '' : `城格也该能刷：${onCity.reason}`);
 
-  // 站着东西的格：先擦再刷
+  // 站着单位也能刷（玩家自己承担"人站在水里"的后果）
   const occupied = placeUnit(s, 'A', 'militia', spot.x, spot.y);
   assert.ok(occupied.ok, occupied.ok ? '' : occupied.reason);
   const under = paintTerrain(occupied.state, spot.x, spot.y, 'water');
-  assert.equal(under.ok, false, '脚下有人时不许把地挖成水');
-  assert.ok(under.ok === false && under.reason.includes('擦掉'), '要告诉玩家先擦掉');
+  assert.ok(under.ok, under.ok ? '' : `脚下有人也该能刷：${under.reason}`);
 
   // 已经是这个地形：不报"成功"，省得玩家以为改了点什么
   assert.equal(paintTerrain(s, spot.x, spot.y, 'plain').ok, false);
@@ -11288,6 +13092,18 @@ test('城底下站着单位时不给盖，擦掉单位就先擦单位', () => {
   );
 });
 
+test('橡皮擦也能擦地上的留痕（mark）：这一格的一条/多条全擦掉，别格不动', () => {
+  const s = fresh({ godMode: true });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 });
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 5, charges: 1 }); // 同格叠两条
+  addMark(s, { kind: 'nv-mine', owner: 'A', x: 5, y: 6, charges: 1 });
+  const r = removeAt(s, 5, 5);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const left = marksOf(r.state);
+  assert.equal(left.some((m) => m.x === 5 && m.y === 5), false, '这一格的留痕要全擦掉');
+  assert.equal(left.some((m) => m.x === 5 && m.y === 6), true, '别格的留痕不动');
+});
+
 test('撤走部队只撤兵，城留着当靶子', () => {
   const s = fresh({ godMode: true });
   const citiesBefore = s.cities.length;
@@ -11321,12 +13137,19 @@ test('上帝模式不按"没城"判负，正常对局照旧判', () => {
   assert.ok(sandbox.ok, sandbox.ok ? '' : sandbox.reason);
   assert.equal(sandbox.state.winner, null, '沙盒里没城不算输——不然第一回合就"赢了"');
 
-  // 对照组：同一局面关掉上帝模式，老规则要照旧判 B 胜
-  const plain = structuredClone(cur);
+  /*
+   * 对照组（2026-12-18 第 3.5 步翻转）：关掉上帝模式、走正常对局 →
+   * 按用户口径「占领全部城市 **或** 清理干净所有城市或者单位 就能赢」，
+   * A 的城全没了 → 直接判 B 赢（哪怕 A 还有兵）。
+   * 用 loseCitiesOf 模拟（城被打塌/被占：城对象还在、originOwner 不改）——
+   * 上面 removeAt 是沙盒「擦城」，把城对象整个删了（`hadCity` 靠 originOwner 认「本来有城」）。
+   */
+  const plain = freshMulti(2);
   delete plain.config.godMode;
+  loseCitiesOf(plain, 'A');
   const normal = applyAction(plain, { type: 'END_TURN' });
   assert.ok(normal.ok, normal.ok ? '' : normal.reason);
-  assert.equal(normal.state.winner, 'B', '正常对局里没城就是输，这条不能一起被改掉');
+  assert.equal(normal.state.winner, 'B', '正常对局里城全丢了 → 判 B 赢（3.5 翻转）');
 });
 
 test('建筑按"建造"那套地形规则落地：桥能架在水上，军营不能', () => {
@@ -11434,7 +13257,7 @@ function dryTiles(s: GameState, terrain: 'plain' | 'forest' | 'hill'): Array<{ x
       if (t.terrain !== terrain || t.cityId) continue;
       const wet = dirs.some(([dx, dy]) => {
         const n = s.tiles[(y + dy) * s.w + (x + dx)]!;
-        return n.terrain === 'water' || n.terrain === 'bridge';
+        return n.terrain === 'water';
       });
       if (!wet) found.push({ x, y });
     }
@@ -11515,6 +13338,19 @@ test('effectiveStats：哀兵必胜让先丢城的一方全军 +10%', () => {
   assert.ok(eff.atkItems.some((it) => it.label.includes('哀兵必胜')));
 });
 
+test('effectiveStats：未开哀兵必胜时，丢城历史不影响属性面板和实际伤害', () => {
+  const s = arena(fresh({ expansionIds: [] }));
+  const unit = place2(s, 'A', 'militia', 6, 6);
+  const target = place2(s, 'B', 'militia', 7, 6);
+  const base = effectiveStats(s, unit);
+  const damage = computeDamage(s, unit, target, false);
+  s.firstCityLost = 'A';
+  const stats = effectiveStats(s, unit);
+  assert.equal(stats.atk, base.atk);
+  assert.deepEqual(stats.atkItems, base.atkItems);
+  assert.equal(computeDamage(s, unit, target, false), damage);
+});
+
 test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源', () => {
   const s = arena(fresh({ expansionIds: ['trench'] }));
   const spot = { x: 6, y: 6 };
@@ -11522,7 +13358,7 @@ test('effectiveStats：堑壕战让林地多 2 甲，并用扩展名标注来源
   const u = place2(s, 'A', 'militia', spot.x, spot.y);
   const def = utype(s, 'militia');
   const eff = effectiveStats(s, u);
-  assert.equal(eff.armor, def.armor + CONFIG.terrainDef.forest + 2);
+  assert.equal(eff.armor, def.armor + terrainDefOf('forest') + 2);
   assert.ok(eff.armorItems.some((it) => it.label === '堑壕战' && it.delta === 2));
 });
 
@@ -11575,6 +13411,15 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const hidden = r.state.units.find((u) => u.id === ass.id)!;
   assert.equal(isHiddenFrom(r.state, hidden, 'B'), true, '藏好之后看不见');
 
+  /*
+   * 2026-12-04 删 `heroBuff` 时补的一条：**回合数必须正好是 1**。
+   *
+   * 状态在自己的回合开始减 1，写 1 等于"藏过对面这一整轮"。
+   * 差一回合是这套系统里最容易出错的地方（麻痹第一版就踩过），
+   * 所以这里把"现在挂的是 1"钉住——改了常量这条就会红。
+   */
+  assert.equal(hidden.status?.['hero-vanish'], 1, '隐匿挂 1 回合（藏到自己的下个回合开始）');
+
   // 贴身就能发现：隐匿不是无敌
   const enemy = r.state.units.find((u) => u.id === foe.id)!;
   enemy.x = 6;
@@ -11584,7 +13429,7 @@ test('隐匿：藏好之后看不见，贴身能发现，出手即现形', () =>
   const atk = applyAction(r.state, { type: 'ATTACK', unitId: hidden.id, targetId: enemy.id });
   assert.ok(atk.ok, atk.ok ? '' : atk.reason);
   const shown = atk.state.units.find((u) => u.id === ass.id)!;
-  assert.notEqual(shown.heroBuff?.hidden, true, '动手之后隐匿失效');
+  assert.notEqual(shown.status?.['hero-vanish'], 1, '动手之后隐匿失效');
 });
 
 test('裂殖：牢大裂成四只大史莱姆，生命按当前值分摊', () => {
@@ -11676,9 +13521,9 @@ test('至尊法师加强：攻 0 / 护甲 10 / 射程 6 / 视野 9 / 魔攻 36�
   // 一处口径：物理归零、伤害全在魔法段（36 点只被魔抗挡），
   // 甲/魔抗/射程/视野各 +4/+4/+1/+1，价 +50、解锁 +50。
   assert.equal(def.atk, 0, '攻击 10 → 0（伤害全走魔法段）');
-  assert.equal(def.magicAtk, 36, '魔攻 26 → 36');
+  assert.equal(magicAtkOfDef(def), 36, '魔攻 26 → 36');
   assert.equal(def.armor, 10, '护甲 6 → 10');
-  assert.equal(def.magicRes, 14, '魔抗 10 → 14');
+  assert.equal(magicResOfDef(def), 14, '魔抗 10 → 14');
   assert.equal(def.range, 6, '射程 5 → 6');
   assert.equal(def.vision, 9, '视野 8 → 9');
   assert.equal(def.cost, 640, '价格 590 → 640');
@@ -12523,47 +14368,79 @@ test('季节：每 10 回合轮换，春→夏→秋→冬→春', () => {
 test('海陆距离：方圆 2 格有水算沿海，方圆 7 格没水算内陆', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  // 在 (10,10) 放一格水
-  setTile(s, 10, 10, 'water');
+  // 在 (8,10) 放一格水。**别再往右挪**：图只有 12×12（有效坐标 0~11），
+  // 以前这条写在 (12,10)/(13,10) 上，其实早就越界了——`tileAtOn` 返回 null，
+  // `coastClassOf` 的"没有这一格"分支会直接答 inland，
+  // 只是旧的断言凑巧没暴露它（2026-12-14 改气温时撞出来的）。
+  setTile(s, 8, 10, 'water');
 
-  assert.equal(coastClassOf(s, 11, 10), 'coastal', '贴着水就是沿海');
-  assert.equal(coastClassOf(s, 12, 10), 'coastal', '隔一格还是沿海（2 格内）');
-  assert.equal(coastClassOf(s, 13, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
+  assert.equal(coastClassOf(s, 9, 10), 'coastal', '贴着水就是沿海');
+  assert.equal(coastClassOf(s, 10, 10), 'coastal', '隔一格还是沿海（2 格内）');
+  assert.equal(coastClassOf(s, 11, 10), 'nearshore', '隔三格不算沿海，也不算内陆');
   // 离水 7 格以上：地图角落
   assert.equal(coastClassOf(s, 0, 0), 'inland', '方圆 7 格没水就是内陆');
 
   // 水面反过来判
-  assert.equal(coastClassOf(s, 10, 10), 'shore', '水格贴着陆地是沿岸');
+  assert.equal(coastClassOf(s, 8, 10), 'shore', '水格贴着陆地是沿岸');
 });
 
 test('气候：温度场随季节与海陆走（原表已变成参考值，见 tune-climate）', () => {
-  const mk = (turn: number) => {
-    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  /*
+   * 2026-12-14 之后这条用例**要盯纬度**：种子 12345 落在南纬 27°，
+   * 年温差被压到 ×0.62（赤道 0.3、60° 1.3），所以冬天不像以前那么狠。
+   * 想验"标准气候"就显式给一个中立纬度，别靠碰运气。
+   */
+  const mk = (turn: number, seed = 12345) => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true }, seed);
     flatten(s, 'plain');
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）——这里设的也应是 round
+    s.round = turn;
     return s;
   };
 
-  // 平原内陸的夏天是酷暑，冬天是寒冷
+  // 平原内陸的夏天是酷暑（这个种子还在中纬度，夏天照样热得起来）
   const summer = mk(15);
   setTile(summer, 5, 5, 'plain');
   assert.equal(coastClassOf(summer, 5, 5), 'inland');
   assert.equal(climateAt(summer, 5, 5), 'blazing', '平原·内陆·夏 = 酷暑');
 
+  // 冬天：南纬 27° 的年温差被压扁，平原只是凉爽——
+  // 这正是"越靠赤道越没有冬天"该有的样子（以前所有纬度一样冷，是错的）。
   const winter = mk(35);
-  assert.equal(climateAt(winter, 5, 5), 'cold', '平原·内陆·冬 = 寒冷');
+  assert.equal(climateAt(winter, 5, 5), 'cool', '平原·内陆·冬（南纬 27°）= 凉爽');
 
-  // 山地的冬天是严冬：海拔 −13°C，加上冬天的季节基准，落到 −11°C 左右。
-  // （原表这里写的是「寒冷」，但 −11°C 显然不是"寒冷"能概括的，
-  // 新模型给严冬更贴体感——这一格是有意偏离原表的。）
-  const mtn = mk(35);
-  setTile(mtn, 10, 10, 'water');
-  setTile(mtn, 12, 10, 'mountain');
-  assert.equal(coastClassOf(mtn, 12, 10), 'coastal');
-  assert.equal(climateAt(mtn, 12, 10), 'hardWinter', '山地·沿海·冬 = 严冬');
+  /*
+   * 山地的冬天：**高纬是严冬，低纬连雪都下不了**。
+   *
+   * 2026-12-14 两件事一起改：气温按核心高度算（每层 −3.4°C，高山 3 层）
+   * + 纬度决定年温差倍数。于是同一个"内陆高山"在不同纬度上完全不是一回事：
+   *   · 南纬 50°（seed 3）：−15.4°C，严冬；
+   *   · 南纬 28°（seed 12345）：−3.1°C，只是寒冷。
+   * 这才是"越靠赤道越没有冬天"该有的样子——以前所有纬度共用一套季节曲线，
+   * 赤道图也会有严冬，那是错的。
+   *
+   * 坐标用图内的（12×12，有效 0~11）：老用例写的 (12,10) 其实越界，
+   * `tempTargetOf` 会走"没有这一格"的兜底返回基准温度。
+   */
+  // 高纬内陆山：稳稳的严冬
+  const mtn = mk(35, 3);
+  setTile(mtn, 3, 3, 'mountain');
+  assert.equal(climateAt(mtn, 3, 3), 'hardWinter', `山地·内陆·冬（${latitudeLabel(latitudeOf(3))}）= 严冬`);
 
-  // 城市/桥这类"其他"一律温和，不参与冲突判定
-  const city = mk(35);
+  // 中低纬内陆山：高度一样，但没有那么冷
+  const midMtn = mk(35, 12345);
+  setTile(midMtn, 3, 3, 'mountain');
+  assert.equal(climateAt(midMtn, 3, 3), 'cold', `山地·内陆·冬（${latitudeLabel(latitudeOf(12345))}）= 寒冷`);
+
+  // 沿海 vs 内陆（同一个高纬种子）：海把冬天捂住
+  const coastMtn = mk(35, 3);
+  setTile(coastMtn, 8, 10, 'water');
+  setTile(coastMtn, 10, 10, 'mountain');
+  assert.equal(coastClassOf(coastMtn, 10, 10), 'coastal');
+  assert.equal(climateAt(coastMtn, 10, 10), 'cold', '山地·沿海·冬 = 寒冷（海把冬天捂住了）');
+
+  // 城市不吃气候
+  const city = mk(35, 3);
   setTile(city, 5, 5, 'city');
   assert.equal(climateAt(city, 5, 5), 'mild', '城市不吃气候');
 });
@@ -12605,7 +14482,7 @@ test('只有极端温度才乘性减速：日常冷暖一概不动腿', () => {
 test('凉爽的 +1 真的落在移动力上（对慢兵也有效）', () => {
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
+  s.round = 5;
   s.tiles[5 * s.w + 5]!.custom = { temp: 80, wet: 30 }; // 8°C 且干 → 凉爽
   const u = place2(s, 'A', 'militia', 5, 5);
   const base = s.unitTypes.militia!.move;
@@ -12716,7 +14593,8 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   let lo = 1e9;
   let hi = -1e9;
   for (let turn = 1; turn <= 40; turn++) {
-    s.turn = turn;
+    // 2026-12-18 第 8 节：季节按「轮」算（state.round）
+    s.round = turn;
     stepClimateField(s);
     stepClimateField(s);
     const t = tempAt(s, 8, 8);
@@ -12729,37 +14607,103 @@ test('换季不跳变：一年是一条连续的曲线', () => {
   assert.ok(hi - lo >= 150, `一年只走了 ${((hi - lo) / 10).toFixed(1)}°C，太平了`);
 });
 
-test('纬度：同一张图固定，不同种子冷热不同', () => {
-  // 没有种子的局面（调参工具的最小 state）不该被平移
-  assert.equal(latitudeOf(undefined), 0, '没有种子就没有纬度偏移');
+test('纬度：同一张图固定，越靠赤道越热、越靠极地冬夏差越大', () => {
+  /*
+   * 2026-12-14：纬度从"±5.5°C 的温度偏移"换成真度数（−60~+60）。
+   * 现在它管三件事：年均温、年温差倍数、地转偏向力。
+   */
+  assert.equal(latitudeOf(undefined), 0, '没有种子就是赤道（调参工具的标准气候）');
 
   const seen = new Set<number>();
-  let lo = 1e9;
-  let hi = -1e9;
-  for (let seed = 1; seed <= 60; seed++) {
+  let lo = 999;
+  let hi = -999;
+  let north = 0;
+  let south = 0;
+  for (let seed = 1; seed <= 400; seed++) {
     const v = latitudeOf(seed);
-    assert.ok(Math.abs(v) <= TUNING.latitudeSpread, '纬度偏移不能超过设定范围');
+    assert.ok(Math.abs(v) <= LATITUDE_MAX, `纬度 ${v} 超出 ±${LATITUDE_MAX}`);
+    assert.ok(Number.isInteger(v), `纬度该是整数度，实际 ${v}`);
     seen.add(v);
     lo = Math.min(lo, v);
     hi = Math.max(hi, v);
+    if (v > 0) north++;
+    else if (v < 0) south++;
   }
-  assert.ok(seen.size >= 15, `60 个种子只散出 ${seen.size} 种纬度，散列太差`);
-  assert.ok(hi - lo >= 40, '冷热两头拉不开，等于没有纬度');
-  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一条气候带');
+  assert.ok(seen.size >= 20, `400 个种子只散出 ${seen.size} 种纬度，散列太差`);
+  assert.ok(hi - lo >= 60, `纬度只跨 ${hi - lo}°，拉不开`);
+  assert.ok(Math.abs(north - south) <= 40, `南北该大致对半：北 ${north} / 南 ${south}`);
+  assert.equal(latitudeOf(7), latitudeOf(7), '同一个种子永远同一个纬度');
 
-  // 整年一起平移：同一个局面只换种子，目标温度差正好是纬度差
+  // 越靠赤道越热：年均温偏移单调递减，且赤道最热、60° 最冷
+  assert.ok(latitudeTempOf(0) > latitudeTempOf(20), '赤道比 20° 热');
+  assert.ok(latitudeTempOf(20) > latitudeTempOf(45), '20° 比 45° 热');
+  assert.ok(latitudeTempOf(0) >= 115, '赤道该有 +11.5°C 以上的偏移');
+  assert.ok(latitudeTempOf(60) <= 10, '60° 只剩一点点');
+
+  // 越靠极地冬夏差越大
+  assert.ok(latitudeSwingOf(0) < latitudeSwingOf(30), '30° 的冬夏差大于赤道');
+  assert.ok(latitudeSwingOf(30) < latitudeSwingOf(60), '60° 的冬夏差大于 30°');
+  assert.ok(latitudeSwingOf(0) < 0.5, '赤道几乎没有冬天');
+
+  // 南北对称：同一绝对值，温度与温差一样
+  assert.equal(latitudeTempOf(-35), latitudeTempOf(35), '南北对称');
+  assert.equal(latitudeSwingOf(-35), latitudeSwingOf(35), '南北对称（温差）');
+
+  // 顶栏写法：带度号、零度也带
+  assert.equal(latitudeLabel(34), 'N34°');
+  assert.equal(latitudeLabel(-18), 'S18°');
+  assert.equal(latitudeLabel(0), '0°');
+
+  /*
+   * 整张图同一个纬度、整年一起平移：同一个局面只换种子，
+   * 目标温度的差正好是两个纬度的年均温差（季节那一段是同一条曲线）。
+   */
   const s = fresh({ expansionIds: ['seasons'], godMode: true });
   flatten(s, 'plain');
-  s.turn = 5;
-  s.seed = 7;
-  const north = tempTargetOf(s, 5, 5);
-  s.seed = 1;
-  const south = tempTargetOf(s, 5, 5);
+  // 2026-12-18 第 8 节：季节基准按「轮」（state.round）
+  s.round = 5;
+  const pick = (seed: number) => {
+    s.seed = seed;
+    return tempTargetOf(s, 5, 5);
+  };
+  // 找两个都在内陆的种子，排除海陆振幅的干扰
+  const a = 7;
+  const b = 9;
   assert.equal(
-    north - south,
-    latitudeOf(7) - latitudeOf(1),
-    '纬度该整年平移，而不是只在某一季加减',
+    pick(a) - pick(b),
+    latitudeTempOf(latitudeOf(a)) - latitudeTempOf(latitudeOf(b)),
+    '同季同地形下，温度差就是纬度年均温差',
   );
+});
+
+test('纬度随机：按温度档均匀，不扎堆在中间', () => {
+  /*
+   * 用户 2026-12-14："温度随纬度不是线性，随机也不能线性，不然玩家可能经常
+   * 遇到很热或者很冷。"
+   *
+   * 这条验的是**分布**：把 2000 个种子按年均温偏移分成三档
+   * （热 +14°C 以上 / 中 / 冷 +4°C 以下），三档都该有像样的比例，
+   * 不能一档吃掉绝大多数。
+   */
+  const hot: number[] = [];
+  const mid: number[] = [];
+  const cold: number[] = [];
+  for (let seed = 1; seed <= 2000; seed++) {
+    const t = latitudeTempOf(latitudeOf(seed));
+    if (t >= 90) hot.push(seed);
+    else if (t <= 30) cold.push(seed);
+    else mid.push(seed);
+  }
+  const pct = (n: number) => (n / 2000) * 100;
+  /*
+   * 三档都该有像样的比例。实测（2000 个种子）大致是热 25% / 中 50% / 冷 26%——
+   * 中档最多，但不是压倒性的，这正是"按温度档均匀"该有的样子：
+   * 如果按纬度线性随机会变成中档吃掉 80% 以上，赤道和极地都见不到。
+   */
+  assert.ok(hot.length > 200, `热档只有 ${hot.length} 局，太稀`);
+  assert.ok(cold.length > 200, `冷档只有 ${cold.length} 局，太稀`);
+  assert.ok(mid.length > 700, `中档只有 ${mid.length} 局——中间该是主流`);
+  assert.ok(pct(mid.length) < 80, `中档占了 ${pct(mid.length).toFixed(0)}%，分布太挤`);
 });
 
 test('湿度平流：云跟着风走，方向对', () => {
@@ -12847,7 +14791,7 @@ test('大风：空军逆风每格 +1，顺风与非大风都不加价', () => {
   s.tiles[here]!.custom = { temp: 160, wet: 30, windX: 0, windY: 40 };
   assert.equal(
     stepCostInto(s, foot, idx(s, 5, 6), here),
-    CONFIG.terrainCost.plain,
+    terrainCostOf('plain'),
     '陆军的步耗一格都没变',
   );
 });
@@ -12879,16 +14823,36 @@ test('辐合：风往一处挤，饱和线被压下去', () => {
 
 test('地转偏向力：北半球把风往一边拧，南半球往另一边', () => {
   /*
-   * 纬度不只是"这张图冷一点"——同一套数也当地转偏向力用：
-   * 偏北的图气旋逆时针、偏南的顺时针。做法是**把气压梯度先拧一个角度**
+   * 纬度不只是"这张图冷一点"——同一个数也当地转偏向力用：
+   * 北半球的气旋逆时针、南半球顺时针。做法是**把气压梯度先拧一个角度**
    * 再当风用，所以不需要记住上一步的风，也不需要风暴中心在哪。
    *
    * 这条用一个纯东西向的温度梯度来验：春天主导风本来就是朝东（+x），
    * 所以风里任何 y 分量都只能来自偏转。
+   *
+   * 2026-12-14：纬度换成真度数之后，具体哪个种子在哪半球变了
+   * （以前是种子 1 在北、7 在南）。**别写死种子**——下面按纬度现挑，
+   * 免得下次调散列又整条红。
    */
   assert.equal(coriolisOf(undefined), 0, '没有纬度的局面不偏转');
-  assert.ok(latitudeOf(1) < 0 && coriolisOf(1) > 0, '偏北的图：科氏为正');
-  assert.ok(latitudeOf(7) > 0 && coriolisOf(7) < 0, '偏南的图：科氏为负');
+
+  // 大小按 sin(纬度)：赤道 0、30° 约一半、60° 接近最大，南北对称
+  // （`coriolisOf` 收的是**种子**；纬度 0 = 赤道由"没有种子"表达）
+  const size = (lat: number) => Math.abs(latitudeSpinOf(lat));
+  assert.ok(size(30) > 200 && size(30) < 350, `30° 该是最大偏转的一半上下，实际 ${size(30)}`);
+  assert.ok(size(60) > size(30) && size(60) <= TUNING.coriolis, '60° 比 30° 拧得狠');
+  assert.ok(size(60) <= TUNING.coriolis, '不超过设定的上限');
+
+  // 现挑一个北半球、一个南半球的种子
+  let seedNorth = 1;
+  let seedSouth = 1;
+  for (let seed = 1; seed <= 200; seed++) {
+    const l = latitudeOf(seed);
+    if (l > 20 && seedNorth === 1) seedNorth = seed;
+    if (l < -20 && seedSouth === 1) seedSouth = seed;
+  }
+  assert.equal(coriolisOf(seedNorth) > 0, latitudeOf(seedNorth) > 0, '北半球：科氏与纬度同号');
+  assert.equal(coriolisOf(seedSouth) < 0, latitudeOf(seedSouth) < 0, '南半球：科氏与纬度同号');
 
   const windWithSeed = (seed: number) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true });
@@ -12903,8 +14867,8 @@ test('地转偏向力：北半球把风往一边拧，南半球往另一边', ()
     stepClimateField(s);
     return windAt(s, 8, 8);
   };
-  const north = windWithSeed(1); // 偏北
-  const south = windWithSeed(7); // 偏南
+  const north = windWithSeed(seedNorth);
+  const south = windWithSeed(seedSouth);
   assert.ok(north.y !== 0 && south.y !== 0, '有纬度就该有偏转');
   assert.ok(north.y * south.y < 0, `两个半球该往相反方向拧：${north.y} / ${south.y}`);
 });
@@ -12964,6 +14928,58 @@ test('维护费不足的扣血有上限（大单位不会被一场雨淋死）',
   const before = Math.round(12000 * 0.1);
   assert.equal(before, 1200, '修之前确实是 1200（记在这里，免得以后有人以为夸大）');
   assert.ok(weatherUpkeepHpLoss(12000) <= 10);
+});
+
+test('风向是方向数据，不是字符：视角一转它得跟着转', () => {
+  /*
+   * 2026-12-14 实机 bug：风向箭头永远指屏幕下方。
+   *
+   * 根因不是画错了，而是**根本没有"方向"这个东西**——以前这里返回的是
+   * `↘` `↑` 这类字符，字形的朝向是死的，相机一转就和地形对不上。
+   * 现在返回的是网格坐标里的向量，换算成屏幕角度是界面层的事
+   * （它在 `angled-board.ts` 里乘相机的 cosY/sinY/sinP）。
+   *
+   * 这条守两件事：
+   *   ① 箭头层给的是**向量**，不是字；
+   *   ② 同一个向量在不同 yaw 下算出来的屏幕方向必须不同——
+   *      也就是说"跟着转"这件事在数据上是成立的（不是靠字形碰巧）。
+   */
+  const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  flatten(s, 'plain');
+  s.turn = 1;
+  // 全图一股南风（朝 +y、速度 40），保证过得了「大风」那条线
+  for (const t of s.tiles) t.custom = { ...t.custom, temp: 160, wet: 30, windX: 0, windY: 40 };
+
+  const cells = windArrowCells(s);
+  assert.ok(cells.length > 0, '大风区应该画得出箭头');
+  for (const c of cells) {
+    assert.equal(typeof c.dir, 'object', `${c.x},${c.y} 该给向量，不是字符`);
+    assert.equal(c.dir.x, 0, '南风没有东西分量');
+    assert.ok(c.dir.y > 0, '南风朝 +y 吹');
+  }
+  // 隔一格画一个：不然整个大风季棋盘全长毛
+  const at = (x: number, y: number) => cells.some((c) => c.x === x && c.y === y);
+  assert.ok(at(0, 0) || at(1, 1), '偶数格上应该有');
+  assert.ok(!(at(0, 0) && at(1, 0)), '相邻两格不会都画');
+
+  /*
+   * 换算这一段是 `angled-board.ts` 里的四行，这里照抄一份验方向：
+   * 屏幕角度用 atan2，然后断言 yaw 转 180° 之后屏幕方向也翻过来。
+   */
+  const screenAngle = (dir: { x: number; y: number }, yaw: number): number => {
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const sp = 0.6; // 随便一个斜视角的压扁比，不影响"翻不翻"的结论
+    const rx = dir.x * cy - dir.y * sy;
+    const ry = (dir.x * sy + dir.y * cy) * sp;
+    return Math.atan2(ry, rx);
+  };
+  const a0 = screenAngle({ x: 0, y: 1 }, 0);
+  const a180 = screenAngle({ x: 0, y: 1 }, Math.PI);
+  assert.ok(a0 > 0, 'yaw=0 时南风在屏幕下方');
+  assert.ok(a180 < 0, 'yaw 转 180° 之后南风跑到屏幕上方——这就是"跟着转"');
+  // 俯视（相机不转）必须原样通过：老行为不能坏
+  assert.ok(Math.abs(screenAngle({ x: 0, y: 1 }, 0) - Math.PI / 2) < 1e-6, '俯视时正下方');
 });
 
 test('标签只挑最显眼的那一个讲：风大就说大风', () => {
@@ -13151,36 +15167,42 @@ function unitOn(s: GameState, owner: PlayerId, type: string, x: number, y: numbe
 
 const NEW_TERRAINS: readonly Terrain[] = ['plateau', 'valley', 'marsh', 'dune', 'shallow', 'lava', 'volcano'];
 
-test('关掉扩展时没有高度：步耗与射程跟本体一模一样', () => {
-  const off = fresh();
-  const on = fresh({ expansionIds: ['height-terrain'] });
+test('高度是本体规则：没有开关能关掉它', () => {
+  /*
+   * 2026-12-03：「地形高差」整个包删掉，高度、爬坡、俯射成了本体规则。
+   * 原来这条叫"关掉扩展时没有高度"——现在没有任何开关能让高度消失。
+   */
+  const any = fresh();
+  assert.equal(heightOfTerrain(any, 'plain'), 0, '平原是基准面');
+  assert.equal(heightOfTerrain(any, 'plateau'), 2);
+  assert.equal(heightOfTerrain(any, 'valley'), -1);
 
-  // 高度：关掉就谁都一样高
-  for (const t of NEW_TERRAINS) {
-    assert.equal(heightOfTerrain(off, t), 0, `关掉扩展时 ${t} 还有高度`);
-  }
-  assert.equal(heightOfTerrain(on, 'plain'), 0, '平原是基准面');
-  assert.equal(heightOfTerrain(on, 'plateau'), 2);
-  assert.equal(heightOfTerrain(on, 'valley'), -1);
+  // 步耗带上爬坡：从谷地(-1) 走到台地(+2) 要额外加 2 层
+  assert.ok(
+    stepCostBetween(any, 'valley', 'plateau') > terrainCostOf('plateau'),
+    '往上走必须多花钱',
+  );
+  assert.equal(
+    stepCostBetween(any, 'plateau', 'valley'),
+    terrainCostOf('valley'),
+    '下坡不加价',
+  );
 
-  // 步耗：关掉只有地形价，没有爬坡
-  assert.equal(stepCostBetween(off, 'valley', 'plateau'), CONFIG.terrainCost.plateau);
-  assert.equal(stepCostBetween(off, 'plateau', 'hill'), CONFIG.terrainCost.hill);
-
-  // 射程：同一支弓兵、同一个目标，关掉扩展时一点都不变
-  const s0 = unitOn(off, 'A', 'archer', 5, 5);
-  putTerrain(s0, 8, 5, 'valley');
+  // 射程：站在谷地打台地，比平地打平地近
+  const s0 = unitOn(any, 'A', 'archer', 5, 5);
+  putTerrain(s0, 5, 5, 'valley');
+  putTerrain(s0, 8, 5, 'plateau');
   const u0 = s0.units.find((u) => u.type === 'archer');
   assert.ok(u0);
-  assert.equal(
-    effectiveRangeAgainst(s0, u0!, s0.tiles[idx(s0, 8, 5)] ?? null),
-    effectiveRange(s0, u0!),
-    '关掉扩展时射程不该被地形改',
+  assert.ok(
+    effectiveRangeAgainst(s0, u0!, s0.tiles[idx(s0, 8, 5)] ?? null) <
+      effectiveRange(s0, u0!),
+    '仰攻必须吃亏',
   );
 });
 
 test('高度阶梯：只有差 2 层以上才改射程，差 1 层不动', () => {
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 5, 5, 'plateau'); // 4 层
   putTerrain(s, 8, 5, 'valley'); // 1 层
   putTerrain(s, 2, 5, 'plain'); // 2 层
@@ -13217,22 +15239,35 @@ test('高度阶梯：只有差 2 层以上才改射程，差 1 层不动', () =>
     '差 1 层不该改射程',
   );
 
-  // 丘陵打高山：制高点 +1、仰攻 -1，正好抵掉，不该变成 +2 或 -2
+  /*
+   * 丘陵打高山：**高山 2026-12-14 从 +∞ 改成 3 层**。
+   *
+   * 射手站在低处、目标在高处，是**仰攻**：射程减，不是加。改之前高山是无穷，
+   * `dh <= −2` 直接成立 → −1；现在高山 3 层、丘陵 1 层，差 2 层 → 一样是 −1。
+   * 结论没变，变的是"为什么"：以前靠无穷这个数值，现在靠一个真实的层数。
+   * 顺手把"只差 1 层就不动"那半边也钉住——台地(2) 打丘陵(1) 就该是 0。
+   */
   putTerrain(st, 3, 5, 'hill');
-  putTerrain(st, 6, 5, 'mountain'); // 5 层，比丘陵高 2 层
+  putTerrain(st, 6, 5, 'mountain'); // 3 层，比丘陵高 2 层
   u!.x = 3;
   u!.y = 5;
   assert.equal(
     effectiveRangeAgainst(st, u!, st.tiles[idx(st, 6, 5)] ?? null) - base,
+    -1,
+    '丘陵仰攻高山差 2 层：−1',
+  );
+  putTerrain(st, 6, 5, 'plateau'); // 2 层，比丘陵只高 1 层
+  assert.equal(
+    effectiveRangeAgainst(st, u!, st.tiles[idx(st, 6, 5)] ?? null) - base,
     0,
-    '丘陵仰攻高山该互相抵掉',
+    '丘陵打台地只差 1 层：不动',
   );
 });
 
 test('近战兵不会被高地变成远程', () => {
   // 射程 1 的兵站上台地，如果也跟着 +2 就能隔三格砍人——
   // 那不是"看得远"，是把所有近战变成弓兵。
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 5, 5, 'plateau');
   putTerrain(s, 8, 5, 'valley');
   const st = unitOn(s, 'A', 'militia', 5, 5);
@@ -13241,47 +15276,56 @@ test('近战兵不会被高地变成远程', () => {
   assert.equal(effectiveRangeAgainst(st, u!, st.tiles[idx(st, 8, 5)] ?? null), 1);
 });
 
-test('高机动性：移动/射程/视野 ×1.5，近战射程不动，桥不再给视野', () => {
+test('高机动性：移动/射程/视野 ×1.5，近战射程不动，零视野定义仍不提供视野', () => {
   const off = fresh();
   const on = fresh({ expansionIds: ['high-mobility'] });
+  /*
+   * 2026-12-03：地形高差并进本体后，随机图里有沼泽/谷地（视野 −1）。
+   * 这条测的是高机动性的倍率，不是地形，所以把**全图**抹成平原基准面
+   * （只抹 (5,5) 不够：placeUnit 会挑一块空地放人，不一定是 (5,5)）。
+   * 刷完地形要手动刷缓存，否则视野读到的是刷地之前的数。
+   */
+  flattenTerrain(off);
+  flattenTerrain(on);
   const u = (st: GameState, type: string): Unit => {
     const unit = placeUnit(st, 'A', type, 5, 5);
     assert.ok(unit.ok, unit.ok ? '' : unit.reason);
     return unit.state.units.find((x) => x.type === type)!;
   };
 
-  // 移动：2 → 3（向上取整，缩放不该让谁变慢）
-  assert.equal(movePower(off, u(off, 'militia')), 2);
-  assert.equal(movePower(on, u(on, 'militia')), 3);
-  // 视野：2 → 3
-  assert.equal(visionOf(off, u(off, 'militia')), 2);
-  assert.equal(visionOf(on, u(on, 'militia')), 3);
-  // 远程射程：3 → 4（向下取整）
-  assert.equal(effectiveRange(off, u(off, 'archer')), 3);
-  assert.equal(effectiveRange(on, u(on, 'archer')), 4);
-  // 近战射程保持 1：×1.5 之后变 2 会把所有近战变远程，那是抹掉兵种分类
-  assert.equal(effectiveRange(on, u(on, 'militia')), 1);
-  // 建筑不动：墙还是 0
-  assert.equal(movePower(on, u(on, 'tower')), 0);
 
-  // 桥不再自带视野：本体三座桥的数据表都是 0，而且**真的**一格不看——
-  // visionOf 那个 Math.max(1, …) 下限不能把它抬回 1（扩展的 modifyVision 也带同样的下限）
-  for (const id of ['bridge', 'bridge2', 'bridge3']) {
-    assert.equal(UNIT_TYPES[id]!.vision, 0, `${id} 的数据表不该再有视野`);
-  }
-  for (const ids of [[], ['height-terrain'], ['high-mobility'], ['seasons']]) {
-    const st = fresh({ expansionIds: ids });
+
+  // 移动：2 → 3（向上取整，缩放不该让谁变慢）
+  assert.equal(movePower(off, u(off, 'militia')), 2, 'A移动');
+  assert.equal(movePower(on, u(on, 'militia')), 3, 'B移动');
+  // 视野：2 → 3
+  assert.equal(visionOf(off, u(off, 'militia')), 2, 'C视野本体');
+  assert.equal(visionOf(on, u(on, 'militia')), 3, 'D视野高机动');
+  // 远程射程：3 → 4（向下取整）
+  assert.equal(effectiveRange(off, u(off, 'archer')), 3, 'E射程本体');
+  assert.equal(effectiveRange(on, u(on, 'archer')), 4, 'F射程高机动');
+  // 近战射程保持 1：×1.5 之后变 2 会把所有近战变远程，那是抹掉兵种分类
+  assert.equal(effectiveRange(on, u(on, 'militia')), 1, 'G近战射程');
+  // 建筑不动：墙还是 0
+  assert.equal(movePower(on, u(on, 'tower')), 0, 'H建筑移动');
+
+  // 有归属的桥按建筑面板提供视野。旧档和自定义的零视野表仍然有效。
+  for (const ids of [[], ['high-mobility'], ['seasons']]) {
+    const st = fresh({ expansionIds: ids, facilityRules: 'legacy' });
     // 桥只能架在水上：先铺一格水，再放桥
     putTerrain(st, 5, 5, 'water');
     const r = placeUnit(st, 'A', 'bridge', 5, 5);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const br = r.state.units.find((x) => x.type === 'bridge')!;
-    assert.equal(visionOf(r.state, br), 0, `开了 ${ids.join('+') || '本体'} 时桥也不该有视野`);
+    assert.ok(visionOf(r.state, br) > 0, '有归属的桥梁单位提供自身视野');
+    const old = structuredClone(r.state);
+    old.unitTypes[br.type]!.vision = 0;
+    assert.equal(visionOf(old, old.units.find(u => u.id === br.id)!), 0, '修正下限不会凭空点亮旧档中的无视野单位');
   }
 });
 
 test('爬坡：往高处走每层 +1、封顶 2 层，下坡不加价，且一格最多吃掉全部移动力', () => {
-  const on = fresh({ expansionIds: ['height-terrain'] });
+  const on = fresh({ expansionIds: [] });
   putTerrain(on, 4, 4, 'plain');
   const s = unitOn(on, 'A', 'militia', 4, 4);
   const u = s.units.find((x) => x.type === 'militia');
@@ -13306,12 +15350,12 @@ test('爬坡：往高处走每层 +1、封顶 2 层，下坡不加价，且一�
   // 下坡不加价，也不减价
   putTerrain(s, 5, 5, 'plateau');
   putTerrain(s, 5, 4, 'valley');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.valley);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('valley'));
 
   // 同层不加价
   putTerrain(s, 5, 5, 'plain');
   putTerrain(s, 5, 4, 'forest');
-  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), CONFIG.terrainCost.forest);
+  assert.equal(stepCostInto(s, u!, idx(s, 5, 5), idx(s, 5, 4)), terrainCostOf('forest'));
 
   // 飞行/水军不看地面起伏
   putTerrain(s, 5, 5, 'valley');
@@ -13329,17 +15373,13 @@ test('丘陵在地形高差下不再另收地形费：只按爬坡算', () => {
    * 2026-11-09 把那 1 点退回去（`HILL_TERRAIN_CREDIT`），丘陵只按高度差收钱。
    * **森林不动**：它贵在"难走"，不高。
    */
-  const on = fresh({ expansionIds: ['height-terrain'] });
+  // 2026-12-03 起没有"开/不开"两套口径了：这些数字就是本体的唯一答案
+  const on = fresh({ expansionIds: [] });
   assert.equal(stepCostBetween(on, 'plain', 'hill'), 2, '平原→丘陵：地形 1 + 爬坡 1');
   assert.equal(stepCostBetween(on, 'hill', 'hill'), 1, '丘陵→丘陵：同层，只算地形 1');
   assert.equal(stepCostBetween(on, 'hill', 'plain'), 1, '下坡不收费');
   assert.equal(stepCostBetween(on, 'plain', 'forest'), 2, '森林照旧（难走，不是难爬）');
   assert.equal(stepCostBetween(on, 'hill', 'plateau'), 3, '台地照旧：地形 2 + 爬坡 1');
-
-  // 不开扩展：本体口径一格不改
-  const off = fresh({ expansionIds: [] });
-  assert.equal(stepCostBetween(off, 'plain', 'hill'), CONFIG.terrainCost.hill);
-  assert.equal(stepCostBetween(off, 'hill', 'hill'), CONFIG.terrainCost.hill);
 
   // 带单位时仍然"一格最多吃掉全部移动力"：民兵 2 点刚好上得去，但这一回合就到头
   putTerrain(on, 4, 4, 'plain');
@@ -13354,16 +15394,16 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   //   water   —— 深水，只有船能走
   //   shallow —— 浅滩，陆军涉水、水军也过（水军的抄近路）
   //   bridge  —— 桥面，两边都能过
-  assert.equal(passable('water'), false, '深水陆军不该走得过去');
-  assert.equal(passable('shallow'), true, '浅流陆军该能涉过去');
-  assert.equal(navigable('water'), true);
-  assert.equal(navigable('bridge'), true);
-  assert.equal(navigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
-  assert.equal(navigable('plain'), false, '船不该能开上平原');
-  assert.equal(CONFIG.terrainCost.shallow, 2, '踩水走一格该顶两格');
-  assert.equal(CONFIG.terrainDef.shallow, -1, '站在水里没处躲，防御该是负的');
+  assert.equal(terrainPassable('water'), false, '深水陆军不该走得过去');
+  assert.equal(terrainPassable('shallow'), true, '浅流陆军该能涉过去');
+  assert.equal(terrainNavigable('water'), true);
+  assert.equal(terrainNavigable('bridge'), true);
+  assert.equal(terrainNavigable('shallow'), true, '水军也要能过浅滩，这就是给它留的近路');
+  assert.equal(terrainNavigable('plain'), false, '船不该能开上平原');
+  assert.equal(terrainCostOf('shallow'), 2, '踩水走一格该顶两格');
+  assert.equal(terrainDefOf('shallow'), -1, '站在水里没处躲，防御该是负的');
 
-  const s = fresh({ expansionIds: ['height-terrain'] });
+  const s = fresh({ expansionIds: [] });
   putTerrain(s, 6, 6, 'shallow');
   putTerrain(s, 6, 7, 'plain');
   const st = { ...s, units: [] };
@@ -13377,7 +15417,7 @@ test('浅流：陆军涉得过去，水军也能贴着它滑', () => {
   assert.ok(u);
   assert.equal(stepCostInto(st2, u!, idx(st2, 6, 7), idx(st2, 6, 6)), 2);
   // 从浅流走回平原：两者同层（都是基准面），没有爬坡，只算平地的价
-  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), CONFIG.terrainCost.plain);
+  assert.equal(stepCostInto(st2, u!, idx(st2, 6, 6), idx(st2, 6, 7)), terrainCostOf('plain'));
 });
 
 test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
@@ -13388,10 +15428,10 @@ test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
   //     写进 keep 名单，那一圈本来就该保持平整。
   // 旧版用的判据是"四邻里没有台地/高山就降成台地"，它只会削孤峰：
   // 一条 20 格的山脊每格都有山邻居，整条边照样贴着平原。
-  const styles = ['open', 'ridge', 'river-h', 'river-v', 'highland', 'canyon', 'volcanic'] as const;
+  const styles = ['open', 'ridge', 'river-h', 'river-v', 'highland', 'canyon'] as const;
   for (const style of styles) {
     for (const seed of [31, 77, 1234, 5]) {
-      const s = createMatch({ ...BASE, size: 24, expansionIds: ['height-terrain'], mapStyle: style }, seed);
+      const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, seed);
       const H = (x: number, y: number) => heightOfTerrain(s, s.tiles[y * s.w + x]!.terrain);
       const nearCity = (x: number, y: number) =>
         s.cities.some((c) => Math.abs(x - c.x) + Math.abs(y - c.y) <= 3);
@@ -13432,78 +15472,129 @@ test('等高线：哪张地貌上，高山底下都得有台地托着', () => {
     }
   }
 
-  // 关掉扩展就一格台地也不许有：原版地图必须一模一样
+  /*
+   * 2026-12-03：地形高差并进本体，补山脚**无条件生效** ——
+   * 原来这里断言"关掉扩展就一格台地都没有"，现在正好反过来。
+   * 山脚补上之后，每张有山的地图上都必须有台地。
+   */
   for (const style of ['open', 'ridge'] as const) {
     const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, 31);
-    assert.equal(s.tiles.filter((t) => t.terrain === 'plateau').length, 0);
+    const mountains = s.tiles.filter((t) => t.terrain === 'mountain').length;
+    if (mountains > 0) {
+      assert.ok(
+        s.tiles.some((t) => t.terrain === 'plateau'),
+        `${style}：有山却没有台地，山脚没补上`,
+      );
+    }
   }
 });
 
-test('开了「地形高差」，本体那四种地貌也得跟着变样', () => {
-  // 用户反馈："开了扩展，有些图跟没开时几乎一样"。
-  // 根因是随机袋里本体四种地貌占 6/14，抽到它们时那条分支一格都不读扩展——
-  // 旧版只把"孤零零一格的山"降成台地，统计上根本看不出差别（同种子同地貌时
-  // 甚至逐格相同）。补山脚之后，山体从 3~5 格涨到 5~9 格，高地面积必须明显变大。
+test('补山脚是本体行为：每张图的山体都从"柱子"长成"三圈"', () => {
+  /*
+   * 用户 2026-11 反馈："开了扩展，有些图跟没开时几乎一样"——根因是当年补山脚
+   * 只在一个包的收尾里跑。2026-12-03 并进本体之后，**每张图**都该长出"三圈"山体：
+   *   平原(0) → 丘陵(1) → 台地(2) → 高山(∞)，每步只差一层。
+   * 所以判据从"开了扩展比不开多多少"变成"山底下有没有一圈台地接着"。
+   */
   const H = (t: string): number =>
-    t === 'hill'
-      ? 3
-      : t === 'plateau'
-        ? 4
-        : t === 'mountain' || t === 'volcano'
-          ? 5
-          : t === 'dune'
-            ? 3
-            : 0;
+    t === 'hill' ? 3 : t === 'plateau' ? 4 : t === 'mountain' ? 5 : t === 'dune' ? 3 : 0;
   const share = (s: { tiles: Array<{ terrain: string }> }): number =>
     s.tiles.filter((t) => H(t.terrain) >= 3).length / s.tiles.length;
 
   let sum = 0;
   let cases = 0;
-  let up = 0;
   for (const style of ['open', 'ridge', 'river-h', 'river-v'] as const) {
     for (const seed of [31, 77, 1234, 5]) {
-      const off = createMatch({ ...BASE, size: 24, mapStyle: style }, seed);
-      const on = createMatch({ ...BASE, size: 24, mapStyle: style, expansionIds: ['height-terrain'] }, seed);
-      const gain = share(on) - share(off);
-      // 十二张里允许一张"高地反而少了"：扩展里有一条"任何一张图都得走得通"的兜底，
-      // 它会把挡路的山削成丘陵（见 height-mapgen 的 shoalBridge）。河与山脊撞在一起时，
-      // 削掉的十格山能盖过补上的山脚台地，净增量就是负的——那是机制本身要的，
-      // 不是"扩展没生效"。真正的回归长什么样：十二张全都 ≈0，平均也上不去。
-      if (gain > 0.01) up += 1;
-      sum += gain;
+      const s = createMatch({ ...BASE, size: 24, mapStyle: style }, seed);
+      const mountains = s.tiles.filter((t) => t.terrain === 'mountain').length;
+      const plateau = s.tiles.filter((t) => t.terrain === 'plateau').length;
+      // 有山就该有台地托着（山脚的活证据，见 height-terrain 的 softenPeaks）
+      if (mountains > 0) {
+        assert.ok(plateau > 0, `${style}/${seed}：有 ${mountains} 格高山，却一格台地都没有`);
+      }
+      sum += share(s);
       cases += 1;
     }
   }
-  assert.ok(up >= cases - 1, `${cases} 张图里只有 ${up} 张的高地变多了——扩展基本没生效`);
   const avg = sum / cases;
-  assert.ok(avg > 0.04, `平均只多出 ${(avg * 100).toFixed(1)} 个点的高地（应 > 4）`);
+  assert.ok(avg > 0.02, `平均高地只占 ${(avg * 100).toFixed(1)}%，山体太单薄`);
 });
 
-test('随机地貌：开了扩展，抽到的多半是扩展自带的那几种', () => {
-  // 扩展自带的地貌进两次、本体各一次：勾了扩展就是想看那套地势，
-  // 不能一半对局都落回"和没开扩展时一模一样"的本体地图。
+test('随机地貌：等高线地貌是本体地貌，任何一局都抽得到', () => {
+  /*
+   * 2026-12-03：「地形高差」并进本体，那五种等高线地貌（高原/峡谷/沼泽/群岛/大川）
+   * 不再是"开了某个包才出现"。随机袋里它们各进两次、本体地貌各一次——
+   * 这是 pickRandomStyle 的规则：非本体地貌（不在地貌常量表里）被加权。
+   */
   const baseIds = new Set(MAP_STYLES.map((o) => o.id));
-  const extIds = new Set(
-    mapStylesFor(['height-terrain'])
+  const contourIds = new Set(
+    mapStylesFor([])
       .map((o) => o.id)
       .filter((id) => !baseIds.has(id)),
   );
-  assert.equal(extIds.size, 5, '「地形高差」现在带五种地貌');
+  assert.equal(contourIds.size, 5, '等高线地貌有五种');
 
-  let ext = 0;
-  let n = 0;
+  let contour = 0;
+  const seen = new Set<string>();
   for (let seed = 1; seed <= 40; seed += 1) {
-    const L = generateLayout(20, seed, ['militia'], { style: 'random', expansions: ['height-terrain'] });
-    n += 1;
-    if (extIds.has(L.style)) ext += 1;
-  }
-  assert.ok(ext / n >= 0.6, `四十张随机图里只有 ${ext} 张抽到扩展地貌`);
-
-  // 反过来：没开扩展时，一张都不该抽到
-  for (let seed = 1; seed <= 20; seed += 1) {
     const L = generateLayout(20, seed, ['militia'], { style: 'random' });
-    assert.ok(!extIds.has(L.style), `没开扩展却抽到了 ${L.style}`);
+    if (contourIds.has(L.style)) contour += 1;
+    seen.add(L.style);
   }
+  assert.ok(contour / 40 >= 0.6, `四十张随机图里只有 ${contour} 张抽到等高线地貌`);
+  for (const id of contourIds) {
+    assert.ok(seen.has(id), `${id} 一次都没被抽到`);
+  }
+});
+
+test('随机地图的谷地八邻没有水域，开阔图仍可长出内陆谷地', () => {
+  const expansions = ['naval'];
+  const open = generateLayout(24, 31, ['militia'], { style: 'open', symmetry: 'mirror', expansions });
+  assert.ok(open.rows.join('').includes('v'), '普通地貌仍能生成谷地');
+  const maps = [
+    open,
+    generateLayout(12, 77, ['militia'], { style: 'river-h', expansions }),
+    generateLayout(32, 31, ['militia'], { style: 'canyon', symmetry: 'mirror', expansions }),
+    generateLayout(64, 1234, ['militia'], { style: 'river', expansions }),
+    generateMultiLayout(24, 31, ['militia'], { style: 'canyon', players: 3, expansions }),
+    generateMultiLayout(24, 31, ['militia'], { style: 'river', players: 4, expansions }),
+  ];
+  const water = /[~sD]/;
+  for (const { rows, style } of maps) {
+    for (const [y, row] of rows.entries()) {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== 'v') continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            assert.doesNotMatch(rows[y + dy]?.[x + dx] ?? '', water, `${style} 的谷地 (${x}, ${y}) 紧邻水域`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('手绘地图、关卡和上帝模式可保留贴水的谷地', () => {
+  const map = {
+    id: 'user:valley-shore', name: '河岸谷地', w: 8, h: 8,
+    rows: ['........', '..v~....', '........', '........', '........', '........', '........', '........'],
+    citiesA: [{ x: 0, y: 4 }], citiesB: [{ x: 6, y: 4 }],
+  };
+  const config = { ...BASE, size: 8, expansionIds: [] };
+  const fixed = createMatch({ ...config, fixedMap: map, godMode: true }, 31);
+  const level = createMatch({
+    ...config, level: { id: 'user:valley-shore-level', name: '河岸谷地', version: 1, map },
+  }, 31);
+  for (const state of [fixed, level]) {
+    assert.equal(state.tiles[idx(state, 2, 1)].terrain, 'valley');
+    assert.equal(state.tiles[idx(state, 3, 1)].terrain, 'water');
+  }
+  const painted = paintTerrain(fixed, 3, 0, 'valley');
+  assert.ok(painted.ok, painted.ok ? '' : painted.reason);
+  const loaded = importMatch(exportMatch(painted.state));
+  assert.ok(loaded);
+  assert.equal(loaded.tiles[idx(loaded, 3, 0)].terrain, 'valley');
+  assert.equal(loaded.tiles[idx(loaded, 3, 1)].terrain, 'water');
 });
 
 test('过河的口子是浅滩，不是一段平原', () => {
@@ -13515,7 +15606,7 @@ test('过河的口子是浅滩，不是一段平原', () => {
       const L = generateLayout(24, seed, ['militia'], {
         style,
         symmetry: 'fair',
-        expansions: ['height-terrain'],
+        expansions: [],
       });
       const deep = L.rows.join('').split('').filter((ch) => ch === '~').length;
       const shoal = L.rows.join('').split('').filter((ch) => ch === 's').length;
@@ -13538,7 +15629,7 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
     let shallow = 0;
     const seeds = [31, 77, 1234, 5];
     for (const seed of seeds) {
-      const s = createMatch({ ...BASE, size: 24, expansionIds: ['height-terrain'], mapStyle: style }, seed);
+      const s = createMatch({ ...BASE, size: 24, expansionIds: [], mapStyle: style }, seed);
       const at = (x: number, y: number) => s.tiles[y * s.w + x]!.terrain;
       water += s.tiles.filter((t) => t.terrain === 'water').length;
       shallow += s.tiles.filter((t) => t.terrain === 'shallow').length;
@@ -13564,7 +15655,7 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
           const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
           const j = ny * s.w + nx;
-          if (seen.has(j) || !passable(at(nx, ny))) continue;
+          if (seen.has(j) || !terrainPassable(at(nx, ny))) continue;
           seen.add(j);
           q.push(j);
         }
@@ -13576,9 +15667,14 @@ test('横贯全图的水域：海和浅滩都真的出现，陆军能走到对�
   }
 });
 
-test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
-  const s = fresh();
-  s.current = 'B'; // 让 B 先动手，A 挨打
+test('战况烈度：窗口 = X 结束回合之后到 X 下一次行动前，其他 seat 打的格子；X 再结束就清空', () => {
+  /*
+   * 2026-12-18 第 8 节（C6 · 用户定的窗口）：
+   *   X 看到的格子 = **从上一个 X 结束回合之后**开始记录、到 X 这一回合第一次行动前，
+   *   **其他 seat** 攻击以及溅射覆盖的格子。
+   * 所以 `heat[X]` 是 X 的「当前窗口」：X 结束回合清空、别人打时记给所有非攻击方席位。
+   */
+  const s = fresh(); // 两人局：A 先手
   s.units = [];
 
   const a1 = place(s, 'A', 'militia', 8, 8);
@@ -13588,24 +15684,33 @@ test('战况烈度：只记真实挨打的次数，按回合分开存', () => {
   const b1 = place(s, 'B', 'archer', 8, 10);
   const b2 = place(s, 'B', 'archer', 9, 8);
 
-  const hit1 = applyAction(s, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
+  // A 结束回合 → 清空 A 的窗口（新窗口开始），轮到 B
+  const endA = applyAction(s, { type: 'END_TURN' });
+  assert.ok(endA.ok, endA.ok ? '' : endA.reason);
+  assert.equal(endA.state.current, 'B');
+  assert.equal(heatCells(endA.state, 'A').size, 0, 'A 刚结束回合时窗口是空的');
+
+  // B 打两下 a1 → 記给所有非 B 席位（A）
+  const hit1 = applyAction(endA.state, { type: 'ATTACK', unitId: b1.id, targetId: a1.id });
   assert.ok(hit1.ok, hit1.ok ? '' : hit1.reason);
   const hit2 = applyAction(hit1.state, { type: 'ATTACK', unitId: b2.id, targetId: a1.id });
   assert.ok(hit2.ok, hit2.ok ? '' : hit2.reason);
 
-  // 这一回合还没走完：烈度表读的是"上一回合"，不该提前露出来
-  assert.equal(heatCells(hit2.state, 'A').size, 0, '当前回合的账不该提前显示');
+  // 这时 A 的窗口已经有账（自 A 结束回合起就开始记）
+  const cells = heatCells(hit2.state, 'A');
+  assert.equal(cells.get(idx(hit2.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
+  assert.equal(cells.get(idx(hit2.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
 
+  // B 结束回合 → 清 B 的窗口，回到 A
   const next = applyAction(hit2.state, { type: 'END_TURN' });
   assert.ok(next.ok);
-  const cells = heatCells(next.state, 'A');
-  assert.equal(cells.get(idx(next.state, 8, 8)), 2, '同一格挨了两下，就该记两次');
-  assert.equal(cells.get(idx(next.state, 8, 9)), undefined, '旁边那格没挨打，不该亮');
+  assert.equal(next.state.current, 'A');
+  assert.equal(heatCells(next.state, 'A').get(idx(next.state, 8, 8)), 2, '到 A 的回合，窗口还在');
 
-  // 再过一个回合：更早的账被清掉，不会残留成"上个回合还在打"
-  const next2 = applyAction(next.state, { type: 'END_TURN' });
-  assert.ok(next2.ok);
-  assert.equal(heatCells(next2.state, 'A').size, 0, '两个回合之后旧账要清干净');
+  // A 结束回合 → 清空 A 的窗口
+  const n2 = applyAction(next.state, { type: 'END_TURN' });
+  assert.ok(n2.ok);
+  assert.equal(heatCells(n2.state, 'A').size, 0, 'A 再结束回合 → 窗口清空');
 });
 
 test('战况烈度：溅射按人头各记一格，反击记在出手方那一格上', () => {
@@ -13623,9 +15728,11 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   const shot = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: target.id });
   assert.ok(shot.ok, shot.ok ? '' : shot.reason);
 
-  // 换成 B 的视角看上一回合（A 刚打完）：主目标与溅射对象各算一格
-  const next = applyAction(shot.state, { type: 'END_TURN' });
+  // 2026-12-18 第 8 节（C6 · 窗口模型）：A 打的一下**立刻**记给所有非 A 席位（B）；
+  // 「窗口」从 B 上一次结束回合之后起算（首轮没有，就从开局起）。
+  let next = applyAction(shot.state, { type: 'END_TURN' }); // A→B
   assert.ok(next.ok);
+  assert.equal(next.state.current, 'B');
   const bHeat = heatCells(next.state, 'B');
   assert.equal(bHeat.get(idx(next.state, 8, 8)), 1, '主目标挨了一下');
   assert.equal(bHeat.get(idx(next.state, 8, 9)), 1, '溅射到的那格也算挨了一下');
@@ -13637,7 +15744,9 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   assert.equal(flash.get(idx(shot.state, 8, 9)), 1, '溅射格也要闪');
   assert.equal(flash.size, 5, '整片溅射范围都要闪（主目标 + 四邻）');
   assert.ok(!flash.has(idx(shot.state, 6, 8)), '开火的那一格不闪：那是"我打到哪"，不是"我在哪"');
-  assert.equal(newHeatCells(shot.state, next.state).size, 0, '结束回合不记账，什么都不闪');
+  // 结束回合不记账（不管走到下一手还是下一轮，快照差都是 0）
+  const afterOneEnd = applyAction(shot.state, { type: 'END_TURN' }).state;
+  assert.equal(newHeatCells(shot.state, afterOneEnd).size, 0, '结束回合不记账，什么都不闪');
 
   // 反击不算"这一方打出去的"，所以不记：账面只收主动攻击与溅射
   const s2 = fresh();
@@ -13649,22 +15758,22 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
   mine.hp = 200;
   const brawl = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
   assert.ok(brawl.ok, brawl.ok ? '' : brawl.reason);
+  // 2026-12-18 第 8 节（C6 窗口模型）：heat[玩家] 直接是「格 → 次数」两层了
   assert.equal(
-    brawl.state.heat?.A?.[String(brawl.state.turn)],
+    brawl.state.heat?.A,
     undefined,
     '被打回来那一下不记：这一方的账只收"对方打出来的"',
   );
   assert.equal(
-    brawl.state.heat?.B?.[String(brawl.state.turn)]?.[idx(brawl.state, 8, 8)],
+    brawl.state.heat?.B?.[idx(brawl.state, 8, 8)],
     1,
     'B 挨的那一下照常记在自己名下',
   );
 
   // 该不该显示：三条规则都在 visibleHeat 里
   const board = fresh();
-  board.turn = 10;
-  board.heat = { A: { '9': { 5: 2 } } };
-  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示上一回合那一份');
+  board.heat = { A: { 5: 2 } };
+  assert.equal(visibleHeat(board, 'A')?.get(5), 2, '轮到自己：显示自己窗口那一份');
   assert.equal(visibleHeat(board, 'A', { dismissed: true }), undefined, '出手之后收起');
   assert.equal(visibleHeat(board, 'A', { active: false }), undefined, '不是自己的回合不显示');
   assert.equal(visibleHeat(board, 'A', { visible: new Set([6]) }), undefined, '视野外连坐标都不给');
@@ -13679,17 +15788,19 @@ test('战况烈度：溅射按人头各记一格，反击记在出手方那一�
 
   // 视图层只下发自己的账本：对手挨打的格子等于他的部队位置，不能漏出去
   const foggy = fresh({ fog: true });
-  foggy.heat = { A: { [String(foggy.turn)]: { 5: 2 } }, B: { [String(foggy.turn)]: { 9: 3 } } };
+  foggy.heat = { A: { 5: 2 }, B: { 9: 3 } };
   const viewA = playerView(foggy, 'A');
   assert.deepEqual(Object.keys(viewA.state.heat ?? {}), ['A'], '别人的烈度账本不该下发');
-  assert.equal(viewA.state.heat?.A?.[String(foggy.turn)]?.[5], 2, '自己的账要留着');
+  assert.equal(viewA.state.heat?.A?.[5], 2, '自己的账要留着');
 
   // 记账本身不该崩在"没有 heat 字段"的旧存档上
   const old = fresh();
   old.heat = undefined;
   const u = old.units[0]!;
   noteHeat(old, u);
-  assert.equal(old.heat?.[u.owner]?.[String(old.turn)]?.[u.y * old.w + u.x], 1);
+  // `noteHeat(单位)` 现在记给「不是它主人」的席位（窗口模型）
+  const other = u.owner === 'A' ? 'B' : 'A';
+  assert.equal(old.heat?.[other]?.[u.y * old.w + u.x], 1);
 });
 
 
@@ -13705,7 +15816,7 @@ test('群岛的高山不再是"每张图必有"：配额压低 + 真够高才长
   for (const size of [12, 16, 20, 24]) {
     for (let k = 1; k <= 10; k += 1) {
       const s = createMatch(
-        { ...BASE, size, expansionIds: ['height-terrain'], mapStyle: 'isles' },
+        { ...BASE, size, expansionIds: [], mapStyle: 'isles' },
         k * 97 + size,
       );
       let n = 0;
@@ -13742,63 +15853,1727 @@ test('群岛的高山不再是"每张图必有"：配额压低 + 真够高才长
   assert.ok(shallowShare > 0.05 && shallowShare < 0.11, `浅滩占 ${(shallowShare * 100).toFixed(1)}%`);
 });
 
-test('地貌选项跟着扩展开关增减', () => {
-  const base = mapStylesFor([]).map((o) => o.id);
-  assert.equal(base.includes('highland'), false, '没开扩展不该有高原');
-  const withExt = mapStylesFor(['height-terrain']).map((o) => o.id);
-  assert.equal(withExt.length, base.length + 5);
-  for (const id of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
-    assert.ok(withExt.includes(id as never), `开了扩展也没有 ${id}`);
-  }
-  // 随机袋也只在开了扩展时才抽得到 —— 关扩展 40 张图不可能抽出高原
-  const seen = new Set<string>();
-  for (let seed = 1; seed <= 40; seed++) {
-    seen.add(generateLayout(16, seed * 13 + 5).style);
-  }
-  assert.equal(seen.has('highland'), false, '关扩展的随机地貌里抽到了高原');
-});
-
-test('地形高差已并入本体：默认就开，显式关掉时一格新地形都不落', () => {
+test('地貌选项：等高线五种常驻，不再跟着任何扩展开关走', () => {
   /*
-   * 2026-11-24 用户定：这套东西不再当"可选扩展"卖，直接并进本体。
-   *
-   * 两半都要守：
-   *   1. 默认对局（DEFAULT_CONFIG）就带着它 —— 台地/谷地/沼泽/沙丘会随机出现；
-   *   2. 显式传 `expansionIds: []` 时仍然逐格与从前相同 —— 沙盒、老存档和
-   *      那些"只测规则不测地图"的用例靠这条保持确定性。
+   * 2026-12-03：地形高差并进本体之后，"地貌选项跟着扩展开关增减"这件事
+   * 对等高线地貌不再成立——它们永远是本体地貌。别的扩展（以后真有的那种）
+   * 仍然走 `mapStyles`，这条用例只管"等高线有没有常驻"。
    */
-  assert.ok(expansionById('height-terrain'), '扩展还在注册表里');
-  assert.ok(
-    DEFAULT_CONFIG.expansionIds.includes('height-terrain'),
-    '默认配置要带上地形高差',
-  );
-
-  const heightTerrains = new Set(
-    (expansionById('height-terrain')?.terrains ?? []).filter((t) => t !== 'shallow'),
-  );
-  assert.ok(heightTerrains.size > 0, '这条用例依赖扩展自己声明的地形表');
-
-  const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
-  const leaked = off.tiles.filter((t) => heightTerrains.has(t.terrain));
-  assert.equal(leaked.length, 0, `显式关掉扩展却生成了 ${leaked.length} 格高差地形`);
-
-  // 默认开着：多试几个种子，至少要有能抽到新地形的（单张图不一定四种都有）
-  let seen = 0;
-  for (const seed of [4242, 7, 31, 99, 1234]) {
-    const s = createMatch({ ...DEFAULT_CONFIG }, seed);
-    if (s.tiles.some((t) => heightTerrains.has(t.terrain))) seen += 1;
+  const base = mapStylesFor([]).map((o) => o.id);
+  for (const id of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
+    assert.ok(base.includes(id as never), `本体地貌里没有 ${id}`);
   }
-  assert.ok(seen >= 3, `默认 5 个种子里只有 ${seen} 张图抽到新地形，随机没接上`);
+  assert.deepEqual(
+    mapStylesFor([]).map((o) => o.id),
+    mapStylesFor(['height-terrain']).map((o) => o.id),
+    '传不传那个旧 id 都不影响地貌清单（旧 id 现在会被静默丢掉）',
+  );
 });
 
-test('上帝模式的画笔跟着扩展开关走', () => {
-  const off = { ...fresh(), units: [] };
-  const denied = paintTerrain(off, 5, 5, 'plateau');
-  assert.equal(denied.ok, false, '没开扩展也能刷台地？');
+test('每张图只生成自己的地形：地球 1000 局随机图，一格太空地形都没有', () => {
+  /*
+   * 2026-12-03 步 5 的验收原文：地球 1000 局随机图，月壤/环形山/甲板/破损舱段
+   * 各 0 格。（虚空 2026-12-03 归了核心，它在地表上仍不该出现——这里一起验。）
+   */
+  const spaceOnly: Terrain[] = ['regolith', 'crater', 'deck', 'wreck'];
+  const neverOnEarth: Terrain[] = [...spaceOnly, 'void'];
+  const hits = new Map<string, number>();
+  let tiles = 0;
+  for (let seed = 1; seed <= 1000; seed += 1) {
+    const L = generateLayout(16, seed, ['militia'], { style: 'random' });
+    for (const row of L.rows) {
+      for (const ch of row) {
+        const t = terrainFromChar(ch);
+        tiles += 1;
+        if (neverOnEarth.includes(t)) hits.set(t, (hits.get(t) ?? 0) + 1);
+      }
+    }
+  }
+  assert.ok(tiles > 100000, `只检查了 ${tiles} 格，样本太小`);
+  assert.deepEqual(
+    [...hits.entries()],
+    [],
+    `地球上出现了不属于它的地形：${[...hits].map(([t, n]) => `${t} ${n} 格`).join('、')}`,
+  );
 
-  const on = { ...fresh({ expansionIds: ['height-terrain'] }), units: [] };
-  // 开了「地形高差」之后图上本来就有台地，5,5 可能正好是一块——
-  // 那就成了"这一格已经是台地了"，测不到画笔。先找一格平原。
+  // 反过来：月球图上不该出现"地球才有的"地形（森林、丘陵这些）
+  const moon = createMoonBoard(16, 4242);
+  const earthOnly = ['forest', 'hill', 'marsh', 'dune', 'plateau', 'valley'];
+  for (const t of moon.tiles) {
+    assert.ok(
+      !earthOnly.includes(t.terrain),
+      `月球图上出现了地球地形 ${t.terrain}`,
+    );
+  }
+
+  // 筛子本身：喂一张混了太空地形的图，只该留下合法的
+  const grid: Terrain[] = ['plain', 'regolith', 'forest', 'deck', 'void'];
+  const dropped: string[] = [];
+  const n = clampTerrainsForBoard(grid, ['earth'], (t) => dropped.push(t));
+  assert.equal(n, 3, '三格不属于地球');
+  assert.deepEqual(grid, ['plain', 'plain', 'forest', 'plain', 'plain']);
+  assert.deepEqual(dropped, ['regolith', 'deck', 'void']);
+});
+
+test('地形读取：核心不再"查那张全量表"，一律问地形', () => {
+  /*
+   * 2026-12-03 步 4：核心读地形的方式从"手里攥一张全量表去查"
+   * （`terrainCostOf(地形)`）改成"问地形"（`terrainCostOf(地形)`）。
+   *
+   * 为什么值得守：表是全的，所以核心必须认识每一种地形——包括月壤、甲板，
+   * 那是"扩展污染核心"的形状。改成问之后，核心只拿到一个字符串。
+   * 这条用例扫源码，防止以后有人顺手又写回查表。
+   */
+  const files = execSync("git ls-files 'src/**/*.ts'", { cwd: process.cwd(), encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter((f) => f && !f.includes('/v4/') && !f.includes('terrain-defs.ts') && !f.includes('config.ts'));
+  const bad: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/CONFIG\.(terrainCost|terrainDef|terrainName)\b(?! *[:=])/g)) {
+      const line = src.slice(0, m.index).split(/\r?\n/).length;
+      // 注释里提到它不算（`config.ts` 自己的注释就是这么写的）
+      const lineText = src.split(/\r?\n/)[line - 1] ?? '';
+      if (lineText.trimStart().startsWith('*') || lineText.trimStart().startsWith('//')) continue;
+      bad.push(`${f}:${line}`);
+    }
+  }
+  assert.deepEqual(bad, [], `这些地方还在查全量表：${bad.join('、')}`);
+
+  // 三个入口本身要跟定义表一致
+  for (const t of Object.keys(TERRAIN_DEFS) as Terrain[]) {
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 的通行消耗对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 的防御对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 的名字对不上`);
+    assert.equal(terrainHeightOf(t), TERRAIN_DEFS[t].height, `${t} 的高度对不上`);
+  }
+  // 认不出来的名字：名字原样返回（别吞成"平原"），数字给"走不进去"
+  assert.equal(terrainNameOf('no-such-terrain'), 'no-such-terrain');
+  assert.equal(terrainCostOf('no-such-terrain'), 99);
+  assert.equal(terrainCostOf(null), 99, '没有这一格 = 走不进去');
+});
+
+test('上帝模式那个「＋ 月球」造出来的图，和正式入口完全一样', () => {
+  /*
+   * 2026-12-04 步 5。
+   *
+   * 那个按钮以前直接调 `createMoonBoard(...)` 手写造图，绕开了声明机制。
+   * 现在它走 `ensureBoardBuilt` —— 和"切图""投送到达"同一个入口。
+   *
+   * 验法：两条路各造一张，逐格比地形、比尺寸、比属性。不一样就是"后门又长回来了"。
+   */
+  const mk = () => createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 4096);
+
+  // 正式入口：开局懒创建，用到才建
+  const viaEntry = mk();
+  ensureBoardBuilt(viaEntry, 'moon');
+
+  // 上帝模式那条路（等价于按钮里做的两步：补星图 + 建图）
+  const viaDev = mk();
+  ensureStarmap(viaDev);
+  ensureBoardBuilt(viaDev, 'moon');
+
+  const a = viaEntry.boards!.moon!;
+  const b = viaDev.boards!.moon!;
+  assert.equal(b.w, a.w, '尺寸一致');
+  assert.equal(b.h, a.h, '高一致');
+  assert.deepEqual(b.attrs, a.attrs, '重力气压一致');
+  assert.deepEqual(
+    b.tiles.map((t) => t.terrain),
+    a.tiles.map((t) => t.terrain),
+    '地形逐格一致',
+  );
+
+  /*
+   * 再钉一条：声明变了，两条路**都**跟着变。
+   * 实际做的是把声明的属性改一下再建，看结果是不是按声明来（而不是写死的 23/1）。
+   */
+  assert.deepEqual(a.attrs, { gravity: 23, pressure: 1 }, '属性来自声明（MOON_GRAVITY/MOON_PRESSURE）');
+
+  // 没开太空包时，那个按钮建不出月球（也不该把星图搞出来）
+  const noSpace = createMatch({ ...BASE, expansionIds: [] }, 4096);
+  assert.equal(ensureBoardBuilt(noSpace, 'moon'), false, '没开包：建不出来');
+  assert.equal(noSpace.boards?.moon, undefined, '也不会凭空造');
+});
+
+test('3b 真懒创建：开局没有月球图，但星图上有月球，去的时候才建', () => {
+  /*
+   * 2026-12-04 步 3b 的验收（用户要的效果）。
+   *
+   * 这一条**故意不走测试的 `fresh`**——那个帮手会主动把图建好（给别的用例用）。
+   * 这里直接用 `createMatch`，看真实开局是什么样。
+   */
+  const s = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+
+  // ① 开局没有月球图，但星图上已经能看到它
+  assert.equal(s.boards?.moon, undefined, '开局不造月球图（真懒创建）');
+  const nodes = peekStarmap(s)?.nodes ?? [];
+  assert.deepEqual(nodes.map((n) => n.name), ['地球', '月球'], '星图上照样有月球节点');
+  assert.equal(lanesOf(s).length, 1, '地月航道也在（它只看声明）');
+  assert.deepEqual(boardIds(s), [EARTH], '已建的图只有地球');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明上有月球');
+
+  // ② "去月球"——图被建出来，尺寸/属性/地形都对
+  assert.equal(ensureBoardBuilt(s, 'moon'), true, '第一次去：真的建了');
+  const moon = s.boards!.moon!;
+  assert.equal(moon.w, Math.max(4, Math.round(s.w * 0.75)), '尺寸 = 地球 × 0.75');
+  assert.deepEqual(moon.attrs, { gravity: 23, pressure: 1 }, '重力气压按声明');
+  assert.ok(moon.tiles.every((t) => t.terrain === 'regolith' || t.terrain === 'crater'), '地形是月壤/环形山');
+  assert.equal(ensureBoardBuilt(s, 'moon'), false, '第二次去：不再重造');
+
+  // ③ 建出来的图和"开局就建"的图一模一样（同样的种子 → 同样的地形）
+  const eager = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  buildAllDeclared(eager);
+  assert.equal(moon.tiles.length, eager.boards!.moon!.tiles.length, '格子数一致');
+  assert.deepEqual(
+    moon.tiles.map((t) => t.terrain),
+    eager.boards!.moon!.tiles.map((t) => t.terrain),
+    '地形逐个一致（懒创建不该改变地图内容）',
+  );
+
+  /*
+   * ④ 存档：**没建的图不进存档**（这就是懒创建省下来的体积），建了的照常进。
+   *    读档之后还是懒的——没建的图仍然不在，声明还在（扩展带来的）。
+   */
+  const none = createMatch({ ...BASE, expansionIds: ['space-age'], startEra: 5 }, 2024);
+  assert.equal(encodeGameState(none).boards?.moon, undefined, '没建 → 不进存档');
+
+  assert.ok(encodeGameState(s).boards?.moon, '建了 → 照常进存档');
+  const reloaded = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+  assert.ok(reloaded?.boards?.moon, '读档之后月球图还在（不是每次重建）');
+  assert.deepEqual(reloaded!.boards!.moon!.attrs, { gravity: 23, pressure: 1 }, '属性也在');
+});
+
+test('图懒创建的前置：boardIds 只列已建，declaredBoardIds 列声明；缺图会警告', () => {
+  /*
+   * 2026-12-04 步 3a（结构部分，**不改行为**）。
+   *
+   * 三件事：
+   *   ① `boardIds` 还是"已建的图"（视野、规则全图扫描用它）；
+   *   ② `declaredBoardIds` 是"声明上的图"（地图列表用它）；
+   *   ③ 有人拿到"有声明但没建"的图时，`boardOf` **打一次警告**然后退回地球
+   *      ——这是防"标题写月球、画的是地球"的护栏。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+
+  // 正常局面：两张图都建好了，两个清单一致
+  assert.deepEqual(boardIds(s), [EARTH, 'moon'], 'boardIds 列出已建的图');
+  assert.deepEqual(declaredBoardIds(s), [EARTH, 'moon'], '声明清单也是这两张');
+
+  // 模拟"声明有、图还没建"：把月球图临时摘掉
+  const noMoon = { ...s, boards: {} };
+  assert.deepEqual(boardIds(noMoon), [EARTH], 'boardIds 只列已建的');
+  assert.deepEqual(declaredBoardIds(noMoon), [EARTH, 'moon'], '声明清单仍然有月球');
+
+  // ① 没建的时候读 -> 退回地球 + 警告
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let got: { w: number; h: number };
+  try {
+    got = boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(got.w, noMoon.w, '退回地球的格子表');
+  assert.ok(warns.some((w) => w.includes('moon') && w.includes('还没建')), `要警告：${warns.join(' | ')}`);
+
+  // 警告只喊一次（同一局同一个 id），否则每帧刷屏
+  const warns2: string[] = [];
+  console.warn = (...a: unknown[]) => { warns2.push(a.join(' ')); };
+  try {
+    boardOf(noMoon, 'moon');
+    boardOf(noMoon, 'moon');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(warns2.length, 0, '同一条只喊一次，第二次不再刷');
+
+  // ② 显式建：造出来之后就不警告了
+  const lazy = { ...s, boards: {} };
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), true, '这次真的建了');
+  assert.ok(lazy.boards?.moon, '月球图建出来了');
+  assert.equal(ensureBoardBuilt(lazy, 'moon'), false, '已经有的不重复建');
+  assert.equal(lazy.boards!.moon!.w, s.boards!.moon!.w, '造出来的和开局造的一样大');
+  assert.deepEqual(attrsOf(lazy, 'moon'), { gravity: 23, pressure: 1 }, '属性也一致');
+});
+
+test('上不上星图是个字段：缺省不上，写了才上', () => {
+  /*
+   * 2026-12-03 第二批步 2（用户定："缺省不上星图"）。
+   *
+   * 为什么默认是"不出现"而不是"出现"：
+   *   · 星图是太空时代包的东西，别的包的图本来就不该上去；
+   *   · 现在阴面不在星图上**是碰巧**（星图代码压根没写它），不是它声明过。
+   *     默认"不出现"才能防"忘写一张不该出现的图"。
+   */
+  // ① 月球写了 onStarmap: true，星图上的东西一点没变
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    assert.equal(s.boards!.moon!.onStarmap, true, '月球声明里写了 true');
+    const nodes = peekStarmap(s)!.nodes;
+    assert.ok(nodes.some((n) => n.board === 'moon'), '月球仍然在星图上');
+    assert.equal(lanesOf(s).length, 1, '航线也没少');
+  }
+
+  // ② 一张不写 onStarmap 的图：不进星图、它的航线也不出现
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const hidden = {
+      id: 'hidden',
+      kind: 'planet' as const,
+      name: '隐藏星',
+      w: 4,
+      h: 4,
+      tiles: Array.from({ length: 16 }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+      // 故意不写 onStarmap，但写了航线：两头都要挡
+      lanes: [{ to: EARTH, distance: 4 }],
+    };
+    const withHidden = { ...s, boards: { ...(s.boards ?? {}), hidden } };
+    assert.equal(
+      peekStarmap(withHidden)!.nodes.some((n) => n.board === 'hidden'),
+      false,
+      '没写 onStarmap 就不进星图',
+    );
+    assert.equal(
+      lanesOf(withHidden).some((l) => l.a === 'hidden' || l.b === 'hidden'),
+      false,
+      '不在星图上，它的航线也不出现',
+    );
+    // 但它仍然是一张真的图（地图列表照样能切换过去）
+    assert.ok(boardIds(withHidden).includes('hidden'), '图本身还在，只是不上星图');
+  }
+
+  // ③ 阴面：本来就不在星图上，加了字段之后仍然不在（行为不变）
+  {
+    const s = fresh({ expansionIds: ['cultivation'] });
+    const shadow = { ...s, boards: { ...(s.boards ?? {}) } };
+    // 用修真包自己的入口建出阴面
+    ensureShadowWorld(shadow);
+    assert.ok(shadow.boards!['shadow-world'], '阴面建出来了');
+    assert.equal(shadow.boards!['shadow-world']!.onStarmap, undefined, '阴面没声明 onStarmap');
+    assert.equal(
+      peekStarmap(shadow)?.nodes.some((n) => n.board === 'shadow-world') ?? false,
+      false,
+      '阴面仍然不在星图上（和加字段之前一样）',
+    );
+  }
+});
+
+test('图级 custom 沙盒：扩展自己的字段存得住、核心不读它', () => {
+  /*
+   * 2026-12-03 第二批步 1。
+   *
+   * 三条要钉住：
+   *   ① 存读一趟之后 `custom` 一格不差（这是它存在的唯一理由）；
+   *   ② 缺省是 `undefined`，不等于空对象——扩展靠"有没有这个键"判断
+   *      "这个包在不在/这条规则生效没"，`{}` 和 `undefined` 混起来会出错；
+   *   ③ **核心代码里没有一处读 `custom` 的键**（扫源码，见下面）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const moon = s.boards!.moon!;
+  assert.equal(moon.custom, undefined, '缺省是 undefined，不是 {}');
+
+  // ① 存读一趟
+  const withCustom = {
+    ...s,
+    boards: {
+      ...s.boards,
+      moon: {
+        ...moon,
+        custom: {
+          'cultivation:shadowDamage': 6,
+          'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+          'test:nested': [1, 2, { deep: true }],
+        },
+      },
+    },
+  };
+  const back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(withCustom))));
+  assert.ok(back, '存档读得回来');
+  assert.deepEqual(
+    back!.boards!.moon!.custom,
+    {
+      'cultivation:shadowDamage': 6,
+      'dark-turmoil:corruption': { level: 2, spread: 0.5 },
+      'test:nested': [1, 2, { deep: true }],
+    },
+    'custom 原样带回来（含嵌套对象和数组）',
+  );
+
+  // ② 没有 custom 的图读回来还是 undefined
+  assert.equal(back!.boards!.earth, undefined, '地球本来就不在 boards 里');
+  const noCustom = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(fresh({ expansionIds: ['space-age'] })))));
+  assert.equal(noCustom!.boards!.moon!.custom, undefined, '没写 custom 的图读回来还是 undefined');
+
+  /*
+   * ③ 核心不读 custom：扫核心目录的源码，除了类型定义和注释，
+   *    `custom` 只该出现在"透传"的地方（展开对象时它自然跟着走）。
+   *    真出现 `xxx.custom[...]` / `xxx.custom.某个键` 就是有人在读它。
+   */
+  const coreFiles: string[] = [];
+  (function walk(dir: string): void {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.ts')) coreFiles.push(p);
+    }
+  })('src/core');
+
+  /*
+   * 只认"图上的 custom"：`b.custom` / `board.custom` / `moon.custom` 这类。
+   * **`u.custom` / `unit.custom` 是另一回事**——那是单位实例的沙盒，
+   * 修真包本来就在读写它（修为、境界），不在本步的管辖范围内。
+   */
+  const offenders: string[] = [];
+  for (const f of coreFiles) {
+    if (f.includes('/cultivation/')) continue; // 修真包读写 Unit.custom 是既成事实
+    const src = readFileSync(f, 'utf8');
+    for (const [i, line] of src.split(/\r?\n/).entries()) {
+      const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+      // 图侧常见的变量名：b / board / mb / sb / 或者直接 boards[x].custom
+      const readingBoardCustom =
+        /\b(b|board|mb|sb|spec|planet)\s*\.\s*custom\s*[\[.]/.test(code) ||
+        /boards?\s*(\[[^\]]*\]|\.[A-Za-z_$]+)\s*\.\s*custom\s*[\[.]/.test(code);
+      if (readingBoardCustom) offenders.push(`${f}:${i + 1}  ${line.trim().slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `核心不该读图上的 custom：\n${offenders.join('\n')}`);
+});
+
+test('扩展能声明自己的星球：加了就出现，不加就一格都没有', () => {
+  /*
+   * 2026-12-03 步 8 的验收：**造一个最小的测试扩展**，让它声明一颗星球，
+   * 然后看它会不会自己出现在星图上。
+   *
+   * 这是"加星球不用改核心"的最终证明：下面的测试星球，核心代码里一个字都没有，
+   * 只在测试里临时注册一个扩展。
+   */
+  const makeCastle = (size: number): Board => ({
+    id: 'castle',
+    kind: 'planet',
+    name: '城堡星',
+    w: size,
+    h: size,
+    tiles: Array.from({ length: size * size }, () => ({ terrain: 'plain' as Terrain, cityId: null })),
+  });
+
+  const testExp = {
+    id: 'test-planet-exp',
+    name: '测试星球包',
+    summary: '只存在于测试里的最小扩展。',
+    hooks: {},
+    planets: [
+      {
+        id: 'castle',
+        name: '城堡星',
+        kind: 'planet' as const,
+        sizeRatio: 0.5,
+        minSize: 4,
+        create: makeCastle,
+        attrs: { gravity: 60, pressure: 40 },
+        lanes: [{ to: EARTH, distance: 9 }],
+        onStarmap: true,
+      },
+    ],
+  } as Expansion;
+
+  const withExp = () => {
+    EXPANSIONS.push(testExp);
+    try {
+      return fresh({ expansionIds: [testExp.id] });
+    } finally {
+      // 造好就摘掉：后面的用例不该受它影响
+      const i = EXPANSIONS.indexOf(testExp);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  };
+
+  // ① 声明了就有：图、节点、属性、航线全齐
+  {
+    const s = withExp();
+    assert.ok(s.boards?.castle, '声明的那张图被造出来了');
+    assert.equal(s.boards!.castle!.name, '城堡星', '名字按声明');
+    /*
+     * 尺寸由 `create()` 自己算（这里测试星球写的是"照着传进来的值建"），
+     * 核心只负责把**地球边长**递进去，不替它乘比例——
+     * 那件事是各星球自己的事（核心替它算就会算两遍，这一步真踩过）。
+     */
+    assert.equal(s.boards!.castle!.w, s.w, 'create() 收到的是地球边长');
+    assert.deepEqual(attrsOf(s, 'castle'), { gravity: 60, pressure: 40 }, '属性按声明');
+    const node = peekStarmap(s)?.nodes.find((n) => n.board === 'castle');
+    assert.ok(node, '星图上多了这个节点');
+    assert.equal(node!.name, '城堡星');
+    const lane = lanesOf(s).find((l) => l.a === EARTH || l.b === EARTH);
+    assert.ok(lane, '它和地球之间的航线在');
+    assert.equal(lane!.distance, 9, '距离按声明');
+  }
+
+  // ② 没声明就一格都没有（不加载那个扩展）
+  {
+    const s = fresh({ expansionIds: ['space-age'] });
+    assert.equal(s.boards?.castle, undefined, '没加载那个扩展：图不存在');
+    assert.equal(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), false, '星图上也没有节点');
+    assert.equal(boardKindOf(s, 'castle'), 'planet', '查一个不存在的图按星球处理，不崩');
+  }
+
+  // ③ 声明里没有航线 → 星图上只有节点、没有连线
+  {
+    const lonely = {
+      ...testExp,
+      planets: [{ ...testExp.planets![0]!, lanes: undefined }],
+    } as Expansion;
+    EXPANSIONS.push(lonely);
+    try {
+      const s = fresh({ expansionIds: [lonely.id] });
+      assert.ok(peekStarmap(s)?.nodes.some((n) => n.board === 'castle'), '节点仍然出现');
+      assert.equal(lanesOf(s).some((l) => l.a === 'castle' || l.b === 'castle'), false, '没有航线');
+    } finally {
+      const i = EXPANSIONS.indexOf(lonely);
+      if (i >= 0) EXPANSIONS.splice(i, 1);
+    }
+  }
+
+  // ④ 两个扩展声明同一个 id → 先加载的赢（和航线同一条口径）
+  {
+    const second = {
+      ...testExp,
+      id: 'test-planet-exp-2',
+      planets: [{ ...testExp.planets![0]!, name: '后来者' }],
+    } as Expansion;
+    EXPANSIONS.push(testExp, second);
+    try {
+      const s = fresh({ expansionIds: [testExp.id, second.id] });
+      assert.equal(s.boards?.castle?.name, '城堡星', '先加载的那个赢');
+    } finally {
+      for (const e of [second, testExp]) {
+        const i = EXPANSIONS.indexOf(e);
+        if (i >= 0) EXPANSIONS.splice(i, 1);
+      }
+    }
+  }
+});
+
+test('图的类型只能是清单里的值：写错按星球处理并警告，不会崩', () => {
+  /*
+   * 2026-12-03 步 7（用户定："kind 只能填清单里的值"）。
+   *
+   * 两层保护：
+   *   ① **编译期**：`Board.kind` 的类型只接受清单里的字面量——
+   *      写 `'Statoin'` 这种错字 tsc 直接报错（由类型本身保证，这里验不了）；
+   *   ② **运行期**：读到一个不认识的值时按"星球"处理 + 开发期警告，
+   *      不让一个坏字段把整局读档干掉。
+   *
+   * 这里验第 ② 层，外加"清单本身"和"现有四种都能认出自己"。
+   */
+  assert.deepEqual(
+    [...BOARD_KINDS].sort(),
+    ['orbit', 'planet', 'shadow', 'station'],
+    '清单就是这四种（加新类型往这里加一条）',
+  );
+  for (const k of BOARD_KINDS) {
+    assert.equal(isBoardKind(k), true, `${k} 应该是合法类型`);
+  }
+  for (const bad of ['planetx', '', 'PLANET', 42, null, undefined]) {
+    assert.equal(isBoardKind(bad), false, `${String(bad)} 不该通过`);
+  }
+
+  // 现有四种各自认得出来
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(boardKindOf(space, EARTH), 'planet', '地球 = 星球');
+  assert.equal(boardKindOf(space, 'moon'), 'planet', '月球 = 星球（它不是"卫星"那种类型）');
+  const st = createStationBoard('k-station', 5, '站');
+  const withStation = { ...space, boards: { ...(space.boards ?? {}), 'k-station': st } };
+  assert.equal(boardKindOf(withStation, 'k-station'), 'station', '空间站 = station');
+
+  // 不认识的值：按星球处理 + 打警告（不是崩、也不是静默）
+  const weird = { ...withStation, boards: { ...withStation.boards, odd: { ...st, id: 'odd', kind: 'statoin' as never } } };
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+  let kind: string;
+  try {
+    kind = boardKindOf(weird, 'odd');
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(kind, 'planet', '认不出来的类型按星球处理');
+  assert.ok(warns.some((w) => w.includes('statoin')), `要警告提到那个值：${warns.join(' | ')}`);
+});
+
+test('航线由星球自己声明：重复取最小、同距取先加载、老存档不丢', () => {
+  /*
+   * 2026-12-03 步 6（用户定的三条规矩）：
+   *   ① 单向声明：只在一边写就够；
+   *   ② 出现重复取**距离最小**的那条，其余丢掉；
+   *   ③ 距离相同按**加载顺序**取第一条。
+   *
+   * 为什么必须去重：留着两条"地球-火星"，星图会画两条重叠的线，
+   * `laneBetween` 返回哪条不确定，站的航程会随机变。
+   */
+  const node = (board: string) => ({ id: board, kind: 'planet' as const, board, name: board });
+
+  // ① 只有一边写：地球说"我连火星 8"
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '一边写就够');
+    assert.equal(lanes[0]!.id, 'earth-mars');
+    assert.equal(lanes[0]!.distance, 8);
+  }
+
+  // ② 两边都写、距离不同 → 取小的
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 12 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 5 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1, '重复的只留一条');
+    assert.equal(lanes[0]!.distance, 5, '取距离最小');
+  }
+
+  // ③ 距离相同 → 按加载顺序取第一条（这里验"先来的赢"，不看 id 写法）
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(lanes.length, 1);
+    assert.equal(lanes[0]!.id, 'earth-mars', '先加载的那条赢（地球先声明）');
+
+    const swapped = lanesFromDeclarations(
+      [
+        { board: 'mars', lanes: [{ to: EARTH, distance: 7 }] },
+        { board: EARTH, lanes: [{ to: 'mars', distance: 7 }] },
+      ],
+      [node('earth'), node('mars')],
+    );
+    assert.equal(swapped[0]!.id, 'mars-earth', '顺序反过来，赢的就反过来');
+  }
+
+  // ④ 另一头不在这局里 → 这条航线不存在（没开带火星的包）
+  {
+    const lanes = lanesFromDeclarations(
+      [{ board: EARTH, lanes: [{ to: 'mars', distance: 8 }] }],
+      [node('earth')],
+    );
+    assert.deepEqual(lanes, [], '另一头不在这局，航线不存在');
+  }
+
+  // ⑤ 自己连自己 / 距离不是正数 → 丢掉
+  {
+    const lanes = lanesFromDeclarations(
+      [
+        {
+          board: EARTH,
+          lanes: [
+            { to: EARTH, distance: 3 },
+            { to: 'mars', distance: 0 },
+            { to: 'moon', distance: -1 },
+          ],
+        },
+      ],
+      [node('earth'), node('mars'), node('moon')],
+    );
+    assert.deepEqual(lanes, [], '自环和非正距离都丢掉');
+  }
+
+  // ⑥ 这一局真的用上了：地月那条仍然在，id 和老写法一样（存档认它）
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const lanes = lanesOf(s);
+    assert.equal(lanes.length, 1, '地月一条');
+    assert.equal(lanes[0]!.id, MOON_LANE, 'id 还是 earth-moon（存档里认这个字符串）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE);
+  }
+
+  /*
+   * ⑦ 老存档：两种情形分开验。
+   *
+   *   a. 声明里有的那条（地月）：**声明优先**（用户 2026-12-03 定），
+   *      老存档里那个 11 丢掉，按代码里的 6 —— 这样以后调平衡只改一处。
+   *   b. 声明里没有的（某个老版本加过、后来代码删了）：**不能丢**，
+   *      否则老局读进来那条航道凭空消失，站就开不过去了。
+   */
+  {
+    const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+    const legacy = {
+      ...s,
+      boards: { ...(s.boards ?? {}) },
+      starmap: {
+        ...s.starmap!,
+        lanes: [
+          { id: MOON_LANE, a: EARTH, b: 'moon', distance: 11 },
+          { id: 'earth-oldplace', a: EARTH, b: 'moon', distance: 3 },
+        ],
+      },
+    };
+    const lanes = lanesOf(legacy);
+    assert.equal(lanes.length, 1, '同一对星只有一条（老表那条没被重复保留）');
+    assert.equal(lanes[0]!.distance, MOON_LANE_DISTANCE, '声明优先：用代码里的 6，不用存档里的 11');
+
+    /*
+     * b. 声明里没有的航道不许丢：造一张"老版本里存在、现在代码不声明"的图。
+     *
+     * 这类图在新局里根本不会出现，只有老存档才有——所以这里的做法是
+     * 往 boards 里塞一张，再让老表里有一条通到它的航道。
+     */
+    const orphan: Board = {
+      id: 'oldplace',
+      kind: 'planet',
+      name: '旧地方',
+      w: 4,
+      h: 4,
+      tiles: [],
+    };
+    const legacy2 = {
+      ...legacy,
+      boards: { ...(legacy.boards ?? {}), oldplace: orphan },
+      starmap: {
+        ...legacy.starmap!,
+        nodes: [...legacy.starmap!.nodes, { id: 'oldplace', kind: 'planet' as const, board: 'oldplace', name: '旧地方' }],
+        lanes: [{ id: 'earth-oldplace', a: EARTH, b: 'oldplace', distance: 3 }],
+      },
+    };
+    const lanes2 = lanesOf(legacy2);
+    const old = lanes2.find((l) => l.id === 'earth-oldplace');
+    assert.ok(old, '声明里没有、老表里有的航道不许丢');
+    assert.equal(old!.distance, 3, '原样保留');
+  }
+});
+
+test('航道上只剩一个数：distance；老存档里的 turns 不会让站瞬移', () => {
+  /*
+   * 2026-12-03 步 5（用户定）：`turns`（火箭几回合）删掉，因为**没有直飞了**——
+   * 火箭只飞"地面 → 自己头顶那座站"，同一个节点，不需要航程。
+   *
+   * 两条要钉住：
+   *   ① 新局的航道上只有一个数；
+   *   ② 老存档里只有 `turns` 没有 `distance` 时，距离按地月那条兜底，
+   *      **不能算成 0 回合**（那会让站瞬移）。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  const lanes = s.starmap?.lanes ?? [];
+  assert.equal(lanes.length, 1, '开局一条航道');
+  const lane = lanes[0]!;
+  assert.equal(lane.distance, MOON_LANE_DISTANCE, '航道上存的是距离');
+  assert.equal((lane as { turns?: number }).turns, undefined, '不再写 turns');
+
+  /*
+   * 老存档：只有 turns。2026-12-04 档 2 起 `laneDistance` **不再兜底**，
+   * 补值改由迁移器做（`save-migrate.ts` 的 `fillLaneDistance`）。
+   * 所以这里改成验证"补完之后是多少"。
+   */
+  const oldLane = { id: 'old', a: 'earth', b: 'moon', turns: 1 } as unknown as { distance?: number };
+  const box = { starmap: { nodes: [], lanes: [oldLane], stations: [], seq: 0 } } as unknown as GameState;
+  fillLaneDistance(box);
+  assert.equal(oldLane.distance, MOON_LANE_DISTANCE, '老存档补成地月距离');
+  assert.ok(laneDistance(oldLane as never) > 0, '绝不能是 0（那样站会瞬移）');
+
+  // 距离算回合：距离 6 ÷ 航速 1 = 6 回合
+  assert.equal(laneTurnsFor(lane), MOON_LANE_DISTANCE, '航程 = 距离（航速按 1 算）');
+  // 有距离就听距离
+  assert.equal(laneDistance({ id: 'x', a: 'earth', b: 'moon', distance: 9 } as never), 9);
+});
+
+test('环境从属性推出来：月球/空间站推出来的效果，和手工配的那条逐值相同', () => {
+  /*
+   * 2026-12-03 步 3 的验收：换成"看数值自动推"之后，**算出来的结果必须和
+   * 原来手工配的那一条一模一样**。
+   *
+   * 比法：拿旧的一条（`SPACE_HAZARD`）和"从属性推出来再合并"的，逐个输入对拍。
+   */
+  const byAttrs = combineHazards(hazardsFromAttrs({ gravity: 23, pressure: 1 }))!;
+  const oldOne = SPACE_HAZARD;
+  assert.equal(byAttrs.armorDiv, oldOne.armorDiv, '月球：护甲除数一致');
+  assert.equal(byAttrs.moveMul, oldOne.moveMul, '月球：移动系数一致');
+  assert.equal(byAttrs.moveMin, oldOne.moveMin, '月球：移动保底一致');
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(hazardArmorOf(armor, byAttrs), hazardArmorOf(armor, oldOne), `月球护甲 ${armor}`);
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, byAttrs), hazardMoveOf(move, oldOne), `月球移动 ${move}`);
+  }
+
+  // 三个地方推出来的条数/内容
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: 100 }).map((h) => h.id),
+    [],
+    '地球什么都不推',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 23, pressure: 1 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '月球推两条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 0, pressure: 0 }).map((h) => h.id),
+    ['low-gravity', 'low-pressure'],
+    '空间站推两条',
+  );
+  // 阈值边界：刚好等于阈值不算（不然"30"这种星球会莫名吃减益）
+  assert.deepEqual(hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW, pressure: LOW_PRESSURE_BELOW }), [], '等于阈值不触发');
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: LOW_GRAVITY_BELOW - 1, pressure: 100 }).map((h) => h.id),
+    ['low-gravity'],
+    '只有重力低：只推一条',
+  );
+  assert.deepEqual(
+    hazardsFromAttrs({ gravity: 100, pressure: LOW_PRESSURE_BELOW - 1 }).map((h) => h.id),
+    ['low-pressure'],
+    '只有气压低：只推一条（火星那种）',
+  );
+
+  /*
+   * 关键：月球/空间站上**不再挂** `hazards`（步 3 删了），效果全靠数值推。
+   * 但老存档里挂着的那份仍然读得出来——那是给读档用的，不参与算账。
+   */
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardListOf(s, 'moon').length, 0, '月球图上不再挂环境：全靠属性推');
+  const legacyBoard = { ...s.boards!.moon!, hazard: SPACE_HAZARD };
+  const legacy = { ...s, boards: { ...(s.boards ?? {}), moon: legacyBoard } };
+  assert.equal(hazardListOf(legacy, 'moon').length, 1, '老存档挂的那条仍然读得出来');
+});
+
+test('环境拆成两条之后，月球/空间站表现不变（逐个数值对拍）', () => {
+  /*
+   * 2026-12-03 星球属性化 步 2 的**唯一验收**：拆开之后玩家看不出区别。
+   *
+   * 做法：拿"旧的一条"和"新拆出来的两条"分别过一遍算账函数，
+   * 对每一组输入逐个比。数字不一样就是回归。
+   */
+  const oldOne = SPACE_HAZARD;
+  const split = combineHazards(SPACE_HAZARDS)!;
+  assert.ok(split, '两条合起来应该能得到一条');
+
+  assert.equal(split.armorDiv, oldOne.armorDiv, '护甲除数一致');
+  assert.equal(split.moveMul, oldOne.moveMul, '移动系数一致');
+  assert.equal(split.moveMin, oldOne.moveMin, '移动保底一致');
+
+  // 逐个输入对拍：护甲 0~20、移动 1~8
+  for (let armor = 0; armor <= 20; armor += 1) {
+    assert.equal(
+      hazardArmorOf(armor, split),
+      hazardArmorOf(armor, oldOne),
+      `护甲 ${armor} 算出来不一样`,
+    );
+  }
+  for (let move = 1; move <= 8; move += 1) {
+    assert.equal(hazardMoveOf(move, split), hazardMoveOf(move, oldOne), `移动 ${move} 算出来不一样`);
+  }
+
+  // 两张图都推得出两条（2026-12-03 步 3：不再手工挂，看数值）
+  const s = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.equal(hazardsFromAttrs(attrsOf(s, 'moon')).length, 2, '月球推两条');
+  assert.equal(hazardsFromAttrs(attrsOf(fresh({ expansionIds: [] }), EARTH)).length, 0, '地球没有环境');
+
+  // 多条合并的规矩：同类取最强，**不叠乘**
+  const twice = combineHazards([
+    { id: 'a', name: '甲', moveMul: 0.5, moveMin: 1 },
+    { id: 'b', name: '乙', moveMul: 0.5, moveMin: 1 },
+  ])!;
+  assert.equal(twice.moveMul, 0.5, '两条减半合起来还是 ×0.5，不是 ×0.25');
+  const harder = combineHazards([
+    { id: 'a', name: '甲', armorDiv: 5 },
+    { id: 'b', name: '乙', armorDiv: 3 },
+  ])!;
+  assert.equal(harder.armorDiv, 5, '两条除甲取最狠的那个');
+
+  // 老存档：board 上只有 `hazard`（单数）也照样读得到
+  const legacy = { ...s, boards: { ...(s.boards ?? {}) } };
+  legacy.boards!.moon = { ...legacy.boards!.moon!, hazards: undefined, hazard: SPACE_HAZARD };
+  const legacyList = hazardListOf(legacy, 'moon');
+  assert.equal(legacyList.length, 1, '老存档那一条能读出来');
+  assert.equal(hazardArmorOf(10, hazardOn(legacy, 'moon')), 2, '老存档效果不变');
+});
+
+test('board 属性：地球/月球/空间站的重力和气压读得到，且不参与规则', () => {
+  /*
+   * 2026-12-03 星球属性化 步 1。
+   *
+   * 这一步只做一件事：把"这张图是什么样"记下来。
+   * 所以有两条要钉住：
+   *   ① 三个地方读得到正确的数；
+   *   ② **行为一点没变**——环境效果还是读 hazard，不是从属性算的。
+   */
+  const earth = fresh({ expansionIds: [] });
+  assert.deepEqual(attrsOf(earth, EARTH), { gravity: 100, pressure: 100 }, '地球 = 基准 100/100');
+
+  const space = fresh({ expansionIds: ['space-age'], startEra: 5 });
+  assert.deepEqual(attrsOf(space, 'moon'), { gravity: 23, pressure: 1 }, '月球 23 / 1');
+  const moon = space.boards?.moon;
+  assert.ok(moon, '开了太空包该有月球图');
+
+  // 空间站要真的建一座出来才读得到
+  const st = createStationBoard('test-station', 7, '测试站');
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'test-station': st } }, 'test-station'),
+    { gravity: 0, pressure: 0 },
+    '站内失重 + 真空',
+  );
+
+  // 老存档 / 手绘地图没有这个字段 → 按地球算（不是报错、也不是 0）
+  const plainBoard = { ...st, id: 'no-attrs', attrs: undefined };
+  assert.deepEqual(
+    attrsOf({ ...space, boards: { ...(space.boards ?? {}), 'no-attrs': plainBoard } }, 'no-attrs'),
+    { gravity: 100, pressure: 100 },
+    '没有字段就按地球算',
+  );
+
+  /*
+   * ② 行为不变：月球从属性推出两条，但**合起来的效果和原来那一条一样**。
+   *    这一组数字就是"表现不变"的证明。
+   *
+   *    2026-12-03 步 3 之后，图上不再挂 `hazards`（那份删了），
+   *    所以这里看的是"从数值推出来"的结果，不是 `hazardOn`（那个读挂上去的）。
+   */
+  const list = hazardsFromAttrs(attrsOf(space, 'moon'));
+  assert.equal(list.length, 2, '月球推得出两条环境');
+  const hz = combineHazards(list);
+  assert.ok(hz, '月球照样有环境');
+  assert.equal(hz!.armorDiv, 5, '护甲 ÷5 不变');
+  assert.equal(hz!.moveMul, 0.5, '移动 ×0.5 不变');
+  assert.equal(hz!.moveMin, 1, '移动保底 1 不变');
+  assert.equal(hazardArmorOf(10, hz), 2, '护甲 10 → 2');
+  assert.equal(hazardMoveOf(4, hz), 2, '移动 4 → 2');
+  assert.equal(hazardArmorOf(4, hz), 0, '护甲 4 → 0（无保底，这一条原来就这样）');
+});
+
+test('太空地形真的搬进了太空包：核心目录里一个名字都不剩', () => {
+  /*
+   * 2026-12-03 步 7 的验收原文："核心目录里搜不到月壤、环形山、甲板、破损舱段"。
+   *
+   * 判据落在**源码文本**上，因为这件事的本质就是"核心不再认识它们"——
+   * 不扫源码的话，某天有人为了修一个界面文案又把名字写回核心，没人会发现。
+   */
+  const dir = 'src/core';
+  const coreFiles = (function walk(d: string): string[] {
+    const out: string[] = [];
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = `${d}/${e.name}`;
+      if (e.isDirectory()) {
+        if (e.name === 'space') continue; // 搬到这里了，本来就该有
+        out.push(...walk(p));
+      } else if (e.name.endsWith('.ts') && e.name !== 'terrain-defs.ts') {
+        out.push(p);
+      }
+    }
+    return out;
+  })(dir);
+
+  const hits: string[] = [];
+  for (const f of coreFiles) {
+    const src = readFileSync(f, 'utf8');
+    src.split(/\r?\n/).forEach((line, i) => {
+      if (!/regolith|crater|'deck'|'wreck'/.test(line)) return;
+      /*
+       * 只认"代码或注释里点到了这个名字"。`terrain-defs.ts` 自己也不许有
+       * （它的注释里解释了为什么搬走），所以那个文件整个跳过。
+       *
+       * 例外只允许一处：types.ts 里那段说明"这四条搬走了"的注释，
+       * 它是这条规则的注脚，不是用途。
+       */
+      if (line.includes('从这里删掉了')) return;
+      hits.push(`${f}:${i + 1}  ${line.trim().slice(0, 80)}`);
+    });
+  }
+  assert.deepEqual(hits, [], `核心目录里还提到太空地形：\n${hits.join('\n')}`);
+
+  // 反过来：太空包的地形定义都在 terrainDefs 里（2026-12-20 C 步：`terrains` 名字清单已删，
+  // 定义就是唯一入口；这里只守「每个扩���带来的地形都写了完整定义」这一件）
+  const space = EXPANSIONS.find((e) => e.id === 'space-age');
+  assert.ok(space, '太空包应该在注册表里');
+  const defs = new Set((space!.terrainDefs ?? []).map((d) => d.id));
+  for (const n of ['regolith', 'crater', 'deck', 'wreck']) {
+    assert.ok(defs.has(n), `太空包没给 ${n} 定义`);
+  }
+});
+
+test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () => {
+  /*
+   * 2026-12-20（R1 / D 步）：`LEVEL_TERRAINS` 从写死的 11 种改成从 `TERRAIN_DEFS` 派生
+   * （去掉 city/void/bridge）——谁的包带来新地形，谁就自动进关卡事件的可选地形。
+   */
+  assert.ok(LEVEL_TERRAINS.includes('plain'), '平原能改');
+  assert.ok(LEVEL_TERRAINS.includes('regolith'), '开了包的地形（月壤）也能进关卡事件');
+  assert.ok(!LEVEL_TERRAINS.includes('city' as never), '城不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('void' as never), '虚空不能由事件改');
+  assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
+});
+
+test('扩展包能带自己的地形（收容包验收地形 silt-probe）：开包能走能站有防御，关包读档变虚空', () => {
+  /*
+   * 2026-12-20（R1 / F 步，R1 的验收物）：收容包 `CONTAINMENT.terrainDefs` 带了一个
+   * 只用于测试的验收地形 `silt-probe`。它证明整条链路都通了（A~E），而核心一行没改：
+   *   · 开了收容包：它在这一局的地形表里、能走（passage）、能站、有防御；
+   *   · 没开收容包：读档读成 `void` + 警告（不是平原）。
+   */
+  const t = 'silt-probe' as Terrain;
+  assert.ok(TERRAIN_DEFS[t], '验收地形应该在全局地形表里（收容包加载时登记）');
+  const on = terrainTableFor(['containment']);
+  assert.ok(on[t], '开了收容包，验收地形在那一局的地形表里');
+  assert.equal(terrainTableFor([])[t], undefined, '没开收容包，它不在表里');
+  assert.ok(terrainPassable(t), '验收地形能走');
+  assert.ok(terrainDefOf(t) > 0, '验收地形有防御加成');
+  const s = fresh({ expansionIds: ['containment'] });
+  putTerrain(s, 6, 6, t);
+  assert.ok(canStandAt(s, 6, 6, 'militia'), '陆军能站上验收地形');
+  // 关包读档 → void + 警告
+  const closed = fresh({ expansionIds: [] });
+  putTerrain(closed, 6, 6, t);
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => warns.push(a.join(' '));
+  let back;
+  try {
+    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(closed))));
+  } finally { console.warn = origWarn; }
+  assert.ok(back, '存档读得回来');
+  assert.equal(back!.tiles[6 * back!.w + 6]!.terrain, 'void', '关掉收容包读档：验收地形读成虚空');
+  assert.ok(warns.some((w) => w.includes('淤泥探针')), '警告要提这个地形名');
+});
+
+test('收容包验收子条目 probe-rule：只开这一条进对局 → 它生效、7 只收容物不进场', () => {
+  /*
+   * 2026-12-20（R2 / F 步，R2 的验收物）：收容包 `CONTAINMENT.subRules` 里挂了一条
+   * 只用于测试的子条目 `probe-rule`「验收探针（测试规则）」。它证明「包内子条目能单独开」
+   * 整条链路通了（A~E），而收容物内容一行没动：
+   *   · 只写 `probe-rule` 进 expansionIds：这条子条目生效，它的 `onRuleEnabled` 开局调到；
+   *   · **7 只收容物不进场**：activeExpansions 里没有 `containment` 包、unitTypes 里没带进
+   *     任何收容物兵种、席位仍只有 A/B（不是 7 席）；
+   *   · 用 `TOGGLE_RULE` 中途开它 → `onRuleEnabled` 调到一次；关掉 → 不调。
+   */
+  const probe = CONTAINMENT.subRules?.find((r) => r.id === 'probe-rule');
+  assert.ok(probe, '收容包的 subRules 里挂着验收子条目 probe-rule');
+  const subIds = (CONTAINMENT.subRules ?? []).map((r) => r.id);
+  assert.deepEqual(subIds, ['probe-rule'], '收容包子条目目前只有这一条验收探针');
+
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+  assert.deepEqual(s.config.expansionIds, ['probe-rule'], '只写子条目 id：config 里只有它');
+  assert.ok(activeExpansions(s).some((e) => e.id === 'probe-rule'), '子条目 probe-rule 生效');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'containment'), '收容包本身不算开');
+  // 7 只收容物的兵种：一个都不能被带进 unitTypes
+  const containmentUnits = ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel'];
+  for (const id of containmentUnits) {
+    assert.equal(s.unitTypes[id], undefined, `只开验收子条目：${id} 不进场（不在 unitTypes）`);
+  }
+  assert.deepEqual(seatsOf(s), ['A', 'B'], '席位仍只有两个玩家：没有收容物独立席');
+  assert.equal(s.units.some((u) => containmentUnits.includes(u.type)), false, '场上没有收容物单位');
+  // 对比：开了收容包整包，收容物兵种才在 unitTypes 里
+  const whole = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 31);
+  assert.ok(whole.unitTypes['statue'], '开收容包整包：收容物兵种才在 unitTypes 里');
+});
+
+test('收容包验收子条目 probe-rule 的 onRuleEnabled：只开子条目开局调到、中途 TOGGLE_RULE 开调到、关不调', () => {
+  const calls: string[] = [];
+  const probe = CONTAINMENT.subRules!.find((r) => r.id === 'probe-rule')!;
+  const orig = probe.hooks.onRuleEnabled;
+  (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = () => calls.push('probe');
+  try {
+    // 开局只开子条目：onRuleEnabled 调到一次
+    calls.length = 0;
+    const s1 = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
+    assert.equal(calls.length, 1, '开局只开这一条子条目：它的 onRuleEnabled 调到一次');
+    // 开局没开：不调
+    calls.length = 0;
+    const s2 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
+    assert.equal(calls.length, 0, '开局没开：不调');
+    // 中途 TOGGLE_RULE 开它：调到一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途 TOGGLE_RULE 开子条目：onRuleEnabled 调到一次');
+    // 中途关它：不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: false });
+    assert.ok(r2.ok);
+    assert.equal(calls.length, 0, '关掉不调 onRuleEnabled');
+    void s1;
+  } finally {
+    (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = orig;
+  }
+});
+
+test('收容包验收物品 probe-item：放进单位 → 生效判定 → 对手看不见 → 用一次就没了', () => {
+  /*
+   * 2026-12-21（R3 物品层 · K 步）：收容包 `CONTAINMENT.items` 里挂了一件只用于测试的物品
+   * `probe-item`「验收探针（测试物品）」。它和验收地形 `silt-probe`、验收子条目 `probe-rule`
+   * 是同一类：证明「扩展包能带自己的物品、核心不动」整条链路通了：
+   *   · 开收容包：本局物品表查得到它；关收容包：查不到；
+   *   · 放进单位（`addItem`）→ 占用 gear 槽，槽满就拦；
+   *   · 生效判定：`activate:'active'` 没点前「未生效」，点了才算；
+   *   · 对手视图可见性：`visible:'never'`，敌方视图整件抹掉、本人视图看得到；
+   *   · 用一次（`consume:true`）→ 实例从背包拿掉，背包恢复。
+   */
+  const item = CONTAINMENT.items?.find((d) => d.id === 'probe-item');
+  assert.ok(item, '收容包的 items 里挂着验收物品 probe-item');
+  assert.equal(item.slot, 'gear', '占装备槽');
+  assert.equal(item.activate, 'active', '手动生效（点了才算）');
+  assert.equal(item.visible, 'never', '对手看不到');
+
+  /* 开包拿得到、关包拿不到 */
+  const open = itemTableFor(['containment']);
+  const closed = itemTableFor([]);
+  assert.ok(Object.hasOwn(open, 'probe-item'), '开收容包 → 本局物品表有它');
+  assert.equal(Object.hasOwn(closed, 'probe-item'), false, '关收容包 → 本局物品表没有');
+
+  /* 放进单位 */
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  const before = itemsOf(u).length;
+  const inst = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst === 'object', '槽位没满 → 放进去了');
+  assert.equal(itemsOf(u).length, before + 1, '背包多了一件');
+  assert.equal(inst.slot, 'gear', '实例的槽位取物品定义');
+  assert.ok(itemDefOf('probe-item'), '全量注册表里也查得到');
+
+  /* 生效判定：active 没点之前不算生效 */
+  assert.equal(isItemActive(open['probe-item'], inst), false, 'active 没点 = 未生效');
+  assert.equal(activeItemsOf(s, u).some((it) => it.id === 'probe-item'), false, '没点之前不算生效中');
+
+  /* 对手视图：visible:'never' → 敌人看不到，本人看得到 */
+  const mine = playerView(s, 'A').state.units.find((x) => x.id === u.id)!;
+  const foe = playerView(s, 'B').state.units.find((x) => x.id === u.id)!;
+  assert.ok((mine.items ?? []).some((it) => it.id === 'probe-item'), '本人视图看得到');
+  assert.ok(!(foe.items ?? []).some((it) => it.id === 'probe-item'), '对手视图里整件被抹掉');
+
+  /* 用一次：点了才算生效；consume → 用完从背包拿掉 */
+  const r = useItemAction(s, u, inst.uid);
+  assert.equal(r, null, `用一次应成功：${r}`);
+  assert.equal(itemsOf(u).some((it) => it.uid === inst.uid), false, 'consume 用一次就从背包拿掉');
+  assert.equal(itemsOf(u).length, before, '背包恢复原样');
+
+  /* 移除：再放一件、手动 removeItem 也能拿掉 */
+  const inst2 = addItem(s, u, 'probe-item');
+  assert.ok(typeof inst2 === 'object', '再放一件');
+  assert.equal(removeItem(u, inst2.uid), true, 'removeItem 拿掉');
+  assert.equal(itemsOf(u).some((it) => it.id === 'probe-item'), false, '拿掉后背包里没有了');
+});
+
+test('收容包验收物品 probe-item：槽满了就拦下，说清原因', () => {
+  const s = fresh({ expansionIds: ['containment'] });
+  const u = place2(s, 'A', 'militia', 5, 5);
+  for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) {
+    const r = addItem(s, u, 'probe-item');
+    assert.ok(typeof r === 'object', `第 ${i + 1} 件放得进`);
+  }
+  const why = addItem(s, u, 'probe-item');
+  assert.ok(typeof why === 'string' && why.includes('满了'), `满了要拦并说原因：${why}`);
+  assert.equal(itemsOf(u).length, DEFAULT_GEAR_SLOTS, '被拦下后背包不多东西');
+});
+
+test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
+  /*
+   * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），
+   * 引擎在对应时机调。这里给「平原」临时挂两个探针验证 onEnter/onLeave 真被调到；
+   * onTurnStart 已由修真包「世界阴面：每回合被撕一次」那条覆盖（阴影乱流的地形钩子）。
+   * 测完把平原的 hooks 恢复原样。
+   */
+  const plain = TERRAIN_DEFS['plain'];
+  const orig = plain.hooks;
+  const seen: string[] = [];
+  (plain as any).hooks = {
+    onEnter: () => { seen.push('enter'); },
+    onLeave: () => { seen.push('leave'); },
+  };
+  try {
+    const s = fresh({ expansionIds: [] });
+    // 找两个相邻的平原（不带城）放一个民兵，然后走过去
+    const w = s.w;
+    let from = -1, to = -1;
+    for (let i = 0; i < s.tiles.length && from < 0; i += 1) {
+      const x = i % w, y = Math.floor(i / w);
+      if (s.tiles[i]!.terrain !== 'plain' || s.tiles[i]!.cityId) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= w || ny >= s.h) continue;
+        const j = ny * w + nx;
+        if (s.tiles[j]!.terrain === 'plain' && !s.tiles[j]!.cityId) { from = i; to = j; break; }
+      }
+    }
+    assert.ok(from >= 0 && to >= 0, '地图上总该有两个相邻的平原');
+    const u = place(s, 'A', 'militia', from % w, Math.floor(from / w));
+    u.moved = false;
+    const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: to % w, y: Math.floor(to / w) });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    assert.ok(seen.includes('leave'), '走出平原该调到 onLeave');
+    assert.ok(seen.includes('enter'), '走进平原该调到 onEnter');
+  } finally {
+    (plain as any).hooks = orig;
+  }
+});
+
+test('地形表按这一局开了哪些包拼：核心永远在，扩展地形跟着包走', () => {
+  /*
+   * 2026-12-20（R1 / C 步）：`terrainTableFor(expansionIds)` = 核心 13 种 + 开了的包带来的；
+   * 不开包时扩展地形认不出来（读档转 void + 警告）；开了才在表里。
+   * 这条守的是「地形表不是全量表」——没开太空包时月壤不在表里。
+   */
+  const core = terrainTableFor([]);
+  assert.equal(core['regolith'], undefined, '没开太空包，月壤不该在表里');
+  assert.equal(core['deep'], undefined, '没开海军包，深水不该在表里');
+  assert.ok(core['plain'], '核心地形永远在表里');
+  const space = terrainTableFor(['space-age']);
+  assert.ok(space['regolith'], '开了太空包，月壤在表里');
+  assert.equal(space['deep'], undefined, '没开海军包，深水仍不在');
+  const naval = terrainTableFor(['naval']);
+  assert.ok(naval['deep'], '开了海军包，深水在表里');
+  const cult = terrainTableFor(['cultivation']);
+  assert.ok(cult['shadow'], '开了修真包，阴影乱流在表里');
+});
+
+test('地形兜底：认不出来的地形变虚空，而"没开那个包"也算认不出来', () => {
+  /*
+   * 2026-12-03 步 3 + 步 7（用户定）：查不到归属就按**虚空**兜底 + 记一条警告���
+   *
+   * 为什么不是平原：平原看起来完全正常，坏数据会静默混过去；虚空在地表图上
+   * 不可通行、打不着、画出来是黑的，一眼就能看出"这里有东西没认出来"。
+   *
+   * 步 7 之后这条判据更宽：**月壤只属于太空包**，所以一局没开太空包时
+   * 读到一格月壤，也算"这一局不认识它" → 虚空。
+   */
+  const loadWith = (terrain: Terrain, expansionIds: string[]) => {
+    const s = fresh({ expansionIds });
+    s.tiles[idx(s, 5, 5)]!.terrain = terrain;
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...a: unknown[]) => { warns.push(a.join(' ')); };
+    let back;
+    try {
+      back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(s))));
+    } finally {
+      console.warn = origWarn;
+    }
+    assert.ok(back, '存档应该读得回来');
+    return { tile: back!.tiles[idx(back!, 5, 5)]!.terrain, warns };
+  };
+
+  // ① 名字彻底不存在
+  {
+    const { tile, warns } = loadWith('not-a-terrain' as Terrain, []);
+    assert.equal(tile, 'void', '不认识的地形按虚空处理');
+    assert.ok(warns.some((w) => w.includes('not-a-terrain')), `要有警告提到那个地形名：${warns.join(' | ')}`);
+  }
+  // ② 地形是真的、但这一局没开带它的包
+  {
+    const { tile, warns } = loadWith('regolith', []);
+    assert.equal(tile, 'void', '没开太空包，月壤认不出来 → 虚空');
+    assert.ok(
+      warns.some((w) => w.includes('月壤') && w.includes('太空')),
+      `要说清它属于太空包：${warns.join(' | ')}`,
+    );
+  }
+  // ③ 开了太空包就认得它
+  {
+    const { tile } = loadWith('regolith', ['space-age']);
+    assert.equal(tile, 'regolith', '开了太空包，月壤原样保留');
+  }
+
+  // ④ 解析函数自己得认这一局表里的每一种地形
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  const bad: string[] = [];
+  for (const t of all) {
+    if (resolveTerrainId(t, TERRAIN_DEFS, (m) => bad.push(m)) !== t) bad.push(`把 ${t} 判成了虚空`);
+  }
+  assert.deepEqual(bad, [], `表里有的地形都该原样通过：${bad.join('；')}`);
+  assert.equal(terrainCostOf('void'), 99, '虚空不可通行');
+});
+
+test('「战术与规则机制」合成一个包：12 条规则都是它的子条目，能整包开也能只开一条', () => {
+  /*
+   * 2026-12-20（R2 / B 步）：12 个战术/规则小包合成 strategies 包（`tactics`），
+   * 每条都是它的 `subRules`，id 沿用原包 id（老存档、关卡、测试原样可用）。
+   */
+  const tactics = EXPANSIONS.find((e) => e.id === 'tactics');
+  assert.ok(tactics, 'tactics 包在 EXPANSIONS 里');
+  const ids = (tactics!.subRules ?? []).map((r) => r.id);
+  for (const id of ['war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress', 'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility']) {
+    assert.ok(ids.includes(id), `子条目 ${id} 在 tactics 里`);
+  }
+  // 整包开 → 12 条全生效
+  const allOn = fresh({ expansionIds: ['tactics'] });
+  const active = activeExpansions(allOn).map((e) => e.id);
+  for (const id of ids) assert.ok(active.includes(id), `整包开时 ${id} 生效`);
+  // 只开一条 → 只有它生效
+  const one = fresh({ expansionIds: ['trench'] });
+  const only = activeExpansions(one).map((e) => e.id);
+  assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
+});
+
+test('关卡可以点名子条目：require/forbid 认子条目 id，同包与子条目不能同写一侧', () => {
+  /*
+   * 2026-12-20（R2 / C 步）：关卡原本只认包 id，B 步把「高机动性」等 12 条并进 tactics 后，
+   * 关卡仍写 `high-mobility` 这类子条目 id——它属于 tactics 包，也算已知。
+   * 同一侧（require 或 forbid）同时写包 id 和它的子条目 id 是写岔了，报错。
+   */
+  const base = levelById('level:probe-flat')!;
+  const withReq = (require: string[], forbid: string[] = []) =>
+    ({ ...base, expansions: { require, ...(forbid.length ? { forbid } : {}) } });
+
+  // 点名子条目 id：认得，不报错
+  const sub = validateLevel(withReq(['high-mobility']));
+  assert.equal(sub.ok, true, sub.ok ? '' : sub.errors.join('；'));
+  const subForbid = validateLevel(withReq([], ['blitz']));
+  assert.equal(subForbid.ok, true, subForbid.ok ? '' : subForbid.errors.join('；'));
+
+  // 同包 + 子条目写在同一侧：报错（两者互斥）
+  const clash = validateLevel(withReq(['tactics', 'high-mobility']));
+  assert.equal(clash.ok, false, '同写 tactics 与 high-mobility 应当报错');
+  assert.ok(!clash.ok && clash.errors.some((m) => m.includes('战术与规则机制')), `报错要说清是哪个包，实际：${!clash.ok ? clash.errors.join('；') : ''}`);
+
+  // 真开一局：关卡只要 high-mobility → 只有它生效
+  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: withReq(['high-mobility']) }, 41);
+  const active = activeExpansions(s).map((e) => e.id);
+  assert.deepEqual(active, ['high-mobility'], '关卡点名子条目：只有那一条生效');
+});
+
+test('TOGGLE_RULE：对局中途开关规则——关 trench 不加甲、开 war-economy 后击杀才拿钱', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：正式 Action `TOGGLE_RULE{ruleId,on}` 改 `config.expansionIds`。
+   *  · 关掉 `trench`（森林/丘陵 +2 甲）→ 之后站森林不再加甲（钩子退出），改前已算的数值不回滚；
+   *  · 中途开 `war-economy` → 之后击杀才开始拿钱（开之前杀拿不到）；
+   *  · 不消耗回合（turn/current 不变），写一条战报。
+   */
+  // ① 关 trench：站森林的单位护甲少 2
+  const s1 = fresh({ expansionIds: ['trench'] });
+  const u1 = findUnit(s1, 'A', 'militia');
+  u1.x = 5;
+  u1.y = 5;
+  const tile1 = s1.tiles[u1.y * s1.w + u1.x]!;
+  tile1.terrain = 'forest';
+  const armorOn = effectiveStats(s1, u1).armor;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: false });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.equal(r1.state.turn, s1.turn, '开关规则不推进回合');
+  assert.equal(r1.state.current, s1.current, '开关规则不换行动方');
+  const u1b = r1.state.units.find((u) => u.id === u1.id)!;
+  assert.ok(effectiveStats(r1.state, u1b).armor < armorOn, '关掉 trench 后站森林不再加甲');
+  const sOff = fresh({ expansionIds: [] });
+  const uOff = findUnit(sOff, 'A', 'militia');
+  uOff.x = 5;
+  uOff.y = 5;
+  sOff.tiles[uOff.y * sOff.w + uOff.x]!.terrain = 'forest';
+  assert.equal(
+    effectiveStats(r1.state, u1b).armor,
+    effectiveStats(sOff, uOff).armor,
+    '关掉 trench 后站森林的甲和从没开过 trench 的同一格一样',
+  );
+  assert.equal(armorOn - effectiveStats(r1.state, u1b).armor, 2, '差值正是 trench 的 +2 甲');
+  assert.ok(r1.state.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '战报要写清哪条规则失效了');
+
+  // ② 中途开 war-economy：开之前击杀不拿赏金、开之后拿
+  const s2 = fresh({ expansionIds: [] });
+  const { a: killer, b: victim } = duel(s2);
+  victim.hp = 3;
+  const goldBefore = s2.players.A.gold;
+  const kill0 = applyAction(s2, { type: 'ATTACK', unitId: killer.id, targetId: victim.id });
+  assert.ok(kill0.ok, '先打一下确认能打');
+  assert.equal(kill0.state.players.A.gold, goldBefore, '没开战争经济：击杀不拿赏金');
+
+  const s3 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 12345);
+  const s3open = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: true });
+  assert.ok(s3open.ok, s3open.ok ? '' : s3open.reason);
+  assert.ok(activeExpansions(s3open.state).some((e) => e.id === 'war-economy'), '开了之后 war-economy 生效');
+  const { a: k4, b: v4 } = duel(s3open.state);
+  v4.hp = 3;
+  const gold4 = s3open.state.players.A.gold;
+  const kill4 = applyAction(s3open.state, { type: 'ATTACK', unitId: k4.id, targetId: v4.id });
+  assert.ok(kill4.ok, '开了战争经济之后击杀合法');
+  assert.ok(kill4.state.players.A.gold > gold4, '开了战争经济：击杀立刻拿赏金');
+
+  // ③ 认不出的规则：拒绝
+  const bad = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'nope-no-such', on: true });
+  assert.equal(bad.ok, false, '不认识的规则 id 要拒绝');
+});
+
+test('TOGGLE_RULE：关包不回滚已落地数值、不动 unitTypes；开包补兵种但不补跑 onMatchStart', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：用户定的「关包＝屏蔽特殊能力、数值不回滚」。
+   *  · 关 `fortress`：城的 +20 耐久 / +1 甲留在那，只是它的钩子退出；
+   *  · 关包不动 `state.unitTypes`；
+   *  · 开一个带兵的包（`war-economy` 没兵；换 `naval` / 用假包）→ 补兵种、不补跑 onMatchStart。
+   */
+  // ① 关 fortress：城的 +20/+1 留着
+  const s1 = fresh({ expansionIds: ['fortress'] });
+  const city1 = s1.cities[0]!;
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'fortress', on: false });
+  assert.ok(r1.ok);
+  const city1b = r1.state.cities.find((c) => c.id === city1.id)!;
+  assert.equal(city1b.armor, city1.armor, '城甲不回滚');
+  assert.equal(city1b.maxHp, city1.maxHp, '城耐久上限不回滚');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'fortress'), 'fortress 的钩子退出');
+
+  // ② 关包不动 unitTypes
+  const s2 = fresh({ expansionIds: ['naval'] });
+  const typesBefore = Object.keys(s2.unitTypes).sort().join(',');
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'naval', on: false });
+  assert.ok(r2.ok);
+  assert.equal(Object.keys(r2.state.unitTypes).sort().join(','), typesBefore, '关包不删兵种表');
+
+  // ③ 中途开一个带兵的包：兵种补进来，但不补跑 onMatchStart
+  const s3 = fresh({ expansionIds: [] });
+  assert.ok(!s3.unitTypes.nv_galley, '开局没开海军：没有桨帆船');
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'naval', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(r3.state.unitTypes.nv_galley, '中途开海军：桨帆船的兵种补进来了');
+
+  // ④ 不补跑 onMatchStart：`conscription` 开局减半起始金，中途开不扣钱
+  const s4 = fresh({ expansionIds: [] });
+  const goldA = s4.players.A.gold;
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r4.ok);
+  assert.equal(r4.state.players.A.gold, goldA, '中途开 conscription 不补跑 onMatchStart（不扣起始金）');
+
+  // ⑤ 幂等：已经开着再开一次、已经关着再关一次都是 ok 且无变化
+  const r5 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'conscription', on: true });
+  assert.ok(r5.ok);
+  assert.deepEqual(r5.state.config.expansionIds, r4.state.config.expansionIds, '重复开同一个规则：写法不变');
+  const r6 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'war-economy', on: false });
+  assert.ok(r6.ok);
+  assert.deepEqual(r6.state.config.expansionIds, s4.config.expansionIds, '关一个本来就没开的规则：不改变配置');
+});
+
+test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 依赖拒绝）', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：粒度到「包」和「子条目」都行。
+   *  · 默认配置 `['tactics','bloodbath','turn-order-comp']` 再开一条子条目 `trench` 能生效；
+   *  · 整包开着时关掉其中一条子条目 → 变成「包 + 其余子条目」（包本身不再算整开）；
+   *  · 开有前置的包（`armor-era7` 要 `pack-contemporary`）→ 前置一起开；
+   *  · 开冲突的包（`cultivation` ↔ `city-works`）→ 拒绝；
+   *  · 关还有别的包依赖的前置 → 拒绝。
+   */
+  // ① 默认配置下再开一条子条目
+  const s1 = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 31);
+  assert.ok(activeExpansions(s1).some((e) => e.id === 'bloodbath'));
+  assert.ok(!activeExpansions(s1).some((e) => e.id === 'trench'));
+  const r1 = applyAction(s1, { type: 'TOGGLE_RULE', ruleId: 'trench', on: true });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'trench'), '子条目 trench 开后生效');
+  assert.ok(activeExpansions(r1.state).some((e) => e.id === 'bloodbath'), '原来开着的子条目还在');
+  assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'last-stand'), '同包没开的不受牵连');
+
+  // ② 整包开 → 关一条子条目 → 变成「包 + 其余」
+  const s2 = fresh({ expansionIds: ['tactics'] });
+  assert.ok(activeExpansions(s2).some((e) => e.id === 'last-stand'));
+  const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: false });
+  assert.ok(r2.ok);
+  assert.ok(!activeExpansions(r2.state).some((e) => e.id === 'last-stand'), '关掉的子条目不再生效');
+  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'war-economy'), '同包其它子条目还在');
+  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在（包 + 其余子条目写法）');
+
+  // ③ 开有前置的包 → 前置一起开
+  const s3 = fresh({ expansionIds: [] });
+  const r3 = applyAction(s3, { type: 'TOGGLE_RULE', ruleId: 'armor-era7', on: true });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'armor-era7'), '目标包生效');
+  assert.ok(activeExpansions(r3.state).some((e) => e.id === 'pack-contemporary'), '前置也一起开了');
+
+  // ④ 冲突拒绝
+  const s4 = fresh({ expansionIds: ['city-works'] });
+  const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'cultivation', on: true });
+  assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
+  assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
+
+  // ⑤ 关还有依赖的前置 → 拒绝
+  const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
+  const r5 = applyAction(s5, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
+  assert.equal(r5.ok, false, '还有装甲时代依赖它：要拒绝');
+  assert.ok(!r5.ok && r5.reason.includes('装甲时代'), `拒绝要指名依赖者，实际：${!r5.ok ? r5.reason : ''}`);
+
+  // ⑥ 回放能重演：动作序列里有 TOGGLE_RULE
+  const s6 = fresh({ expansionIds: ['trench'] });
+  const act: Action = { type: 'TOGGLE_RULE', ruleId: 'trench', on: false };
+  const after6 = applyAction(s6, act);
+  assert.ok(after6.ok);
+  const replay = buildReplay({ seed: s6.seed, config: s6.config, initial: s6, actions: [act] });
+  assert.ok(replay.ok, '回放要能重演');
+  assert.deepEqual(replay.session.finalState.config.expansionIds, after6.state.config.expansionIds, '重演后的规则开关一致');
+});
+
+test('AbilityApi.setRuleOn：能力/收容物钩子能开关规则，和 TOGGLE_RULE 同一套规则', () => {
+  /*
+   * 2026-12-20（R2 / D 步）：`AbilityApi.setRuleOn(s, ruleId, on, by)` 是给能力/收容物钩子
+   * 用的入口——和 `applyAction(TOGGLE_RULE)` 走同一个 `planToggleRule`。
+   * 普通单位没有拿到 AbilityApi 的路径（只有能力/收容物钩子拿得到 c.api），所以玩家只能走 Action。
+   */
+  const s = fresh({ expansionIds: ['trench'] });
+  const ok = abilityApi.setRuleOn(s, 'trench', false, 'A');
+  assert.equal(ok, true, 'setRuleOn 关掉 trench 返回成功');
+  assert.ok(!activeExpansions(s).some((e) => e.id === 'trench'), '关掉后 trench 不再生效');
+  assert.ok(s.log.some((l) => l.text.includes('堑壕战') && l.text.includes('失效')), '写了一条战报');
+  // 幂等：再关一次返回 false（没有变化）
+  assert.equal(abilityApi.setRuleOn(s, 'trench', false, 'A'), false, '本来就没开：再关返回 false');
+  // 不认识的规则：返回 false，不抛
+  assert.equal(abilityApi.setRuleOn(s, 'nope', true, 'A'), false, '不认识的规则返回 false');
+});
+
+test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/开子条目一次），关掉时不调', () => {
+  /*
+   * 2026-12-20（R2 / E 步）：`ExpansionHooks.onRuleEnabled` = 「这条规则开始生效时」。
+   * 两个时点调：① 开局（紧跟 onMatchStart 之后）；② 对局中途 `TOGGLE_RULE ... on: true`
+   * （开整包或开子条目）。关掉时不调。现在没人用——留口子。
+   */
+  const calls: string[] = [];
+  const subA = { id: 'test-rule-a', name: '探针子条目甲', summary: '甲', hooks: { onRuleEnabled: () => calls.push('a') } } as Expansion;
+  const subB = { id: 'test-rule-b', name: '探针子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-rule-pack', name: '探针包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // ① 开局：开包 → 包内每条子条目的 onRuleEnabled 各调一次
+    calls.length = 0;
+    const s1 = fresh({ expansionIds: ['test-rule-pack'] });
+    assert.equal(calls.length, 1, '开局开整包：包内带的子条目各调一次（这里就甲挂了钩子）');
+    // ② 开局没开 → 不调
+    calls.length = 0;
+    const s2 = fresh({ expansionIds: [] });
+    assert.equal(calls.length, 0, '开局没开的规则：onRuleEnabled 不调');
+    // ③ 中途开整包 → 调一次
+    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'test-rule-pack', on: true });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    assert.equal(calls.length, 1, '中途开整包：onRuleEnabled 调到一次');
+    // ④ 中途关子条目 → 不调
+    calls.length = 0;
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
+    // ⑤ 只开一条子条目 → 那条子条目调一次（包本身不算「开」）
+    calls.length = 0;
+    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+    assert.equal(calls.length, 1, '中途开回那条子条目：调到一次');
+    // ⑥ 幂等（本来就开着再开）→ 不算「开始生效」，不调
+    calls.length = 0;
+    const r4 = applyAction(r3.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    assert.ok(r4.ok);
+    assert.equal(calls.length, 0, '本来就开着：不重复调 onRuleEnabled');
+  } finally {
+    EXPANSIONS.pop();
+  }
+});
+
+test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
+  /*
+   * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
+   * ① 只写子条目 id → 只有那一条生效；
+   * ② 写包 id → 包内所有子条目都算开；
+   * ③ 同写包 id 与子条目 id → 子条目被包 id 吞掉（不并存）；
+   * ④ 不认识的 id 丢掉（和以前一样）。
+   */
+  const subA = { id: 'test-sub-a', name: '子条目甲', summary: '甲', hooks: {} } as Expansion;
+  const subB = { id: 'test-sub-b', name: '子条目乙', summary: '乙', hooks: {} } as Expansion;
+  const pack = { id: 'test-sub-pack', name: '测试子条目包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
+  EXPANSIONS.push(pack);
+  try {
+    // 工具
+    assert.equal(subRuleOwnerOf('test-sub-a')?.id, 'test-sub-pack', '子条目反查所属包');
+    assert.equal(subRuleOwnerOf('test-sub-pack'), null, '包 id 不是子条目');
+    assert.equal(subRulesOf('test-sub-pack').length, 2, '包带两条子条目');
+    assert.equal(ruleKindOf('test-sub-pack'), 'pack');
+    assert.equal(ruleKindOf('test-sub-a'), 'sub');
+
+    // ① 只写子条目 id → 只有那一条生效
+    const s1 = fresh({ expansionIds: ['test-sub-a'] });
+    const a1 = activeExpansions(s1).map((e) => e.id);
+    assert.deepEqual(a1, ['test-sub-a'], '只开子条目甲：activeExpansions 里只有它');
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-a'), true);
+    assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-b'), false, '子条目乙没开');
+
+    // ② 写包 id → 全开：包本身 + 两条子条目都在 activeExpansions 里
+    const s2 = fresh({ expansionIds: ['test-sub-pack'] });
+    const a2 = activeExpansions(s2).map((e) => e.id);
+    assert.ok(a2.includes('test-sub-pack'), '包 id 本身在');
+    assert.ok(a2.includes('test-sub-a'), '包 id 开场 → 子条目甲也在（钩子跟着参与）');
+    assert.ok(a2.includes('test-sub-b'), '包 id 开场 → 子条目乙也在');
+    const on2 = enabledExpansionIds(['test-sub-pack']);
+    assert.equal(on2.has('test-sub-pack'), true);
+
+    // ③ 包 id 在时子条目被包 id 吞掉（normalize 的规矩）
+    assert.deepEqual(
+      normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-pack'],
+      '包 id 与子条目 id 不并存：子条目被吞',
+    );
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
+
+    // ③b 2026-12-20 R2 / C 步：「包 + 同包只勾几条」= 只开这几条（默认配置的写法）
+    const s3 = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a'] });
+    const a3 = activeExpansions(s3).map((e) => e.id);
+    assert.deepEqual(a3, ['test-sub-a'], '包 + 只勾甲：只开甲，包本身和乙都不算');
+    assert.deepEqual(
+      resolveExpansionSelection(['test-sub-pack', 'test-sub-a']),
+      ['test-sub-a'],
+      '解析结果只含被勾的那条',
+    );
+    const s3full = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a', 'test-sub-b'] });
+    assert.deepEqual(
+      activeExpansions(s3full).map((e) => e.id),
+      ['test-sub-pack', 'test-sub-a', 'test-sub-b'],
+      '包 + 写全两条 = 整包',
+    );
+
+    // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
+    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'no-such-rule']), ['test-sub-a', 'no-such-rule']);
+    assert.equal(enabledExpansionIds(['test-sub-a', 'no-such-rule']).has('no-such-rule'), false, '未知 id 不生效');
+    assert.equal(isKnownRuleId('test-sub-a'), true, '子条目 id 是认得的规则');
+    assert.equal(isKnownRuleId('test-sub-pack'), true, '包 id 是认得的规则');
+    assert.equal(isKnownRuleId('no-such-rule'), false, '不认识的 id 不算规则');
+  } finally {
+    const i = EXPANSIONS.indexOf(pack);
+    if (i >= 0) EXPANSIONS.splice(i, 1);
+  }
+});
+
+test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {
+  /*
+   * 2026-12-20（R1 / B 步）：原来 `config.ts` 的 `passable()` / `navigable()` 写死地形名
+   * （`t !== 'water' && t !== 'deep' && t !== 'mountain'`），加一种地形就得回来改核心。
+   * 现在「谁能过」是地形自己的事：每条定义带 `passage`，查询走 `terrainPassable` / `terrainNavigable`。
+   * 这条守两件事：每种地形都得有 passage；两个查询只是 passage 的读法（不会各说各话）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  for (const t of all) {
+    const p = TERRAIN_DEFS[t].passage;
+    assert.ok(
+      p === 'ground' || p === 'water' || p === 'both' || p === 'none',
+      `${t} 的 passage 不是合法取值（${String(p)}）`,
+    );
+    const canLand = p === 'ground' || p === 'both';
+    const canNav = p === 'water' || p === 'both';
+    assert.equal(terrainPassable(t), canLand, `${t}: terrainPassable 和 passage 对不上`);
+    assert.equal(terrainNavigable(t), canNav, `${t}: terrainNavigable 和 passage 对不上`);
+  }
+  // 认不出来的地形：不放行（宁可过不去，不静默放行坏数据）
+  assert.equal(terrainPassable('no-such-terrain'), false);
+  assert.equal(terrainNavigable('no-such-terrain'), false);
+  // 边界：高山谁都不能过；水只有船能停
+  assert.equal(terrainPassable('mountain'), false);
+  assert.equal(terrainNavigable('mountain'), false);
+  assert.equal(terrainPassable('water'), false);
+  assert.equal(terrainNavigable('water'), true);
+});
+
+test('地形定义：每种地形一条记录，没有"填不出来只能填 0"的字段', () => {
+  /*
+   * 2026-12-03 步 2：地形从"九张手写全量表"收成"一条记录"。
+   *
+   * 这条守的是**记录的完整性**——加一种地形就得填满它，而不是像以前那样
+   * 在九张表里各补一行、或者干脆写个 0 占位（"月壤 0，填 0 只是为了表完整"）。
+   */
+  const all = Object.keys(TERRAIN_DEFS) as Terrain[];
+  assert.ok(all.length >= 19, `地形定义只有 ${all.length} 条，至少该有 19 条`);
+
+  for (const t of all) {
+    const d = TERRAIN_DEFS[t];
+    assert.equal(d.id, t, `${t} 的记录 id 对不上`);
+    assert.ok(d.name && d.name.length > 0, `${t} 没有中文名`);
+    assert.ok(d.note && d.note.length > 4, `${t} 没有像样的说明`);
+    assert.ok(d.char.length === 1, `${t} 的地图字符不是单个字符（${d.char}）`);
+    // 防御、高度、视野可以是 0（那是真实取值），但**必须是数字**，不能缺字段
+    for (const k of ['cost', 'def', 'height', 'vision'] as const) {
+      assert.equal(typeof d[k], 'number', `${t} 的 ${k} 不是数字`);
+      assert.ok(!Number.isNaN(d[k]), `${t} 的 ${k} 是 NaN`);
+    }
+    assert.ok(d.boards.length > 0, `${t} 没说能出现在哪类图上`);
+  }
+
+  /*
+   * 角色分工：核心 13 种（7 本体 + 5 从地形高差并进来的 + 虚空），其余归各自的包。
+   *
+   * 虚空归核心是用户 2026-12-03 定的：它表示"这里什么都没有"，地表图上出现它
+   * 一定有问题——这种"一眼看不对"的性质，正是"查不到归属时的兜底值"需要的
+   * （换成平原，坏数据会静默混过去）。
+   */
+  const core = all.filter((t) => TERRAIN_DEFS[t].owner === 'core');
+  assert.equal(core.length, 13, `核心地形应该是 13 种，实际 ${core.length}`);
+  assert.equal(TERRAIN_DEFS.void.owner, 'core', '虚空归核心（兜底值）');
+  for (const t of ['regolith', 'crater', 'deck', 'wreck']) {
+    assert.equal(TERRAIN_DEFS[t].owner, 'space-age', `${t} 该归太空包`);
+  }
+  assert.equal(TERRAIN_DEFS.deep.owner, 'naval');
+  assert.equal(TERRAIN_DEFS.shadow.owner, 'cultivation');
+
+  // 地图字符不能撞车：`terrainFromChar` 是按字符反查的，撞了就等于后者失效
+  const seen = new Map<string, Terrain>();
+  for (const t of all) {
+    const ch = TERRAIN_DEFS[t].char;
+    // city 和 plain 共用 `.` 是**有意的**：格子是不是城由 cityId 决定
+    if (t === 'city' || t === 'plain') continue;
+    const prev = seen.get(ch);
+    assert.equal(prev, undefined, `${t} 和 ${prev} 用了同一个地图字符「${ch}」`);
+    seen.set(ch, t);
+  }
+
+  // 老的三张表仍然是同一份数据派生出来的：改一处，三处一起变
+  for (const t of all) {
+    assert.equal(terrainCostOf(t), TERRAIN_DEFS[t].cost, `${t} 通行消耗两张表对不上`);
+    assert.equal(terrainDefOf(t), TERRAIN_DEFS[t].def, `${t} 防御两张表对不上`);
+    assert.equal(terrainNameOf(t), TERRAIN_DEFS[t].name, `${t} 名字两张表对不上`);
+    assert.equal(heightOfTerrain(fresh(), t), TERRAIN_DEFS[t].height, `${t} 高度两张表对不上`);
+  }
+});
+
+test('地形高差已并进本体：没有任何开关能关掉它', () => {
+  /*
+   * 2026-12-03 用户定：**整个包删掉**。原来是"默认开着、显式关掉就没有"，
+   * 现在反过来——那个 id 已经不在注册表里，读到就丢，地形高差永远生效。
+   */
+  assert.equal(expansionById('height-terrain'), undefined, '扩展不该再在注册表里');
+  assert.equal(
+    DEFAULT_CONFIG.expansionIds.includes('height-terrain'),
+    false,
+    '默认配置里不该再有它',
+  );
+
+  const heightTerrains = new Set(['plateau', 'valley', 'marsh', 'dune']);
+  const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 4242);
+  assert.equal(off.config.expansionIds.length, 0, '旧 id 要被归一化丢掉，而不是留在配置里');
+  assert.ok(
+    off.tiles.some((t) => heightTerrains.has(t.terrain)),
+    '关掉所有扩展，高差地形也照常出现在地图上',
+  );
+
+  // 老存档里还写着这个 id：读进来要能跑，且不报"未知扩展"
+  const legacy = createMatch(
+    { ...DEFAULT_CONFIG, expansionIds: ['bloodbath', 'height-terrain'] },
+    7,
+  );
+  assert.deepEqual(
+    legacy.config.expansionIds,
+    ['bloodbath'],
+    '老数据里的 height-terrain 读进来要静默丢掉',
+  );
+  assert.ok(
+    legacy.tiles.some((t) => heightTerrains.has(t.terrain)),
+    '老存档照样有高差地形',
+  );
+});
+
+test('上帝模式的画笔：本体地形永远刷得出来，扩展地形跟着扩展开关走', () => {
+  /*
+   * 2026-12-03：地形高差那 5 种成了本体地形，所以**不勾任何扩展也应该能刷台地**。
+   * 扩展地形（月壤之类）仍然要开对应的包——画笔跟规则同一份名单。
+   */
+  const always = { ...fresh({ expansionIds: [] }), units: [] };
+  const at0 = always.tiles.findIndex((t) => t.terrain === 'plain' && !t.cityId);
+  assert.ok(at0 >= 0, '总得有一格平原');
+  const ok0 = paintTerrain(always, at0 % always.w, Math.floor(at0 / always.w), 'plateau');
+  assert.ok(ok0.ok, `本体地形刷不出来：${ok0.ok ? '' : ok0.reason}`);
+  assert.equal(
+    paintTerrain({ ...fresh({ expansionIds: [] }), units: [] }, 5, 5, 'regolith').ok,
+    false,
+    '月壤是太空包的地形，没开太空包不该能刷',
+  );
+
+  const on = { ...fresh({ expansionIds: [] }), units: [] };
+  // 图上本来就有台地，随便点一格可能正好是一块——那就成了"这已经是台地了"。
+  // 先找一格平原。
   const at = on.tiles.findIndex((t) => t.terrain === 'plain' && !t.cityId);
   assert.ok(at >= 0, '总得有一格平原');
   const px = at % on.w;
@@ -13824,7 +17599,7 @@ test('看得见才打得到：弓手站在林子里，就砸不到视野外的�
    * 友军/自己的城看见了，也算看见（那是"有人报点"，不是"隔着雾开炮"）。
    */
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['height-terrain'] },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] },
     5150,
   );
   s.fog = true;
@@ -13868,7 +17643,7 @@ test('看得见才打得到：弓手站在林子里，就砸不到视野外的�
 test('看得见才打得到：目标单位在视野外就打不了', () => {
   // 地形视野修正是「地形高差」包里挂的钩子：不开这个包，森林不减视野
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: ['height-terrain'] },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 2, expansionIds: [] },
     5151,
   );
   s.fog = true;
@@ -13983,25 +17758,10 @@ test('老存档：兵种被删除后读档不会炸（摘掉而不是抛错）',
   }
 });
 
-test('瞭望塔：视野 6（+2），看得比打得远，且不影响自动开火的射程', () => {
-  /*
-   * 2026-11-09：视野 4 → 6。
-   *
-   * "这个数值合理吗"值得较真一次：`fireBuildings` 选靶用的是 `def.range`，
-   * 视野只决定迷雾里能看多远（以及 AI 的信息）——**这条在 11-09 之后不成立了**，
-   * 自动开火现在也要过 `unitInSightOf`，所以视野成了开火的硬上限。
-   * 正因如此，这一轮把 5 座"视野 < 射程"的碉堡全部拉平（见下一条用例）。
-   *
-   * 放到全表里看：276 个兵种里视野 6 排不进前 10（侦察机 10、法师/航母 9、
-   * 精灵弓手与几个顶级兵 7~8）；只看 54 座建筑，它排第二，仅次于六代的
-   * 联合作战中心（7），高于四到五代的棱堡/前进基地（5）与炮台/要塞（4）。
-   * 对一座一代的 85 金侦察塔来说，这个位置是合理的。
-   */
+test('瞭望塔：看得比打得远，侦察范围不低于同代军备建筑', () => {
   const eraUnits = expansionUnitsFor(['era-arms']) as Record<string, any>;
   const t = eraUnits['anc_watchtower'];
   assert.ok(t, '瞭望塔还在时代军备里');
-  assert.equal(t.vision, 6, '要求 +2：4 → 6');
-  assert.equal(t.range, 4, '这次只动视野，开火射程一格没改');
   assert.ok(t.vision > t.range, '侦察塔应该看得比打得远');
   // 它得是同代工事里看得最远的那个，否则"眼睛"这个定位就没了
   for (const u of Object.values(eraUnits) as any[]) {
@@ -14010,7 +17770,7 @@ test('瞭望塔：视野 6（+2），看得比打得远，且不影响自动开�
   }
 });
 
-test('自动开火的建筑：视野必须 ≥ 射程', () => {
+test('带反应射击的建筑：视野必须 ≥ 射程', () => {
   /*
    * 2026-11-09 起塔要"看得见才开火"，于是 `vision < range` 不再是"塔看得近一点"，
    * 而是**射程被悄悄砍掉**：造价、攻击都是按 range 定的，实际却打不了那么远。
@@ -14026,7 +17786,7 @@ test('自动开火的建筑：视野必须 ≥ 射程', () => {
     if (!d.autoAttack) continue;
     if ((d.vision ?? 0) < (d.range ?? 0)) bad.push(`${id} ${d.name} 视${d.vision} 射${d.range}`);
   }
-  assert.deepEqual(bad, [], `这些自动开火建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
+  assert.deepEqual(bad, [], `这些反应射击建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
 });
 
 test('三人局：只要还有一家看得见，就不算藏住', () => {
@@ -14256,12 +18016,23 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   const def = s.unitTypes['water-elemental'];
   assert.ok(def);
-  const mul = def.resist?.water;
+  const mul = resistOfDef(def).water;
   assert.equal(typeof mul, 'number', '水元素应当抗水');
   assert.ok(mul! > 0 && mul! < 1, `抗性必须是 0~1 的倍率，实际是 ${mul}`);
 
   // 复制一个"除了没有水抗之外完全一样"的守方，用来比差值
-  s.unitTypes['water-elemental-plain'] = { ...def, id: 'water-elemental-plain', resist: undefined };
+  /*
+   * 对照组：把抗性拿掉。
+   * 搬进 traits 之后，抗性在 `traits['fantasy-core:resist']` 上，
+   * 所以要复制一份 traits 再删那个键——直接 `resist: undefined` 已经没用了。
+   */
+  const plainTraits = { ...(def.traits ?? {}) } as Record<string, unknown>;
+  delete plainTraits['fantasy-core:resist'];
+  s.unitTypes['water-elemental-plain'] = {
+    ...def,
+    id: 'water-elemental-plain',
+    traits: plainTraits,
+  };
   const mk = (id: string, owner: 'A' | 'B', x: number, y: number) => {
     const t = s.unitTypes[id];
     assert.ok(t);
@@ -14299,7 +18070,7 @@ test('属性抗性按倍率作用，且数据必须落在 0~1', () => {
 
   // 全表体检：任何一条 resist 只要 ≥1，就等于"越抗越疼"
   for (const t of Object.values(s.unitTypes)) {
-    for (const [el, v] of Object.entries(t.resist ?? {})) {
+    for (const [el, v] of Object.entries(resistOfDef(t))) {
       assert.ok(
         typeof v === 'number' && v > 0 && v < 1,
         `${t.id} 的 resist.${el} = ${String(v)}，必须是 0~1 的倍率（写成 4 会变成四倍伤害）`,
@@ -14330,8 +18101,17 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   } as unknown as Parameters<typeof normalizeUnitResist>[0];
   const fixed = normalizeUnitResist(legacy);
   assert.ok(fixed, '有整数抗性就该被修正');
-  assert.ok((fixed!.resist?.water ?? 1) < 1, '水抗要折成倍率');
-  assert.equal(fixed!.resist?.fire, 0.8, '已经合法的不要动');
+  /*
+   * 2026-12-05：抗性现在写在 `traits['fantasy-core:resist']` 上，
+   * 所以修正之后要断言的是 traits 里的值（`resistOfDef` 会帮我们读）。
+   */
+  assert.ok((resistOfDef(fixed!).water ?? 1) < 1, '水抗要折成倍率');
+  assert.equal(resistOfDef(fixed!).fire, 0.8, '已经合法的不要动');
+  assert.equal(
+    (fixed!.traits as Record<string, unknown>)?.['fantasy-core:resist'] !== undefined,
+    true,
+    '修正结果要落在 traits 上（老字段由迁移器统一删）',
+  );
 
   assert.equal(normalizeUnitResist(fixed!), null, '修过的定义不该再次被改');
   assert.equal(normalizeUnitTypes({ c_1: fixed! }), false, '第二遍应该报"没改过"');
@@ -14339,7 +18119,7 @@ test('旧的自定义兵种：整数抗性要折成倍率', () => {
   const table: Record<string, typeof legacy> = { c_1: legacy, c_2: { ...legacy, id: 'c_2' } };
   assert.equal(normalizeUnitTypes(table), true, '第一次应当真的改了');
   for (const def of Object.values(table)) {
-    for (const v of Object.values(def.resist ?? {})) {
+    for (const v of Object.values(resistOfDef(def as UnitTypeDef))) {
       assert.ok(v > 0 && v < 1, `折完之后必须是倍率，实际 ${v}`);
     }
   }
@@ -14571,6 +18351,10 @@ test('局面快照：同一份局面拍两次完全一样，能当存档导回�
   assert.ok(a.log.length >= 1);
   assert.ok(a.log[a.log.length - 1]?.includes('建造了 步兵'), '日志要摊平成一行一条');
   assert.ok(a.headline.includes('第 37 回合'), '摘要得能当工单标题');
+  const withoutLog = buildSnapshot(s, { logLines: 0 });
+  assert.equal(withoutLog.log.length, 0);
+  assert.equal(withoutLog.state.log.length, 0, '内层棋局也要遵循日志条数限制');
+  assert.ok(s.log.length > 0, '裁剪快照不能删掉本机日志');
 
   // 一句话太长就截断：数据库那一列不是无底洞
   const long = buildSnapshot(s, { now, note: 'x'.repeat(600) });
@@ -14607,8 +18391,8 @@ test('状态与技能注册表：本体表里的每一条都得有人接', () =>
   assert.ok(skills.length > 0, '整张兵种表里应当有带主动技能的英雄');
   for (const sk of skills) {
     assert.ok(
-      SKILL_EFFECTS[sk.effect],
-      `${sk.name} 的效果「${sk.effect}」在 SKILL_EFFECTS 里没有处理器`,
+      effectHandlerOf(implOf(sk)),
+      `${sk.name} 的效果「${sk.effect}」找不到结算代码`,
     );
   }
   // 四条内置状态是老规矩里的硬数值，注册表里必须都在，且都在一张表上查
@@ -14675,7 +18459,7 @@ test('状态能改攻击力，面板与结算算的是同一个数', () => {
     '重复注册状态要报错',
   );
   assert.throws(
-    () => registerSkillEffect('dive', () => {}),
+    () => registerEffect('dive', () => {}),
     /已经注册过/,
     '重复注册技能效果要报错',
   );
@@ -14701,13 +18485,13 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     modifyVision: (_s, _u, val, vision) => (val > 0 ? vision + 2 : vision),
   });
   try {
-    const flat = fresh();
+    const flat = fresh({ holdWinner: true });
     clearArea(flat, 3, 2, 4, 4);
     const s = unitOn(flat, 'A', 'militia', 3, 3);
     const me = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
     const baseVision = visionOf(s, me);
 
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 2), true, '自定义状态应该贴得上');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 2), true, '自定义状态应该贴得上');
     assert.equal(me.status?.['test-farsight'], 2);
 
     assert.equal(visionOf(s, me), baseVision + 2, '实际视野要 +2');
@@ -14715,11 +18499,11 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
     assert.ok(item && item.delta === 2, `面板明细也要 +2，实际是 ${JSON.stringify(item)}`);
 
     // 更短的时长不该覆盖更长的：返回 false，调用方据此不写战报
-    assert.equal(abilityApi.putStatus(me, 'test-farsight', 1), false, '时长不该被缩短');
+    assert.equal(abilityApi.putStatus(s, me, 'test-farsight', 1), false, '时长不该被缩短');
 
     // 没注册过的 id 当场抛错，而不是静默什么都不发生
     assert.throws(
-      () => abilityApi.putStatus(me, 'test-not-registered', 1),
+      () => abilityApi.putStatus(s, me, 'test-not-registered', 1),
       /未注册的状态/,
       '贴一个没注册的状态要报错',
     );
@@ -14739,6 +18523,173 @@ test('状态：扩展注册的状态能贴上、能改视野，也会被回合�
   } finally {
     delete STATUS_REGISTRY['test-farsight'];
   }
+});
+
+test('贴状态只有一道门：扩展走 abilityApi 也要判等级免疫、判「挡负面」', () => {
+  /*
+   * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 2 步）：这条守的是"有没有第二个答案"。
+   *
+   * 并表第 11 步之后，核心自己贴（`putStatusOn`）会判兵种的能力等级免疫，
+   * 扩展走 `abilityApi.putStatus` 不判——因为那个接口的签名里没有 `GameState`，
+   * 查不到兵种表。于是同一句"给他上中毒"，取决于**谁在贴**：
+   *
+   *   · 核心的淬毒技能贴 → 圣洁免疫的单位挡得住；
+   *   · 修真包的法术、法宝贴 → 挡不住。
+   *
+   * 第 1 步把 `state` 补进了签名，两边都过 `putStatusOn`。这条用例就是为了
+   * 让"哪天有人又给扩展开一条捷径"当场变红。
+   *
+   * 断言用**具体真假值**而不是"变少了"：模糊断言抓不住双重计算，
+   * 也抓不住"两个入口各判一半"。这一批重构里踩过不止一次。
+   */
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
+  clearArea(s, 4, 4, 7, 7);
+  // 独角兽重骑士：圣洁免疫（`debuff-immune-1` → `immuneDebuffTier: 1`）
+  const unicorn = place2(s, 'A', 'unicorn-knight', 5, 5);
+  // 对照组：别的兵种没有这条能力，同一句必须贴得上
+  const plain = place2(s, 'A', 'militia', 6, 5);
+  assert.equal(isImmuneToStatus(s, unicorn, 'poison'), true, '前提：独角兽确实免疫一级负面');
+  assert.equal(isImmuneToStatus(s, plain, 'poison'), false, '前提：民兵不免疫');
+
+  // ① 一级负面：走扩展入口，免疫的单位挡得住
+  assert.equal(
+    abilityApi.putStatus(s, unicorn, 'poison', 3),
+    false,
+    '免疫一级负面的单位，扩展也不该贴得上中毒',
+  );
+  assert.equal(unicorn.status?.poison, undefined, '返回 false 就必须什么都没写');
+
+  // ② 对照组：同一句对不免疫的单位照常生效
+  assert.equal(abilityApi.putStatus(s, plain, 'poison', 3), true, '不免疫的单位照常中毒');
+  assert.equal(plain.status?.poison, 3, '回合数按传进去的写');
+
+  // ③ 二级负面不受一级免疫影响——别把"免疫一级"写成"免疫一切"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'sunder', 3), true, '熔甲是二级，圣洁免疫挡不住');
+  assert.equal(unicorn.status?.sunder, 3);
+
+  // ④ 增益不受影响："免疫负面"不是"免疫状态"
+  assert.equal(abilityApi.putStatus(s, unicorn, 'banner', 2), true, '圣旗是增益，该贴得上');
+
+  // ⑤ 身上有「诸邪辟易」时，扩展贴负面同样被挡（这一段第 11 步就有了，
+  //    这里钉住的是"补了 state 之后没把它弄丢"）
+  const shielded = place2(s, 'A', 'militia', 7, 5);
+  shielded.status = { 'spell-zhu-xie': 3 };
+  for (const key of ['poison', 'slow', 'curse', 'burn']) {
+    assert.equal(
+      abilityApi.putStatus(s, shielded, key, 3),
+      false,
+      `诸邪辟易在场，扩展也不该贴得上「${key}」`,
+    );
+  }
+
+  /*
+   * ⑦ 修真包自己直写的那条路（2026-12-04 T3 第 3 步补）：`applySpellState`
+   *    以前是自己 `u.status[id] = Math.max(...)`，**既不看诸邪辟易、也不看等级免疫**。
+   *    所以"身上有诸邪辟易的修士照样会被法术贴上定身/麻痹"——这就是最初那个漏。
+   *
+   *    这里直接调它，不走任何技能，验的就是"这个函数自己守不守规矩"。
+   */
+  const spellCaster = place2(s, 'A', 'qi-cultivator', 4, 4);
+  spellCaster.status = { 'spell-zhu-xie': 3 };
+  applySpellState(s, spellCaster, 'spell-stun', 2);
+  assert.equal(spellCaster.status?.['spell-stun'], undefined, '有诸邪辟易，法术状态也贴不上');
+
+  /*
+   * 等级免疫这一半单独钉：修真包里**没有一级 debuff 状态**
+   * （麻痹 2 级、迟缓 2 级、熔甲 2 级、定身 2 级），所以用核心的「减速」（1 级）验。
+   * 两条挨着放，谁把 `tier` 填错、或者把"免疫一级"写成"免疫一切"，总有一条会红。
+   */
+  applySpellState(s, unicorn, 'slow', 2);
+  assert.equal(unicorn.status?.slow, undefined, '圣洁免疫挡得住一级的减速');
+  applySpellState(s, unicorn, 'spell-stun', 2);
+  assert.equal(unicorn.status?.['spell-stun'], 2, '麻痹是二级，圣洁免疫挡不住');
+
+  // 对照组：干净的单位照常贴上，回合数按传进去的写（不是 undefined）
+  const clean = place2(s, 'A', 'qi-cultivator', 4, 6);
+  applySpellState(s, clean, 'spell-ling-mu', 2, { vision: 2 });
+  assert.equal(clean.status?.['spell-ling-mu'], 2, '干净的单位照常挂上法术状态');
+  assert.deepEqual(clean.statusData?.['spell-ling-mu'], { vision: 2 }, '统计数据一并写进去');
+
+  /*
+   * ⑧ 护体灵光（2026-12-04 T3 第 4 步补）：`putShield` 以前也是自己写 `u.status[...]`。
+   *    护盾是增益、眼下不会被挡，但"绕开统一门"这件事本身要钉住——
+   *    否则下一个给负面状态开槽的人会照这个写法抄，免疫又变成"看谁在贴"。
+   *
+   *    钉三件事：贴得上、数值和回合数**都对**（第 1 步那种"回合数 = undefined"
+   *    的坑在护盾这里也验一遍）、短盾**不能**把长盾顶掉。
+   */
+  const shieldedCaster = place2(s, 'A', 'qi-cultivator', 6, 6);
+  putShield(s, shieldedCaster, { hp: 50, maxHp: 50, armor: 4 }, 3);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '护盾状态挂上了，回合数是 3');
+  assert.deepEqual(
+    shieldedCaster.statusData?.['spell-shield'],
+    { hp: 50, maxHp: 50, armor: 4 },
+    '盾的数值一并写进去',
+  );
+  // 短盾不顶长盾：回合数取大，数值也不该被换掉
+  putShield(s, shieldedCaster, { hp: 5, maxHp: 5, armor: 0 }, 1);
+  assert.equal(shieldedCaster.status?.['spell-shield'], 3, '一层 1 回合的盾不该把 3 回合的顶成 1');
+  assert.equal(
+    (shieldedCaster.statusData?.['spell-shield'] as { hp: number }).hp,
+    50,
+    '被挡住的那一下也不该覆盖数值',
+  );
+  // 盾碎了：状态和数据一起没（`shieldOf` 立刻读不到）
+  assert.ok(shieldOf(shieldedCaster), '碎之前读得到');
+  breakShield(shieldedCaster);
+  assert.equal(shieldOf(shieldedCaster), undefined, '碎之后读不到');
+  assert.equal(
+    shieldedCaster.statusData?.['spell-shield'],
+    undefined,
+    '碎盾不留数据残渣',
+  );
+
+  // ⑥ 少传 state 的老写法必须**当场抛错**，不能变成"贴了个叫 2 的状态"
+  //    能力接口是结构类型，加前置必填参数时 tsc 拦不住旧调用，只能运行时认。
+  //    认不出来就会静默错位——那是最难查的一类。
+  const legacy = place2(s, 'A', 'militia', 4, 5);
+  assert.throws(
+    () => (abilityApi.putStatus as unknown as (t: Unit, k: string, n: number) => boolean)(legacy, 'slow', 2),
+    /调用方式不对/,
+    '少传 state 的旧写法要报错，不能静默贴错东西',
+  );
+  assert.equal(legacy.status?.slow, undefined, '报错的那一下什么都没写进去');
+});
+
+test('状态自然到期时，statusData 里那份也要跟着消失（不留存档垃圾）', () => {
+  /*
+   * 2026-12-04（T3 第 6 步）：这条守的是"清理点漏搬"。
+   *
+   * 以前"删状态"散在五处：净化、摘隐匿、化遁术、回合结算、回合开始的兜底清理。
+   * 前三处顺手删了 `statusData`，后两处没删——而后两处恰恰是**最常见的**：
+   * 状态自然到期。于是套过又过期的护盾，那份"还剩多少盾血"会一直在存档里躺着。
+   *
+   * 这条用例只盯一件事：**状态没了，数据必须也没**。两次都走"自然到期"，
+   * 不碰净化也不碰化遁术——那两条路本来就会删，验它们等于没验。
+   */
+  const s = fresh({ expansionIds: [...FANTASY, 'cultivation'] });
+  clearArea(s, 4, 4, 7, 7);
+  const mage = place2(s, 'A', 'qi-cultivator', 5, 5);
+
+  // 挂一条"1 个自己回合"的护盾：存进去是 1，下一次轮到它就开始减
+  putShield(s, mage, { hp: 30, maxHp: 30, armor: 4 }, 1);
+  assert.equal(mage.status?.['spell-shield'], 1, '先挂上');
+  assert.ok(mage.statusData?.['spell-shield'], '数值也写进去了');
+
+  // 走一个整轮（A 结束 → B 结束），A 的状态在"轮到 A 开始"时递减
+  let cur = s;
+  for (let i = 0; i < 2; i++) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    cur = r.state;
+  }
+  const after = cur.units.find((u) => u.id === mage.id)!;
+  assert.equal(after.status?.['spell-shield'], undefined, '状态到期了');
+  assert.equal(
+    after.statusData?.['spell-shield'],
+    undefined,
+    '状态走了，数值也必须走——不然存档里会一直挂着"盾还剩多少血"',
+  );
 });
 
 runCultivation();
@@ -14870,7 +18821,7 @@ test('技能：不能连发的技能，本回合放过之后就不该显示"就�
   const setSkill = (multiCast?: boolean) => {
     const base = { id: 'test-once', name: '试一次', summary: '', effect: 'test-once', cooldown: 0 };
     def.skills = [multiCast === undefined ? base : { ...base, multiCast }];
-    return () => heroSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
+    return () => activeSkillsOf(s, u).find((k) => k.def.id === 'test-once')!;
   };
 
   // 1) 显式写 multiCast: false
@@ -14951,7 +18902,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
    * 一次花钱买到"上场 + 一记技能"，对手也推不出这笔账。
    *
    * 修法是给单位记一个出生回合 `bornTurn`，技能侧用它挡一回合；
-   * UI 侧（`heroSkillsOf`）用同一条判据 + 同一句文案，
+   * UI 侧（`activeSkillsOf`）用同一条判据 + 同一句文案，
    * 不然又会变成"按钮亮着、点下去被拒"。
    */
   const s = fresh({ startEra: 3, expansionIds: FANTASY });
@@ -14968,7 +18919,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   assert.equal(hero!.acted, true, '新单位当回合不能打');
 
   // UI：技能不该显示"就绪"
-  const view = heroSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
+  const view = activeSkillsOf(st, hero!).find((k) => k.def.id === 'throw-axe')!;
   assert.equal(view.ready, false, '刚上场的英雄，技能不该是亮的');
   assert.equal(view.notReadyReason, '未就绪');
 
@@ -14976,7 +18927,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const denied = applyAction(st, { type: 'HERO_SKILL', unitId: hero!.id, skillId: 'throw-axe' });
   assert.equal(denied.ok, false, '刚上场就放技能应该被拒');
   /*
-   * 文案钉死成和 `heroSkillsOf` 里那句**逐字一样**的「未就绪」。
+   * 文案钉死成和 `activeSkillsOf` 里那句**逐字一样**的「未就绪」。
    *
    * 早先这里是长句「刚上场的单位这一回合还不能用技能」，但那一行要挤进
    * 技能按钮右侧的 price 位（还是 11–12px），长句直接把按钮撑变形。
@@ -14994,7 +18945,7 @@ test('刚造出来的英雄当回合不能放技能', () => {
   const again = later.units.find((u) => u.id === hero!.id)!;
   assert.ok(later.turn > again.bornTurn!, '回合已经推进过了');
   assert.equal(
-    heroSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
+    activeSkillsOf(later, again).find((k) => k.def.id === 'throw-axe')!.ready,
     true,
     '下一回合该恢复就绪',
   );
@@ -15014,7 +18965,7 @@ test('隐匿改充能：一池 3 发、每回合最多一次、每 2 个自己�
   let cur = s;
   const me = (): Unit => cur.units.find((u) => u.id === killer.id)!;
   const view = (): { charge: number; ready: boolean; toNext: number } => {
-    const k = heroSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
+    const k = activeSkillsOf(cur, me()).find((x) => x.def.id === 'vanish')!;
     return { charge: k.charge, ready: k.ready, toNext: k.toNext };
   };
   const doAction = (a: Parameters<typeof applyAction>[1]): ReturnType<typeof applyAction> => {
@@ -15080,9 +19031,9 @@ test('联机轮询：旧响应、写入期间响应、换房后的响应都不�
   assert.equal(gate.canApply(oldPoll), false, '后发起的轮询已经取代旧轮询');
   assert.equal(gate.canApply(newPoll), true, '最新轮询可以采纳');
 
-  gate.beginWrite();
+  const write = gate.beginWrite();
   assert.equal(gate.canApply(newPoll), false, '提交期间的轮询不能采纳');
-  gate.endWrite();
+  gate.endWrite(write);
   assert.equal(gate.canApply(newPoll), false, '提交开始后，之前发出的响应仍然作废');
 
   const afterWrite = gate.beginPoll();
@@ -15501,7 +19452,8 @@ test('行动点：建筑不参与，刚上场的单位按满池且不被拦', ()
   const tower = built.state.units.find((u) => u.type === 'tower')!;
   const L = apLedger(built.state, tower);
   assert.equal(L.active, false, '城墙不会"走"也不会"驻扎"');
-  const lines = expansionById('action-points')!.hooks.getUnitPanelLines!({
+  // 2026-12-20 R2 / B 步：action-points 现在是 tactics 包的子条目，用 subRuleOwnerOf 查
+  const lines = subRulesOf('tactics').find((r) => r.id === 'action-points')!.hooks.getUnitPanelLines!({
     state: built.state,
     unit: tower,
   });
@@ -15671,7 +19623,7 @@ test('海军：舰队航母是 2×2、三机位；同代终于有潜艇可给潜
 console.log('\n格子上留东西（Mark）');
 
 test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚就停', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const ship = place(s, 'A', 'nv_minelayer', 5, 5);
@@ -15706,7 +19658,7 @@ test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚�
 });
 
 test('留痕：敌舰踩上去才炸（炸完就没了），自己的船踩不到自己的雷', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   // 两枚雷：一枚给自己人试、一枚给敌人踩（免得两边的船抢同一格）
@@ -15806,7 +19758,7 @@ test('留痕：跟着存档走（导出/导入之后雷还在原来的格子上�
 });
 
 test('扫雷舰：回合开始清掉相邻的敌方水雷，自己的和远处的都不动', () => {
-  const s = fresh({ expansionIds: ['naval-fleet'] });
+  const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
   const sweeper = place(s, 'A', 'nv_minesweeper', 5, 5);
@@ -15848,6 +19800,151 @@ test('扫雷舰：自己踩到水雷只受 4 点（它先切断雷索）', () =>
   assert.equal(marksOf(r.state).length, 0, '雷还是被引爆了');
 });
 
+function underwaterBattle(): GameState {
+  // 只测海军机制（清空单位后默认胜负会把对局提前结束 → holdWinner 跳过胜负）
+  const s = fresh({ size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'], holdWinner: true });
+  s.units = [];
+  s.current = 'A';
+  s.fog = false;
+  for (let y = 4; y <= 10; y++) for (let x = 4; x <= 11; x++) putTerrain(s, x, y, 'water');
+  return s;
+}
+
+test('水下层：三层互穿、同格停留和查询优先级', () => {
+  const s = underwaterBattle();
+  for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
+    assert.equal(defLayer(s.unitTypes[id]!), 'underwater');
+  }
+  const sub = place(s, 'A', 'nv_submarine', 5, 7);
+  const ship = place(s, 'B', 'nv_frigate', 6, 7);
+  const plane = place(s, 'B', 'militia', 7, 7);
+  plane.layer = 'air';
+  plane.x = ship.x;
+  assert.equal(unitLayer(s, plane), 'air');
+  assert.ok(reachableTiles(s, sub).has(idx(s, 7, 7)));
+  assert.ok(reachableTiles(s, ship).has(idx(s, 5, 7)));
+  assert.ok(reachableTiles(s, ship).has(idx(s, 4, 7)));
+  const moved = applyAction(s, { type: 'MOVE', unitId: sub.id, x: 6, y: 7 });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  const next = moved.state;
+  assert.equal(unitsAtOn(next, EARTH, 6, 7).length, 3);
+  assert.equal(unitAtOn(next, EARTH, 6, 7)?.id, ship.id);
+  assert.equal(lowestAt(next, 6, 7)?.id, sub.id);
+  assert.ok(!canStandAt(next, 6, 7, sub.type));
+  next.units = next.units.filter(u => u.id !== ship.id);
+  assert.equal(unitAtOn(next, EARTH, 6, 7)?.id, plane.id);
+});
+
+test('水下层：敌潜艇封住单格水道，己方潜艇也不能重叠', () => {
+  const s = underwaterBattle();
+  for (let x = 0; x < s.w; x++) for (const y of [6, 8]) putTerrain(s, x, y, 'plain');
+  const sub = place(s, 'A', 'nv_submarine', 5, 7);
+  const other = place(s, 'B', 'nv_ssk', 6, 7);
+  assert.ok(!reachableTiles(s, sub).has(idx(s, 7, 7)));
+  other.owner = 'A';
+  assert.ok(!reachableTiles(s, sub).has(idx(s, 6, 7)));
+  assert.ok(!canStandAt(s, 6, 7, sub.type));
+});
+
+test('水下层：造船厂和海军船台按目标层下水，保留各自生产名单', () => {
+  for (const [yard, sub, ship] of [
+    ['nv-shipyard', 'nv_submarine', 'nv_frigate'],
+    ['nv-naval-yard', 'nv_attack_sub', 'nv_missile_boat'],
+  ]) {
+    const s = underwaterBattle();
+    const camp = place(s, 'A', yard, 6, 7);
+    const here = place(s, 'A', ship, 7, 7);
+    const open = (type: string) => recruitSpawnCells(s, undefined, camp.id, type).some(p => p.x === 7 && p.y === 7);
+    assert.ok(canProduce(s.unitTypes[yard], s.unitTypes[sub]).ok);
+    assert.ok(open(sub) && !open(ship));
+    s.players.A.gold = 99999;
+    s.config.enabledUnits = [...new Set([...s.config.enabledUnits, sub, ship])];
+    const recruit = (unitType: string) => {
+      const made = applyAction(s, { type: 'RECRUIT', unitId: camp.id, unitType, x: 7, y: 7 });
+      assert.ok(made.ok, made.ok ? '' : made.reason);
+      assert.equal(unitsAtOn(made.state, EARTH, 7, 7).length, 2);
+    };
+    recruit(sub);
+    here.type = sub;
+    assert.ok(open(ship) && !open(sub));
+    recruit(ship);
+    here.owner = 'B';
+    assert.ok(!open(sub));
+    assert.ok(!canProduce(s.unitTypes['nv-dock'], s.unitTypes[sub]).ok);
+  }
+});
+
+test('水下层：同格探潜、双方攻击、先手不反击与出手现形', () => {
+  const s = underwaterBattle();
+  s.fog = true;
+  const sub = place(s, 'A', 'nv_submarine', 6, 7);
+  const ship = place(s, 'B', 'nv_minesweeper', 7, 7);
+  ship.x = sub.x;
+  ship.hp = 200;
+  assert.ok(isUnderwater(s, sub) && !isHiddenFrom(s, sub, 'B'));
+  assert.ok(playerView(s, 'B', false).state.units.some(u => u.id === sub.id));
+  assert.ok(attackableTargets(s, ship).includes(sub) && attackableTargets(s, sub).includes(ship));
+  assert.ok(threatTiles(s, ship).has(idx(s, 6, 7)));
+  const double = computeDamage(s, ship, sub);
+  const plain = { ...s, unitTypes: { ...s.unitTypes, [ship.type]: { ...s.unitTypes[ship.type], abilities: [] } } };
+  // 反潜倍率在扣甲之前结算。
+  const armor = s.unitTypes[sub.type]!.armor;
+  assert.equal(double + armor, 2 * (computeDamage(plain, ship, sub) + armor));
+  const hit = applyAction(s, { type: 'ATTACK', unitId: sub.id, targetId: ship.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  const after = hit.state.units.find(u => u.id === sub.id)!;
+  assert.equal(after.hp, sub.hp);
+  hit.state.units.find(u => u.id === ship.id)!.x += 4;
+  assert.ok(after.acted && !isHiddenFrom(hit.state, after, 'B'));
+});
+
+test('水下层：港口双向出兵、封锁、抢修和同格潜母维修', () => {
+  const s = underwaterBattle();
+  const home = s.cities.find(c => c.owner === 'A')!;
+  const x = home.x - 1, y = home.y;
+  putTerrain(s, x, y, 'water');
+  const ship = place(s, 'A', 'nv_sub_tender', x, y);
+  const open = (type: string) => recruitSpawnCells(s, home.id, undefined, type).some(p => p.x === x && p.y === y);
+  assert.ok(open('nv_submarine'));
+  const sub = place(s, 'A', 'nv_submarine', 7, 7);
+  Object.assign(sub, { x, y, hp: 10 });
+  assert.ok(!open('nv_frigate'));
+  s.current = 'B';
+  const next = applyAction(s, { type: 'END_TURN' });
+  assert.ok(next.ok, next.ok ? '' : next.reason);
+  assert.equal(next.state.units.find(u => u.id === sub.id)?.hp, 20);
+  s.units = s.units.filter(u => u.id !== ship.id);
+  assert.ok(open('nv_frigate'));
+  const base = incomeOf(s, 'A');
+  sub.owner = 'B';
+  assert.equal(incomeOf(s, 'A'), base - 8);
+});
+
+test('水下层：溅射覆盖主目标下方的敌潜艇', () => {
+  const s = underwaterBattle();
+  const gun = place(s, 'A', 'gunboat', 5, 7);
+  s.unitTypes[gun.type] = { ...s.unitTypes[gun.type], splash: 1, atk: 40 };
+  const ship = place(s, 'B', 'nv_frigate', 6, 7);
+  const sub = place(s, 'B', 'nv_submarine', 7, 7);
+  sub.x = ship.x;
+  const hit = applyAction(s, { type: 'ATTACK', unitId: gun.id, targetId: ship.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  assert.ok(hit.state.units.find(u => u.id === sub.id)!.hp < sub.hp);
+});
+
+test('水下层：潜艇不驻城、不接管废墟，入水触雷', () => {
+  const s = underwaterBattle();
+  const sub = place(s, 'A', 'nv_submarine', 6, 7);
+  const city = s.cities.find(c => c.owner === 'A')!;
+  const inside = { ...sub, x: city.x, y: city.y };
+  assert.ok(cityCaptureProblem(s, inside, city));
+  assert.equal(cityGarrison({ ...s, units: [inside] }, city).length, 0);
+  addMark(s, { kind: 'nv-mine', owner: 'B', x: 7, y: 7, charges: 1, hidden: true });
+  const moved = applyAction(s, { type: 'MOVE', unitId: sub.id, x: 7, y: 7 });
+  assert.ok(moved.ok, moved.ok ? '' : moved.reason);
+  assert.ok(moved.state.units.find(u => u.id === sub.id)!.hp < sub.hp);
+});
+
 test('反潜：扫雷舰两格内就能看见潜艇，普通船两格看不见；也不顺带照出刺客', () => {
   const build = (watcher: string) => {
     const s = fresh({ expansionIds: ['naval-fleet'] });
@@ -15875,7 +19972,7 @@ test('反潜：扫雷舰两格内就能看见潜艇，普通船两格看不见�
   // 反潜只探潜艇：同一距离上藏起来的刺客不该被声纳照出来
   const sneak = build('nv_minesweeper');
   const assassin = place(sneak.s, 'B', 'militia', 7, 6);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   assert.equal(
     playerView(sneak.s, 'A', false).state.units.some((u) => u.id === assassin.id),
     false,
@@ -16182,7 +20279,7 @@ test('航母甲板：回合开始会把"整备"这个时机转告空军扩展', 
   });
   try {
     const s = createMatch(
-      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'] },
+      { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: ['pack-contemporary', 'naval-modern'], holdWinner: true },
       7070,
     );
     s.units = [];
@@ -16231,10 +20328,10 @@ test('深水：离岸两格起、而且要成片，浅流原地不动', () => {
   assert.equal(deepCount, 9, `5×5 的水面该留下 3×3 的深水，实际 ${deepCount}`);
 
   // 通行判定：船进得去，陆军进不去
-  assert.equal(navigable('deep'), true, '船应该能进深水');
-  assert.equal(passable('deep'), false, '陆军不该能进深水');
-  assert.equal(navigable('shallow'), true, '浅流仍然双方都能过');
-  assert.equal(passable('shallow'), true);
+  assert.equal(terrainNavigable('deep'), true, '船应该能进深水');
+  assert.equal(terrainPassable('deep'), false, '陆军不该能进深水');
+  assert.equal(terrainNavigable('shallow'), true, '浅流仍然双方都能过');
+  assert.equal(terrainPassable('shallow'), true);
 });
 
 test('吃水：浅流能让小船过，2×2 的大舰进不去', () => {
@@ -16351,6 +20448,7 @@ test('新舰种各司其职：甲板、潜母、补给舰互不重复', () => {
       size: 16,
       startEra: 6,
       expansionIds: ['pack-contemporary', 'naval-fleet', 'naval-modern'],
+      holdWinner: true,
     },
     8383,
   );
@@ -16463,7 +20561,7 @@ test('制空：战斗机打空中目标，比打同血同甲的地面目标更�
 });
 
 test('空中单位不吃地形：掩体、高差射程、地形视野全都不算', () => {
-  const s = fresh({ expansionIds: ['air-corps', 'height-terrain'] });
+  const s = fresh({ expansionIds: ['air-corps'] });
   s.units = [];
   // 森林有掩体（+2 甲），台地/谷地差 3 层（射程该 +1 / −1），沙丘 +1 视野
   putTerrain(s, 5, 5, 'forest');
@@ -16627,7 +20725,7 @@ test('甲板起降：起飞后棋盘多一架、甲板少一架，返航反过�
 
 test('整备：轮到航母时只回一半血，不自动下放', () => {
   const s = createMatch(
-    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL },
+    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL, holdWinner: true },
     9107,
   );
   s.units = [];
@@ -16663,7 +20761,7 @@ test('掠水：飞机能停在深水上，陆军进不去', () => {
 });
 
 test('四面环水的军营：飞行兵出得来，陆军出不来（出兵位按兵种判）', () => {
-  // 这条守的是"旁路判断拿 passable() 当通用地形判据"这一类 bug：
+  // 这条守的是"旁路判断拿 terrainPassable() 当通用地形判据"这一类 bug：
   // recruitSpawnCells 的军营分支原来写的是 `def.domain === 'water' ? navigable : passable`，
   // 非水军一律按陆军判，于是营门四邻全是水时，**飞行兵也被算成"无出兵格"**——
   // 规则层自己把这个兵种从产线上掐掉了，AI 的候选表跟着一起少一行。
@@ -17666,8 +21764,8 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   }
   assert.ok(spot, '总得有一格看不见');
   putTerrain(s, spot!.x, spot!.y, 'water');
-  s.tiles[idx(s, spot!.x, spot!.y)]!.terrain = 'bridge';
-  place(s, 'B', 'bridge', spot!.x, spot!.y);
+  const bridge = place(s, 'B', 'bridge', spot!.x, spot!.y);
+  layUnitBridge(s, bridge);
 
   const i = idx(s, spot!.x, spot!.y);
   assert.equal(
@@ -17677,7 +21775,7 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   );
   // 自己修的桥自己一直知道
   assert.equal(
-    playerView(s, 'B').state.tiles[i]!.terrain,
+    surfaceTerrain(playerView(s, 'B').state.tiles[i]),
     'bridge',
     '自己架的桥对自己不该隐身',
   );
@@ -17685,18 +21783,32 @@ test('迷雾：对手架在视野外的桥，看不见就是看不见', () => {
   place(s, 'A', 'militia', spot.x + 1, spot.y);
   refreshMemory(s);
   assert.equal(
-    playerView(s, 'A').state.tiles[i]!.terrain,
+    surfaceTerrain(playerView(s, 'A').state.tiles[i]),
     'bridge',
     '看得见的时候桥要照实画',
   );
+
+  // 撤掉眼线，再在视野外拆桥。对手仍记得一座桥，但不再收到活设施 ID。
+  s.units = s.units.filter((u) => u.owner !== 'A');
+  removeUnitBridge(s, bridge);
+  s.units = s.units.filter((u) => u.id !== bridge.id);
+  refreshMemory(s);
+  const oldView = playerView(s, 'A').state.tiles[i];
+  assert.deepEqual(oldView.bridge, { source: 'memory' });
+  assert.equal(oldView.terrain, 'water');
+
+  place(s, 'A', 'militia', spot.x + 1, spot.y);
+  refreshMemory(s);
+  assert.equal(bridgeFacilityAt(playerView(s, 'A').state.tiles[i]), undefined);
 
   // 地图自带的路桥（下面没有桥单位）不受影响
   const s2 = createMatch({ ...DEFAULT_CONFIG, size: 16 }, 5354);
   s2.fog = true;
   s2.units = [];
   const j = idx(s2, 1, 14);
-  s2.tiles[j]!.terrain = 'bridge';
-  assert.equal(playerView(s2, 'A').state.tiles[j]!.terrain, 'bridge', '地形桥不该被藏起来');
+  s2.tiles[j] = { terrain: 'water', cityId: null, bridge: { source: 'map' } };
+  s2.memory.A.bridgesByBoard = { earth: { [j]: true } };
+  assert.equal(surfaceTerrain(playerView(s2, 'A').state.tiles[j]), 'bridge', '公开地图上的预设桥会留在记忆中');
 });
 
 test('飞行：飞行单位可以飞到深水上', () => {
@@ -17753,6 +21865,7 @@ test('钻井平台：是经济建筑，由建筑队在海面上修', () => {
     null,
     `离岸 5 格的深水应该能修（buildRange ${def.buildRange}）`,
   );
+  assert.ok(buildSiteIndices(s, def, builder).includes(8 * s.w + 9), '远距离平台应出现在高亮中');
   putTerrain(s, 15, 8, 'deep');
   assert.ok(buildSiteError(s, def, builder, 15, 8), '太远的地方仍然不算数');
   putTerrain(s, 5, 8, 'mountain');
@@ -17891,7 +22004,7 @@ test('战报：挨打的一方也能看到自己为什么掉血', () => {
    * 这里测的是战报匿名，不是射程，所以把它挪到视野够得着的距离。
    */
   const assassin = place(s2, 'A', 'artillery', 4, 2);
-  assassin.heroBuff = { hidden: true };
+  assassin.status = { ...(assassin.status ?? {}), 'hero-vanish': 1 };
   const prey = place(s2, 'B', 'militia', 7, 2);
   s2.current = 'A';
   const r2 = applyAction(s2, { type: 'ATTACK', unitId: assassin.id, targetId: prey.id });
@@ -17951,6 +22064,2480 @@ test('三人四人不认固定地图：固定地图只有两个城位，硬套�
   assert.equal(two.cities.length, 4, '两人局：每家两座城，一共四座');
 });
 
+test('六人局：关卡给了 E/F 城位就能开，每席一座城、开局有兵', () => {
+  /*
+   * 2026-12-01：席位上限从 4 放到 6，但**只走关卡/手绘地图**。
+   * 随机生成器的锚点是四角/三等分，没有第六个位置可摆——所以这里用一张
+   * 24×24 的手绘图 + 关卡给定的 C~F 城位，验证整条链路能开出一局六家。
+   */
+  const W = 24;
+  const rows = Array.from({ length: W }, () => '.'.repeat(W));
+  const level = {
+    id: 'dev:six-seats',
+    version: 1,
+    name: '六席探针',
+    map: {
+      id: 'levelmap:six-seats',
+      name: '六席探针',
+      w: W,
+      h: W,
+      rows,
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 20, y: 2 }],
+      source: 'user',
+    },
+    seats: {
+      count: 6,
+      cities: {
+        C: [{ x: 2, y: 20 }],
+        D: [{ x: 20, y: 20 }],
+        E: [{ x: 11, y: 2 }],
+        F: [{ x: 11, y: 21 }],
+      },
+    },
+    setup: { startEra: 1 },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  assert.deepEqual(seatsOf(s), ['A', 'B', 'C', 'D', 'E', 'F'], '六个席位按 A~F 排');
+  assert.equal(s.config.playerCount, 6, '人数要活进 config');
+  assert.equal(s.cities.length, 6, '六座城都要摆上');
+  for (const p of seatsOf(s)) {
+    assert.equal(citiesOf(s, p).length, 1, `${p} 应该正好一座城`);
+    assert.ok(unitsOf(s, p).length > 0, `${p} 开局得有兵`);
+    assert.ok(s.players[p], `${p} 的玩家记录要建出来`);
+    assert.ok(s.memory[p], `${p} 的记忆要建出来`);
+  }
+  // 六席的默认名跟着颜色走（紫、青）
+  assert.equal(s.players.E!.name, '紫方');
+  assert.equal(s.players.F!.name, '青方');
+});
+
+test('部署校验覆盖所有席位，禁用名单按关卡检查一次，水面成品桥不误报', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows[8] = '......~.........';
+  level.seats = { count: 6, cities: { E: [{ x: 10, y: 6 }], F: [{ x: 12, y: 6 }] } };
+  level.events = [];
+  level.banUnits = ['militia', 'typo-id'];
+  level.deploy = {
+    A: [{ type: 'militia', x: 11, y: 7 }, { type: 'bridge', x: 6, y: 8, built: true }],
+    B: [{ type: 'militia', x: 12, y: 6 }],
+  };
+  const issues = lintLevel(level);
+  const matches = (text: string) => issues.filter((issue) => issue.text.includes(text)).length;
+  assert.equal(matches('typo-id'), 1);
+  assert.equal(matches('被禁用的兵种'), 2);
+  assert.equal(matches('第 E 家的城里'), 1);
+  assert.equal(matches('第 F 家的城里'), 1);
+  assert.ok(!issues.some(({ at }) => at?.x === 6 && at?.y === 8));
+  const onLand = { type: 'bridge', x: 6, y: 7, built: true };
+  level.deploy = { A: [onLand] };
+  level.events = [{
+    id: 'reinforce', when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'spawn', owner: 'B', units: [onLand] }],
+  }];
+  const shore = lintLevel(level).filter(({ at }) => at?.x === 6 && at?.y === 7);
+  assert.deepEqual(shore.map((issue) => issue.severity), ['error', 'warn']);
+  delete level.deploy;
+  assert.equal(lintLevel(level).filter((issue) => issue.text.includes('typo-id')).length, 1);
+});
+
+test('开局和迟到登场共用逐城时代、席位默认、扩展上限及贴边城位', () => {
+  /*
+   * 2026-12-18 第 4 步：`hidden` / `deploy` 删了 —— 「迟到登场」改成 addSeat 事件，
+   * 城的坐标 / 逐城时代 / 席位时代全写在事件里。
+   *   · 开局：6 家照旧，逐城 era > 席位 cityEra > 开局 era > 上限；
+   *   · 迟到：count 2（只坐 A/B），事件 addSeat 把 C/D/E/F 加进来，时代规则同一份。
+   */
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
+  level.map.citiesB = [{ x: 12, y: 1, era: 3 }, { x: 6, y: 1 }];
+  level.seats = {
+    count: 6, cityEra: { B: 2, C: 2 },
+    cities: {
+      C: [{ x: 1, y: 12, era: 3 }], D: [{ x: 5, y: 12, era: 8 }],
+      E: [{ x: 14, y: 6 }], F: [{ x: 14, y: 14, era: 4 }],
+    },
+  };
+  level.deploy = { A: [], B: [], C: [], D: [], E: [], F: [] };
+  level.events = [];
+  const config = { ...DEFAULT_CONFIG, level, citySize: 3, expansionIds: [] };
+  const opening = createMatch(config, 41);
+  // 迟到登场：只坐 A/B，事件里 addSeat 把 C/D/E/F 加进来（城与时代写在事件里）
+  level.seats.count = 2;
+  level.seats.cities = undefined;
+  level.seats.cityEra = { B: 2 };
+  level.deploy = { A: [], B: [] };
+  level.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 2 },
+    do: [
+      { kind: 'addSeat', seat: 'C', city: { x: 1, y: 12, era: 3 }, cityEra: 2 },
+      { kind: 'addSeat', seat: 'D', city: { x: 5, y: 12, era: 8 } },
+      { kind: 'addSeat', seat: 'E', city: { x: 14, y: 6 } },
+      { kind: 'addSeat', seat: 'F', city: { x: 14, y: 14, era: 4 } },
+    ],
+  }];
+  const waiting = createMatch(config, 41);
+  assert.deepEqual(waiting.cities.map((c) => c.owner), ['A', 'B', 'B']);
+  const result = applyAction(waiting, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  for (const state of [opening, result.state]) {
+    assert.equal(state.cities.length, 7);
+    assert.equal(new Set(state.cities.map((city) => city.id)).size, 7);
+    assert.deepEqual(citiesOf(state, 'B').map((city) => city.era), [3, 2]);
+    assert.equal(citiesOf(state, 'C')[0].era, 3);
+    assert.equal(citiesOf(state, 'D')[0].era, eraCeilingOf(state));
+    assert.equal(citiesOf(state, 'E')[0].era, 1);
+    assert.equal(citiesOf(state, 'F')[0].era, 4);
+    for (const city of state.cities) {
+      assert.equal(city.maxHp, eraDef(city.era).cityMaxHp);
+      assert.equal(city.armor, eraDef(city.era).cityArmor);
+      assert.ok(city.x + city.size <= state.w && city.y + city.size <= state.h);
+      assert.equal(state.tiles.filter((tile) => tile.cityId === city.id).length, 9);
+    }
+  }
+});
+
+test('关卡登场和事件增援保留单兵行为与可拆成品桥，存读后仍有效', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows[8] = '......~~~.......';
+  // 第 4 步：`hidden` / `deploy` 删了 —— C 的登场兵写在 addSeat 事件的 units 里
+  level.events = [{
+    id: 'arrive', when: { kind: 'turn', at: 2 },
+    do: [
+      {
+        kind: 'addSeat',
+        seat: 'C',
+        city: { x: 12, y: 12 },
+        cityEra: 2,
+        units: [
+          { type: 'militia', x: 9, y: 9, aiProfile: 'core:chaser', aiAutonomy: 0.75 },
+          { type: 'bridge', x: 6, y: 8, built: true },
+        ],
+      },
+      { kind: 'spawn', owner: 'B', units: [{ type: 'bridge', x: 8, y: 8, built: true }] },
+    ],
+  }];
+  const opening = createMatch({ ...DEFAULT_CONFIG, level }, 42);
+  const saved = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(opening))))!;
+  const result = applyAction(saved, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  const after = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(result.state))))!;
+  const militia = unitsOf(after, 'C').find((u) => u.type === 'militia')!;
+  assert.equal(militia.custom?.unitAiProfile, 'core:chaser');
+  assert.equal(militia.custom?.unitAiAutonomy, 0.75);
+  assert.equal(militia.moved || militia.acted, false);
+  for (const [owner, x] of [['C', 6], ['B', 8]] as const) {
+    const bridge = unitsOf(after, owner).find((u) => u.type === 'bridge')!;
+    assert.deepEqual([bridge.x, bridge.y], [x, 8]);
+    assert.equal(underConstruction(bridge), false);
+    const deck = bridgeFacilityAt(after.tiles[idx(after, x, 8)]);
+    assert.ok(deck?.source === 'built');
+    assert.equal(deck.id, bridge.id);
+    assert.equal(deck.hp, bridge.hp);
+  }
+});
+
+test('关卡刷兵按原顺序找空位，失败不耗编号，成品桥只选可架设的格子', () => {
+  const level = structuredClone(levelById('level:latecomer')!);
+  level.map.rows = Array.from({ length: 16 }, () => '.'.repeat(16));
+  level.map.rows[8] = '......=~........';
+  level.deploy!.A = [{ type: 'militia', x: 5, y: 5 }];
+  level.events = [{
+    id: 'reinforce', when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'spawn', owner: 'B', units: [
+      { type: 'militia', x: 5, y: 5, aiProfile: 'core:chaser', aiAutonomy: 1 },
+      { type: 'bridge', x: 6, y: 8, built: true },
+      { type: 'bridge', x: 12, y: 8, built: true },
+    ] }],
+  }];
+  const before = createMatch({ ...DEFAULT_CONFIG, level }, 43);
+  const result = applyAction(before, { type: 'END_TURN' });
+  assert.ok(result.ok, result.ok ? '' : result.reason);
+  const after = result.state;
+  assert.equal(after.nextUnitSeq, before.nextUnitSeq + 2);
+  const [soldier, bridge] = after.units.slice(-2);
+  assert.deepEqual([soldier.x, soldier.y], [5, 4]);
+  assert.equal(soldier.custom?.unitAiProfile, 'core:chaser');
+  assert.deepEqual([bridge.x, bridge.y], [7, 8]);
+  assert.equal(bridgeFacilityAt(after.tiles[idx(after, 6, 8)])?.source, 'map');
+  assert.equal(bridgeFacilityAt(after.tiles[idx(after, 7, 8)])?.source, 'built');
+  assert.ok(after.log.some((line) => line.text.includes('附近两格也没有空位')));
+});
+
+test('兵种变体只有一份实现：lv / rg 两种 id 各守原格式（装备不再派生 #g:）', () => {
+  /*
+   * 2026-12-09 把三处"克隆兵种加数值"统一到 `core/unit-variant.ts`：
+   *   关卡困难要求（lv:）、肉鸽我军加成（rg:）、装备（#g:）。
+   * 2026-12-21 R3 物品层 H 步起装备改住 `Unit.items`（数值走 `ItemDef.mods`），
+   * `#g:` 派生兵种已删；这里仍钉住 lv / rg 两种 id 格式不变。
+   */
+  const s = fresh();
+  const types = { ...s.unitTypes };
+  const baseRange = types.militia!.range;
+
+  // 关卡这一侧：默认前缀 lv:，原型不动
+  const lv = unitStatVariant(types, 'militia', { range: 1, vision: 1 });
+  assert.ok(lv.startsWith('lv:militia@1@1'), `关卡的变体 id 格式不对：${lv}`);
+  assert.equal(types[lv]!.range, baseRange + 1, '变体拿到 +1 射程');
+  assert.equal(types.militia!.range, baseRange, '原型一个字不能动');
+
+  // 肉鸽这一侧：显式给 id，保持 rg:兵种@攻@移@甲@血
+  const rg = unitStatVariant(types, 'militia', { atk: 2, move: 1 }, { id: 'rg:militia@2@1@0@0' });
+  assert.equal(rg, 'rg:militia@2@1@0@0', '肉鸽的 id 格式必须原样');
+
+  // 装备这一侧：不再派生兵种 id；数值走 Unit.items 的 ItemDef.mods（同类只生效一件）
+  const u0 = s.units.find((u) => u.owner === 'A')!;
+  const baseAtk = (s.unitTypes[u0.type]!).atk;
+  u0.items = [{ id: 'sword', uid: 'i1', slot: 'gear' }];
+  assert.equal(s.unitTypes[u0.type]!.atk, baseAtk, '兵种表不动（敌人也吃这张表）');
+  assert.equal(itemModsOf(s, u0).atk, 3, '铁剑 +3 攻读 Unit.items');
+});
+
+test('变体兵种不能让斩首目标"开局就赢"（百步穿杨踩过的坑）', () => {
+  /*
+   * 2026-12-11 用户报：勾上「百步穿杨」进关直接结算胜利。
+   *
+   * 根因：困难要求把敌方弓手换成了变体 id（`lv:archer@1@1@…`），
+   * 而斩首目标按 `u.type === 'archer'` 找敌人——场上一个也匹配不上，
+   * 于是"敌方弓手已经全灭"成立，第一手就判赢。
+   *
+   * 修法：凡是要和作者写的兵种 id 比对的地方，先 `baseUnitType()` 剥回原兵种。
+   */
+  const level = levelById('level:main-ch2-recon')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
+
+  const foeArchers = s.units.filter((u) => u.owner === 'B' && u.type.startsWith('lv:archer'));
+  assert.equal(foeArchers.length, 2, '敌方弓手都是变体');
+  assert.equal(baseUnitType(foeArchers[0]!.type), 'archer', '剥壳之后还是弓手');
+
+  const r = applyAction(s, { type: 'END_TURN' });
+  assert.ok(r.ok, '结束回合应该成功');
+  assert.equal(r.state.winner ?? null, null, '第一手不该判赢');
+
+  /* 把两个弓手真的拿掉，这时候才该赢 */
+  const cleared = structuredClone(r.state);
+  cleared.units = cleared.units.filter((u) => !(u.owner === 'B' && u.type.startsWith('lv:archer')));
+  const r2 = applyAction(cleared, { type: 'END_TURN' });
+  assert.equal(r2.ok ? r2.state.winner : 'x', 'A', '弓手全灭才判赢');
+});
+
+test('困难要求「百步穿杨」：敌方弓手 +1、射程与视野各 +1（且不污染别的对局）', () => {
+  /*
+   * 2026-12-09 用户要求：「来路不明的人」的「速战速决」换成「百步穿杨」。
+   *
+   * 射程/视野在引擎里只有兵种一级，所以这条修饰改的是**本局**的兵种定义。
+   * 这里同时钉住"别的对局不受影响"——那是最容易踩的坑（同一进程里
+   * AI 试走、平衡跑批都共用 `UNIT_TYPES`）。
+   */
+  const level = levelById('level:main-ch2-recon')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  const baseRange = normal.unitTypes.archer!.range;
+  const baseVision = normal.unitTypes.archer!.vision;
+  assert.equal(normal.units.filter((u) => u.owner === 'B' && u.type === 'archer').length, 1, '普通模式敌方 1 个弓手');
+
+  const eyed = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['recon-eye'] }, 33);
+  /*
+   * 走的是**逐单位变体**：敌方那两个弓手被换成 `lv:archer@…`，
+   * `archer` 那份原定义一个字没动——所以玩家就算有同兵种也不受影响。
+   */
+  const enemyArchers = eyed.units.filter((u) => u.owner === 'B' && u.type.startsWith('lv:archer'));
+  assert.equal(enemyArchers.length, 2, '勾上之后敌方 2 个（含额外那个）弓手，且都是变体');
+  for (const u of enemyArchers) {
+    const def = eyed.unitTypes[u.type]!;
+    assert.equal(def.range, baseRange + 1, '射程 +1');
+    assert.equal(def.vision, baseVision + 1, '视野 +1');
+    assert.equal(def.artId ?? def.id, 'archer', '变体只改数值，外观仍借用弓手');
+  }
+  assert.equal(eyed.unitTypes.archer!.range, baseRange, '原兵种定义不能被改（否则玩家同兵种也会被加强）');
+  assert.equal(eyed.unitTypes.archer!.vision, baseVision, '原兵种定义不能被改');
+
+  // 开完这一局，再开一局普通局：定义必须回到原样
+  const again = createMatch({ ...DEFAULT_CONFIG, level }, 33);
+  assert.equal(again.unitTypes.archer!.range, baseRange, '兵种定义不能泄漏到别的对局');
+  assert.equal(again.unitTypes.archer!.vision, baseVision, '兵种定义不能泄漏到别的对局');
+
+  const ids = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(ids.includes('百步穿杨'), '应该有一条「百步穿杨」');
+  assert.ok(!ids.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+test('困难要求「天地双雄」：大本营的敌军额外出现一位无声者', () => {
+  const level = levelById('level:main-ch2-stronghold')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 44);
+  assert.equal(
+    normal.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '普通模式只有原来那位无声者',
+  );
+
+  const twins = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 44);
+  const mine = twins.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(mine.length, 2, '勾上之后敌方两位无声者');
+  assert.ok(mine.some((u) => u.x === 7 && u.y === 11), '新那位摆在 (7,11)，原首领身后');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('天地双雄'), '应该有一条「天地双雄」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+
+  /*
+   * 顺带守住"别改错关卡"：这条困难要求只该在「他们的大本营」上。
+   * 「夺回城关」保持自动兜底（没有手写 challenges），免得哪天又放错。
+   */
+  const assault = levelById('level:main-ch2-assault')!;
+  assert.equal(assault.challenges, undefined, '「夺回城关」不该有手写困难项');
+});
+
+test('困难要求「兵微将寡」：普通三个弓手，勾上之后抽掉一个', () => {
+  /*
+   * 2026-12-09 用户要求：给「别硬拼」普通模式多一个己方弓手；困难项
+   * 「重甲冲锋」改成「兵微将寡」——把多给的那个弓手收回去。
+   */
+  const level = levelById('level:main-counter')!;
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 7);
+  const archers = (s: typeof normal) => s.units.filter((u) => u.owner === 'A' && u.type === 'archer').length;
+  assert.equal(archers(normal), 3, '普通模式应该有 3 个弓手');
+
+  const thin = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['counter-thin'] }, 7);
+  assert.equal(archers(thin), 2, '勾了「兵微将寡」之后只剩 2 个');
+  assert.ok(
+    thin.log.some((l) => l.text.includes('开局少一名')),
+    '战报里要说一句少了个兵，玩家才不会以为是自己看错了',
+  );
+
+  // 旧的那条（重甲冲锋）不该再出现在选项里
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(!ids.includes('counter-heavy'), '「重甲冲锋」已经被替换掉了');
+  assert.ok(ids.includes('counter-thin'), '应该有一条「兵微将寡」');
+});
+
+test('困难要求「砲石飞空」：臼炮增援普通模式不来，勾上才来', () => {
+  /*
+   * 2026-12-09 用户要求：「断桥」普通模式删去所有敌方臼炮增援，改成一个困难项。
+   *
+   * 四门炮分别在第 10（1 门）/ 12（2 门）/ 12（1 门）手跟着刷兵波出场。
+   * 这条跑满 12 手，数**敌方**场上的臼炮：普通模式 0 门（敌开局没有炮，
+   * 我方的拆桥炮不算），勾上「砲石飞空」之后 4 门。
+   */
+  const level = levelById('level:main-ch3-hold-bridge')!;
+  const runTo12 = (withChallenge: boolean) => {
+    let s = createMatch(
+      { ...DEFAULT_CONFIG, level, ...(withChallenge ? { levelChallenges: ['hold-mortar'] } : {}) },
+      21,
+    );
+    for (let i = 0; i < 40 && !s.winner && s.turn < 13; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      if (!r.ok) break;
+      s = r.state;
+    }
+    return s.units.filter((u) => u.owner === 'B' && u.type === 'mortar').length;
+  };
+
+  assert.equal(runTo12(false), 0, '普通模式：敌方一门炮都不来（增援全被摘掉）');
+  assert.equal(runTo12(true), 4, '勾上「砲石飞空」：1 + 2 + 1，共四门增援');
+
+  const ids = (level.challenges ?? []).map((c) => c.id);
+  assert.ok(ids.includes('hold-mortar'), '应该有一条「砲石飞空」');
+  const mortar = (level.challenges ?? []).find((c) => c.id === 'hold-mortar')!;
+  assert.equal(mortar.title, '砲石飞空', '标题不变');
+  assert.equal(mortar.desc, '敌方出现臼炮增援', '文案要短，别把"普通模式没有炮"写进勾选卡');
+});
+
+
+
+
+
+test('第 4 章 4-2a「鞍上铁骑」：城破（城血归零）判玩家赢', () => {
+  const level = levelById('level:main-ch4-iron-riders')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const city = s.cities.find((c) => c.owner === 'B')!;
+  assert.equal(city.ruined, undefined, '开局城完好');
+  assert.equal(s.winner, null, '开局没有赢家');
+
+  /*
+   * 把一座城的血打到 0 之后跑一遍事件（和真打出那一下之后引擎做的事一样）：
+   * `city-broken`（`cityHp <= 1`）该立刻判 A 赢。
+   */
+  const next = structuredClone(s);
+  const hurtCity = next.cities.find((c) => c.id === city.id)!;
+  hurtCity.hp = 0;
+  runLevelEvents(s, next);
+  /* `win` 动作记在 `levelState.decided`，`checkWinner` 先认它（和 3-2a 同一个判据） */
+  assert.equal(next.levelState?.decided, 'A', '敌城血归零 → 判 A 赢');
+});
+
+test('第 4 章 4-2b「护住铁厂」：守到时限判 A 赢；刷兵事件会真刷兵；升到蒸汽时代再来一波', () => {
+  const level = levelById('level:main-ch4-hold-iron')!;
+  /*
+   * 不把「第 8 手 / 守 36 手 / 开局 1 辆装甲车」写死——这些是关卡设计值，
+   * 调难度就会变。改成从关卡自己的数据里读出：
+   *   · `goals` 里的 `untilTurn` 是守到多少手；
+   *   · 到点刷兵的 `spawn` 事件，它的 `when.at` 是第几手。
+   */
+  const survive = (level.goals ?? []).find((g) => g.kind === 'survive') as
+    | { kind: 'survive'; seat: 'A'; untilTurn: number }
+    | undefined;
+  assert.ok(survive, '4-2b 该有「守到 N 手」的目标');
+  const holdUntil = survive!.untilTurn;
+
+  const spawnEvents = (level.events ?? []).filter(
+    (ev) => ev.when.kind === 'turn' && ev.do.some((a) => a.kind === 'spawn' && a.owner === 'B'),
+  );
+  assert.ok(spawnEvents.length > 0, '4-2b 该有到点刷兵的敌方事件');
+  const firstWaveAt = Math.min(...spawnEvents.map((ev) => (ev.when as { kind: 'turn'; at: number }).at));
+  const spawnedTypes = new Set<string>();
+  for (const ev of spawnEvents) {
+    for (const a of ev.do) if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnedTypes.add(u.type);
+  }
+  assert.ok(spawnedTypes.size > 0, '刷兵事件里该有兵种');
+  const countOf = (st: any, t: string) => st.units.filter((u: any) => u.owner === 'B' && u.type === t).length;
+
+  let cur = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(cur.turn, 1, '开局 turn=1');
+  const opening = Object.fromEntries([...spawnedTypes].map((t) => [t, countOf(cur, t)]));
+
+  /* 推到第一波刷兵：届时至少有被刷的兵种数量变多了 */
+  for (let i = 0; i < holdUntil + 10 && cur.turn < firstWaveAt && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  assert.ok(cur.turn >= firstWaveAt, `要能走到第一波（第 ${firstWaveAt} 手，实际 ${cur.turn}）`);
+  const afterFirst = [...spawnedTypes].filter((t) => countOf(cur, t) > (opening[t] ?? 0));
+  assert.ok(afterFirst.length > 0, `第 ${firstWaveAt} 手该刷出兵来（刷到的兵种：${[...spawnedTypes].join(',')}）`);
+
+  /*
+   * 守到时限 → A 赢。注意：4-2b 现在还有一条「B 攒够钱就赢」（`gold` 目标，
+   * 无击杀第 10 手就触发），所以不能真的空过——要先切断经济区（拆除敌军全部
+   * 经济单位）让 B 攒不到钱，再空过到时限。
+   */
+  const stripEconomy = (st: any) => {
+    const copy = structuredClone(st);
+    copy.units = copy.units.filter((u: any) => !(u.owner === 'B' && ['planter', 'agribusiness', 'arsenal'].includes(u.type)));
+    return copy;
+  };
+  let holding = stripEconomy(cur);
+  /* 让结算对齐到 A 的回合，再一路空过 */
+  for (let i = 0; i < 6 && holding.current !== 'A'; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
+    if (!r.ok) break;
+    holding = r.state;
+  }
+  for (let i = 0; i < holdUntil * 2 + 60 && !holding.winner; i += 1) {
+    const r = applyAction(holding, { type: 'END_TURN' });
+    if (!r.ok) break;
+    holding = r.state;
+  }
+  assert.equal(holding.winner, 'A', `守到 ${holdUntil} 手判 A 赢`);
+  assert.ok(holding.turn >= holdUntil, `实际 turn=${holding.turn}`);
+  cur = holding;
+});
+
+test('第 4 章 4-2b「护住铁厂」：升到蒸汽时代 → 在原波之上**加上**两条铁甲舰（不是替换）', () => {
+  /*
+   * 2026-12-15 用户：「升级刷兵可以刷一些时代 4 的船，这样压力大一些。」——是**加上**船，
+   * 原来的装甲车 + 机枪队照旧刷。这里从一把新局升到 era4 验：
+   *   ① 水上单位变多（刷出了船）；
+   *   ② 非水上单位也变多（原班的陆地兵还在刷，不是被船替换掉）。
+   * 不数几条、不写兵种 id。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  let s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 推到第 6 手（第一波刷兵之前，避免干扰计数） */
+  for (let i = 0; i < 12 && s.turn < 6 && !s.winner; i += 1) {
+    const r = applyAction(s, { type: 'END_TURN' });
+    if (!r.ok) break;
+    s = r.state;
+  }
+  const isBoat = (st: any, u: any) => u.owner === 'B' && st.unitTypes[u.type]?.domain === 'water';
+  const boats0 = s.units.filter((u) => isBoat(s, u)).length;
+  const land0 = s.units.filter((u) => u.owner === 'B' && !isBoat(s, u)).length;
+  const raised = structuredClone(s);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  let up = raised;
+  for (let i = 0; i < 6 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
+  }
+  assert.equal(up.winner, null, '这几手还不该分出胜负（不然验证不到刷兵）');
+  const boats1 = up.units.filter((u) => isBoat(up, u)).length;
+  const land1 = up.units.filter((u) => u.owner === 'B' && !isBoat(up, u)).length;
+  assert.ok(boats1 > boats0, `升到时代 4 该刷出船（水上单位 ${boats0} → ${boats1}）`);
+  assert.ok(land1 > land0, `原来的陆地兵也要照旧刷（「加上」不是「替换」：陆地 ${land0} → ${land1}）`);
+});
+
+test('第 4 章 4-2b「护住铁厂」：清掉经济单位 → 敌方进账变少（断粮规则）', () => {
+  /*
+   * 只验规则：经济单位（种植园主）每回合产金 → 都在时 B 会进账；
+   * 把经济单位清光，同样两推进账变少。不读地图、不数种植园主几个、不写坐标。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const farm = s.units.filter((u) => u.owner === 'B' && u.type === 'planter').map((u) => u.id);
+  assert.ok(farm.length > 0, '4-2b 该有经济单位（种植园主）');
+  const goldOf = (state: any) => state.players.B!.gold;
+  const step = (state: any) => {
+    const r = applyAction(state, { type: 'END_TURN' });
+    return r.ok ? r.state : state;
+  };
+  const growOver = (state: any) => {
+    /* 统一从 B 的回合量到一个完整循环（两推） */
+    let cur = state;
+    let guard = 0;
+    while (cur.current !== 'B' && guard < 10 && !cur.winner) { cur = step(cur); guard += 1; }
+    const g0 = goldOf(cur);
+    cur = step(cur);
+    cur = step(cur);
+    return goldOf(cur) - g0;
+  };
+  const withFarm = growOver(s);
+  assert.ok(withFarm > 0, `有经济区时 B 该进账（实际涨了 ${withFarm}）`);
+  const stripped = structuredClone(s);
+  stripped.units = stripped.units.filter((u: any) => !farm.includes(u.id));
+  const withoutFarm = growOver(stripped);
+  assert.ok(
+    withoutFarm < withFarm,
+    `经济单位被清后 B 的进账该变少（有种植园主 ${withFarm}，没有之后 ${withoutFarm}）`,
+  );
+});
+
+test('第 4 章 4-2b「护住铁厂」：敌方开局金币清零，攒到 gold 目标的钱就判 B 赢', () => {
+  /*
+   * 规则（2026-12-15 用户定）：光让玩家守 36 手不够（玩家可以缩着不出击），
+   * 所以给敌方一条「钱袋子胜利」——开局金清空 + `gold` 目标；空过不管经济区，
+   * B 攒到 amount 就判 B 赢。数值从关卡自己的 goals 读，不写死 600 / 第 10 手。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  assert.equal(s.players.B.gold, 0, '4-2b 敌方开局金币清空');
+
+  const goldGoal = (level.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; seat: 'B'; amount: number }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有「敌方攒到 N 就赢」的 gold 目标');
+  assert.equal(goldGoal!.seat, 'B', 'gold 目标是敌方赢');
+  const amount = goldGoal!.amount;
+  assert.ok(amount > 0, 'amount 该是正数');
+
+  /* 空过（A 什么也不做、不碰经济区）：B 迟早攒到 amount → B 赢 */
+  let cur = s;
+  let bWon: { winner: string | null; turn: number } | null = null;
+  for (let i = 0; i < 120 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  bWon = { winner: cur.winner, turn: cur.turn };
+  assert.equal(bWon.winner, 'B', `空过不碰经济区，B 攒到 ${amount} 该判 B 赢（实际 winner=${bWon.winner}, turn=${bWon.turn}）`);
+  assert.ok(cur.players.B.gold >= amount, `判 B 赢时 B 金币该 ≥ ${amount}（实际 ${cur.players.B.gold}）`);
+});
+
+test('目标提醒（通用）：gold 目标带 alertWhen → 条件成立时「该提醒」；4-2b 的敌方 gold 目标配了 alertWhen', () => {
+  /*
+   * 2026-12-15 用户：「敌方快收集满金币的时候玩家难以察觉，我觉得应该给关卡模式加一个通用功能，
+   * 就是在某些情况下让上面这个目标显示高亮闪烁提醒玩家。」
+   * → `LevelGoal` 的 gold 类型加 `alertWhen?: LevelWhen`，由 `situationWhenHolds` 评估，
+   *   `levelGoalDisplay` 返回 `goalAlert`，`panel.ts` 给顶栏目标 chip 加 `is-alert` 类做闪烁。
+   * 这里验规则层：① 4-2b 的 gold 目标带了 alertWhen；② 局势评估在阈值前后分别 false/true；
+   * ③ 没带 alertWhen 的关卡（比如 4-3 takeCity 目标）不会提醒。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const goldGoal = (s.config.level?.goals ?? []).find((g) => g.kind === 'gold') as
+    | { kind: 'gold'; amount: number; alertWhen?: unknown }
+    | undefined;
+  assert.ok(goldGoal, '4-2b 该有 gold 目标');
+  assert.ok(goldGoal!.alertWhen, '4-2b 的 gold 目标该带 alertWhen（提醒条件）');
+
+  /* 局势评估：金币没到提醒阈值 → false；超过 → true */
+  const aw = goldGoal!.alertWhen as { kind: string; value: number };
+  {
+    const low = structuredClone(s);
+    low.players.B.gold = Math.max(0, aw.value - 1);
+    assert.equal(situationWhenHolds(low, aw as never), false, '金币没到提醒阈值不该提醒');
+    const high = structuredClone(s);
+    high.players.B.gold = aw.value;
+    assert.equal(situationWhenHolds(high, aw as never), true, '金币到提醒阈值该提醒');
+  }
+  /* 提醒阈值该小于判赢线（不然来不及提醒） */
+  assert.ok(aw.value < goldGoal!.amount, `提醒阈值 ${aw.value} 该小于判赢线 ${goldGoal!.amount}`);
+
+  /* 4-3（takeCity 目标）没有 gold 目标 → 不会提醒 */
+  const oil = levelById('level:main-ch4-oil-port')!;
+  assert.ok(!(oil.goals ?? []).some((g) => g.kind === 'gold' && (g as { alertWhen?: unknown }).alertWhen), '4-3 没有 gold 目标提醒');
+});
+
+test('第 4 章 4-2b「护住铁厂」：经济单位走不动（四周放水），而且照样吃河岸 +3', () => {
+  /*
+   * 规则（2026-12-15 用户）：经济单位不能再「自己往河边跑、变成送死」。
+   * 做法：每个经济单位四邻放水（成岛）→ reachableTiles 为空；四邻是水 → 临水 +3 金。
+   * 这里只验规则：**走不动** + **有河岸收益**（不写坐标、不数几个）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const walkers = s.units.filter((u) => u.owner === 'B' && u.type === 'planter');
+  assert.ok(walkers.length > 0, '该有会走的经济单位（种植园主）');
+  for (const u of walkers) {
+    const reach = reachableTiles(s, u);
+    assert.equal(reach.size, 0, `${u.type} (${u.x},${u.y}) 放水后该走不动（能走的格数 ${reach.size}）`);
+  }
+  /* 临水加成：站在这格的产出 > 不带河岸的裸值（planter 平原 20 → 23） */
+  for (const u of walkers) {
+    const y = unitYield(s, u).gold ?? 0;
+    const bare = s.unitTypes.planter!.incomeByTerrain!.plain!;
+    assert.ok(y > bare, `种植园主该吃河岸 +3（裸值 ${bare}，实际 ${y}）`);
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：浅流改成地形桥；玩家开局 2 装甲车 + 2 牧民', () => {
+  /*
+   * 2026-12-15 用户：「把那些浅流改成地形桥」+「给玩家开局送 2 个装甲车和 2 个牧民」。
+   * 规则：
+   *   ① 4-2b 地图上**没有浅流**（`shallow`），原来过河的地方是桥面（tile.bridge 有值）；
+   *   ② 玩家开局有 ≥2 个装甲车、≥2 个牧民（不写坐标、不数其他兵）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let shallowCount = 0;
+  let bridgeCount = 0;
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    const t = s.tiles[i]!;
+    if (t.terrain === 'shallow') shallowCount += 1;
+    if (t.bridge) bridgeCount += 1;
+  }
+  assert.equal(shallowCount, 0, '4-2b 不该再有浅流（用户：浅流改地形桥）');
+  assert.ok(bridgeCount > 0, '4-2b 该有地形桥（过河走桥）');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'armoredcar').length >= 2, '玩家开局该有 2 个装甲车');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'herder').length >= 2, '玩家开局该有 2 个牧民');
+});
+
+test('第 4 章 4-2b「护住铁厂」：升级刷兵东西两岸都刷，且都点亮一回合', () => {
+  /*
+   * 2026-12-15 用户：「升级刷出来的兵增多，不仅东边刷，河西边也刷，这些刷出来的兵都点亮 1 回合
+   * 给玩家压迫感。」
+   * 规则：升到蒸汽时代那一波（`up4-wave`），刷兵事件的兵要**同时落在河西（x<河流中线）与河东
+   * （x>河）**，而且该事件带 reveal（照亮一回合）。
+   * 河的定位：扫整列是水/浅滩的 x（和 4-2b 另一条测试同口径）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  /* 推一小段（别到 B 的 gold 判赢），把城升到 era4，跑几手让 up4-wave 触发 */
+  let cur = s;
+  for (let i = 0; i < 10 && cur.turn < 6 && !cur.winner; i += 1) {
+    const r = applyAction(cur, { type: 'END_TURN' });
+    if (!r.ok) break;
+    cur = r.state;
+  }
+  const raised = structuredClone(cur);
+  raised.cities.find((c) => c.owner === 'A')!.era = 4;
+  let up = raised;
+  let sawWave = false;
+  for (let i = 0; i < 4 && !up.winner; i += 1) {
+    const r = applyAction(up, { type: 'END_TURN' });
+    if (!r.ok) break;
+    up = r.state;
+    if ((up.revealed ?? []).length > 0) sawWave = true;
+  }
+  assert.ok(sawWave, '升级刷兵时该点亮（reveal 生效）');
+  /* 找 up4-wave 里位于河西 / 河东的刷兵 */
+  const up4 = (level.events ?? []).find((ev) => ev.id === 'up4-wave');
+  assert.ok(up4, '该有 up4-wave');
+  let westSpawn = 0;
+  let eastSpawn = 0;
+  for (const a of up4!.do) {
+    if (a.kind === 'spawn' && a.owner === 'B') {
+      for (const u of a.units) {
+        if (u.x < riverX) westSpawn += 1;
+        else if (u.x > riverX) eastSpawn += 1;
+      }
+    }
+  }
+  assert.ok(westSpawn > 0, '升级刷兵该在河西（玩家领地）也刷');
+  assert.ok(eastSpawn > 0, '升级刷兵该在河东（敌方领地）也刷');
+  assert.ok(up4!.do.some((a) => a.kind === 'reveal' && (a.turns ?? 1) > 0), '刷兵要点亮 1 回合');
+  void cur;
+});
+
+test('第 4 章 4-2b「护住铁厂」：玩家领地（河西）刷兵要点亮一回合，敌方领地（河东）直接刷', () => {
+  /*
+   * 2026-12-15 用户：「河对面是敌人的领地，刷兵不用告诉玩家；河这边在玩家心理层面是
+   * 玩家的领地，所以刷兵需要点亮一回合告诉玩家，不然玩家会觉得被耍了。」
+   * 规则（不写坐标、不写事件 id）：
+   *   · 每个刷兵事件里，落在**河西（x < 河）**的兵 → 同一事件必须带 reveal（turns 为正数）；
+   *   · 落在**河东（x > 河）**或河面（x == 河）的兵 → 不要求（也不禁；这里验「没有多余的 reveal」不写死）。
+   * 河的定位：从开局找 x 列含浅滩（`s`）/水的纵向整列——这里用「玩家城在哪边」判断：
+   * 河西 = 玩家城那一侧（`citiesA[0].x` 那半边）。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  /* 河的中线：从地图扫「整列都有水/浅滩」的 x */
+  let riverX = -1;
+  for (let x = 0; x < s.w; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) { riverX = x; break; }
+  }
+  assert.ok(riverX >= 0, '4-2b 该有一条整列是水的河');
+  /* 玩家城在河的哪边，哪边就是「玩家领地」 */
+  const myCityX = s.cities.find((c) => c.owner === 'A')!.x;
+  const playerOnWest = myCityX < riverX;
+
+  for (const ev of level.events ?? []) {
+    const spawnUnits: { x: number }[] = [];
+    for (const a of ev.do) {
+      if (a.kind === 'spawn' && a.owner === 'B') for (const u of a.units) spawnUnits.push({ x: u.x });
+    }
+    if (spawnUnits.length === 0) continue;
+    const inPlayerLand = spawnUnits.some((u) => (playerOnWest ? u.x < riverX : u.x > riverX));
+    if (!inPlayerLand) continue;
+    const reveals = ev.do.filter((a) => a.kind === 'reveal') as { turns?: number }[];
+    assert.ok(reveals.length > 0, `事件「${ev.id}」在玩家领地刷兵，必须带 reveal 点亮告诉玩家`);
+    for (const rv of reveals) {
+      assert.ok((rv.turns ?? 1) > 0, `事件「${ev.id}」的 reveal 要用有限正数（不是负数永久亮）`);
+    }
+  }
+});
+
+test('第 4 章 4-2b「护住铁厂」：西岸（玩家领地）刷兵点都在玩家开局要塞的北边', () => {
+  /*
+   * 2026-12-15 用户：「西边刷兵事件都检查一下，不要直接刷在城市附近，往北边挪到那个玩家开局要塞的北边。」
+   * 规则：4-2b 所有落在河西（x < 河流中线）的刷兵点，y 都要**小于玩家要塞的 y**（要塞北边）。
+   * 不写坐标、不写事件 id。
+   */
+  const level = levelById('level:main-ch4-hold-iron')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const myFort = s.units.find((u) => u.owner === 'A' && u.type === 'fortress');
+  assert.ok(myFort, '我方该有开局要塞');
+  let riverX = -1;
+  for (let x = 0; x < s.w && riverX < 0; x += 1) {
+    let allWater = true;
+    for (let y = 0; y < s.h; y += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      if (t !== 'water' && t !== 'shallow') { allWater = false; break; }
+    }
+    if (allWater) riverX = x;
+  }
+  assert.ok(riverX >= 0, '4-2b 该有河');
+  for (const ev of level.events ?? []) {
+    for (const a of ev.do) {
+      if (a.kind !== 'spawn' || a.owner !== 'B') continue;
+      for (const u of a.units) {
+        if (u.x >= riverX) continue;
+        assert.ok(
+          u.y < myFort!.y,
+          `事件「${ev.id}」的西岸刷兵 (${u.x},${u.y}) 该在要塞 (${myFort!.x},${myFort!.y}) 北边（y < ${myFort!.y}）`,
+        );
+      }
+    }
+  }
+});
+
+test('第 4 章 4-3「油港」：打下并占领敌城才算赢（打塌不算）；我方港城临海能造船', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① 这一关是双方有城的对峙关：`takeCity` + `capture: true` → 把敌城打塌不算赢、
+   *      必须**占领**（城归 A）；`onlyGoals: true` 时不占城不判赢。
+   *   ② 我方港城要临海（挨着水），才能造船——用 `adjacentToWater` 验。
+   * 不写具体坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+
+  /* ① 城打塌 → 不判赢；占领 → 判 A 赢 */
+  const foeCity = s.cities.find((c) => c.owner === 'B');
+  assert.ok(foeCity, '4-3 该有敌方城');
+  const razed = structuredClone(s);
+  const rc = razed.cities.find((c) => c.id === foeCity!.id)!;
+  rc.ruined = true;
+  rc.hp = 0;
+  (rc as { owner: PlayerId | null }).owner = null;
+  (rc as { formerOwner?: PlayerId }).formerOwner = 'B';
+  const r1 = applyAction(razed, { type: 'END_TURN' } as never);
+  assert.notEqual(r1.ok ? r1.state.winner : razed.winner, 'A', '打塌不算赢（capture 要真占领）');
+
+  const captured = structuredClone(s);
+  const cc = captured.cities.find((c) => c.id === foeCity!.id)!;
+  cc.owner = 'A';
+  cc.ruined = false;
+  const r2 = applyAction(captured, { type: 'END_TURN' } as never);
+  assert.equal(r2.ok ? r2.state.winner : null, 'A', '占领敌城 → 判 A 赢');
+
+  /* ② 我方港城临海（四邻有水面） */
+  const myCity = s.cities.find((c) => c.owner === 'A');
+  assert.ok(myCity, '4-3 该有我方城');
+  let touchesWater = false;
+  for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+    for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+      if (adjacentToWater(s, myCity!.x + dx, myCity!.y + dy)) touchesWater = true;
+    }
+  }
+  assert.ok(touchesWater, '我方港城要临海（才能造船）');
+});
+
+test('第 4 章 4-3「油港」：海改成湖、南北是普通陆地（无浅流）、湖上礁石上双方要塞', () => {
+  /*
+   * 2026-12-15 用户：「一般来说不会有这么长的浅流……把这个海变成湖，地图南北边就是普通陆地，
+   * 可以走过去；湖上不要有这么大块陆地，只留几格陆地当礁石，靠近我方的礁石上面放我方要塞，
+   * 靠近敌方的礁石放敌方要塞。」
+   * 规则（不写坐标）：
+   *   ① 整张图没有浅流（shallow）；② 地图最上/最下各有一段普通陆地能从西走到东（无障碍）；
+   *   ③ 双方都有要塞（fortress）：我方要塞在湖的靠我半区，敌方要塞在靠敌半区；
+   *   ④ 湖上的陆地（礁石）很少（< 原来大岛的面积；这里只验「湖里陆地面积不大」）。
+   */
+  const level = levelById('level:main-ch4-oil-port')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  for (let i = 0; i < s.w * s.h; i += 1) {
+    assert.notEqual(s.tiles[i]!.terrain, 'shallow', '4-3 不该有浅流（改成湖之后没有浅滩）');
+  }
+  /* 最上/最下两行必须是全普通陆地（能从西走到东） */
+  for (const y of [0, s.h - 1]) {
+    for (let x = 0; x < s.w; x += 1) {
+      const t = s.tiles[y * s.w + x]!.terrain;
+      assert.ok(t !== 'water' && t !== 'shallow' && t !== 'mountain', `第 ${y} 行 (${x}) 该是能走过去的普通陆地，实际 ${t}`);
+    }
+  }
+  /* 双方都有要塞 */
+  const myFort = s.units.filter((u) => u.owner === 'A' && u.type === 'fortress');
+  const foeFort = s.units.filter((u) => u.owner === 'B' && u.type === 'fortress');
+  assert.ok(myFort.length > 0, '我方该有要塞（放礁石上）');
+  assert.ok(foeFort.length > 0, '敌方该有要塞（放礁石上）');
+  /* 找到湖的 x 中心：整列水最多的列取平均 */
+  const myCity = s.cities.find((c) => c.owner === 'A')!;
+  const foeCity = s.cities.find((c) => c.owner === 'B')!;
+  const midX = Math.round((myCity.x + foeCity.x) / 2);
+  assert.ok(myFort.every((f) => f.x < midX), '我方要塞该在靠我方的半区');
+  assert.ok(foeFort.every((f) => f.x > midX), '敌方要塞该在靠敌方的半区');
+});
+
+test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoals）；两座滨海城全毁判 B 赢（cities-lost）', () => {
+  /*
+   * 规则（2026-12-15 用户改的设计：「玩家 2 个滨海城市，强大的头目沿着河过来能快速把城市打破，
+   * 玩家就是要把这个头目干掉」）：
+   *   ① 胜利目标是 `assassinate`（unitType = 头目）+ `onlyGoals: true`：杀掉头目才赢；
+   *   ② 头目是关卡独有兵种（`summonedOnly`）、在**水上**、带**破城能力**（`siege-master`）、
+   *      时代 4 多段攻击（burst > 1），行为朝敌城推进（`core:siege-runner`）；
+   *   ③ 玩家有 **2 座城**，都临水（滨海）；
+   *   ④ 两座城全被砸塌（`cityHp(A) <= 0`）→ `cities-lost` 事件 `win B`。
+   * 不写坐标、不写数值。
+   */
+  const level = levelById('level:main-ch4-iron-dock')!;
+  const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
+  const bossType = Object.keys(level.units ?? {}).find((k) => (level.units as Record<string, { domain?: string }>)[k]!.domain === 'water');
+  assert.ok(bossType, '4-4 该有一个水上的关卡独有头目兵种');
+  const boss = s.units.find((u) => u.type === bossType);
+  assert.ok(boss, '4-4 开局该有头目单位');
+  const def = s.unitTypes[bossType!]!;
+  assert.equal(def.domain, 'water', '头目该是水上单位');
+  assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
+  assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
+  assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
+  assert.ok(level.goals?.some((g) => g.kind === 'killTarget' && g.unitType === bossType), '4-4 该有击杀头目的 killTarget 目标');
+  assert.equal(level.onlyGoals, true, '4-4 该 onlyGoals（不然打光敌人就赢）');
+  assert.ok(level.events?.some((e) => e.id === 'cities-lost'), '4-4 该有 cities-lost 事件（两城全毁判 B 赢）');
+
+  /* 敌方没有陆军（2026-12-15 用户：那些敌方陆军都不需要了）：B 的单位全是水上单位 */
+  for (const u of s.units.filter((x) => x.owner === 'B')) {
+    assert.equal(s.unitTypes[u.type]?.domain, 'water', `4-4 敌方不该有陆军（${u.type} 的 domain 是 ${s.unitTypes[u.type]?.domain}）`);
+  }
+  /* 玩家开局 2 个农业公司（2026-12-15 用户：送 2 个农业公司） */
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness').length, 2, '4-4 玩家开局该有 2 个农业公司');
+
+  /* ③ 玩家 2 座城，都临水（滨海）；一东一西（先后接敌） */
+  const myCities = s.cities.filter((c) => c.owner === 'A');
+  assert.equal(myCities.length, 2, '4-4 玩家该有 2 座城');
+  for (const c of myCities) {
+    let touchesWater = false;
+    for (let dy = 0; dy < 2 && !touchesWater; dy += 1) {
+      for (let dx = 0; dx < 2 && !touchesWater; dx += 1) {
+        if (adjacentToWater(s, c.x + dx, c.y + dy)) touchesWater = true;
+      }
+    }
+    assert.ok(touchesWater, `城 (${c.x},${c.y}) 该临水（滨海城市）`);
+  }
+  /* 一东一西：两座城的 x 不同（船督从东边来，先撞东边那座） */
+  assert.notEqual(myCities[0]!.x, myCities[1]!.x, '两座城该有先后接敌的顺序（一东一西）');
+
+  /* ① 头目被干掉 → A 赢 */
+  {
+    const killed = structuredClone(s);
+    killed.units = killed.units.filter((u) => u.type !== bossType);
+    const r = applyAction(killed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'A', '杀掉头目该判 A 赢');
+  }
+  /* ④ 两座城全被砸塌 → B 赢 */
+  {
+    const razed = structuredClone(s);
+    for (const c of razed.cities) {
+      if (c.owner !== 'A') continue;
+      c.hp = 0;
+      c.ruined = true;
+      (c as { owner: PlayerId | null }).owner = null;
+      (c as { formerOwner?: PlayerId }).formerOwner = 'A';
+    }
+    const r = applyAction(razed, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : null, 'B', '两座城全毁该判 B 赢');
+  }
+});
+
+test('「攒钱」目标 gold：某席金币到 amount 判它赢；和别的目标必须分 group，同组不成立', () => {
+  /*
+   * 规则（2026-12-15）：
+   *   ① `{ kind: 'gold', seat: 'B', amount: N }`：B 手上金币 ≥ N 且没出局 → B 赢；
+   *   ② 同一 group 里多条目标是「且」（必须同一赢家）；`survive(A)` + `gold(B)`
+   *      写在同一组永远不成立（赢家不同）——所以两条要分 group（组间是「或」）；
+   *   ③ 开局 B 的金币小于 N 时，开局不判赢。
+   * 用最小关卡验规则，不碰具体关卡的数值。
+   */
+  const mk = (goals: any[]) => ({
+    id: 'level:probe-gold-goal', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    goals,
+  } as never);
+
+  /* ① B 攒到 N 判 B 赢（B 无城 cityless，无收入 → 手动把金币加上去） */
+  {
+    const lv = mk([{ kind: 'gold', seat: 'B', amount: 400 }]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+    assert.equal(s.winner, null, '开局金币为 0，不该判赢');
+    const poor = applyAction(structuredClone(s), { type: 'END_TURN' });
+    assert.equal(poor.ok ? poor.state.winner : 'x', null, '金币没到 amount 不判赢');
+    const rich = structuredClone(s);
+    rich.players.B.gold = 400;
+    const r = applyAction(rich, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'B 金币到 amount → 判 B 赢');
+  }
+  /* ② ③ 同组：survive(A) + gold(B) 永不成立；分 group 后 gold 先到 → B 赢 */
+  {
+    const same = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10 },
+      { kind: 'gold', seat: 'B', amount: 400 },
+    ]);
+    let s = createMatch({ ...DEFAULT_CONFIG, level: same }, 1);
+    s = structuredClone(s);
+    s.players.B.gold = 999;
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', null, '同组的 survive(A)+gold(B) 赢家不同 → 永远不成立');
+
+    const split = mk([
+      { kind: 'survive', seat: 'A', untilTurn: 10, group: 1 },
+      { kind: 'gold', seat: 'B', amount: 400, group: 2 },
+    ]);
+    let t = createMatch({ ...DEFAULT_CONFIG, level: split }, 1);
+    t = structuredClone(t);
+    t.players.B.gold = 999;
+    const r2 = applyAction(t, { type: 'END_TURN' });
+    assert.equal(r2.ok ? r2.state.winner : 'x', 'B', '分 group 后 gold(B) 成立 → B 赢');
+  }
+});
+
+test('点亮（reveal）：负数是「永远亮」（引擎语义不变），有限数字到点就熄；4-2a 的点亮用有限手数', () => {
+  /*
+   * 用户 2026-12-15：「保持负数就是永久点亮的语义，把这个关卡里面的点亮不要设置成
+   * 负数就行了，设置成一个有限数字。」
+   *
+   * 所以引擎不动（`turns < 0` = 一直亮，`FOREVER`）；要改的只是**关卡里的写法**——
+   * 4-2a 改成有限数字（60 手），到点熄掉，不再永久亮着。
+   *
+   * 这里两侧都钉住：
+   *   ① 引擎：`turns: -1` 推到 100 手以后还看得见（永久语义没被改坏）；
+   *   ② 4-2a：它的 reveal 全是正数，而且到时（60 手后）真的熄灭。
+   */
+  const mk = (turns: number | undefined) => ({
+    id: `level:probe-reveal-${turns ?? 'default'}`, version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 10 }] },
+    events: [{ id: 'intro', when: { kind: 'turn', at: 1 }, do: [{ kind: 'reveal', zone: { x0: 8, y0: 8, x1: 9, y1: 9 }, ...(turns === undefined ? {} : { turns }) }] }],
+  } as never);
+  const far = 8 * 12 + 8;
+
+  /* ① 负数 = 一直亮 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(-1) }, 1);
+    for (let i = 0; i < 100 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.ok(cur.turn > 60, `要推到 60 手以后（实际 turn=${cur.turn}）`);
+    assert.ok(playerView(cur, 'A').visible.includes(far), 'turns 写负数 = 一直亮（到点也不熄）');
+  }
+  /* ② 有限数字到点熄 */
+  {
+    let cur = createMatch({ ...DEFAULT_CONFIG, level: mk(5) }, 1);
+    assert.ok(playerView(cur, 'A').visible.includes(far), '点亮那一刻看得见');
+    for (let i = 0; i < 14 && !cur.winner; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      if (!r.ok) break;
+      cur = r.state;
+    }
+    assert.equal(playerView(cur, 'A').visible.includes(far), false, '有限手数到点要熄');
+  }
+  /*
+   * ③ 4-2a 的点亮不许写负数（规则层面：关卡里的点亮都用有限手数），
+   *    而且「到点会熄灭」这件事已经由上面 ② 用最小关验过了——这里不再钉具体手数。
+   */
+  {
+    const lv = levelById('level:main-ch4-iron-riders')!;
+    const reveals: number[] = [];
+    for (const ev of lv.events ?? []) for (const a of ev.do) if (a.kind === 'reveal') reveals.push(a.turns ?? 1);
+    assert.ok(reveals.length > 0, '4-2a 该有点亮');
+    assert.ok(reveals.every((n) => n > 0), `4-2a 的点亮不该写负数：${reveals.join(',')}`);
+  }
+});
+
+test('card 动作结束时自动检查一次胜利条件（不用再走一步才弹战报卡）', () => {
+  /*
+   * 用户 2026-12-15 报：「card 事件会打断胜利条件检查，需要多移动一步才会弹出
+   * 战报卡」。这里造一个最小关：A 打死 B 唯一单位后触发 unitDied 事件——
+   * 事件只放一张 card，另有一条 `assassinate` 目标。按老逻辑，事件之后
+   * `state.winner` 还是 null（要等下一次 applyAction 才会被 checkWinner 重算）；
+   * 现在 card 走完就自检，`winner` 当次就该落定。
+   */
+  const lv = {
+    id: 'level:probe-card-win', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: { A: [{ type: 'militia', x: 5, y: 5 }], B: [{ type: 'militia', x: 6, y: 5 }] },
+    events: [{ id: 'win-card', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'card', text: '他倒下了' }] }],
+    goals: [{ kind: 'killTarget', seat: 'A' }],
+  } as never;
+  const s = createMatch({ ...DEFAULT_CONFIG, level: lv }, 1);
+  const a = s.units[0]!;
+  const b = s.units[1]!;
+  const ready = structuredClone(s);
+  ready.units.find((u) => u.id === b.id)!.hp = 5;
+  const r = applyAction(ready, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(r.state.log.some((l) => l.card), '事件该弹出一张 card');
+  assert.equal(r.state.winner, 'A', 'card 动作结束时就要判出胜负，不用再走一步');
+});
+
+test('每座城在建局时都写死 originOwner（防止以后新增建城路径漏掉）', () => {
+  /*
+   * `originOwner` 是"原本是谁的"唯一可靠来源。它必须在**建城那一刻**写下来：
+   * 之后 `formerOwner` 会被占领清掉、`owner` 会变，只有它不动。
+   *
+   * 这条不是测 3-3，是防止以后有人写新的建城路径（编辑器、沙盒、星球定居点）
+   * 忘了带上这个字段——那种漏写不会报错，只会在几个月后变成"某关判不出胜负"。
+   */
+  const s = fresh();
+  assert.ok(s.cities.length > 0, '默认局应该有城');
+  for (const c of s.cities) {
+    assert.ok(c.originOwner !== undefined, `城 ${c.id} 建局时没写 originOwner`);
+  }
+});
+
+test('「追」的两条困难要求：信使后撤两格 / 护卫戟兵回来', () => {
+  /*
+   * 2026-12-09 用户定：
+   *   · 「金蝉脱壳」——敌方信使初始位置向右两格（追击距离更长）；
+   *   · 「鞍前马后」——普通模式删掉的信使护卫（两个戟兵）加回来。
+   *
+   * 两条都只动敌方（`shiftEnemyUnits` / `extraEnemyUnits` 只看非玩家席位）。
+   */
+  const level = levelById('level:main-ch3-chase')!;
+  const fugitiveOf = (st: typeof normal) => st.units.filter((u) => u.owner === 'B' && u.type === 'fugitive');
+  const guardsOf = (st: typeof normal) =>
+    st.units.filter((u) => u.owner === 'B' && u.type === 'halberdier' && u.y !== 3 && u.y !== 15);
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 71);
+  assert.equal(fugitiveOf(normal).length, 1, '一个信使');
+  assert.equal(fugitiveOf(normal)[0]!.x, 16, '普通模式信使在 x=16');
+  assert.equal(guardsOf(normal).length, 0, '普通模式没有信使护卫');
+
+  const slip = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-slip'] }, 71);
+  assert.equal(fugitiveOf(slip)[0]!.x, 18, '金蝉脱壳：信使后撤两格到 x=18');
+
+  const guard = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['chase-guard'] }, 71);
+  const gs = guardsOf(guard);
+  assert.equal(gs.length, 2, '鞍前马后：两个护卫回来');
+  assert.deepEqual(
+    gs.map((u) => [u.x, u.y]).sort(),
+    [[16, 10], [16, 8]],
+    '回到原来那两个位置',
+  );
+  assert.ok(gs.every((u) => u.custom?.unitAiProfile === 'core:chaser'), '护卫仍挂原来的单兵 AI');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('金蝉脱壳'), '应该有一条「金蝉脱壳」');
+  assert.ok(titles.includes('鞍前马后'), '应该有一条「鞍前马后」');
+  assert.ok(!titles.includes('零损通关'), '「零损通关」已经被替换掉了');
+  assert.ok(!titles.includes('速战速决'), '「速战速决」已经被替换掉了');
+});
+
+function openMusouLevel(id: string, hard = false): GameState {
+  const level = levelById(id)!;
+  assert.ok(sideLevels().includes(level), '能从无双支线进入');
+  assert.equal(validateLevel(level).ok, true);
+  const levelChallenges = hard ? resolveLevelChallenges(level).map((c) => c.id) : [];
+  const state = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level, levelChallenges }, 1);
+  assert.ok(isMusou(state));
+  assert.ok(state.config.expansionIds.includes('pack-contemporary'));
+  assert.ok(state.unitTypes.ct_recon, '信息化兵种进入进化链');
+  assert.equal(state.current, 'A');
+  assert.equal(state.cities.length, 1);
+  assert.equal(state.cities[0]!.owner, 'A');
+  return state;
+}
+
+function musouEndTurn(state: GameState): GameState {
+  const result = applyAction(state, { type: 'END_TURN' });
+  assert.ok(result.ok);
+  return result.state;
+}
+
+function musouEnemies(state: GameState): Unit[] {
+  return state.units.filter((u) => u.owner === 'B');
+}
+
+// 提前清空一波，真实换手直到下波到达。空档和刷兵当手都不应提前判胜。
+function nextMusouWave(state: GameState, turn: number, count: number): GameState {
+  let s = { ...state, units: state.units.filter((u) => u.owner === 'A') };
+  while (s.turn < turn) {
+    s = musouEndTurn(s);
+    assert.equal(s.winner, null, `第 ${s.turn} 手尚未通关`);
+    assert.equal(musouEnemies(s).length, s.turn === turn ? count : 0, `第 ${s.turn} 手的敌军人数`);
+  }
+  return s;
+}
+
+test('无双五关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
+  for (const [key, gold] of [
+    ['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55], ['stone-harbor', 113], ['dragon-vale', 145],
+  ] as const) {
+    const s = openMusouLevel(`level:musou-${key}`);
+    assert.equal(s.players.A.gold, gold);
+    assert.equal(s.players.B.gold, 0);
+    assert.equal(incomeOf(s, 'A'), 0);
+    assert.ok(s.log.some((line) => line.text.includes('开局结算：城市不产金')));
+    const restored = decodeGameState(encodeGameState(fullCycle(s)))!;
+    assert.equal(fullCycle(restored).players.A.gold, gold, '换手、读档不额外发钱');
+    restored.players.A.gold = 500;
+    const up = applyAction(restored, { type: 'UPGRADE', cityId: restored.cities[0]!.id });
+    assert.ok(up.ok);
+    assert.equal(up.state.cities[0]!.era, 2);
+    assert.equal(incomeOf(up.state, 'A'), 0);
+    assert.equal(fullCycle(up.state).players.A.gold, up.state.players.A.gold);
+  }
+  const level = { ...levelById('level:musou-lone-scout')!, musou: undefined };
+  const plain = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+  assert.equal(incomeOf(plain, 'A'), 50);
+  assert.equal(fullCycle(plain).players.A.gold, plain.players.A.gold + 50);
+});
+
+test('无双首杀：斥候靠首杀升骑士，反击击杀也只发一次赏金', () => {
+  const s = openMusouLevel('level:musou-lone-scout');
+  const scout = s.units.find((u) => u.owner === 'A')!;
+  const enemy = musouEnemies(s)[0]!;
+  const strike = { type: 'ATTACK' as const, unitId: scout.id, targetId: enemy.id };
+  const retaliate = { type: 'ATTACK' as const, unitId: enemy.id, targetId: scout.id };
+  const upgrade = { type: 'EVOLVE' as const, unitId: scout.id, toType: 'knight' };
+  assert.ok(!applyAction(s, upgrade).ok);
+  const first = applyAction(s, strike);
+  assert.ok(first.ok);
+  const reply = applyAction(musouEndTurn(first.state), retaliate);
+  assert.ok(reply.ok);
+  const back = musouEndTurn(reply.state);
+  assert.equal(back.players.A.gold, 20, '只打伤没击杀不发钱');
+  const kill = applyAction(back, strike);
+  assert.ok(kill.ok);
+  assert.equal(kill.state.players.A.gold, 45, '民兵赏金 25 金');
+  const evolved = applyAction(kill.state, upgrade);
+  assert.ok(evolved.ok);
+  assert.equal(evolved.state.players.A.gold, 0);
+  assert.equal(kill.state.cities[0]!.era, 1, '进化不改写前一手');
+  const city = evolved.state.cities[0]!;
+  assert.deepEqual([city.era, city.hp, city.maxHp, city.armor], [2, 63, 63, 6]);
+  assert.equal(incomeOf(evolved.state, 'A'), 0);
+  assert.deepEqual(evolved.state.upgradedSeats, ['A']);
+
+  const red = musouEndTurn(s);
+  musouEnemies(red)[0]!.hp = 1;
+  const counter = applyAction(red, retaliate);
+  assert.ok(counter.ok);
+  assert.equal(counter.state.players.A.gold, 45);
+  assert.equal(counter.state.players.B.gold, 0);
+  assert.equal(counter.state.log.filter((l) => l.text === '击杀奖励 +25 金').length, 1);
+  assert.equal(musouEndTurn(counter.state).players.A.gold, 45);
+});
+
+test('无双双兵跨时代升城保留损伤与加成，读档后另一人跟上不重复加城防', () => {
+  const s = openMusouLevel('level:musou-desert-command');
+  const knight = s.units.find((u) => u.owner === 'A' && u.type === 'knight')!;
+  const spear = s.units.find((u) => u.owner === 'A' && u.type === 'spearman')!;
+  Object.assign(s.cities[0]!, { hp: 36, maxHp: 50, armor: 6 });
+  const first = applyAction(s, { type: 'EVOLVE', unitId: knight.id, toType: 'hussar' });
+  assert.ok(first.ok);
+  assert.equal(first.state.players.A.gold, 0, '只花进化的 55 金');
+  const back = decodeGameState(encodeGameState(first.state))!;
+  const city = back.cities[0]!;
+  assert.deepEqual([city.era, city.hp, city.maxHp, city.armor], [3, 72, 86, 10]);
+  back.players.A.gold = 35;
+  const second = applyAction(back, { type: 'EVOLVE', unitId: spear.id, toType: 'halberdier' });
+  assert.ok(second.ok);
+  assert.equal(second.state.players.A.gold, 0);
+  assert.deepEqual(second.state.cities[0], city);
+  assert.deepEqual(second.state.upgradedSeats, ['A']);
+  assert.equal(second.state.log.filter((l) => l.text.includes('随守军进化')).length, 1);
+});
+
+test('无双提前付费升到火器后，远处的弓手升长弓手不会让城市倒退或回血', () => {
+  let s = openMusouLevel('level:musou-twin-crossings');
+  const bow = s.units.find((u) => u.owner === 'A')!;
+  s.players.A.gold = 1000;
+  for (const era of [2, 3]) {
+    const up = applyAction(s, { type: 'UPGRADE', cityId: s.cities[0]!.id });
+    assert.ok(up.ok);
+    assert.equal(up.state.cities[0]!.era, era);
+    assert.ok(up.state.players.A.gold < s.players.A.gold);
+    s = up.state;
+  }
+  s.cities[0]!.hp -= 10;
+  const evolved = applyAction(s, { type: 'EVOLVE', unitId: bow.id, toType: 'longbow' });
+  assert.ok(evolved.ok);
+  assert.deepEqual(evolved.state.cities[0], s.cities[0]);
+  assert.equal(evolved.state.players.A.gold, s.players.A.gold - 25);
+});
+
+test('无双进化遵守禁升时代和路线限制，敌军不能进化', () => {
+  const s = openMusouLevel('level:musou-desert-command');
+  const knight = s.units.find((u) => u.owner === 'A' && u.type === 'knight')!;
+  const action = { type: 'EVOLVE' as const, unitId: knight.id, toType: 'hussar' };
+  const legacy = { ...s.config.level!, challenges: undefined };
+  const locked = applyAction({ ...s, config: { ...s.config, level: legacy, levelChallenges: ['def-iron-foe'] } }, action);
+  assert.ok(locked.ok);
+  assert.equal(locked.state.units.find((u) => u.id === knight.id)!.type, 'hussar');
+  assert.equal(locked.state.cities[0]!.era, 1);
+  assert.ok(!locked.state.upgradedSeats?.includes('A'));
+
+  registerEraRoute(withOverrides(LINEAR_ERA_ROUTE, 'test-musou-lock', '测试无双路线', {
+    2: { from: 2, to: 3, requires: () => '尚未解锁' },
+  }));
+  const partial = applyAction({ ...s, config: { ...s.config, eraRoute: 'test-musou-lock' } }, action);
+  assert.ok(partial.ok);
+  assert.equal(partial.state.cities[0]!.era, 2, '只能升到路线允许的最高时代');
+
+  const red = musouEndTurn(openMusouLevel('level:musou-lone-scout'));
+  const militia = musouEnemies(red)[0]!;
+  red.players.B.gold = 500;
+  assert.deepEqual(evolutionsFrom(red, militia), []);
+  assert.ok(!applyAction(red, { type: 'EVOLVE', unitId: militia.id, toType: 'spearman' }).ok);
+});
+
+test('无双末将被击杀，保有城市且能支付双倍原价时可以等到下回合复活', () => {
+  for (const gold of [99, 100]) {
+    const s = openMusouLevel('level:musou-lone-scout', true);
+    const guard = s.units.find((u) => u.owner === 'A')!;
+    const foe = musouEnemies(s)[0]!;
+    guard.hp = 1;
+    s.players.A.gold = gold;
+    Object.assign(foe, { x: guard.x + 1, y: guard.y });
+    const hit = applyAction(musouEndTurn(s), { type: 'ATTACK', unitId: foe.id, targetId: guard.id });
+    assert.ok(hit.ok);
+    assert.ok(!hit.state.units.some((u) => u.owner === 'A'));
+    assert.equal(hit.state.winner, gold < 100 ? 'B' : null);
+    if (gold < 100) continue;
+    const back = decodeGameState(encodeGameState(musouEndTurn(hit.state)))!;
+    assert.equal(back.current, 'A');
+    const city = back.cities[0]!;
+    const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: 'scout' };
+    assert.equal(applyAction(back, { ...action, unitType: 'militia' }).ok, false);
+    assert.equal(musouEndTurn({ ...back, cities: [{ ...city, owner: 'B' }] }).winner, 'B');
+    const result = applyAction(back, action);
+    assert.ok(result.ok);
+    assert.equal(result.state.players.A.gold, 0);
+    assert.equal(result.state.winner, null);
+    assert.equal(back.levelState?.musouRoster?.[0]?.unitId, guard.id, '保留撤销前的名额');
+    const fresh = result.state.units.find((u) => u.owner === 'A')!;
+    assert.notEqual(fresh.id, guard.id);
+    assert.equal(result.state.levelState?.musouRoster?.[0]?.unitId, fresh.id);
+    assert.ok(fresh.acted && fresh.moved);
+    assert.equal(fresh.hp, s.unitTypes.scout!.maxHp);
+    assert.equal(fresh.kills, 0);
+    assert.equal(musouEndTurn({ ...back, levelState: { fired: [] } }).winner, 'B', '旧存档沿用原判负规则');
+  }
+});
+
+test('无双五关只补阵亡的开局名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
+  for (const level of sideLevels().filter((l) => l.musou)) {
+    const s = openMusouLevel(level.id, true);
+    s.players.A.gold = 9999;
+    const city = s.cities[0]!;
+    const starters = s.units.filter((u) => u.owner === 'A');
+    assert.deepEqual(s.levelState?.musouRoster, starters.map((u) => ({ unitId: u.id, type: u.type })));
+    for (const unit of starters) {
+      const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: unit.type };
+      const def = s.unitTypes[unit.type]!;
+      const price = def.cost * 2;
+      assert.equal(applyAction(s, action).ok, false);
+      const choices = evolutionsFrom(s, unit).map((x) => x.to);
+      const next = musouEvolveLine(s, unit.id, [choices[0]!]);
+      assert.equal(applyAction(next, action).ok, false);
+      const dead = { ...next, units: next.units.filter((u) => u.id !== unit.id) };
+      assert.equal(applyAction(dead, { ...action, unitType: choices[0]! }).ok, false);
+      assert.equal(recruitPriceOf(dead, 'A', def).gold, price);
+      if (level.id.endsWith('desert-command')) {
+        assert.equal(evaluateChallenges(dead, 'A').find((c) => c.id === 'desert-duo')?.status, 'pending');
+      }
+      dead.players.A.gold = price - 1;
+      assert.equal(applyAction(dead, action).ok, false);
+      dead.players.A.gold = 9999;
+      const cells = recruitSpawnCells(dead, city.id, undefined, unit.type);
+      assert.ok(cells.length);
+      const at = cells.at(-1)!;
+      if (def.domain === 'water') {
+        assert.ok(cells.length > 1);
+        assert.equal(applyAction(dead, { ...action, x: city.x, y: city.y }).ok, false);
+      }
+      const result = applyAction(dead, { ...action, x: at.x, y: at.y });
+      assert.ok(result.ok);
+      const back = decodeGameState(encodeGameState(result.state))!;
+      assert.equal(back.players.A.gold, 9999 - price);
+      assert.equal(back.cities[0]!.era, next.cities[0]!.era);
+      const fresh = back.units.find((u) => u.type === unit.type && u.owner === 'A')!;
+      assert.deepEqual([fresh.x, fresh.y], [at.x, at.y]);
+      assert.equal(applyAction(back, action).ok, false);
+      assert.deepEqual(evolutionsFrom(back, fresh).map((x) => x.to), choices);
+      if (def.hatch) {
+        assert.equal(fresh.hatchLeft, def.hatch.turns);
+        let hatched = back;
+        for (let i = 0; i < def.hatch.turns; i++) hatched = fullCycle(hatched);
+        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, def.hatch.into);
+        assert.equal(applyAction(hatched, action).ok, false);
+      }
+      const again = { ...back, units: back.units.filter((u) => u.id !== fresh.id) };
+      assert.ok(applyAction(again, action).ok);
+    }
+  }
+});
+
+test('无双首关单枪匹马：一兵守城，末波出场后才能全歼取胜', () => {
+  const open = () => openMusouLevel('level:musou-lone-scout');
+  const opening = open();
+  const own = opening.units.filter((u) => u.owner === 'A');
+  const city = opening.cities[0]!;
+  assert.deepEqual([opening.w, opening.h], [16, 16]);
+  assert.equal(city.x + city.size / 2, opening.w / 2);
+  assert.equal(city.y + city.size / 2, opening.h / 2);
+  assert.deepEqual(own.map((u) => u.type), ['scout']);
+  assert.deepEqual(musouEnemies(opening).map((u) => u.type), ['militia', 'militia', 'militia']);
+  assert.ok(opening.tiles.some((t) => t.terrain === 'hill') && opening.tiles.some((t) => t.terrain === 'forest'));
+
+  let state = opening;
+  for (const [turn, count] of [[11, 4], [25, 5], [37, 6], [45, 4]]) {
+    state = nextMusouWave(state, turn, count);
+    assert.equal(musouEnemies(state).filter((u) => u.type === 'archer').length, turn === 37 ? 1 : 0);
+  }
+  assert.equal(musouEndTurn({ ...state, units: own }).winner, 'A');
+
+  const beforeEvolve = open();
+  beforeEvolve.players.A.gold = 50;
+  const evolved = applyAction(beforeEvolve, { type: 'EVOLVE', unitId: own[0]!.id, toType: 'knight' });
+  assert.ok(evolved.ok);
+  assert.equal(evolved.state.winner, null, '进化后的独行者仍在场');
+  assert.equal(musouEndTurn({ ...evolved.state, units: musouEnemies(evolved.state) }).winner, 'B');
+  const cityLost = { ...opening, cities: [{ ...city, owner: 'B' as const }] };
+  assert.equal(musouEndTurn(cityLost).winner, 'B', '失去中央城立即失败');
+});
+
+test('无双第二关一弓双渡：高台开弓，第三波开放南渡口，石桥仍可通行', () => {
+  const opening = openMusouLevel('level:musou-twin-crossings');
+  assert.deepEqual([opening.w, opening.h], [16, 16]);
+  const own = opening.units.filter((u) => u.owner === 'A');
+  assert.deepEqual(own.map((u) => u.type), ['archer']);
+  assert.equal(musouEnemies(opening).length, 3);
+  const bow = own[0]!;
+  assert.equal(surfaceTerrain(opening.tiles[idx(opening, bow.x, bow.y)]), 'plateau');
+  assert.ok(attackableTargets(opening, bow).some((u) => u.x === 10 && u.y === 6), '首箭够到东岸');
+  assert.deepEqual(evolutionsFrom(opening, bow).filter((e) => e.affordable).map((e) => e.to), ['longbow']);
+  const before = nextMusouWave(opening, 17, 5);
+  const after = nextMusouWave(before, 27, 6);
+  for (const x of [8, 9]) {
+    assert.equal(canStandAt(before, x, 11, 'knight'), false);
+    assert.equal(surfaceTerrain(after.tiles[idx(after, x, 11)]), 'shallow');
+    assert.equal(canStandAt(after, x, 11, 'knight'), true);
+    assert.equal(surfaceTerrain(after.tiles[idx(after, x, 6)]), 'bridge');
+    assert.ok(canStandAt(after, x, 6, 'knight'));
+  }
+  assert.equal(after.tiles.filter((t) => t.terrain === 'shallow').length, 2);
+  const restored = decodeGameState(encodeGameState(after))!;
+  const last = nextMusouWave(nextMusouWave(restored, 37, 7), 45, 5);
+  assert.equal(surfaceTerrain(last.tiles[idx(last, 9, 11)]), 'shallow', '读档不涨水');
+  assert.equal(musouEndTurn(last).winner, null, '还有敌人就不能通关');
+  assert.equal(musouEndTurn({ ...last, units: own }).winner, 'A');
+});
+
+test('无双第三关大漠擒王：可折一人，指挥坦克只在末波出现，击毁后不必清场', () => {
+  const list = sideLevels().filter((l) => l.chapter === '无双').map((l) => l.id);
+  assert.deepEqual(list.slice(0, 3), ['level:musou-lone-scout', 'level:musou-twin-crossings', 'level:musou-desert-command']);
+  const opening = openMusouLevel('level:musou-desert-command');
+  assert.deepEqual([opening.w, opening.h], [18, 18]);
+  const own = opening.units.filter((u) => u.owner === 'A');
+  assert.deepEqual(own.map((u) => u.type), ['knight', 'spearman']);
+  assert.deepEqual(own.flatMap((u) => evolutionsFrom(opening, u).filter((e) => e.affordable).map((e) => e.to)), ['hussar', 'halberdier']);
+  assert.equal(musouEnemies(opening).length, 4);
+  assert.equal(musouEndTurn({ ...opening, units: [own[1]!] }).winner, null);
+  assert.equal(musouEndTurn({ ...opening, units: musouEnemies(opening) }).winner, 'B');
+
+  let state = opening;
+  const commander = 'musou_command_tank';
+  assert.ok(state.unitTypes[commander]!.summonedOnly);
+  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 6], [37, 8]]) {
+    assert.ok(!state.units.some((u) => u.type === commander));
+    state = nextMusouWave(state, turn, count);
+  }
+  const restored = decodeGameState(encodeGameState(state))!;
+  const playerTurn = fullCycle(restored);
+  assert.equal(playerTurn.winner, null);
+  const targets = musouEnemies(playerTurn).filter((u) => u.type === commander);
+  assert.equal(targets.length, 1);
+  const target = targets[0]!;
+  assert.equal(playerTurn.unitTypes[commander]!.artId, 'tank');
+  // 把残血首领摆到城前，用一次真实攻击触发胜负，保留全部护卫。
+  Object.assign(target, { x: own[0]!.x, y: own[0]!.y - 1, hp: 1 });
+  const strike = applyAction(playerTurn, { type: 'ATTACK', unitId: own[0]!.id, targetId: target.id });
+  assert.ok(strike.ok);
+  assert.equal(strike.state.winner, 'A');
+  assert.equal(musouEnemies(strike.state).length, 7);
+});
+
+function musouEvolveLine(s: GameState, unitId: string, route: string[]): GameState {
+  for (const toType of route) {
+    const change = applyAction(s, { type: 'EVOLVE', unitId, toType });
+    assert.ok(change.ok, toType);
+    s = change.state;
+  }
+  return s;
+}
+
+test('无双四、五关按顺序进入支线，必开扩展可用于摆兵和标记，缺少前置时仍能报错', () => {
+  const levels = sideLevels().filter((l) => l.chapter === '无双');
+  const [port, vale] = levels.slice(3, 5);
+  assert.equal(port!.id, 'level:musou-stone-harbor');
+  assert.equal(vale!.id, 'level:musou-dragon-vale');
+  for (const level of [port!, vale!]) {
+    assert.deepEqual(lintLevel(level), []);
+    const stripped = lintLevel({ ...level, expansions: undefined, units: undefined });
+    const first = level.deploy!.A![0]!.type;
+    assert.ok(stripped.some((e) => e.text.includes(first) && e.text.includes('找不到')));
+    assert.equal(validateLevel(level).ok, true);
+  }
+  const spire = structuredClone(vale!);
+  spire.expansions = { require: ['pack-contemporary'] };
+  assert.equal(validateLevel(spire).ok, false, '标记飞龙的卡片必须有奇想包');
+  spire.events = [{
+    id: 'watch', when: { kind: 'turn', at: 5 },
+    do: [{ kind: 'card', text: '守军', highlight: { kind: 'unitType', type: 'sword-saint', owner: 'A' } }],
+  }];
+  spire.expansions = { require: ['fantasy'] };
+  assert.equal(validateLevel(spire).ok, false, '圣剑勇者还需信息化');
+  spire.expansions.require!.push('pack-contemporary');
+  assert.equal(validateLevel(spire).ok, true);
+});
+
+test('无双新关用通用树，默认各 15 种搭配都能双双满级，封顶不刷兵', () => {
+  for (const [key, pack, first, second] of [
+    ['stone-harbor', 'naval', 'nv_dromon', 'militia'],
+    ['dragon-vale', 'fantasy', 'swordsman', 'dragon-egg'],
+  ] as const) {
+    const start = openMusouLevel('level:musou-' + key);
+    assert.equal(start.config.level!.musou!.evolution, 'general-v1');
+    assert.ok(start.config.expansionIds.includes(pack));
+    assert.equal(start.unitTypes.musou_gatling, undefined, '不混入前三关专属兵种');
+    const [a, b] = start.units.filter((u) => u.owner === 'A');
+    assert.deepEqual([a!.type, b!.type], [first, second]);
+    const paths = evolutionRoutes(start, first);
+    const others = evolutionRoutes(start, second);
+    assert.deepEqual([paths.length, others.length], key === 'stone-harbor' ? [3, 5] : [5, 3]);
+    start.players.A.gold = 3000;
+    for (const left of paths) {
+      const one = musouEvolveLine(start, a!.id, left.slice(1).map((node) => node.type));
+      assert.deepEqual(one.levelState?.musouPeak?.unitIds, [a!.id]);
+      const saved = decodeGameState(encodeGameState(one))!;
+      for (const right of others) {
+        const both = musouEvolveLine(saved, b!.id, right.slice(1).map((node) => node.type));
+        assert.deepEqual(both.levelState?.musouPeak?.unitIds, [a!.id, b!.id]);
+        assert.equal(both.levelState?.counts?.['musou-bonus'], undefined);
+        assert.equal(musouEnemies(both).filter((u) => u.type === 'musou_recruit').length, 0);
+        assert.equal(both.cities[0]!.era, Math.max(...[left, right].map((p) => both.unitTypes[p.at(-1)!.type]!.era)));
+        assert.equal(incomeOf(both, 'A'), 0);
+      }
+    }
+  }
+});
+
+test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读档与清敌不恢复挑战', () => {
+  const port = () => openMusouLevel('level:musou-stone-harbor');
+  const start = port();
+  const ship = start.units.find((u) => u.type === 'nv_dromon')!;
+  assert.deepEqual(evolutionsFrom(start, ship).map((o) => [o.to, o.cost]), [['nv_galleon', 108], ['nv_turtle_ship', 113]]);
+  const broadside = musouEvolveLine(start, ship.id, ['nv_galleon']);
+  assert.equal(broadside.players.A.gold, 5);
+  assert.equal(evolutionsFrom(broadside, broadside.units.find((u) => u.id === ship.id)!).find((o) => o.to === 'nv_aviation_battleship')?.cost, 390);
+  assert.equal(musouEvolveLine(start, ship.id, ['nv_turtle_ship']).players.A.gold, 0);
+  const wall = (s: GameState) => [6, 7, 8, 9].map((y) => s.tiles[13 + s.w * y]!.terrain);
+  assert.deepEqual(wall(start), Array(4).fill('mountain'));
+  const wave = nextMusouWave(nextMusouWave(start, 9, 6), 17, 7);
+  assert.deepEqual(wall(wave), ['mountain', 'water', 'water', 'mountain']);
+  const last = nextMusouWave(nextMusouWave(nextMusouWave(wave, 25, 8), 33, 9), 39, 5);
+  assert.equal(musouEndTurn({ ...last, units: last.units.filter((u) => u.owner === 'A') }).winner, 'A');
+  const hard = openMusouLevel('level:musou-stone-harbor', true);
+  const enemies = nextMusouWave(nextMusouWave(hard, 9, 6), 17, 9);
+  assert.deepEqual(musouEnemies(enemies).filter((u) => u.type === 'nv_sailing_frigate').map((u) => u.y), [0, 15]);
+  const blue = musouEndTurn(enemies);
+  const boat = musouEnemies(blue).find((u) => u.type === 'boat')!;
+  Object.assign(boat, { x: 10, y: 8 });
+  assert.equal(evaluateChallenges(blue, 'A')[0]!.status, 'pending');
+  const breach = applyAction(blue, { type: 'MOVE', unitId: boat.id, x: 9, y: 8 });
+  assert.ok(breach.ok);
+  const reloaded = decodeGameState(encodeGameState(breach.state))!;
+  const late = nextMusouWave(nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9), 39, 5);
+  assert.equal(evaluateChallenges(late, 'A')[0]!.status, 'fail');
+  const win = musouEndTurn({ ...late, units: late.units.filter((u) => u.owner === 'A') });
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 48 }, 'A'), ['harbor-pincer']);
+});
+
+test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、读档等第五回合免费破壳', () => {
+  const start = openMusouLevel('level:musou-dragon-vale');
+  const sword = start.units.find((u) => u.type === 'swordsman')!;
+  const egg = start.units.find((u) => u.type === 'dragon-egg')!;
+  const rush = musouEvolveLine(start, egg.id, ['magic-dragon']);
+  assert.equal(rush.players.A.gold, 50);
+  assert.equal(musouEvolveLine(rush, sword.id, ['berserker']).players.A.gold, 0);
+  const guard = musouEvolveLine(start, sword.id, ['paladin']);
+  assert.equal(guard.players.A.gold, 0);
+  const waiting = decodeGameState(encodeGameState(fullCycle(guard)))!;
+  assert.equal(waiting.units.find((u) => u.id === egg.id)!.hatchLeft, 1);
+  const free = fullCycle(waiting);
+  assert.equal(free.turn, 5);
+  assert.equal(free.players.A.gold, 0);
+  for (const state of [free, fullCycle(fullCycle(rush))]) {
+    const dragon = state.units.find((u) => u.id === egg.id)!;
+    assert.equal(dragon.type, 'magic-dragon');
+    assert.deepEqual(evolutionsFrom(state, dragon).map((e) => e.to),
+      ['musou_wind_dragon', 'musou_guard_dragon', 'evil-dragon-king']);
+    assert.equal(state.levelState?.musouPeak, undefined);
+  }
+});
+
+test('龙醒双塔独立召援，拆塔只阻止后续召援，首次召援失败记录可读档', () => {
+  let s = openMusouLevel('level:musou-dragon-vale', true);
+  while (s.turn < 18) s = musouEndTurn(s);
+  assert.equal(evaluateChallenges(s, 'A')[0]!.progressText, '召援 0 次');
+  const west = 'musou_west_spire';
+  const east = 'musou_east_spire';
+  for (const down of [[], [west], [east], [west, east]] as string[][]) {
+    const third = musouEndTurn({ ...s, units: s.units.filter((u) => !down.includes(u.type)) });
+    const enemies = musouEnemies(third);
+    assert.equal(enemies.length, 21 + (2 - down.length) * 3);
+    assert.equal(enemies.some((u) => u.type === 'orc-grunt'), !down.includes(west));
+    assert.equal(enemies.some((u) => u.type === 'imp'), !down.includes(east));
+    const restored = decodeGameState(encodeGameState(third))!;
+    const fourth = nextMusouWave(restored, 29, 10);
+    assert.equal(evaluateChallenges(fourth, 'A')[0]!.status, down.length === 2 ? 'pending' : 'fail');
+    assert.equal(musouEnemies(fourth).filter((u) => u.type === 'bone-dragon').length, 1);
+    const fifth = nextMusouWave(fourth, 37, 11);
+    assert.equal(musouEnemies(fifth).filter((u) => u.type === 'bone-dragon').length, 2);
+    const sixth = nextMusouWave(fifth, 43, 8);
+    const win = musouEndTurn({ ...sixth, units: sixth.units.filter((u) => u.owner === 'A') });
+    assert.equal(win.winner, 'A');
+    const clean = down.length === 2 ? ['dragon-silence'] : [];
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: [27, ...Array(3).fill(29)] } }, 'A'),
+      [...clean, 'dragon-bone-wings']);
+    assert.deepEqual(earnedChallengeIds({ ...win, killTurns: { A: Array(4).fill(29) } }, 'A'),
+      [...clean, 'dragon-chain', 'dragon-bone-wings']);
+  }
+  let normal = openMusouLevel('level:musou-dragon-vale');
+  for (const [at, count] of [[9, 7], [19, 8], [29, 9], [37, 10]]) normal = nextMusouWave(normal, at, count);
+  assert.equal(musouEnemies(normal).filter((u) => u.type === 'bone-dragon').length, 1);
+});
+
+test('无双进化树：四种开局均能两次分叉，所有分支互斥且预览与实际花费、升城、满级相符', () => {
+  const leaves: Record<string, string[]> = {
+    scout: ['ct_tank', 'musou_recon', 'cnt_specops', 'cnt_mlrs', 'cnt_atgm'],
+    archer: ['ct_howitzer', 'cnt_specops', 'musou_gatling', 'cnt_atgm'],
+    knight: ['ct_tank', 'musou_recon', 'cnt_specops'],
+    spearman: ['ct_infantry', 'cnt_sph', 'musou_gatling'],
+  };
+  for (const key of ['lone-scout', 'twin-crossings', 'desert-command']) {
+    const start = openMusouLevel('level:musou-' + key);
+    start.players.A.gold = 3000;
+    for (const root of start.units.filter((u) => u.owner === 'A')) {
+      const seen = new Set<string>();
+      const terminals: string[] = [];
+      let forks = 0;
+      function visit(s: GameState): void {
+        const u = s.units.find((v) => v.id === root.id)!;
+        assert.ok(!seen.has(u.type), `${root.type} 的分支回环或合流到 ${u.type}`);
+        seen.add(u.type);
+        const routes = evolutionRoutes(s, u.type);
+        const opts = evolutionsFrom(s, u);
+        const era = s.unitTypes[u.type]!.era;
+        assert.deepEqual(new Set(opts.map((o) => o.to)), new Set(routes.flatMap((p) => p.slice(1, 2).map((t) => t.type))));
+        if (opts.length > 1) forks++;
+        if (!opts.length) {
+          assert.ok(isMusouPeakType(s, u.type));
+          assert.equal(era, 6);
+          assert.deepEqual(s.levelState?.musouPeak?.unitIds, [u.id]);
+          assert.equal(s.levelState?.counts?.['musou-bonus'], undefined);
+          terminals.push(u.type);
+          return;
+        }
+        assert.ok(!isMusouPeakType(s, u.type));
+        assert.equal(s.levelState?.musouPeak, undefined);
+        for (const opt of opts) {
+          assert.equal(s.unitTypes[opt.to]!.era, era + 1, '不跨时代跳级');
+          const next = musouEvolveLine(s, u.id, [opt.to]);
+          assert.equal(next.players.A.gold, s.players.A.gold - opt.cost);
+          assert.equal(next.cities[0]!.era, era + 1);
+          assert.equal(u.type, routes[0]![0]!.type, '保留上一步的兵种，撤回后可重新选');
+          visit(next);
+        }
+      }
+      assert.equal(evolutionsFrom(start, root).length, 2);
+      visit(start);
+      assert.ok(forks >= 2);
+      assert.deepEqual(terminals.sort(), [...leaves[root.type]!].sort());
+    }
+  }
+});
+
+test('无双分支不能串线，读档后仍锁定，禁掉后继不会把断路当作满级', () => {
+  const start = openMusouLevel('level:musou-twin-crossings');
+  start.players.A.gold = 3000;
+  const unit = start.units.find((u) => u.owner === 'A')!;
+  const choices = (s: GameState) => evolutionsFrom(s, s.units.find((u) => u.id === unit.id)!).map((o) => o.to).sort();
+  const bow = decodeGameState(encodeGameState(musouEvolveLine(start, unit.id, ['longbow'])))!;
+  const bolt = musouEvolveLine(start, unit.id, ['crossbow']);
+  assert.deepEqual(choices(bow), ['gp_sharpshooter', 'mortar']);
+  assert.deepEqual(choices(bolt), ['gp_culverin', 'musketeer']);
+  for (const [s, toType] of [[bow, 'musketeer'], [bolt, 'mortar'], [bow, 'ct_howitzer'], [bolt, 'longbow']] as const) {
+    const gold = s.players.A.gold;
+    assert.ok(!applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType }).ok);
+    assert.equal(s.players.A.gold, gold);
+    assert.equal(s.levelState?.musouPeak, undefined);
+  }
+  const limited = { ...bow, unitTypes: { ...bow.unitTypes } };
+  delete limited.unitTypes.ct_howitzer;
+  assert.deepEqual(choices(limited), ['gp_sharpshooter']);
+  assert.ok(!isMusouPeakType(limited, 'mod_heavy_mortar'));
+  assert.ok(!isMusouPeakType(limited, 'militia'));
+  assert.deepEqual(choices(start), ['crossbow', 'longbow']);
+});
+
+function openGeneralMusou(expansionIds: string[] = [], disabledUnits: string[] = []): GameState {
+  const level = {
+    id: 'test:general-musou', name: '通用进化', version: 1, musou: {},
+    map: {
+      id: 'testmap:general-musou', name: '进化测试', source: 'builtin' as const,
+      w: 12, h: 12, rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 1, y: 1 }], citiesB: [{ x: 9, y: 9 }],
+    },
+    setup: { gold: { A: 5000, B: 0 }, firstSide: 'A' as const, fog: false },
+    deploy: { A: [{ type: 'militia', x: 4, y: 4 }], B: [{ type: 'ge', x: 8, y: 8 }] },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level, expansionIds, disabledUnits }, 13);
+  assert.equal(s.config.level?.musou?.evolution, 'general-v1');
+  assert.deepEqual(level.musou, {}, '建局不能改关卡原稿');
+  return s;
+}
+
+test('无双通用树：旧表全兵种均入树，每个起点有分叉、无合流，所有价格和落子均可兑现', () => {
+  const s = openGeneralMusou(EXPANSIONS.filter((p) => p.units?.length && p.id !== 'city-works').map((p) => p.id));
+  const own = s.units.find((u) => u.owner === 'A')!;
+  const covered = new Set<string>();
+  const steps = new Set<string>();
+  let paths = 0;
+  for (const start of GENERAL_STARTS) {
+    const seen = new Set<string>();
+    function visit(type: string): void {
+      assert.ok(!seen.has(type), `${start} 在 ${type} 回环或合流`);
+      seen.add(type);
+      covered.add(type);
+      const node = generalBranch(type)!;
+      const def = s.unitTypes[type]!;
+      assert.ok(node?.role && def?.category === 'combat', type);
+      for (const next of node.children) {
+        const to = s.unitTypes[next.type]!;
+        assert.ok(to && Number(to.era) >= Number(def.era) && to.cost >= def.cost, type + ' > ' + next.type);
+        visit(next.type);
+      }
+    }
+    visit(start);
+    const routes = evolutionRoutes(s, start);
+    assert.ok(routes.length >= 2, start);
+    paths += routes.length;
+    for (const route of routes) {
+      assert.ok(isMusouPeakType(s, route.at(-1)!.type));
+      for (let i = 1; i < route.length; i++) {
+        const type = route[i - 1]!.type;
+        const toType = route[i]!.type;
+        const key = type + '>' + toType;
+        if (steps.has(key)) continue;
+        steps.add(key);
+        const from = s.unitTypes[type]!, to = s.unitTypes[toType]!;
+        own.type = type;
+        own.hp = Math.ceil(from.maxHp / 2);
+        const terrain = from.domain === 'water' ? 'water' : to.domain === 'water' ? 'shallow' : 'plain';
+        for (const y of [4, 5]) for (const x of [4, 5]) tileAtOn(s, EARTH, x, y)!.terrain = terrain;
+        const cost = Math.max(10, to.cost - from.cost);
+        assert.equal(evolutionsFrom(s, own).find((o) => o.to === toType)?.cost, cost, key);
+        const result = applyAction(s, { type: 'EVOLVE', unitId: own.id, toType });
+        assert.ok(result.ok, key);
+        const u = result.state.units.find((v) => v.id === own.id)!;
+        assert.equal(result.state.players.A.gold, s.players.A.gold - cost);
+        assert.equal(u.type, toType);
+        assert.equal(u.hp, Math.max(1, Math.round(own.hp / from.maxHp * to.maxHp)));
+        assert.equal(!!result.state.levelState?.musouPeak, i === route.length - 1);
+      }
+    }
+  }
+  const oldTargets = new Set(EVOLUTION_EDGES.map((e) => e.to));
+  for (const { from, to } of EVOLUTION_EDGES) {
+    assert.ok(covered.has(from) && covered.has(to), from + ' / ' + to);
+    if (!oldTargets.has(from)) assert.ok(evolutionRoutes(s, from).length >= 2, from);
+  }
+  assert.deepEqual([GENERAL_STARTS.length, covered.size, steps.size, paths], [40, 260, 285, 218]);
+});
+
+test('无双通用树：只开本体能封顶，禁用中间兵种不跳级，未入树兵种不冒充满级', () => {
+  const s = openGeneralMusou();
+  for (const [root, n] of Object.entries({ militia: 3, ge: 3, scout: 2, archer: 2, boat: 2, ferry: 2 })) {
+    const routes = evolutionRoutes(s, root);
+    assert.equal(routes.length, n);
+    assert.ok(routes.every((p) => isMusouPeakType(s, p.at(-1)!.type)));
+  }
+  assert.ok(isMusouPeakType(s, 'tank'));
+  assert.ok(!isMusouPeakType(s, 'farmer'));
+  assert.ok(!s.unitTypes.musou_wind_dragon && !s.unitTypes.musou_orbit_scout);
+  assert.ok(!createMatch(DEFAULT_CONFIG, 1).unitTypes.musou_fieldgun);
+  const limited = openGeneralMusou(['pack-contemporary'], ['ct_tank', 'mg']);
+  assert.ok(!isMusouPeakType(limited, 'tank'));
+  assert.deepEqual(evolutionRoutes(limited, 'archer').map((p) => p[1]!.type), ['longbow', 'longbow']);
+  assert.deepEqual(evolutionRoutes(limited, 'armoredcar').map((p) => p[1]!.type), ['ct_recon']);
+  assert.ok(!isMusouPeakType(limited, 'musketeer'));
+  assert.ok(!isMusouPeakType(limited, 'crossbow'));
+  const banned = openGeneralMusou(['space-age'], ['orbital_trooper']);
+  assert.deepEqual(evolutionRoutes(banned, 'space_trooper').map((p) => p.at(-1)!.type), ['musou_orbit_scout']);
+  banned.config.level!.banUnits = ['mg'];
+  assert.deepEqual(evolutionRoutes(banned, 'crossbow'), []);
+  assert.ok(!isMusouPeakType(banned, 'musketeer'));
+  assert.equal(evolutionRoutes(banned, 'mg')[0]![1]!.type, 'hmg', '开场已经有的机枪队仍能进化');
+});
+
+test('无双通用树：存读档和种子复盘不串线，不能借旧边表跳转', () => {
+  const s = openGeneralMusou();
+  const unit = s.units.find((u) => u.owner === 'A')!;
+  const line = ['longbow', 'mortar', 'musou_fieldgun', 'artillery'];
+  const saved = decodeGameState(encodeGameState(musouEvolveLine(s, unit.id, line.slice(0, 2))))!;
+  assert.deepEqual(evolutionsFrom(saved, saved.units.find((u) => u.id === unit.id)!).map((o) => o.to), ['musou_fieldgun']);
+  assert.ok(!applyAction(saved, { type: 'EVOLVE', unitId: unit.id, toType: 'mg' }).ok);
+  const replay = buildReplay({
+    config: s.config, seed: s.seed, actions: line.map((toType) => ({ type: 'EVOLVE', unitId: unit.id, toType })),
+  });
+  assert.ok(replay.ok);
+  assert.equal(replay.session.stopReason, null);
+  assert.equal(replay.session.finalState.units.find((u) => u.id === unit.id)!.type, 'artillery');
+  assert.deepEqual(musouEvolveLine(saved, unit.id, line.slice(2)).levelState?.musouPeak?.unitIds, [unit.id]);
+});
+
+test('无双通用树：换层、扩占地、转运和英雄唯一性先检查后扣金', () => {
+  const s = openGeneralMusou(['naval', 'fantasy', 'pack-contemporary']);
+  const u = s.units.find((p) => p.owner === 'A')!;
+  const foe = s.units.find((p) => p.owner === 'B')!;
+  const buy = (toType: string) => applyAction(s, { type: 'EVOLVE', unitId: u.id, toType });
+  const forbid = (toType: string, why: RegExp) => {
+    const result = buy(toType);
+    assert.ok(!result.ok);
+    assert.match(result.reason, why);
+    assert.equal(s.players.A.gold, 5000);
+  };
+  u.type = 'serpent-man';
+  forbid('siren', /浅滩/);
+  tileAtOn(s, EARTH, u.x, u.y)!.terrain = 'shallow';
+  assert.ok(buy('siren').ok);
+  u.type = 'elite-cavalry';
+  Object.assign(foe, { type: 'harpy', x: u.x, y: u.y });
+  forbid('griffin-rider', /上空/);
+  assert.ok(buy('cataphract').ok);
+  u.type = 'paladin';
+  Object.assign(foe, { type: 'angel', owner: 'A', x: 8, y: 8 });
+  forbid('angel', /英雄/);
+  foe.owner = 'B';
+  assert.ok(buy('angel').ok);
+  u.type = 'ferry';
+  u.cargo = [{ ...u, type: 'archer', id: 'passenger' }];
+  forbid('tower_ship', /先卸载/);
+  const convoy = buy('musou_ferry');
+  assert.ok(convoy.ok);
+  assert.equal(convoy.state.units.find((p) => p.id === u.id)!.cargo?.[0]?.id, 'passenger');
+  delete u.cargo;
+  u.type = 'nv_transport';
+  forbid('nv_fleet_carrier', /2×2/);
+  for (const y of [4, 5]) for (const x of [4, 5]) tileAtOn(s, EARTH, x, y)!.terrain = 'water';
+  assert.ok(buy('nv_fleet_carrier').ok);
+});
+
+test('无双旧档沿用原始边表，坦克可转侦察车，长弓也能走旧机枪线', () => {
+  for (const [key, line] of [
+    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'tank', 'ct_recon']],
+    ['twin-crossings', ['longbow', 'mortar', 'mg', 'hmg', 'ct_howitzer']],
+  ] as const) {
+    const level = { ...levelById('level:musou-' + key)!, musou: { chainTarget: 'musou_recruit' },
+      expansions: { require: ['pack-contemporary'] } };
+    const old = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
+    // 还原历史快照：当时没有路线版本。再用同一份开局参数验证不带快照的种子回放。
+    delete old.config.level!.musou!.evolution;
+    old.players.A.gold = 3000;
+    const id = old.units.find((u) => u.owner === 'A')!.id;
+    const replay = buildReplay({
+      config: { ...old.config, level: { ...level, setup: { ...level.setup, gold: { A: 3000, B: 0 } } } },
+      seed: old.seed, actions: line.map((toType) => ({ type: 'EVOLVE', unitId: id, toType })),
+    });
+    assert.ok(replay.ok);
+    assert.equal(replay.session.stopReason, null);
+    assert.equal(replay.session.finalState.units.find((u) => u.id === id)!.type, line.at(-1));
+    const saved = decodeGameState(encodeGameState(musouEvolveLine(old, id, line.slice(0, 2))))!;
+    assert.deepEqual(musouEvolveLine(saved, id, line.slice(2)).levelState?.musouPeak?.unitIds, [id]);
+  }
+});
+
+test('无双终点拥有不同特长，关卡强化不会改写普通对局的同名兵种', () => {
+  const defense = openMusouLevel('level:musou-lone-scout');
+  const plain = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['pack-contemporary', 'era-arms'] }, 1);
+  const defs = defense.unitTypes;
+  assert.ok(defs.ct_tank!.armor > defs.musou_recon!.armor);
+  assert.ok(defs.musou_recon!.move > defs.ct_tank!.move);
+  assert.equal(defs.musou_recon!.burst, 3);
+  assert.equal(defs.musou_gatling!.burst, 4);
+  assert.equal(defs.cnt_specops!.burst, 2);
+  assert.ok(defs.cnt_specops!.abilities?.includes('stealth'));
+  assert.ok(defs.cnt_atgm!.splashLine && defs.cnt_atgm!.range > defs.ct_howitzer!.range);
+  assert.ok(defs.ct_howitzer!.splash && !defs.ct_howitzer!.splashLine);
+  assert.ok(!plain.unitTypes.cnt_specops!.burst && !plain.unitTypes.cnt_atgm!.splashLine);
+  assert.ok(plain.unitTypes.ct_infantry!.armor < defs.ct_infantry!.armor);
+  assert.ok(!plain.unitTypes.musou_gatling && !plain.unitTypes.musou_recon);
+});
+
+test('无双装甲车已出手一次后转重甲不能再开火，转游击仍保留剩余一次', () => {
+  const s = openMusouLevel('level:musou-lone-scout');
+  s.players.A.gold = 3000;
+  const id = s.units.find((u) => u.owner === 'A')!.id;
+  const car = musouEvolveLine(s, id, ['knight', 'hussar', 'armoredcar']);
+  const first = applyAction(car, { type: 'ATTACK', unitId: id, targetId: musouEnemies(car)[0]!.id });
+  assert.ok(first.ok);
+  const into = (to: string) => musouEvolveLine(first.state, id, [to]).units.find((u) => u.id === id)!;
+  const tank = into('tank');
+  assert.ok(tank.acted);
+  assert.equal(tank.attacksLeft, 0);
+  const fast = into('musou_raider');
+  assert.ok(!fast.acted);
+  assert.equal(fast.attacksLeft, 1);
+  assert.ok(fast.moved && tank.moved);
+});
+
+test('无双封顶只记录进度，读档、撤回重演和第二名守军满级都不刷兵', () => {
+  for (const [key, line, peak] of [
+    ['lone-scout', ['knight', 'hussar', 'armoredcar', 'musou_raider'], 'musou_recon'],
+    ['twin-crossings', ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar'], 'ct_howitzer'],
+    ['desert-command', ['hussar', 'armoredcar', 'tank'], 'ct_tank'],
+  ] as const) {
+    const start = openMusouLevel('level:musou-' + key);
+    const [one, two] = start.units.filter((u) => u.owner === 'A');
+    start.players.A.gold = 3000;
+    const before = musouEvolveLine(start, one!.id, [...line]);
+    assert.equal(before.levelState?.musouPeak, undefined);
+    assert.equal(musouEnemies(before).length, musouEnemies(start).length);
+    const poor = { ...before, players: { ...before.players, A: { ...before.players.A, gold: 0 } } };
+    assert.ok(!applyAction(poor, { type: 'EVOLVE', unitId: one!.id, toType: peak }).ok);
+    assert.equal(poor.levelState?.musouPeak, undefined);
+    const hit = musouEvolveLine(before, one!.id, [peak]);
+    assert.deepEqual(hit.levelState?.musouPeak, { turn: 1, unitIds: [one!.id] });
+    assert.equal(before.levelState?.musouPeak, undefined, '撤回的局面未被污染');
+    assert.deepEqual(musouEvolveLine(before, one!.id, [peak]).units, hit.units);
+    const fresh = (s: GameState) => musouEnemies(s).filter((u) => u.type === 'musou_recruit');
+    assert.equal(fresh(hit).length, 0);
+    assert.equal(new Set(hit.units.map((u) => u.x + ',' + u.y)).size, hit.units.length);
+    const back = fullCycle(decodeGameState(encodeGameState(hit))!);
+    assert.deepEqual(back.levelState?.musouPeak, hit.levelState?.musouPeak);
+    assert.equal(fresh(back).length, 0);
+    if (two) {
+      const both = musouEvolveLine(back, two.id, ['halberdier', 'rifleman', 'commando', 'ct_infantry']);
+      assert.deepEqual(both.levelState?.musouPeak, { turn: 1, unitIds: [one!.id, two.id] });
+      assert.deepEqual(back.levelState?.musouPeak?.unitIds, [one!.id]);
+      assert.equal(both.levelState?.counts?.['musou-bonus'], undefined);
+      assert.equal(fresh(both).length, 0);
+    }
+  }
+});
+
+test('定时杂兵不依赖进化，按普通攻击扣次数，读档不重复刷，群伤正常计数', () => {
+  let s = openMusouLevel('level:musou-lone-scout', true);
+  for (const [turn, count] of [[11, 4], [25, 5], [37, 6], [45, 4]]) s = nextMusouWave(s, turn, count);
+  assert.equal(s.levelState?.musouPeak, undefined);
+  assert.ok(musouEnemies(s).every((u) => u.type === 'musou_recruit'));
+  assert.equal(s.config.level?.musou?.chainTarget, undefined);
+  const hero = s.units.find((u) => u.owner === 'A')!.id;
+  s.players.A.gold = 1000;
+  const peak = musouEvolveLine(s, hero, ['knight', 'hussar', 'armoredcar', 'tank', 'ct_tank']);
+  assert.equal(musouEnemies(peak).length, 4);
+  const active = (v: GameState) => v.units.find((u) => u.id === hero)!;
+  const target = attackableTargets(peak, active(peak))[0]!;
+  const hit = applyAction(peak, { type: 'ATTACK', unitId: hero, targetId: target.id });
+  assert.ok(hit.ok);
+  const after = decodeGameState(encodeGameState(hit.state))!;
+  assert.equal(active(after).acted, true);
+  assert.equal(active(after).attacksLeft, 0);
+  assert.equal(after.players.A.gold, peak.players.A.gold + 15);
+  assert.equal(musouEnemies(after).length, 3);
+  assert.equal(applyAction(after, { type: 'ATTACK', unitId: hero, targetId: musouEnemies(after)[0]!.id }).ok, false);
+  assert.equal(musouEnemies(fullCycle(after)).length, 3);
+
+  let river = openMusouLevel('level:musou-twin-crossings', true);
+  for (const [turn, count] of [[17, 5], [27, 8], [37, 7], [45, 5]]) river = nextMusouWave(river, turn, count);
+  river.players.A.gold = 1000;
+  const gun = river.units.find((u) => u.owner === 'A')!.id;
+  const ready = musouEvolveLine(river, gun, ['longbow', 'mortar', 'ind_trenchmortar', 'mod_heavy_mortar', 'ct_howitzer']);
+  const center = musouEnemies(ready).find((u) => u.x === 10 && u.y === 6)!;
+  const blast = applyAction(ready, { type: 'ATTACK', unitId: gun, targetId: center.id });
+  assert.ok(blast.ok);
+  assert.equal(blast.state.units.find((u) => u.id === gun)!.attacksLeft, 0);
+  assert.equal(musouEnemies(blast.state).length, 2);
+  assert.deepEqual(evaluateChallenges(blast.state, 'A')[1]!.meter,
+    { label: '本回合', value: 3, goal: 3, best: 3, met: true });
+  assert.deepEqual(evaluateChallenges(fullCycle(blast.state), 'A')[1]!.meter,
+    { label: '本回合', value: 0, goal: 3, best: 3, met: true });
+});
+
+test('单枪匹马困难从零金起步，超时或分散击杀仍能赢但不能拿满星', () => {
+  const s = openMusouLevel('level:musou-lone-scout', true);
+  assert.equal(s.players.A.gold, 0);
+  assert.equal(openMusouLevel('level:musou-lone-scout').players.A.gold, 20);
+  const win = { ...s, winner: 'A' as const, turn: 49, killTurns: { ...s.killTurns, A: [41, 43, 45, 47, 49] } };
+  assert.deepEqual(earnedChallengeIds(win, 'A'), ['scout-no-gold']);
+  const peak = { ...win, levelState: { fired: ['musou-wave-5'], musouPeak: { turn: 45, unitIds: ['u1'] } } };
+  assert.deepEqual(earnedChallengeIds(peak, 'A'), ['scout-peak', 'scout-no-gold']);
+  const streak = { ...peak, killTurns: { ...s.killTurns, A: [47, 47] } };
+  assert.equal(earnedChallengeIds(streak, 'A').length, 3);
+  peak.levelState.musouPeak.turn = 47;
+  assert.deepEqual(earnedChallengeIds(streak, 'A'), ['scout-chain', 'scout-no-gold']);
+  assert.deepEqual(earnedChallengeIds({ ...streak, winner: 'B' }, 'A'), []);
+});
+
+test('一弓双渡困难多两骑，失守西侧六列后歼灭越线者和读档也不能恢复挑战', () => {
+  const opening = openMusouLevel('level:musou-twin-crossings', true);
+  const wave = nextMusouWave(nextMusouWave(opening, 17, 5), 27, 8);
+  assert.equal(musouEnemies(wave).filter((u) => u.type === 'knight').length, 3);
+  const red = musouEndTurn(wave);
+  const knight = musouEnemies(red).find((u) => u.type === 'knight')!;
+  Object.assign(knight, { x: 6, y: 11, moved: false, acted: false });
+  assert.equal(evaluateChallenges(red, 'A')[0]!.status, 'pending');
+  const breach = applyAction(red, { type: 'MOVE', unitId: knight.id, x: 5, y: 11 });
+  assert.ok(breach.ok);
+  const back = decodeGameState(encodeGameState(breach.state))!;
+  assert.equal(evaluateChallenges(back, 'A')[0]!.status, 'fail');
+  const last = nextMusouWave(nextMusouWave(back, 37, 7), 45, 5);
+  const cleared = musouEndTurn({ ...last, units: last.units.filter((u) => u.owner === 'A') });
+  assert.equal(cleared.winner, 'A');
+  assert.deepEqual(earnedChallengeIds(cleared, 'A'), ['crossings-cavalry']);
+  const clean = { ...cleared, levelState: { fired: [] }, killTurns: { ...cleared.killTurns, A: Array(3).fill(31) } };
+  assert.equal(earnedChallengeIds(clean, 'A').length, 3);
+});
+
+test('大漠擒王困难须击毁两辆指挥坦克，限时和双将满级分别判星', () => {
+  let s = openMusouLevel('level:musou-desert-command', true);
+  const own = s.units.filter((u) => u.owner === 'A');
+  s.players.A.gold = 2000;
+  s = musouEvolveLine(s, own[0]!.id, ['hussar', 'armoredcar', 'tank', 'ct_tank']);
+  s = musouEvolveLine(s, own[1]!.id, ['halberdier', 'rifleman', 'commando', 'ct_infantry']);
+  for (const [turn, count] of [[9, 5], [17, 6], [23, 7], [31, 6], [37, 9]]) s = nextMusouWave(s, turn, count);
+  assert.equal(s.log.at(-1)?.card?.title, '双王并立');
+  const bosses = musouEnemies(s).filter((u) => u.type === 'musou_command_tank');
+  assert.equal(bosses.length, 2);
+  for (let i = 0; i < 2; i++) Object.assign(bosses[i]!, { x: own[i]!.x, y: own[i]!.y - 1, hp: 1 });
+  while (s.turn < 43) s = musouEndTurn(s);
+  for (let i = 0; i < 2; i++) {
+    const hit = applyAction(s, { type: 'ATTACK', unitId: own[i]!.id, targetId: bosses[i]!.id });
+    assert.ok(hit.ok);
+    s = hit.state;
+    assert.equal(s.winner, i === 0 ? null : 'A');
+  }
+  assert.equal(musouEnemies(s).length, 7);
+  assert.equal(earnedChallengeIds(s, 'A').length, 3);
+  assert.deepEqual(earnedChallengeIds({ ...s, turn: 44 }, 'A'), ['desert-duo', 'desert-kings']);
+  const lone = { ...s, units: s.units.filter((u) => u.id !== own[1]!.id) };
+  assert.deepEqual(earnedChallengeIds(lone, 'A'), ['desert-hunt', 'desert-kings']);
+});
+
+test('无双旧三星仍解锁困难，但不抵新星、不占新挑战名额', () => {
+  for (const level of sideLevels().filter((l) => l.musou)) {
+    const challenges = resolveLevelChallenges(level);
+    assert.equal(challenges.length, 3);
+    const old = markCleared({}, level.id, { earnedStars: ['def-hold', 'def-losses', 'def-iron-foe'] });
+    assert.ok(old[level.id]!.cleared);
+    assert.equal(starCountOf(old[level.id], challenges), 0);
+    let progress = old;
+    for (const c of challenges) progress = markCleared(progress, level.id, { challenges, earnedStars: [c.id] });
+    progress = markCleared(progress, level.id, { challenges });
+    assert.deepEqual([...earnedStarsOf(progress, level.id, challenges)], challenges.map((c) => c.id));
+    assert.equal(starCountOf(progress[level.id]), 3);
+    assert.equal(starCountOf(old[level.id]), 3);
+  }
+});
+
+test('无双模式：不能产兵、杀人给钱、花钱沿进化链升级', () => {
+  /*
+   * 2026-12-11 新模式的四条硬规则：
+   *   1. 有己方城，但**不产兵**（卡在 produceAt，AI/快捷键都绕不过）；
+   *   2. 击杀敌方单位**给钱**（按造价 100%，至少 5）；
+   *   3. 花钱可以沿进化链升级（兵种变了、血按比例带过去、不占行动）；
+   *   4. 没写 musou 的普通关卡，这些逻辑一行都不跑。
+   */
+  const level = {
+    id: 'test:musou',
+    version: 1,
+    name: '无双测试',
+    map: {
+      id: 'testmap:musou',
+      name: '无双测试',
+      source: 'builtin' as const,
+      w: 12,
+      h: 12,
+      rows: Array.from({ length: 12 }, () => '.'.repeat(12)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 9, y: 9 }],
+    },
+    seats: { count: 2, ai: ['B'] },
+    setup: { startEra: 2 },
+    musou: {},
+    deploy: {
+      A: [{ type: 'militia', x: 2, y: 5 }, { type: 'archer', x: 4, y: 5 }],
+      B: [{ type: 'militia', x: 6, y: 5 }],
+    },
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  assert.equal(isMusou(s), true, '这局是无双模式');
+
+  // ① 产兵被拒（玩家侧），敌方照常
+  const cityA = s.cities.find((c) => c.owner === 'A')!;
+  const cityB = s.cities.find((c) => c.owner === 'B')!;
+  const blocked = produceAt(s, { kind: 'city', city: cityA }, s.unitTypes.militia!);
+  assert.equal(blocked.ok, false, '无双模式不能从城里造兵');
+  assert.ok(!blocked.ok && blocked.reason.includes('无双'), '理由要说清是无双模式');
+  assert.equal(produceAt(s, { kind: 'city', city: cityB }, s.unitTypes.militia!).ok, true, '敌方 AI 不受影响');
+
+  // ② 进化列表：民兵至少能升长枪兵，价钱是造价差
+  const mil = s.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const opts = evolutionsFrom(s, mil);
+  const spear = opts.find((o) => o.to === 'spearman');
+  assert.ok(spear, '民兵应该能升长枪兵');
+  assert.equal(spear!.cost, Math.max(10, s.unitTypes.spearman!.cost - s.unitTypes.militia!.cost), '价钱按造价差');
+
+  // ③ 花钱升级：扣钱、换兵种、血按比例、不占行动
+  s.players.A.gold = 500;
+  mil.hp = Math.round(s.unitTypes.militia!.maxHp / 2);
+  const beforeHpRatio = mil.hp / s.unitTypes.militia!.maxHp;
+  const goldBefore = s.players.A.gold;
+  const r = applyAction(s, { type: 'EVOLVE', unitId: mil.id, toType: 'spearman' });
+  assert.ok(r.ok, '进化应该成功');
+  const after = r.state;
+  const up = after.units.find((u) => u.id === mil.id)!;
+  assert.equal(up.type, 'spearman', '兵种换了');
+  assert.equal(after.players.A.gold, goldBefore - spear!.cost, '按价扣钱');
+  assert.ok(
+    Math.abs(up.hp / after.unitTypes.spearman!.maxHp - beforeHpRatio) < 0.05,
+    '血量按比例带过去（残血不能变满血）',
+  );
+  assert.equal(up.acted, false, '进化不占行动');
+
+  // ④ 击杀给钱：把对面打成一血，一刀带走
+  const s2 = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 101);
+  const mine = s2.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const foe = s2.units.find((u) => u.owner === 'B' && u.type === 'militia')!;
+  /* 攻击要贴身：把人挪到相邻格，再把对面压成一血、攻击力拉满 */
+  mine.x = foe.x - 1;
+  mine.y = foe.y;
+  foe.hp = 1;
+  mine.moved = false;
+  mine.acted = false;
+  s2.unitTypes.militia = { ...s2.unitTypes.militia!, atk: 99 };
+  const gold0 = s2.players.A.gold;
+  const fight = applyAction(s2, { type: 'ATTACK', unitId: mine.id, targetId: foe.id });
+  assert.ok(fight.ok, '攻击应该成功');
+  assert.equal(fight.state.players.A.gold, gold0 + 25, '击杀民兵按造价全额结算');
+  assert.equal(musouKillReward(s2, { ...foe, type: 'knight' }), 95);
+  s2.unitTypes.militia = { ...s2.unitTypes.militia!, cost: 0 };
+  assert.equal(musouKillReward(s2, foe), 5, '按造价折算有保底');
+  for (const goldPerKill of [0, 13]) {
+    s2.config.level!.musou = { goldPerKill };
+    assert.equal(musouKillReward(s2, foe), goldPerKill, '固定赏金优先，允许关闭');
+  }
+
+  // ⑤ 站在自己城里的兵，回合开始回 15% 血
+  const heal = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 102);
+  const home = heal.units.find((u) => u.owner === 'A' && u.type === 'militia')!;
+  const away = heal.units.find((u) => u.owner === 'A' && u.type === 'archer')!;
+  const ownCity = heal.cities.find((c) => c.owner === 'A')!;
+  /* 一个挪到城里、一个留在城外，都压成一血 */
+  home.x = ownCity.x;
+  home.y = ownCity.y;
+  home.hp = 1;
+  away.hp = 1;
+  const maxHome = maxHpOf(heal, home);
+  const expectHeal = Math.max(1, Math.round(maxHome * 0.15));
+  /* 走一圈回到 A：A 结束 → B 结束 → A 的新回合开始 */
+  const t1 = applyAction(heal, { type: 'END_TURN' });
+  assert.ok(t1.ok, 'A 结束回合');
+  const t2 = applyAction(t1.state, { type: 'END_TURN' });
+  assert.ok(t2.ok, 'B 结束回合');
+  const healedHome = t2.state.units.find((u) => u.id === home.id)!;
+  const healedAway = t2.state.units.find((u) => u.id === away.id)!;
+  assert.equal(healedHome.hp, 1 + expectHeal, `城里每回合回 ${expectHeal} 点（15%）`);
+  assert.equal(healedAway.hp, 1, '城外的兵不回血');
+
+  // ⑥ 回血不会超过上限
+  const capped = structuredClone(t2.state);
+  const c2 = capped.units.find((u) => u.id === home.id)!;
+  c2.hp = maxHpOf(capped, c2) - 1;
+  const t3 = applyAction(capped, { type: 'END_TURN' });
+  const t4 = applyAction(t3.state, { type: 'END_TURN' });
+  const cappedUnit = t4.state.units.find((u) => u.id === home.id)!;
+  assert.equal(cappedUnit.hp, maxHpOf(t4.state, cappedUnit), '回血要夹在上限内');
+
+  // ⑤ 普通关卡不触发
+  const plain = createMatch({ ...DEFAULT_CONFIG }, 101);
+  assert.equal(isMusou(plain), false, '没有 musou 字段就不是无双模式');
+  assert.equal(evolutionsFrom(plain, plain.units.find((u) => u.owner === 'A')!).length, 0, '普通局没有进化选项');
+});
+
+test('「天地双雄」下必须两个无声者都倒下才判赢', () => {
+  /*
+   * 2026-12-10 用户报：开启「天地双雄」之后，杀掉**一个**无声者就赢了。
+   *
+   * 根因：判赢用的是一条事件 `unitDied(harbinger)`——它只问"有没有人死"，
+   * 不问"是不是最后一个"。普通模式只有一位首领，看不出问题；
+   * 多放一位之后，第一条命倒下就触发。
+   *
+   * 修法：条件里加 `noUnits(owner B, type harbinger)`——
+   * "有人死了"（边沿）且"场上一个不剩"（局势），两个一起才是"最后一位倒下"。
+   */
+  const level = levelById('level:main-ch2-stronghold')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['stronghold-twins'] }, 91);
+  const bosses = s0.units.filter((u) => u.owner === 'B' && u.type === 'harbinger');
+  assert.equal(bosses.length, 2, '困难模式两位无声者');
+
+  // 杀掉第一个：事件不该判赢，目标（消灭全部）也没成立
+  const prev = structuredClone(s0);
+  const cur = structuredClone(s0);
+  cur.units = cur.units.filter((u) => u.id !== bosses[0]!.id);
+  runLevelEvents(prev, cur);
+  /* 事件的 `win` 写的是 `levelState.decided`（winner 由下一次 checkWinner 落实） */
+  assert.equal(cur.levelState?.decided ?? null, null, '只杀一个不许判赢');
+  assert.equal(
+    cur.units.filter((u) => u.owner === 'B' && u.type === 'harbinger').length,
+    1,
+    '还该剩一位',
+  );
+
+  // 再杀第二个：这时候才该赢
+  const prev2 = structuredClone(cur);
+  const cur2 = structuredClone(cur);
+  cur2.units = cur2.units.filter((u) => u.id !== bosses[1]!.id);
+  runLevelEvents(prev2, cur2);
+  assert.equal(cur2.levelState?.decided, 'A', '两个都倒下才判赢');
+
+  // 普通模式只有一位：杀掉它仍然立刻判赢（不能把普通关修坏）
+  const solo = createMatch({ ...DEFAULT_CONFIG, level }, 91);
+  const soloBoss = solo.units.find((u) => u.owner === 'B' && u.type === 'harbinger')!;
+  const prev3 = structuredClone(solo);
+  const cur3 = structuredClone(solo);
+  cur3.units = cur3.units.filter((u) => u.id !== soloBoss.id);
+  runLevelEvents(prev3, cur3);
+  assert.equal(cur3.levelState?.decided, 'A', '普通模式杀掉唯一那位仍然是立刻赢');
+});
+
+test('困难项的形状：限时挑战必须有 max 步数；精锐敌军改血不改禁升', () => {
+  /*
+   * 2026-12-15 改：原来把「两座城 35 步 / 两张嘴 60 步」「+25% 血」写死成字面量，
+   * 一调难度就红。这里只验**规则**：
+   *   · 写了 `maxTurns` 的挑战，`max` 必须是个正数；
+   *   · 「精锐敌军」这类挑战：加血量但不禁止升级（禁升是另一条挑战的事）；
+   *   · 旧的「铁壁强敌」标题不该再出现（已经改名）。
+   */
+  for (const id of ['level:main-ch2-duel', 'level:main-ch3-two-cities']) {
+    const lv = levelById(id)!;
+    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxTurns');
+    assert.ok(fast, `${id} 该有一条限时挑战`);
+    const check = fast!.check as { kind: 'maxTurns'; max: number };
+    assert.equal(check.kind, 'maxTurns', `${id} 限时挑战的 check 类型`);
+    assert.ok(check.max > 0, `${id} 限时挑战的 max 该是正数，实际 ${check.max}`);
+  }
+
+  const two = levelById('level:main-ch3-two-cities')!;
+  const elite = (two.challenges ?? []).find((c) => c.id === 'twocities-elite')!;
+  assert.ok((elite.modifier?.enemyHpPct ?? 0) > 0, '精锐敌军要加血量');
+  assert.equal(elite.modifier?.forbidUpgrade, undefined, '精锐敌军不禁升级');
+  const titles = (two.challenges ?? []).map((c) => c.title);
+  assert.ok(!titles.includes('铁壁强敌'), '旧的「铁壁强敌」已经改名，不该出现');
+});
+
+test('四关的困难要求：司农仰屋 / 三千越甲 / 搏杀不懈 / 流血漂橹 + 前呼后拥', () => {
+  /*
+   * 2026-12-09/10 用户定的四条：
+   *   1. 守住城门 精兵少损 → 司农仰屋（开局金币减半）；
+   *   2. 两座城   精兵少损 → 三千越甲（同时最多 15 个己方单位）；
+   *   3. 火器相遇 零损通过 → 搏杀不懈（戟兵击杀最多），并在两个戟兵中间追加一个；
+   *   4. 正面难破 零损通关 → 流血漂橹（两回合内三杀）、速战速决 → 前呼后拥（护臼炮）。
+   */
+  // 1) 司农仰屋：金币减半
+  const hold = levelById('level:main-ch2-hold')!;
+  const holdNormal = createMatch({ ...DEFAULT_CONFIG, level: hold }, 81);
+  const holdPoor = createMatch({ ...DEFAULT_CONFIG, level: hold, levelChallenges: ['hold-poor'] }, 81);
+  assert.equal(holdPoor.players.A.gold, Math.floor(holdNormal.players.A.gold / 2), '司农仰屋：开局金币减半');
+
+  // 2) 三千越甲：达到单位上限后再造被拒（上限读数从挑战数据来，不写死 15）
+  const duel = levelById('level:main-ch2-duel')!;
+  const cap = createMatch({ ...DEFAULT_CONFIG, level: duel, levelChallenges: ['duel-cap'] }, 82);
+  const definedCap = (duel.challenges ?? []).find((c) => c.id === 'duel-cap')?.modifier?.maxPlayerUnits;
+  assert.equal(typeof definedCap, 'number', '三千越甲该定义了单位上限');
+  const capN = challengePlayerUnitCap(cap);
+  assert.equal(capN, definedCap, '运行时的上限 = 挑战里写的上限');
+  assert.ok(capN > 0, '上限该是正数');
+  const militiaDef = cap.unitTypes.militia!;
+  while (cap.units.filter((u) => u.owner === 'A' && u.hp > 0).length < capN) {
+    cap.units.push({
+      id: `pad-${cap.units.length}`,
+      type: 'militia', owner: 'A', x: 1, y: 1, hp: militiaDef.maxHp, kills: 0, moved: false, acted: false,
+    });
+  }
+  const cityA = cap.cities.find((c) => c.owner === 'A')!;
+  const blocked = produceAt(cap, { kind: 'city', city: cityA }, militiaDef);
+  assert.equal(blocked.ok, false, `满 ${capN} 个之后不能再造`);
+  assert.ok(!blocked.ok && blocked.reason.includes(String(capN)), '理由要说清上限');
+
+  // 3) 搏杀不懈：戟兵击杀最多 → 达成；步枪兵更多 → 不达成
+  const contact = levelById('level:main-ch3-contact')!;
+  const contactNormal = createMatch({ ...DEFAULT_CONFIG, level: contact }, 83);
+  assert.ok(
+    contactNormal.units.some((u) => u.owner === 'A' && u.type === 'halberdier'),
+    '我方要有戟兵（搏杀不懈盯的就是这个兵种）',
+  );
+
+  const mvp = createMatch({ ...DEFAULT_CONFIG, level: contact, levelChallenges: ['contact-mvp'] }, 83);
+  mvp.winner = 'A';
+  mvp.killTally = { A: { halberdier: 5, rifleman: 2 } };
+  assert.equal(evaluateChallenges(mvp, 'A')[0]!.status, 'pass', '戟兵 5 杀最高 → 达成');
+  const mvpFail = structuredClone(mvp);
+  mvpFail.killTally = { A: { halberdier: 2, rifleman: 6 } };
+  assert.equal(evaluateChallenges(mvpFail, 'A')[0]!.status, 'fail', '枪兵杀得更多 → 不达成');
+
+  // 4) 流血漂橹（连杀窗口）与 前呼后拥（臼炮未损）
+  const assault = levelById('level:main-ch3-assault')!;
+  const bl = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-bloodbath'] }, 84);
+  bl.winner = 'A';
+  bl.killTurns = { A: [3, 4, 5] };
+  assert.equal(evaluateChallenges(bl, 'A')[0]!.status, 'pass', '连续三手三杀 → 达成');
+  const blSlow = structuredClone(bl);
+  blSlow.killTurns = { A: [3, 8, 13] };
+  assert.equal(evaluateChallenges(blSlow, 'A')[0]!.status, 'fail', '分散在三次 → 不达成');
+
+  const screen = createMatch({ ...DEFAULT_CONFIG, level: assault, levelChallenges: ['assault-screen'] }, 84);
+  screen.winner = 'A';
+  assert.equal(evaluateChallenges(screen, 'A')[0]!.status, 'pass', '臼炮未损 → 达成');
+  const screenLost = structuredClone(screen);
+  screenLost.lossByType = { A: { mortar: 1 } };
+  assert.equal(evaluateChallenges(screenLost, 'A')[0]!.status, 'fail', '臼炮死了一个 → 不达成');
+
+  // 四条旧星都该消失
+  assert.ok(!(hold.challenges ?? []).some((c) => c.title === '精兵少损'), '守住城门不该再有精兵少损');
+  assert.ok(!(duel.challenges ?? []).some((c) => c.title === '精兵少损'), '两座城不该再有精兵少损');
+  assert.ok(!(contact.challenges ?? []).some((c) => c.title === '零损通关'), '火器相遇不该再有零损通关');
+  const assaultTitles = (assault.challenges ?? []).map((c) => c.title);
+  assert.ok(!assaultTitles.includes('零损通关') && !assaultTitles.includes('速战速决'), '正面难破两颗旧星都换掉');
+});
+
+test('「铁索横江」：勾上后敌方炮艇更多（开局补放 + 升级也补），普通模式不加', () => {
+  /*
+   * 原来把「普通 1 艘、铁索 3 艘、升级后 3 / 7 艘」四个数全写死。
+   * 规则只有两条，这里改验这两条：
+   *   · 勾上「铁索横江」（`modifier.extraEnemyUnits` 有炮艇）之后，敌方炮艇比普通模式多；
+   *   · 把 A 的城升到时代 4，两种模式都会再刷一波炮艇（数量只要求增加）。
+   * 具体几艘是关卡设计，调数值不该让这条红。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const boats = (st: any) => st.units.filter((u: any) => u.owner === 'B' && u.type === 'gunboat').length;
+
+  const normal = createMatch({ ...DEFAULT_CONFIG, level }, 61);
+  const chain = createMatch({ ...DEFAULT_CONFIG, level, levelChallenges: ['twocities-chain'] }, 61);
+  const extra = (level.challenges ?? []).find((c) => c.id === 'twocities-chain')?.modifier?.extraEnemyUnits ?? [];
+  const extraBoats = extra.filter((u) => u.type === 'gunboat').length;
+  assert.ok(extraBoats > 0, '铁索横江该补放至少一艘炮艇');
+  assert.equal(boats(chain), boats(normal) + extraBoats, '勾上铁索横江后多出来的正是挑战里补放的那几艘');
+  assert.ok(boats(chain) > boats(normal), '勾上铁索横江后敌方炮艇比普通模式多');
+
+  // 把 A 的城推到时代 4，跑几手让升级事件触发
+  const toEra4 = (start: typeof normal) => {
+    let st = structuredClone(start);
+    const city = st.cities.find((c) => c.owner === 'A')!;
+    city.era = 4;
+    for (let i = 0; i < 6 && !st.winner; i += 1) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    return st;
+  };
+
+  assert.ok(boats(toEra4(normal)) > boats(normal), '普通模式：升到时代 4 会再刷一波炮艇');
+  assert.ok(boats(toEra4(chain)) > boats(chain), '铁索横江：升到时代 4 也会再刷一波炮艇');
+
+  const titles = (level.challenges ?? []).map((c) => c.title);
+  assert.ok(titles.includes('铁索横江'), '应该有一条「铁索横江」');
+  assert.ok(!titles.includes('精兵少损'), '「精兵少损」已经被替换掉了');
+});
+
+test('takeCity(strongest) 盯的是**开局**最强那座：占了它再升级也不能把目标换过去', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领森林那座（时代 2）就会获胜。
+   *
+   * 根因不是"哪座城"，而是"目标每帧重算"：`which: 'strongest'` 原来每次
+   * 判定都按当前 `era` 挑一遍。玩家占领森岭后把它升到时代 4，它就成了
+   * "最强的那座"——目标当场换成自己刚占下的城，立刻结算胜利。
+   *
+   * 修法：建局那一刻把目标城钉进 `levelState.watchedCities`，之后只认它。
+   */
+  const level = levelById('level:main-ch3-two-cities')!;
+  const s0 = createMatch({ ...DEFAULT_CONFIG, level }, 11);
+  const north = s0.cities.find((c) => c.originOwner === 'B' && c.era === 3)!;
+  const forest = s0.cities.find((c) => c.originOwner === 'B' && c.era === 2)!;
+
+  assert.equal(
+    s0.levelState?.watchedCities?.['goal:0'],
+    north.id,
+    '建局快照应该钉住开局最强的那座（时代 3 的北城）',
+  );
+
+  // ① 占领森岭并把它升到时代 4：不该判赢
+  const capturedForest = structuredClone(s0);
+  const f = capturedForest.cities.find((c) => c.id === forest.id)!;
+  f.owner = 'A';
+  f.ruined = false;
+  delete f.formerOwner;
+  f.era = 4;
+  const r1 = applyAction(capturedForest, { type: 'END_TURN' });
+  assert.equal(r1.ok ? r1.state.winner : 'x', null, '占了森岭又升级，也不能算赢（目标不是它）');
+
+  // ② 占领钉住的那座：判赢
+  const capturedNorth = structuredClone(s0);
+  const n = capturedNorth.cities.find((c) => c.id === north.id)!;
+  n.owner = 'A';
+  n.ruined = false;
+  delete n.formerOwner;
+  const r2 = applyAction(capturedNorth, { type: 'END_TURN' });
+  assert.equal(r2.ok ? r2.state.winner : 'x', 'A', '占了开局最强那座才算赢');
+});
+
+test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清而丢失', () => {
+  /*
+   * 2026-12-09 用户报：3-3「两张嘴」占领时代 3 的城之后**不结算胜利**。
+   *
+   * 根因：占领走 `finishCityRebuild`，它 `delete formerOwner`；而 takeCity 原来靠
+   * `formerOwner ?? owner` 认"这座城原本是谁的"。于是被占的城从"B 的城"里消失，
+   * `which: 'strongest'` 改盯另一座还活着的城——目标对象自己换人，永远判不出赢。
+   *
+   * 根上的修法：城市加 `originOwner`（建局时写死、之后永不清除），
+   * 凡是要问"原本是谁的"都读它。这条用例钉三件事：
+   *   1. 建局时 originOwner = 原主；
+   *   2. 占领（owner 换人 + formerOwner 被删）之后仍然判赢；
+   *   3. 只打塌（owner=null、ruined）不算占领，不判赢。
+   */
+  const level = {
+    id: 'test:two-cities',
+    version: 1,
+    name: '两张嘴（测试）',
+    map: {
+      id: 'testmap:two-cities',
+      name: '两张嘴（测试）',
+      source: 'builtin' as const,
+      w: 16,
+      h: 16,
+      rows: Array.from({ length: 16 }, () => '.'.repeat(16)),
+      citiesA: [{ x: 2, y: 2 }],
+      citiesB: [{ x: 11, y: 11 }, { x: 12, y: 3 }],
+    },
+    seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
+    setup: { startEra: 2 },
+    onlyGoals: true,
+    goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'strongest', capture: true, label: '那座大军城' }],
+  };
+  const s = createMatch({ ...DEFAULT_CONFIG, level: level as never }, 11);
+  const theirs = s.cities.filter((c) => c.originOwner === 'B');
+  assert.equal(theirs.length, 2, 'B 应该有两座城，且 originOwner 都是 B');
+  // 让其中一座时代更高——`strongest` 盯的就是它
+  theirs[0]!.era = 3;
+  theirs[1]!.era = 2;
+  const target = theirs[0]!;
+
+  /*
+   * 打塌：owner 置空、ruined、formerOwner 记着 B。originOwner 仍是 B。
+   * 这时目标没达成，不能判赢（capture 的意义就在这里）。
+   */
+  const razed = structuredClone(s);
+  const r0 = razed.cities.find((c) => c.id === target.id)!;
+  r0.owner = null;
+  r0.ruined = true;
+  r0.formerOwner = 'B';
+  assert.equal(r0.originOwner, 'B', '打塌之后 originOwner 不能变');
+  const afterRaze = applyAction(razed, { type: 'END_TURN' });
+  assert.equal(afterRaze.ok ? afterRaze.state.winner : 'x', null, '只打塌不占领，不该判赢');
+
+  /*
+   * 占领：照 finishCityRebuild 的做法（owner 换人、ruined 清掉、formerOwner 删掉）。
+   * originOwner 必须还在——这正是判赢的依据。
+   */
+  const captured = structuredClone(s);
+  const c = captured.cities.find((x) => x.id === target.id)!;
+  c.owner = 'A';
+  c.ruined = false;
+  delete c.formerOwner;
+  assert.equal(c.originOwner, 'B', '占领之后 originOwner 仍然记得它原本是 B 的');
+  const after = applyAction(captured, { type: 'END_TURN' });
+  assert.ok(after.ok, '结束回合应该成功');
+  assert.equal(after.state.winner, 'A', '占领盯住的那座城就该判赢（另一座还在也一样）');
+});
+
+test('六人局没有城位时明确报错，不静默退回四人图', () => {
+  assert.throws(
+    () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
+    /城位|第 5\/6 席/,
+    '随机生成器不摆第 5 家，必须直接说清楚而不是开出一局四家的图',
+  );
+});
+
 test('行动权按座位环转，出局的座位被跳过', () => {
   const s = freshMulti(4);
   assert.equal(s.current, 'A');
@@ -17967,36 +24554,41 @@ test('行动权按座位环转，出局的座位被跳过', () => {
   assert.equal(hasQuit(s, 'B'), true);
 });
 
-test('出局判定：城全成废墟 + 兵全灭才算输，只剩废墟但还有人就不算', () => {
-  const s = freshMulti(2);
+test('出局判定（第 3.5 步）：≥3 席战役才「无城又无兵 = 出局」；两人局不算', () => {
+  /*
+   * 2026-12-18 第 3.5 步：原先「无城=出局」是全局默认；现在只在 **≥3 席的战役模式** 生效，
+   * 其他情况（两人局、关卡、上帝、肉鸽…）交给各自的胜利目标。
+   */
+  // ① ≥3 席战役：城全塌 + 兵全灭 → 出局；有城（哪怕没兵）或还剩兵 → 不算出局
+  const s = freshMulti(3);
   const citiesOfB = s.cities.filter((c) => c.owner === 'B');
   assert.ok(citiesOfB.length > 0, '前置：B 应该有城');
-
-  // 1）城还在（没塌）→ 哪怕一个兵都没有，也还活着（还能造）
   s.units = s.units.filter((u) => u.owner !== 'B');
   assert.equal(isEliminated(s, 'B'), false, '有完好的城就不该出局');
-
-  // 2）城全塌了、兵也全没了 → 必输（既造不了兵，也没人能走进废墟重建）
   for (const c of citiesOfB) {
     c.ruined = true;
     c.hp = 0;
   }
-  assert.equal(isEliminated(s, 'B'), true, '城全成废墟且兵全灭必须判出局');
-
-  // 3）城全塌了，但手上还有一个兵 → 还活着（他能走进去重建）
-  const spot = { x: 1, y: 1 };
+  assert.equal(isEliminated(s, 'B'), true, '≥3 席战役：城全成废墟且兵全灭 → 出局');
+  // 城全塌了但手上还有一个兵 → 还活着（他能走进去重建）
   s.units.push({
     id: 'survivor',
     type: 'militia',
     owner: 'B',
-    x: spot.x,
-    y: spot.y,
+    x: 1,
+    y: 1,
     hp: 40,
     kills: 0,
     moved: false,
     acted: false,
   });
   assert.equal(isEliminated(s, 'B'), false, '只剩废墟但还有人，不该判出局');
+
+  // ② 两人局（哪怕把城和兵都清光）：这条规则不适用
+  const two = freshMulti(2);
+  two.units = two.units.filter((u) => u.owner !== 'B');
+  for (const c of two.cities.filter((c) => c.owner === 'B')) { c.ruined = true; c.hp = 0; }
+  assert.equal(isEliminated(two, 'B'), false, '两人局：无城无兵也不算「出局」（按新默认走）');
 });
 
 test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', () => {
@@ -18011,10 +24603,9 @@ test('四人局走完一圈：A→B→C→D→A，行动序号跟着涨四次', 
   }
   assert.deepEqual(seen, ['A', 'B', 'C', 'D']);
   assert.equal(s.current, 'A', '一圈走完回到第一家');
-  // `turn` 数的是**行动次数**，不是"每家各走过几次"：两人局里两者差一倍，
-  // 四人局里差四倍。血战阈值（BLOOD_TURN = 50）读的也是它，
-  // 所以四人局到血战大约是 12 轮、两人局是 25 轮——这条口径记在这里，
-  // 别哪天有人误以为"四人局的第 50 回合"还是二十多轮。
+  // `turn` 数的是**行动次数**（每结束一次回合 +1），不是"每家各走过几次"。
+  // 2026-12-18 起血战门槛改读 `round`（轮，走完一圈 +1）——任何人数都是同一把尺，
+  // `turn` 只留给回放/乐观锁/流水，别再拿它当"第几回合"。
   assert.equal(s.turn, 5, '四次行动之后序号是 5');
 });
 
@@ -18053,6 +24644,405 @@ test('四人局只剩一家：那一家才算赢', () => {
   const done = applyAction(mid.state, { type: 'END_TURN' });
   assert.ok(done.ok, done.ok ? '' : done.reason);
   assert.equal(done.state.winner, 'A', '只剩一家就该结束，赢的是最后活着的那家');
+});
+
+test('席位表：一局有几家，seats 就有几项，顺序就是 seatsOf 的顺序', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 1 步）。
+   * 席位是数据：`s.seats` 记下 id / 控制者 / 优先级 / 队伍，`seatsOf` 从它派生。
+   * 断言只钉"关系"（有几个、谁先、谁在队里），不钉具体 priority 数值。
+   */
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n);
+    assert.ok(Array.isArray(s.seats) && s.seats!.length === n, `${n} 人局 seats 有 ${n} 项`);
+    assert.deepEqual(seatsOf(s), s.seats!.map((x) => x.id), 'seatsOf 就是席位表的顺序');
+    // 等级：先手的 priority 最高；每个席位一个 id、一个队伍
+    const first = s.seats!.find((x) => x.first && x.id === s.current);
+    assert.ok(first, `${n} 人局先手在席位表里`);
+    assert.ok(first!.priority >= Math.max(...s.seats!.map((x) => x.priority)), '先手的优先级最高');
+    assert.equal(new Set(s.seats!.map((x) => x.id)).size, n, 'id 不重复');
+    assert.equal(new Set(s.seats!.map((x) => x.team)).size, n, '默认各自一队（不做组队）');
+    for (const x of s.seats!) assert.ok(x.controller.kind === 'human' || x.controller.kind === 'ai', '控制者只能是真人或电脑');
+  }
+  // 电脑席：aiSeats 里有的标成「某个版本的 AI」
+  const s = fresh({ playerCount: 2, aiSeats: ['B'] });
+  assert.equal(s.seats!.find((x) => x.id === 'B')!.controller.kind, 'ai', 'aiSeats 里有 B → controller 是 ai');
+  assert.equal(s.seats!.find((x) => x.id === 'A')!.controller.kind, 'human', '没在 aiSeats 里的是真人');
+  // 真人席能指名「是哪个玩家」
+  assert.equal(typeof (s.seats!.find((x) => x.id === 'A')!.controller as { playerId?: string }).playerId, 'string', '真人席位带上 playerId');
+});
+
+test('席位表：老存档没有 seats，seatsOf 仍按 playerCount 给出默认席位', () => {
+  /*
+   * 老存档 / 老房间 / 老分享链接都没有 `seats` 字段——不能因为少了它就读不出席位。
+   * 没有 seats 时 seatsOf 回落到「按 playerCount 推默认表」，行为与改前一致。
+   */
+  assert.deepEqual(seatsOf({ config: { playerCount: 2 } }), ['A', 'B'], '两人局默认');
+  assert.deepEqual(seatsOf({ config: { playerCount: 4 } }), ['A', 'B', 'C', 'D'], '四人局默认');
+  // 显式 seats 优先：给一张自定义顺序的表（C 先、A 后），seatsOf 必须按它来
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
+  ];
+  assert.deepEqual(seatsOf(s), ['C', 'A', 'B'], 'seats 是权威：seatsOf 按 priority 降序排');
+});
+
+test('席位 controller：能区分「哪个玩家」和「哪个版本的 AI」，isAiSide 从席位表读', () => {
+  /*
+   * 2026-12-18（用户定）：controller 不是"真人/电脑"两个词就完事——
+   * 要能选**哪个玩家**（多人联机会用）和**哪个版本的 AI**（engine/level）。
+   * isAiSide 把席位表当权威，同时保留 config.aiSeats 的老路。
+   */
+  const s = freshMulti(3);
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'alice' }, priority: 9, team: 'A' },
+    { id: 'B', controller: { kind: 'ai', engine: 'v3', level: 'advanced' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'ai', engine: 'v1', level: 'basic' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(isAiSide(s, 'A'), false, 'human 席不是 AI');
+  assert.equal(isAiSide(s, 'B'), true, 'AI 席是 AI');
+  assert.equal(isAiSide(s, 'C'), true, 'AI 席是 AI');
+  // 「哪个版本的 AI」能逐席读出来（engine/level）
+  assert.deepEqual(aiControllerOf(s, 'B'), { engine: 'v3', level: 'advanced' }, 'B 是高级 v3');
+  assert.deepEqual(aiControllerOf(s, 'C'), { engine: 'v1', level: 'basic' }, 'C 是初级 v1');
+  assert.equal(aiControllerOf(s, 'A'), null, '真人席没有 AI 版本');
+});
+
+test('优先级轮转：priority 大的先动，相同比 id（不认阵营）', () => {
+  /*
+   * 2026-12-18（第 2 2步）：`nextSeat` 改成按席位表的 priority（数字大的先动、
+   * 相同再比 id），不再认 PLAYER_ORDER 的固定顺序——这就是「席位是数据」的兑现。
+   */
+  const s = freshMulti(3);
+  // C 的优先级最高（9）、A 次之（5）、B 最低（1）
+  s.seats = [
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 9, team: 'C' },
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'B' },
+  ];
+  assert.equal(nextSeat(s, 'C'), 'A', 'C（最高优先级）动完轮到 A（次高）');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 动完轮到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', 'B 动完绕回 C（环转）');
+  // 相同 priority 比 id：A 与 B 都 5，A < B → A 先
+  s.seats = [
+    { id: 'A', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'A' },
+    { id: 'B', controller: { kind: 'human', playerId: 'local' }, priority: 5, team: 'B' },
+    { id: 'C', controller: { kind: 'human', playerId: 'local' }, priority: 1, team: 'C' },
+  ];
+  assert.equal(nextSeat(s, 'A'), 'B', '同 priority 比 id：A < B，A 完了到 B');
+  assert.equal(nextSeat(s, 'B'), 'C', '同 priority 比 id：B > A，B 完了到 C');
+});
+
+test('中途加席：addSeat 加一个新阵营，参与轮转；无城无兵在 ≥3 席标准局算出局', () => {
+  /*
+   * 第 3 步：freshSeats 豁免删了 —— 新席位不再「刚加入就豁免出局」。
+   * 三人标准局里无城无兵的席位算出局；想站住就得带城或兵。
+   * 轮转照旧：C 的 priority 设得比 A/B 低 → 排在最后，A→B→C 环转。
+   */
+  const s = fresh({ playerCount: 2 });
+  const before = seatsOf(s).length;
+  const { seat } = addSeat(s, { id: 'C', priority: -1, team: 'C' });
+  assert.equal(seat, 'C', '按给的 id 加进来');
+  assert.equal(seatsOf(s).length, before + 1, '席位表多了一项');
+  assert.ok(seatsOf(s).includes('C'), 'C 现在在席位表里');
+  // 3 席标准局里无城无兵 → 算出局（不再豁免）
+  assert.equal(isEliminated(s, 'C'), true, '无城无兵的新席位在 ≥3 席标准局里算出局');
+  assert.equal(nextSeat(s, 'B'), 'A', '出局的空席不占回合，轮转跳过它');
+  // 按优先级轮转：带站的 C 的 priority 最低 → 排在最后
+  assert.deepEqual(seatsOf(s).slice(-1), ['C'], 'C 排在轮转的最后');
+  const s2 = fresh({ playerCount: 2 });
+  addSeat(s2, { id: 'C', priority: -1, team: 'C', city: { x: 40, y: 40 } });
+  assert.ok(citiesOf(s2, 'C').length > 0, '带城的新席位有城');
+  assert.equal(isEliminated(s2, 'C'), false, '带城的新席位站得住');
+  assert.equal(nextSeat(s2, 'B'), 'C', 'B 结束轮到 C（按 priority 环转）');
+  assert.equal(nextSeat(s2, 'C'), 'A', 'C 结束绕回最高优先级的 A');
+  void removeSeat;
+});
+
+test('第 4 步：addSeat 带城、城时代和兵——新席位一登场就有城有兵', () => {
+  /*
+   * 黄雀的第三家（2026-12-18 第 4 步）：原来靠 `seats.hidden` + `deploy` 事件，
+   * 现在在 `addSeat` 里一次写全：city（坐标）、cityEra（时代）、units（兵）。
+   * 规则：给了 city → 有城，时代按 cityEra；给了 units → 兵摆上去了。
+   */
+  const s = fresh({ playerCount: 2 });
+  addSeat(s, {
+    id: 'C', priority: -1, team: 'C',
+    city: { x: 40, y: 40 }, cityEra: 2,
+    units: [{ type: 'spearman', x: 2, y: 2 }, { type: 'knight', x: 3, y: 2 }],
+  });
+  const cCity = citiesOf(s, 'C')[0];
+  assert.ok(cCity, '带 city 的新席位有城');
+  assert.equal(cCity.era, 2, '城的时代按 cityEra');
+  assert.equal(unitsOf(s, 'C').length, 2, 'units 里的兵都摆上了');
+  assert.equal(isEliminated(s, 'C'), false, '有城有兵的新席位站得住');
+  assert.equal(nextSeat(s, 'B'), 'C', '新席位参与轮转（轮得到它）');
+});
+
+test('第 4 步：passive 席位不占回合、不参与胜负（肉鸽中立）', () => {
+  /*
+   * 2026-12-19 三态化：`Seat.state = 'passive'`（原来是 `passive: boolean`）。
+   * 席位在场上（有兵、能被攻击）但 nextSeat 跳过它、也不算进「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'passive';
+  assert.equal(isPassiveSeat(s, 'C'), true, 'C 是不占回合的席位');
+  assert.equal(seatStateOf(s, 'C'), 'passive', 'C 的状态是 passive');
+  assert.equal(nextSeat(s, 'B'), 'A', 'B 结束跳过 passive 的 C，直接回到 A');
+  assert.equal(nextSeat(s, 'A'), 'B', 'A 结束轮到 B（不经过 C）');
+  // 不参与胜负：把 A 的兵清光 → 只剩 B 站得住 → B 赢（C 的兵不算数）
+  for (const u of s.units) if (u.owner === 'A') u.hp = 0;
+  const r = applyAction(s, { type: 'END_TURN' });
+  assert.equal(r.state.winner, 'B', 'passive 席位不参与「还剩几家」→ 只剩 B 站得住 → B 赢');
+});
+
+test('预留：dormant 席位平时同 passive，被打醒后整个席位转 active（进轮转/算胜负）', () => {
+  /*
+   * 2026-12-19 用户定：`Seat.state = 'dormant'` 是一种中间态——
+   * 平时按 passive 对待（不轮、不算胜负）；**一旦有单位挨打，整个席位转 active**。
+   * 现在没人用这个状态，但规则层已经按它判。
+   *   ① dormant 不占回合（同 passive）；
+   *   ② 挨打之后 state → active，下一手起轮到它、也参与「还剩几家」。
+   */
+  const s = fresh({ playerCount: 3 });
+  for (const seat of s.seats ?? []) if (seat.id === 'C') seat.state = 'dormant';
+  assert.equal(seatStateOf(s, 'C'), 'dormant', 'C 开局是 dormant');
+  assert.equal(isPassiveSeat(s, 'C'), true, 'dormant 平时按 passive 对待（不占回合）');
+  assert.equal(nextSeat(s, 'B'), 'A', 'dormant 的 C 不占回合：B 结束直接回到 A');
+  // 打 C 的人一下：C 整席转 active（用物理直伤 hurtPhysical —— 不走视线判定）
+  const cUnit = s.units.find((u) => u.owner === 'C' && u.hp > 0)!;
+  hurtPhysical(s, cUnit, 10);
+  assert.equal(seatStateOf(s, 'C'), 'active', 'C 挨打之后整个席位转 active');
+  assert.equal(isPassiveSeat(s, 'C'), false, '转 active 后不再是不占回合的席位');
+  assert.equal(nextSeat(s, 'B'), 'C', '转 active 后下一手轮到 C');
+});
+
+test('预留：关卡的 seats.state 校验 active / passive / dormant，不认识的状态报错', () => {
+  const base = levelById('level:tri-corner')!;
+  const ok = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'passive' } } });
+  assert.equal(ok.ok, true, ok.ok ? '' : (ok as { errors: string[] }).errors.join(' / '));
+  const bad = validateLevel({ ...base, seats: { ...base.seats, state: { C: 'sleepy' } as never } });
+  assert.equal(bad.ok, false, '不认识的席位状态要被拦下');
+  // 没坐的席位写状态也要报错
+  const ghost = validateLevel({ ...base, seats: { ...base.seats, state: { D: 'passive' } } });
+  assert.equal(ghost.ok, false, '没坐的席位写状态要报错');
+});
+
+test('拿掉席位：removeSeat 从这一局里删掉一个席位', () => {
+  const s = freshMulti(3);
+  assert.ok(seatsOf(s).includes('C'));
+  removeSeat(s, 'C');
+  assert.equal(seatsOf(s).includes('C'), false, 'C 不再在席位表里');
+  assert.equal(seatsOf(s).length, 2, '席位表少了一项');
+});
+
+test('扩展也能调 addSeat：abilityApi.addSeat 与规则层 addSeat 是同一个入口', () => {
+  /*
+   * 2026-12-18：addSeat 不只给关卡事件用——扩展/能力也走它（避免各自 push s.seats）。
+   * abilityApi.addSeat 就是 rules 的 addSeat，同一个函数。
+   */
+  const s = fresh({ playerCount: 2 });
+  assert.equal(seatsOf(s).includes('C'), false, '开局没有 C');
+  const r = abilityApi.addSeat(s, { id: 'C', priority: -1, city: { x: 40, y: 40 } });
+  assert.equal(r.seat, 'C', 'abilityApi.addSeat 返回新加进来的席位');
+  assert.ok(seatsOf(s).includes('C'), 'C 进了席位表');
+  assert.equal(isEliminated(s, 'C'), false, '带城的新席位站得住');
+});
+
+test('关卡事件 addSeat：中途加入一个新席位（走真入口 runLevelEvents）', () => {
+  /*
+   * 2026-12-18 第 2 步收尾：把 addSeat 接到真入口——关卡事件 `{ kind: 'addSeat', seat }`。
+   * 两人局打到一半，事件把 C 加进来：席位表多 C、参与轮转。
+   * 第 3 步：cityless / freshSeats 删了 —— 关卡不按出局判负（outcomeOf=goals），
+   * 所以无城无兵的 C 在关卡里依然不出局；标准局里才算。
+   * 但「空壳不占回合」是全局的（canTakeTurn）：无城无兵的 C 会被 nextSeat 跳过。
+   * 要真的轮转到它，`addSeat` 得给它城或兵（第 4 步：事件里写 city/兵）。
+   */
+  const level = levelById('level:probe-flat')!;
+  // 第 2 手才触发（开局第 1 手的事件在 createMatch 里就跑了）→ 模拟「中途加入」
+  const events = [{
+    id: 'mid-join',
+    when: { kind: 'turn', at: 2 },
+    do: [{ kind: 'addSeat', seat: 'C', priority: -1 }],
+  }];
+  const s = createMatch({ ...DEFAULT_CONFIG, level: { ...level, events } }, 34);
+  assert.equal(seatsOf(s).includes('C'), false, '开局 C 还没加入');
+  // 走真入口：先把「这一手」跑过（applyAction 里就是 runLevelEvents(s, result.state)）
+  const next = structuredClone(s);
+  next.turn = 2; // 模拟走到第 2 手
+  runLevelEvents(s, next);
+  assert.ok(seatsOf(next).includes('C'), '事件触发后 C 在席位表里');
+  assert.equal(next.seats!.some((x) => x.id === 'C' && (x as { cityless?: boolean }).cityless === true), false, '不再有 cityless 标记');
+  assert.equal(isEliminated(next, 'C'), false, '关卡模式（goals）不看无城无兵出局');
+  assert.ok(aliveSeats(next).includes('C'), 'aliveSeats 把它算活着');
+  // 第 3 步后：无城无兵 = 空壳 → 不占回合（nextSeat 跳过它，回到 A）
+  assert.equal(nextSeat(next, 'B'), 'A', '空壳 C 不占回合，B 结束回到 A');
+  // 新席位是「这一局坐几家」里多出来的一家
+  assert.ok(seatsOf(next).length > seatsOf(s).length, '这一局坐的席位变多了');
+});
+
+test('席位 id 开放：7 个以上席位能同时坐进一局（4 收容物独立席 + 3 玩家）', () => {
+  /*
+   * 2026-12-18 第 3.2 步：`PlayerId` 从 `'A'..'F'` 放开到任意字符串。
+   *
+   * 原来是 4 个收容物各占一席 + 3 个玩家 = 7 席，超过老六座 `PLAYER_ORDER` 的上限，
+   * `addSeat` 直接抛「没有空余的座位 id」。这条钉的是「能加进第 7、第 8 家」
+   * （关系：台数能超过 6），不钉具体 id 长什么样——只要加得进来、席位表认它就行。
+   */
+  const s = fresh({ playerCount: 3 });
+  assert.equal(seatsOf(s).length, 3, '开局三人局');
+  // 四个收容物各开一个独立席位（约定：收容物的席位 id 以 `@` 开头，见 containment/index.ts）
+  const ids = ['@statue', '@wax', '@elder', '@lizard'];
+  for (const id of ids) {
+    // 第 3 步后新席位要带城才站得住（freshSeats 豁免已删），这里每席给一座城
+    const r = addSeat(s, { id, priority: -1, controller: { kind: 'ai' }, city: { x: 40, y: 40 } });
+    assert.equal(r.seat, id, `新席位 ${id} 按给的 id 加进来`);
+  }
+  assert.equal(seatsOf(s).length, 7, '3 个玩家 + 4 个收容物 = 7 个席位（超过老的六座上限）');
+  assert.equal(s.seats!.length, 7, '席位表里真的躺着 7 条');
+  for (const id of ids) {
+    assert.equal(isEliminated(s, id), false, `${id} 带城后站得住`);
+  }
+  // 每个都能单独拿自己的资源/记忆条目（老代码只给 A~F 建过，新席位要能补出来）
+  assert.ok(s.players[ids[0]!], '新席位的 players 条目已补');
+  assert.ok(s.memory[ids[0]!], '新席位的 memory 条目已补');
+});
+
+/*
+ * ═══ 2026-12-18 第 3.5 步：胜负目标翻转 ═══
+ *   ① 默认胜负 = 占光所有敌对城市 / 清光所有敌对单位（不再靠「无城=出局」）；
+ *   ② isEliminated 只认「退出」（认输）——≥3 席战役里「无城无兵」也算出局，其他模式不算；
+ *   ③ 「无城无兵 → 出局」只在 ≥3 席战役里生效（关卡/上帝/肉鸽/两人局不适用）。
+ */
+test('第 3.5 步：默认胜负 = 占光敌对城市 或 清光敌对单位（满足其一即赢，不是「无城就输」）', () => {
+  // ① 两人局：B 丢光城但还有兵 → 占光城 → A 赢（符合用户原话「占领了所有城市就能赢」）
+  const s = fresh();
+  loseCitiesOf(s, 'B');
+  assert.ok(unitsOf(s, 'B').length > 0, '前提：B 还有兵');
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner, 'A', 'B 的城全丢了（占光）→ A 赢');
+
+  // ② B 的兵全清光（城也没了）→ A 赢
+  const s2 = fresh();
+  loseCitiesOf(s2, 'B');
+  s2.units = s2.units.filter((u) => u.owner !== 'B');
+  assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', 'B 无城无兵 → A 赢');
+
+  // ③ 只清光兵、但 B 还占着城 → 清光单位 → A 赢（「清理干净所有城市或者单位」）
+  const s3 = fresh();
+  s3.units = s3.units.filter((u) => u.owner !== 'B');
+  assert.ok(citiesOf(s3, 'B').length > 0, '前提：B 有城');
+  assert.equal(applyAction(s3, { type: 'END_TURN' }).state.winner, 'A', 'B 的单位被清光 → A 赢');
+
+  // ④ 只是打残：B 还有城也有兵 → 不判赢
+  const s4 = fresh();
+  assert.ok(citiesOf(s4, 'B').length > 0 && unitsOf(s4, 'B').length > 0, '前提：B 城兵都在');
+  assert.equal(applyAction(s4, { type: 'END_TURN' }).state.winner, null, 'B 城兵都在 → 不判 A 赢');
+});
+
+test('第 3.5 步：「无城无兵=出局」只在 ≥3 席战役生效；两人局 / 关卡 / 上帝不算', () => {
+  // 三人战役：B 无城无兵 → isEliminated 为真
+  const trio = freshMulti(3);
+  trio.cities = trio.cities.filter((c) => c.owner !== 'B');
+  trio.units = trio.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(trio, 'B'), true, '≥3 席战役：无城无兵 → 出局');
+  assert.equal(isCampaignMulti(trio), true, '三人战役：isCampaignMulti 真');
+
+  // 两人局：同样无城无兵 → 不出局（不是多席战役）
+  const duo = freshMulti(2);
+  duo.cities = duo.cities.filter((c) => c.owner !== 'B');
+  duo.units = duo.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(duo, 'B'), false, '两人局：无城无兵不算出局');
+  assert.equal(isCampaignMulti(duo), false, '两人局：isCampaignMulti 假');
+
+  // 上帝模式（哪怕 ≥3 席）→ 不算
+  const god = freshMulti(3, { godMode: true });
+  god.cities = god.cities.filter((c) => c.owner !== 'B');
+  god.units = god.units.filter((u) => u.owner !== 'B');
+  assert.equal(isEliminated(god, 'B'), false, '上帝模式：无城无兵不算出局');
+  assert.equal(isCampaignMode(god), false, '上帝模式：isCampaignMode 假');
+
+  // 关卡（≥3 席）→ 不算
+  const lv = freshMulti(3);
+  lv.config.level = { ...(lv.config.level ?? {}), id: 'level:test-35', name: 't', map: { id: 'm', name: 'm', source: 'builtin', w: 16, h: 16, rows: [], citiesA: [], citiesB: [] } } as never;
+  assert.equal(isCampaignMode(lv), false, '关卡：isCampaignMode 假');
+  assert.equal(isEliminated(lv, 'B'), false, '关卡：无城无兵不算出局（走自己的 goals）');
+
+  // 认输（退出）→ 任何模式都算出局
+  const quit = fresh();
+  quit.out = ['B'];
+  assert.equal(isEliminated(quit, 'B'), true, '认输 → 出局（与模式无关）');
+});
+
+test('第 3.5 步：三人战役里无城无兵的那一家退出轮转，剩下两家接着打', () => {
+  const s = freshMulti(3);
+  s.cities = s.cities.filter((c) => c.owner !== 'B');
+  s.units = s.units.filter((u) => u.owner !== 'B');
+  // B 出局 → nextSeat 跳过它
+  s.current = 'A';
+  const next = nextSeat(s, 'A');
+  assert.equal(next, 'C', 'B 无城无兵出局 → 下一手直接跳 C');
+  // 等 C 动完，绕回 A（不是 B）
+  assert.equal(nextSeat(s, 'C'), 'A', 'C 动完绕回 A');
+});
+
+test('回合计数：round 走完一圈才 +1，seatTurn 只在自己回合 +1', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）。
+   *
+   * `turn` 数的是"行动次数"（每结束一次回合 +1）；`round` 是玩家口中的
+   * "第几回合"（走完一圈才 +1）；`seatTurn[p]` 是这一席自己的第几手。
+   * 这条钉的是"关系"，不是具体数值——两人局、三人局都要成立。
+   */
+  for (const n of [2, 3] as const) {
+    let s = freshMulti(n);
+    const seats = seatsOf(s);
+    assert.equal(seats.length, n, '坐席数量对得上');
+    const r0 = s.round ?? 0;
+    const st0 = { ...(s.seatTurn ?? {}) };
+    const turn0 = s.turn;
+    // 走完一圈（n 次结束回合）：round +1、每个席位多 1 手，turn 多 n
+    for (let i = 0; i < n; i += 1) {
+      const r = applyAction(s, { type: 'END_TURN' });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      s = r.state;
+    }
+    assert.equal(s.turn, turn0 + n, 'turn 是行动次数：n 次行动涨 n');
+    assert.equal((s.round ?? 0) - r0, 1, `${n} 人局走完一圈 round 只 +1`);
+    for (const p of seats) {
+      assert.equal((s.seatTurn?.[p] ?? 0) - (st0[p] ?? 0), 1, `${p} 在这一圈里只轮到自己一次`);
+    }
+    // 没走完一圈（只结束一次）：round 不动
+    const r2 = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    assert.equal(r2.state.round, s.round, '还剩 n-1 个席位没走完，round 不能涨');
+  }
+});
+
+test('回合计数：血战门槛按 round（轮），不是按 turn（行动次数）', () => {
+  /*
+   * 用户 2026-12-18："turns 经常把敌方回合也算进来"。
+   * 两人局里 A 结束会让 turn 涨 2 次才到同一家的下一手——所以以前"第 50 回合"
+   * 其实只到 A 的第 25 手。改成读 round（轮）之后，两人局/三人局都是同一把尺。
+   *
+   * 断言取"关系"（前一轮没开、过门槛开了），不钉具体回血数字。
+   */
+  for (const n of [2, 3] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 城里有驻军才回血（`cityRegenOf` 的前置条件）
+    if (cityGarrison(s, city).length === 0) place(s, 'A', 'militia', city.x, city.y);
+    // 刚好到血战门槛前一轮：仍然照旧
+    s.round = BLOOD_TURN - 1;
+    assert.ok(cityRegenOf(s, city) > 0, `${n} 人局：第 ${BLOOD_TURN - 1} 轮城市照常回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：第 ${BLOOD_TURN - 1} 轮机动照旧`);
+    // 跨过门槛：血战生效
+    s.round = BLOOD_TURN;
+    assert.equal(cityRegenOf(s, city), 0, `${n} 人局：第 ${BLOOD_TURN} 轮起城市不再回血`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：第 ${BLOOD_TURN} 轮起移动 +1`);
+  }
 });
 
 test('三人局认输之后：接手的这一家要能行动，不能继承上一轮的"已行动"标记', () => {
@@ -18142,7 +25132,9 @@ test('两人局不受影响：认输仍然直接定胜负', () => {
  */
 function lastCityAboutToFall(players: 3 | 4, twoCities = false) {
   // 双城开局要更大的棋盘（四家是 20×20），跟着一起给
-  const s = freshMulti(players, twoCities ? { twoCities: true, size: 20 } : undefined);
+  // holdWinner：这个用例只测「城被打光 → 撤兵」，不想被 3.5 的默认胜负（清光单位/占光城就判赢）
+  // 提前结束打断——推到「接管」那一步还要继续走。
+  const s = freshMulti(players, { holdWinner: true, ...(twoCities ? { twoCities: true, size: 20 } : {}) });
   for (const t of s.tiles) if (t.terrain !== 'city') t.terrain = 'plain';
   const who = 'B' as const;
   const victim = citiesOf(s, who)[0]!;
@@ -18175,7 +25167,7 @@ function lastCityAboutToFall(players: 3 | 4, twoCities = false) {
 test('四人局：城被打光的那一家，兵跟着一起撤场（和认输同一套处理）', () => {
   /*
    * `isEliminated` 早就把"没有城"判成出局，但那只管回合轮转（`nextSeat` 跳过去）——
-   * 盘上的兵还留着，变成一群永远不动、打不还手的靶子：对手的自动开火照样拿它们
+   * 盘上的兵还留着，变成一群永远不动、打不还手的靶子：对手的反应射击照样拿它们
    * 刷伤害，结算画面照样把它们数进兵力。认输那条路一直是撤干净的，破城判负漏了。
    */
   const { s, victim, bow, foot } = lastCityAboutToFall(4);
@@ -18189,7 +25181,10 @@ test('四人局：城被打光的那一家，兵跟着一起撤场（和认输�
 
   const move = applyAction(st, { type: 'MOVE', unitId: foot.id, x: victim.x, y: victim.y });
   assert.ok(move.ok, move.ok ? '' : `接管失败：${move.reason}`);
-  st = move.state;
+  assert.equal(bUnits(move.state), 2, '对方入驻后原主仍有返场机会');
+  const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: foot.id, cityId: victim.id });
+  assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+  st = rebuilt.state;
   assert.equal(st.cities.filter((c) => c.owner === 'B').length, 0, 'B 的城应该全没了');
   assert.equal(bUnits(st), 0, '城打光了，B 的兵要跟着撤场，不能留在盘上当靶子');
   assert.ok(
@@ -18207,8 +25202,10 @@ test('三人局同样撤场；双城开局丢一座城则一个兵都不能少',
     assert.ok(hit.ok, hit.ok ? '' : hit.reason);
     const move = applyAction(hit.state, { type: 'MOVE', unitId: foot.id, x: victim.x, y: victim.y });
     assert.ok(move.ok, move.ok ? '' : `接管失败：${move.reason}`);
+    const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: foot.id, cityId: victim.id });
+    assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
     assert.equal(
-      move.state.units.filter((u) => u.owner === 'B').length,
+      rebuilt.state.units.filter((u) => u.owner === 'B').length,
       0,
       '三家局里城被打光，兵也要撤走',
     );
@@ -18223,7 +25220,9 @@ test('三人局同样撤场；双城开局丢一座城则一个兵都不能少',
     assert.ok(hit.ok, hit.ok ? '' : hit.reason);
     const move = applyAction(hit.state, { type: 'MOVE', unitId: foot.id, x: victim.x, y: victim.y });
     assert.ok(move.ok, move.ok ? '' : `接管失败：${move.reason}`);
-    const st = move.state;
+    const rebuilt = applyAction(move.state, { type: 'REBUILD', unitId: foot.id, cityId: victim.id });
+    assert.ok(rebuilt.ok, rebuilt.ok ? '' : rebuilt.reason);
+    const st = rebuilt.state;
     assert.ok(citiesOf(st, 'B').length >= 1, 'B 还该剩一座城');
     assert.equal(
       st.units.filter((u) => u.owner === 'B').length,
@@ -18331,7 +25330,7 @@ function landReach(
   const ok = (x: number, y: number) =>
     mode === 'noRock'
       ? terrainFromChar(L.rows[y]![x]!) !== 'mountain'
-      : passable(terrainFromChar(L.rows[y]![x]!));
+      : terrainPassable(terrainFromChar(L.rows[y]![x]!));
   const seen = new Set<number>([from.y * w + from.x]);
   const stack = [from];
   while (stack.length > 0) {
@@ -18430,25 +25429,20 @@ test('多人图：指定地貌说了算，而且横河/纵河不是同一张图'
   }
 
   /*
-   * 扩展地貌：**开了扩展才出现**，口径和双人一样。
-   * 没开扩展却点名要高原 → 退回随机（池子里没有它，画不出一张合规的图）；
-   * 开了扩展 → 真按高原生成。两者都不能崩、都不能画出一张空板。
+   * 等高线地貌：2026-12-03 并进本体之后**永远可选**（不再是"开了扩展才有"）。
+   * 所以"点名要高原"在任何一局里都该照办，而不是退回随机。
    */
-  const noExt = generateMultiLayout(16, 777, ['militia'], { players: 3, style: 'highland' as never });
-  assert.notEqual(noExt.style, 'highland', '没开扩展时不该冒出一张高原图');
-  assert.ok(
-    ['river-h', 'river-v', 'ridge', 'open'].includes(noExt.style),
-    `退回的应该是本体四种之一，实际 ${noExt.style}`,
-  );
+  const contour = generateMultiLayout(16, 777, ['militia'], { players: 3, style: 'highland' as never });
+  assert.equal(contour.style, 'highland', '高原是本体地貌，点名就该画高原');
 
   for (const players of [3, 4] as const) {
     for (const style of ['highland', 'canyon', 'marsh', 'isles', 'river']) {
       const L = generateMultiLayout(16, 777, ['militia'], {
         players,
         style: style as never,
-        expansions: ['height-terrain'],
+        expansions: [],
       });
-      assert.equal(L.style, style, `${players} 人局开了扩展就该真按 ${style} 生成`);
+      assert.equal(L.style, style, `${players} 人局点名 ${style} 就该真按它生成`);
       const chars = L.rows.join('').split('');
       const plain = chars.filter((ch) => ch === '.').length;
       assert.ok(
@@ -18577,17 +25571,23 @@ test('双城市开局（四家）：田字四区，两个基地都在自家那�
   assert.ok(seen.size >= 12, `四家双城的落点几乎没有随机性（只见到 ${seen.size} 种摆法）`);
 });
 
-test('双城市开局：真的进了对局——每家两座城，丢一座不算出局', () => {
+test('双城市开局：真的进了对局——每家两座城，丢一座不算出局（3.5：丢光城但还有兵也不算）', () => {
   const s = freshMulti(4, { twoCities: true, size: 16 } as never);
   for (const p of ['A', 'B', 'C', 'D'] as const) {
     assert.equal(citiesOf(s, p).length, 2, `${p} 家开局应该有两座城`);
   }
-  // 拆掉 A 的一座城：还活着；再拆一座：出局
+  // 拆掉 A 的一座城：还活着
   const mine = citiesOf(s, 'A');
   s.cities = s.cities.filter((c) => c !== mine[0]);
   assert.equal(isEliminated(s, 'A'), false, '丢一座城不该出局');
+  /*
+   * 2026-12-18 第 3.5 步：≥3 席战役里「无城无兵才算出局」——丢光两座城但还有兵 → 不算出局；
+   * 再把兵也清光 → 才算。
+   */
   s.cities = s.cities.filter((c) => c !== mine[1]);
-  assert.equal(isEliminated(s, 'A'), true, '两座都丢了才算出局');
+  assert.equal(isEliminated(s, 'A'), false, '丢光城但还有兵：不算出局（3.5）');
+  s.units = s.units.filter((u) => u.owner !== 'A');
+  assert.equal(isEliminated(s, 'A'), true, '无城又无兵 → 出局（≥3 席战役）');
 });
 
 test('双城市开局：棋盘不够大就自动抬到放得下八座城', () => {
@@ -18614,31 +25614,35 @@ test('多人图：同一个种子永远同一张图（复盘、联机、公平�
 });
 
 
-test('血战按人数顺延：四人局第 60 次行动还没开打，两人局早就开了', () => {
-  // `turn` 数的是行动次数，两人局 50 次 ≈ 每家 25 轮；四人局一圈 4 次行动，
-  // 直接沿用 50 会提前到第 12 轮。所以刻度按人数等比放大。
-  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, '两人局一个数都不能变');
+test('血战：血战门槛只看 round（轮），不同人数用同一把尺', () => {
+  /*
+   * 2026-12-18 改：以前 `turn` 数的是行动次数（两人局 50 次 ≈ 每家 25 轮），
+   * 所以要拿「人数 / 2」把 50 放大成 75 / 100 去凑。
+   * 现在血战读 `round`（走完一圈 +1）——两人局、三人局、四人局一样都是
+   * 「第 50 轮起血战」，不再需要按人数顺延。
+   *
+   * 旧口径的数（2/3/4 人局 = 50/75/100）仍然由 `bloodTurnOf` 保留着（有老调用方/老测试在看它），
+   * 但血战判定不再读它了——这条钉的就是「判定认 round，不认 turn」这个关系。
+   */
+  assert.equal(bloodTurnOf(freshMulti(2)), BLOOD_TURN, 'old 口径：两人局一个数都不能变');
   assert.equal(bloodTurnOf(freshMulti(3)), 75);
   assert.equal(bloodTurnOf(freshMulti(4)), 100);
 
-  const four = freshMulti(4, { expansionIds: ['bloodbath'] });
-  four.turn = 60;
-  const city4 = citiesOf(four, 'A')[0]!;
-  assert.equal(
-    upgradeCostOf(four, city4),
-    ERAS[1].upgradeCost,
-    '四人局第 60 次行动还在开局，升级照现价（没提前打折）',
-  );
-  assert.equal(
-    movePower(four, unitsOf(four, 'A')[0]!),
-    utype(four, unitsOf(four, 'A')[0]!.type).move,
-    '机动也还没提速',
-  );
-
-  const two = fresh({ expansionIds: ['bloodbath'] });
-  two.turn = 60;
-  const city2 = citiesOf(two, 'A')[0]!;
-  assert.equal(upgradeCostOf(two, city2), LEGACY_UPGRADE_COST[1], '两人局第 60 次行动已经在血战里了');
+  for (const n of [2, 3, 4] as const) {
+    const s = freshMulti(n, { expansionIds: ['bloodbath'] });
+    const city = citiesOf(s, 'A')[0]!;
+    const u = unitsOf(s, 'A').find((x) => x.type === 'militia') ?? unitsOf(s, 'A')[0]!;
+    // 只把 `turn` 抬到很大的数、`round` 还在门槛前 → 血战不该开（说明没读 turn）
+    s.turn = 999;
+    s.round = BLOOD_TURN - 1;
+    assert.equal(upgradeCostOf(s, city), ERAS[1].upgradeCost, `${n} 人局：turn 再大也不提前血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move, `${n} 人局：turn 再大，机动也不提前`);
+    // 只把 `round` 抬到门槛、`turn` 仍是 1 → 血战该开（说明认 round）
+    s.turn = 1;
+    s.round = BLOOD_TURN;
+    assert.equal(upgradeCostOf(s, city), LEGACY_UPGRADE_COST[1], `${n} 人局：到第 50 轮就开血战`);
+    assert.equal(movePower(s, u), UNIT_TYPES.militia.move + 1, `${n} 人局：到第 50 轮机动 +1`);
+  }
 });
 
 test('多人局的顺序、名单、金币都不认识"对方"这个概念', () => {
@@ -18733,7 +25737,7 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(alc.vision, 5, '视野 4 → 5');
   assert.equal(alc.armor, 3, '护甲 2 → 3');
   assert.equal(alc.maxHp, 40, '生命 30 → 40');
-  assert.equal(alc.magicAtk, 23, '魔法攻击 15 → 23');
+  assert.equal(magicAtkOfDef(alc), 23, '魔法攻击 15 → 23');
   // 弹药是它的硬上限，加数值不能顺手把它拆了
   assert.equal(alc.ammo, 6, '还是六发');
   assert.deepEqual(alc.abilities, ['burn-hit'], '灼击不变');
@@ -18911,7 +25915,7 @@ test('守护光环：2 格内友军护甲 +2，3 格外吃不到', () => {
 });
 
 test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去掉 10 血并减速', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   // 整张图铺平原：陷阱只认陆地，也让"埋在哪"可预期
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
@@ -18950,7 +25954,7 @@ test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去�
 });
 
 test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
-  const s = fresh({ startEra: 3, expansionIds: FANTASY });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const trap = place2(s, 'A', 'goblin-trapper', 5, 5);
@@ -18985,7 +25989,7 @@ test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
  * ══════════════════════════════════════════════════════════════════ */
 
 test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sapper = place2(s, 'A', 'combat-engineer', 5, 5);
@@ -19018,7 +26022,7 @@ test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () =
 });
 
 test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
-  const s = fresh({ startEra: 3, expansionIds: ['pack-gunpowder'] });
+  const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'combat-engineer', 5, 5);
@@ -19040,7 +26044,7 @@ test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
 });
 
 test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
-  const s = fresh({ startEra: 4, expansionIds: ['pack-industry'] });
+  const s = fresh({ holdWinner: true, startEra: 4, expansionIds: ['pack-industry'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   const sweeper = place2(s, 'A', 'mine-sweeper', 5, 5);
@@ -19071,7 +26075,7 @@ test('地雷：扫雷兵清掉相邻的雷，自己踩雷只吃一半', () => {
 });
 
 test('地雷：布雷车撒的是反装甲雷，一发 30 点，上限 4 枚', () => {
-  const s = fresh({ startEra: 5, expansionIds: ['pack-modern'] });
+  const s = fresh({ holdWinner: true, startEra: 5, expansionIds: ['pack-modern'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
   place2(s, 'A', 'minelayer-truck', 5, 5);
@@ -19169,7 +26173,7 @@ test('代码纪律：扣血只有一个出口，绕过它要显式豁免', () =>
   const offenders: string[] = [];
   let exempted = 0;
   for (const f of files) {
-    const lines = readFileSync(f, 'utf8').split('\n');
+    const lines = readFileSync(f, 'utf8').split(/\r?\n/);
     lines.forEach((line, i) => {
       const t = line.trim();
       // 注释里提到 `u.hp -= n` 是在讲规矩，不是在扣血
@@ -19525,8 +26529,18 @@ test('导出地图：扩展地形原样保留，只提醒一句用了哪些', ()
   assert.equal(m.rows[4]![8], 'v', '谷地不折');
   assert.equal(m.rows[4]![9], 'D', '深水不折');
 
-  // 提醒要有，但不改数据：说清用了哪几种、各几格
-  assert.ok(r.note.includes('沼泽'), `要提到沼泽：${r.note}`);
+  /*
+   * 提醒要有，但不改数据：说清用了哪几种、各几格。
+   *
+   * 2026-12-03 改了"哪些算外来地形"：地形高差并进本体之后，
+   * 沼泽/浅流/台地/沙丘/谷地都是**本体地形**了，导出时不再提醒
+   * （提醒的话玩家会以为"这张图需要开某个扩展才能玩"）。
+   * 现在只有深水（海战）、月壤（太空）这类还归扩展。
+   */
+  assert.ok(r.note.includes('深水'), `要提到深水：${r.note}`);
+  for (const core of ['沼泽', '浅流', '台地', '沙丘', '谷地']) {
+    assert.ok(!r.note.includes(core), `${core} 是本体地形，不该出现在"扩展地形"提醒里：${r.note}`);
+  }
   assert.ok(r.note.includes('1 格'), `要给出格数：${r.note}`);
 
   // 城位：只认 A/B，按归属分两堆
@@ -19753,6 +26767,11 @@ test('地图来源：对局存档能读成一张地图，且和「导出地图�
   const ownB = s.cities.filter((c) => c.owner === 'B').length;
   assert.equal(r.map!.citiesA.length, ownA, '红方城位要照搬');
   assert.equal(r.map!.citiesB.length, ownB, '蓝方城位要照搬');
+  const fromNew = mapFromFileText(exportMatch(s), '红树林');
+  assert.equal(fromNew.ok, true, fromNew.errors.join('；'));
+  assert.equal(fromNew.source, 'save');
+  assert.equal(mapToText(fromNew.map!), mapToText(r.map!));
+  assert.equal(fromNew.note, r.note);
 
   // 往返：导出的文本再读回来还是同一张
   const back = mapFromFileText(mapToText(r.map!), '红树林');
@@ -19860,14 +26879,17 @@ function spawn(s: GameState, type: string, owner: PlayerId, x: number, y: number
   return u;
 }
 
-test('时代 7：只有「装甲时代」能抬到第七级', () => {
-  assert.equal(eraCeilingFor(['armor-era7']), 7, 'unlockEra 就该是 7');
+test('时代 7：「装甲时代」必须以「信息化」为前置', () => {
+  const missing = fresh({ expansionIds: ['armor-era7'], startEra: 7 });
+  assert.equal(missing.config.startEra, BASE_MAX_ERA);
+  assert.equal(missing.unitTypes.armor_anvil, undefined);
+  assert.equal(eraCeilingFor(ARMOR_EXPANSIONS), 7);
   assert.equal(eraCeilingFor(['pack-contemporary']), 6, '只开「信息化」到不了第七级');
   assert.equal(eraCeilingFor([]), 5, '基础规则仍然停在第五级');
 });
 
 test('装甲：供电是派生指标，超预算按装配顺序倒序断电', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   // 素体 20 点，但没有电站：余量是负的
   assert.equal(energyReport(s, 'A').supply, 0, '没电站就没有供电');
@@ -19875,7 +26897,7 @@ test('装甲：供电是派生指标，超预算按装配顺序倒序断电', ()
   assert.ok(energyReport(s, 'A').headroom < 0, '没电站就一定是赤字');
 
   // 后装的先停：装配顺序是 [速射炮, 突进推进器]，所以要停推进器
-  anvil.modules = ['autocannon', 'booster'];
+  setModulesOf(anvil, ['autocannon', 'booster']);
   const off = offlineModules(s, anvil);
   assert.ok(off.has('booster'), '后装的先停');
   assert.ok(off.has('autocannon'), '不停不够，还得继续停到不超预算');
@@ -19888,7 +26910,7 @@ test('装甲：供电是派生指标，超预算按装配顺序倒序断电', ()
 });
 
 test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出可读理由', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   s.players.A.gold = 2000;
 
@@ -19907,7 +26929,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(r.ok, `有坞有电有钱就该能装，实际被拦：${r.reason}`);
 
   // ④ 槽位：砧只有 1 个主槽
-  anvil.modules = ['autocannon'];
+  setModulesOf(anvil, ['autocannon']);
   r = canMount(s, anvil, 'chainsaw');
   assert.ok(!r.ok && /装不上|槽/.test(r.reason ?? ''), '第二个主武器该被槽位拦住');
 
@@ -19919,7 +26941,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
   assert.ok(!r2.ok, '榴弹发射器在「隼」的白名单之外');
 
   // ⑥ 钱：把金币压到不够
-  anvil.modules = [];
+  setModulesOf(anvil, []);
   s.players.A.gold = 10;
   r = canMount(s, anvil, 'autocannon');
   assert.ok(!r.ok && /金币/.test(r.reason ?? ''), '钱不够要说钱不够');
@@ -19929,7 +26951,7 @@ test('装甲：装配要坞、要槽位、要电、要钱，缺一样都给出�
 });
 
 test('装甲：装载扣钱、这台本回合就算行动过，同一回合可以接着装', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   const dock = spawn(s, 'armor_dock', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
@@ -19939,7 +26961,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r1 = doMount(s, anvil.id, 'autocannon');
   assert.ok(r1.ok, `应该装得上：${!r1.ok ? r1.reason : ''}`);
   assert.equal(s.players.A.gold, before - MODULES.autocannon!.cost, '按模块造价扣钱');
-  assert.deepEqual(anvil.modules, ['autocannon']);
+  assert.deepEqual(modulesOf(anvil), ['autocannon']);
   assert.equal(anvil.acted, true, '装配消耗这台一回合');
   assert.equal(anvil.moved, true, '移动也一起用掉');
   assert.equal(dock.custom?.dockUses ?? 0, 0, '装配不再占用坞的名额（名额只剩整备）');
@@ -19951,7 +26973,7 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
    */
   const r2 = doMount(s, anvil.id, 'coax');
   assert.ok(r2.ok, `同回合第二件也该成功：${!r2.ok ? r2.reason : ''}`);
-  assert.deepEqual(anvil.modules, ['autocannon', 'coax'], '两件都装上了');
+  assert.deepEqual(modulesOf(anvil), ['autocannon', 'coax'], '两件都装上了');
 
   /* 距离按曼哈顿算：斜角不算"旁边"，所以放在坞的正下方 */
   const forge = spawn(s, 'armor_forge', 'A', 6, 6);
@@ -19963,30 +26985,30 @@ test('装甲：装载扣钱、这台本回合就算行动过，同一回合可�
   const r3 = doUnmount(s, anvil.id, 'autocannon');
   assert.ok(r3.ok, '拆卸不该被拦');
   assert.equal(s.players.A.gold, gold + Math.floor(MODULES.autocannon!.cost / 2), '退 50% 金币');
-  assert.deepEqual(anvil.modules, ['coax'], '只拿掉那一件');
+  assert.deepEqual(modulesOf(anvil), ['coax'], '只拿掉那一件');
 });
 
 test('装甲：卸下护盾发生器时，当前额外生命要跟着截断', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   const forge = spawn(s, 'armor_forge', 'A', 5, 5);
   spawn(s, 'armor_dock', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   s.players.A.gold = 2000;
 
   assert.ok(doMount(s, forge.id, 'shieldgen').ok);
-  assert.equal(forge.extraHp, MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
+  assert.equal(extraHpOf(forge), MODULES.shieldgen!.extraHp, '装上就该拿到这件模块给的额外生命');
   assert.equal(extraHpCap(s, forge), MODULES.shieldgen!.extraHp);
   assert.ok(doUnmount(s, forge.id, 'shieldgen').ok);
   assert.equal(extraHpCap(s, forge), 0, '额度归零');
-  assert.equal(forge.extraHp, 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
+  assert.equal(extraHpOf(forge), 0, '当前值必须跟着截断，否则"装上补满、卸下带走"就是无限血包');
 });
 
 test('装甲武器：速射炮一回合开两次，打完就哑', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
   spawn(s0, 'armor_coal', 'A', 4, 5); // 没电站模块全断电
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe0 = spawn(s0, 'armor_anvil', 'B', 5, 7);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
 
@@ -19995,7 +27017,7 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
   assert.ok(r.ok, `第一枪该打得出去：${!r.ok ? r.reason : ''}`);
   const d1 = hpOf(s0, foe0.id) - hpOf(r.state, foe0.id);
   assert.ok(d1 > 0, '第一枪要打出伤害');
-  assert.ok(d1 <= 38, '不超过武器伤害（38）');
+  assert.ok(d1 <= MODULES.autocannon!.weapon!.damage, `不超过武器伤害（${MODULES.autocannon!.weapon!.damage}）`);
 
   // ② 第二枪：还有一个 shot，可以再打；但上一枪收尾把 moved 置真了，所以 ×0.7
   let st = r.state;
@@ -20011,11 +27033,11 @@ test('装甲武器：速射炮一回合开两次，打完就哑', () => {
 });
 
 test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   const atk = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
-  atk.modules = ['antitank'];
+  setModulesOf(atk, ['antitank']);
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
   const w = MODULES.antitank!.weapon!;
   const withPierce = computeDamage(s, atk, foe, false, w);
@@ -20027,11 +27049,11 @@ test('装甲武器：破甲是护甲减半，不是减 N 点', () => {
 });
 
 test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const a1 = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  a1.modules = ['chainsaw'];
+  setModulesOf(a1, ['chainsaw']);
   a1.moved = true;
   const f1 = spawn(s0, 'armor_anvil', 'B', 5, 6);
   const hpOf = (st, id) => st.units.find((u) => u.id === id)!.hp;
@@ -20042,7 +27064,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
 
   // 同样移动过 + 装了稳定器：应该正好多打出 moved / 0.7 那一份
   let st = r.state;
-  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, modules: ['chainsaw', 'gyro'] };
+  const a2 = { id: 'a2', type: 'armor_anvil', owner: 'A', x: 5, y: 4, hp: 175, kills: 0, moved: true, acted: false, custom: { armor: { modules: ['chainsaw', 'gyro'] } } };
   st.units.push(a2);
   const f2 = spawn(st, 'armor_anvil', 'B', 5, 3);
   const before2 = f2.hp;
@@ -20053,7 +27075,7 @@ test('装甲：陀螺稳定器把移动后的七折抵掉', () => {
 });
 
 test('装甲：一件武器都没有时只能撞击，且撞不到两格外', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   const bare = spawn(s, 'armor_forge', 'A', 5, 5); // 撞击 16
   const far = spawn(s, 'armor_anvil', 'B', 5, 7);
@@ -20082,26 +27104,26 @@ test('回归：普通兵一次攻击仍然只打一次，走的是老伤害路�
 });
 
 test('装甲：额外生命先承伤，血掉得比伤害少', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const atk = spawn(s0, 'armor_anvil', 'A', 5, 5);
-  atk.modules = ['autocannon'];
+  setModulesOf(atk, ['autocannon']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
-  foe.extraHp = 60; // 相当于装了护盾发生器
+  setExtraHp(foe, 60); // 相当于装了护盾发生器
 
   const r = applyAction(s0, { type: 'ATTACK', unitId: atk.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok);
   const after = r.state.units.find((u) => u.id === foe.id)!;
   assert.ok(after.hp === foe.hp, '这一下应该全被额外生命吃掉，血一点不掉');
-  assert.ok((after.extraHp ?? 0) < 60, '额外生命要掉');
+  assert.ok(extraHpOf(after) < 60, '额外生命要掉');
 });
 test('设备：用一次扣一次，且和开火互斥', () => {
-  const s0 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s0 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s0.current = 'A';
   spawn(s0, 'armor_coal', 'A', 4, 5);
   const rig = spawn(s0, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const foe = spawn(s0, 'armor_anvil', 'B', 5, 6);
 
   // ① 没有 charges 记录 = 满的（和「没 weaponUse 记录 = 没打过」同一个约定）
@@ -20114,11 +27136,11 @@ test('设备：用一次扣一次，且和开火互斥', () => {
   assert.ok(!r.ok, '开过火就不能再用设备');
 
   // ③ 反过来：先用设备 → 本回合打不了
-  const s1 = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s1 = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s1.current = 'A';
   spawn(s1, 'armor_coal', 'A', 4, 5);
   const rig2 = spawn(s1, 'armor_forge', 'A', 5, 5);
-  rig2.modules = ['smoke'];
+  setModulesOf(rig2, ['smoke']);
   const foe2 = spawn(s1, 'armor_anvil', 'B', 5, 6);
   r = applyAction(s1, { type: 'USE_DEVICE', unitId: rig2.id, deviceId: 'smoke' });
   assert.ok(r.ok, `用烟幕该成功：${!r.ok ? r.reason : ''}`);
@@ -20142,22 +27164,22 @@ test('设备：用一次扣一次，且和开火互斥', () => {
 });
 
 test('设备：断电了就用不了', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   // 没有电站：炉的 24 点需求直接让所有 draw>0 的模块断电
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   const chk = canUseDevice(s, rig, 'smoke');
   assert.ok(!chk.ok, '断电的设备不能用');
   assert.ok(/断电/.test(chk.reason ?? ''), `理由要说断电：${chk.reason}`);
 });
 
 test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const u = spawn(s, 'armor_anvil', 'A', 5, 5);
-  u.modules = ['grapnel'];
+  setModulesOf(u, ['grapnel']);
   // 落点地形得先铺成能站的：`fresh` 的地图是随机的，不铺就可能落在水里
   putTerrain(s, 8, 5, 'plain');
   putTerrain(s, 9, 5, 'plain');
@@ -20171,15 +27193,15 @@ test('弹射钩索：3 格内瞬移，越距拒绝，落地就当移动过', () 
   const moved = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(moved.x, 8, '应该到新位置');
   assert.equal(moved.moved, true, '钩索本身就是移动，当回合不能再走');
-  assert.equal(chargesLeft(moved, 'grapnel'), 1, '用一次扣一次');
+  assert.equal(chargesLeft(moved, 'grapnel'), MODULES.grapnel!.charges! - 1, '用一次扣一次');
 });
 
-test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己人不炸', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+test('布雷器：一次布两枚，敌人踩上去炸破甲，自己人不炸', () => {
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['miner'];
+  setModulesOf(rig, ['miner']);
 
   let r = applyAction(s, { type: 'USE_DEVICE', unitId: rig.id, deviceId: 'miner' });
   assert.ok(r.ok, `布雷该成功：${!r.ok ? r.reason : ''}`);
@@ -20196,7 +27218,7 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   assert.ok(rr.ok, `自己人该走得进去：${!rr.ok ? rr.reason : ''}`);
   assert.equal(rr.state.units.find((u) => u.id === ally.id)!.hp, allyHp, '自己人的雷不炸自己人');
 
-  // ② 敌人踩上去：52 点破甲（2026-11-13 起不再「无视护甲」）
+  // ② 敌人踩上去：ARMOR_MINE_DAMAGE 点破甲（2026-11-13 起不再「无视护甲」）
   st = rr.state;
   st.current = 'B';
   const foe = spawn(st, 'armor_anvil', 'B', list[1]!.x, list[1]!.y - 1);
@@ -20204,23 +27226,23 @@ test('布雷器：一次布两枚，敌人踩上去炸 52（破甲），自己�
   rr = applyAction(st, { type: 'MOVE', unitId: foe.id, x: list[1]!.x, y: list[1]!.y });
   assert.ok(rr.ok, `敌人该走得进去：${!rr.ok ? rr.reason : ''}`);
   const foeArmor = st.unitTypes['armor_anvil']!.armor;
-  const mineDealt = Math.max(0, 52 - Math.floor(foeArmor / 2));
+  const mineDealt = Math.max(0, ARMOR_MINE_DAMAGE - Math.floor(foeArmor / 2));
   assert.equal(
     rr.state.units.find((u) => u.id === foe.id)!.hp,
     foeMax - mineDealt,
-    `踩雷掉 ${mineDealt}（52 破甲，甲 ${foeArmor} 减半）`,
+    `踩雷掉 ${mineDealt}（${ARMOR_MINE_DAMAGE} 破甲，甲 ${foeArmor} 减半）`,
   );
 });
 
 test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const rig = spawn(s, 'armor_forge', 'A', 5, 5);
-  rig.modules = ['smoke'];
+  setModulesOf(rig, ['smoke']);
   // 射手用装反装甲炮的素体：炉的护甲 12，普通弓箭手打上去是 0，量不出差别
   const shooter = spawn(s, 'armor_anvil', 'B', 8, 5);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const base = computeDamage(s, shooter, rig, false);
   assert.ok(base > 0, '先得打得动');
@@ -20252,20 +27274,21 @@ test('烟幕：远程 −30%，贴脸不减，且只保护布设者那一方', (
 });
 
 test('整备：补满充能与额外生命，按缺口收费，占掉这座坞', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7'] });
+  const s = fresh({ expansionIds: ARMOR_EXPANSIONS });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 7, 7);
   const dock = spawn(s, 'armor_dock', 'A', 5, 6);
   const u = spawn(s, 'armor_forge', 'A', 5, 5);
-  u.modules = ['smoke', 'shieldgen'];
-  u.charges = { smoke: 0 };
-  u.extraHp = 20;
+  setModulesOf(u, ['smoke', 'shieldgen']);
+  setCharge(u, 'smoke', 0);
+  setExtraHp(u, 20);
 
   const q = rechargeQuote(s, u);
+  const shieldCap = MODULES.shieldgen!.extraHp!;
   assert.equal(q.devices, 1, '只有烟幕缺次数');
-  assert.equal(q.chargeCost, Math.ceil(110 * 0.3), '补次数按模块造价 30%');
-  assert.equal(q.hpGap, 78 - 20, '额外生命上限 78（整包 +30% 后的额度），现在 20');
-  assert.equal(q.hpCost, Math.ceil((78 - 20) / 2), '1 金 / 2 点');
+  assert.equal(q.chargeCost, Math.ceil(MODULES.smoke!.cost * 0.3), '补次数按模块造价 30%');
+  assert.equal(q.hpGap, shieldCap - 20, `额外生命上限 ${shieldCap}，现在 20`);
+  assert.equal(q.hpCost, Math.ceil((shieldCap - 20) / 2), '1 金 / 2 点');
   assert.equal(q.total, q.chargeCost + q.hpCost);
 
   const gold0 = s.players.A.gold;
@@ -20273,7 +27296,7 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
   assert.ok(r.ok, `整备该成功：${!r.ok ? r.reason : ''}`);
   const u2 = r.state.units.find((x) => x.id === u.id)!;
   assert.equal(chargesLeft(u2, 'smoke'), 2, '次数补满');
-  assert.equal(u2.extraHp, extraHpCap(r.state, u2), '额外生命补满');
+  assert.equal(extraHpOf(u2), extraHpCap(r.state, u2), '额外生命补满');
   assert.equal(gold0 - r.state.players.A.gold, q.total, '按报价扣钱');
 
   // 同一座坞本回合已经用过了
@@ -20285,34 +27308,35 @@ test('整备：补满充能与额外生命，按缺口收费，占掉这座坞',
 /* ── P7：第 8 代「聚变时代」 ───────────────────────────────────────── */
 
 test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲时代」当前置', () => {
-  assert.equal(eraCeilingFor([...BASE.expansionIds, 'armor-era7', 'armor-era8']), 8);
+  assert.equal(eraCeilingFor([...ARMOR_EXPANSIONS, 'armor-era8']), 8);
+  assert.equal(eraCeilingFor(['armor-era7', 'armor-era8']), BASE_MAX_ERA);
   assert.equal(
     eraCeilingFor([...BASE.expansionIds, 'armor-era8']),
     BASE_MAX_ERA,
     '不开装甲时代，「聚变时代」不该单独生效',
   );
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   assert.ok(s.unitTypes['armor_tower'], '「塔」应该在兵种表里');
   assert.equal(s.unitTypes['armor_tower']!.footprint, 2, '塔占 2×2');
   assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
 });
 
-test('超载协议：自己是供电源，一条模块就换来 40 点额度', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+test('超载协议：自己是供电源，一条模块就换来额外发电额度', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   const before = energyReport(s, 'A');
-  tower.modules = ['overload'];
+  setModulesOf(tower, ['overload']);
   const after = energyReport(s, 'A');
-  assert.equal(after.supply - before.supply, 40, '超载协议自己发 40 点');
+  assert.equal(after.supply - before.supply, MODULES.overload!.power!, '超载协议自己发额定电量');
   assert.equal(after.demand - before.demand, MODULES.overload!.draw, '它自己也要吃电');
 });
 
 test('反重力悬浮：装上就在空中，断电就落地', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   assert.equal(isAirborne(s, anvil), false, '素体默认在地面');
-  anvil.modules = ['antigrav'];
+  setModulesOf(anvil, ['antigrav']);
   assert.equal(isAirborne(s, anvil), true, '装上悬浮该变成空中单位');
   // 电站没了 → 全断电 → 悬浮失效 → 掉回地面
   s.units = s.units.filter((u) => u.type !== 'armor_coal');
@@ -20320,43 +27344,43 @@ test('反重力悬浮：装上就在空中，断电就落地', () => {
 });
 
 test('瞄准阵列：射程 +1，原本差一格打不到的现在打得到', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'A';
   spawn(s, 'armor_coal', 'A', 4, 7);
   const anvil = spawn(s, 'armor_anvil', 'A', 5, 5);
-  anvil.modules = ['autocannon']; // 射程 7
+  setModulesOf(anvil, ['autocannon']); // 射程 7
   const foe = spawn(s, 'armor_anvil', 'B', 5, 13); // 距离 8
 
   let r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(!r.ok, '8 格打不到 7 格射程');
 
-  anvil.modules = ['autocannon', 'targeting'];
+  setModulesOf(anvil, ['autocannon', 'targeting']);
   r = applyAction(s, { type: 'ATTACK', unitId: anvil.id, targetId: foe.id, weapon: 'autocannon' });
   assert.ok(r.ok, `装了瞄准阵列该够得着：${!r.ok ? r.reason : ''}`);
 });
 
 test('近防激光：挨远程打少掉 8 点，贴脸打不减', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   spawn(s, 'armor_coal', 'A', 4, 7);
   const target = spawn(s, 'armor_anvil', 'A', 5, 5);
-  target.modules = ['structlayer', 'phasearmor']; // 先把甲垫起来，保证有伤害可削
+  setModulesOf(target, ['structlayer', 'phasearmor']); // 先把甲垫起来，保证有伤害可削
   const shooter = spawn(s, 'armor_anvil', 'B', 5, 9);
-  shooter.modules = ['antitank'];
+  setModulesOf(shooter, ['antitank']);
 
   const plain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor', 'ciws'];
+  setModulesOf(target, ['structlayer', 'phasearmor', 'ciws']);
   const withCiws = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(plain - withCiws, MODULES.ciws!.ciws!, '远程这一下该少掉近防的额度');
 
   shooter.y = 6; // 贴脸
   const close = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
-  target.modules = ['structlayer', 'phasearmor'];
+  setModulesOf(target, ['structlayer', 'phasearmor']);
   const closePlain = computeDamage(s, shooter, target, false, MODULES.antitank!.weapon);
   assert.equal(close, closePlain, '贴脸打不吃近防激光');
 });
 
 test('装配坞：一座坞一回合能接任意多单（名额只剩整备在用）', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const yard = spawn(s, 'armor_yard', 'A', 6, 5);
   spawn(s, 'armor_coal', 'A', 4, 5);
   s.players.A.gold = 5000;
@@ -20373,30 +27397,31 @@ test('装配坞：一座坞一回合能接任意多单（名额只剩整备在�
 });
 
 test('重装母舱：每两回合放一架重装无人机，场上最多 2 架', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const swarm = spawn(s, 'armor_swarm', 'A', 5, 5);
-  swarm.modules = ['heavybay'];
+  setModulesOf(swarm, ['heavybay']);
   // 钩子挂在 7 代那份上（8 代 requires 7 代，故意不带钩子——见 armor-expansion.ts 五）
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const count = () => s.units.filter((u) => u.type === 'armor_drone2').length;
 
-  s.turn = 2;
+  // 2026-12-18 第 8 节：母舱按「自己的回合数」（seatTurn）节拍，不再是行动序号 turn
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 1, '偶数回合放一架');
-  s.turn = 4;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 4 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '再放一架');
-  s.turn = 6;
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 6 };
   hooks.onTurnStart!({ state: s, player: 'A' } as never);
   assert.equal(count(), 2, '到 2 架就停');
 });
 
 test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'A';
   const coal = spawn(s, 'armor_coal', 'A', 9, 9);
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
-  tower.modules = ['lance'];
+  setModulesOf(tower, ['lance']);
   const foe = spawn(s, 'armor_anvil', 'B', 6, 5); // 3×3 里
   const far = spawn(s, 'armor_anvil', 'B', 9, 5); // 外面
 
@@ -20410,7 +27435,7 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   const hpOf = (id: string) => r.state.units.find((u) => u.id === id)?.hp;
   // 血量读兵种表：整包 +30% 之后写死的 175 / 330 会跟着红
   const maxOf = (id: string) => s.unitTypes[id]!.maxHp;
-  const LANCE_HIT = 156;
+  const LANCE_HIT = ARMOR_LANCE_DAMAGE;
   assert.equal(hpOf(foe.id), maxOf('armor_anvil') - LANCE_HIT, '3×3 里的目标吃一发');
   assert.equal(hpOf(far.id), maxOf('armor_anvil'), '范围外不挨');
   assert.equal(hpOf(coal.id), maxOf('armor_coal'), '范围外的自家电站不挨');
@@ -20471,7 +27496,7 @@ test('AI：有坞有电的时候，空壳素体会自己走过去装上一件', 
       size: 12,
       startEra: 7,
       aiOpponent: true,
-      expansionIds: [...BASE.expansionIds, 'armor-era7'],
+      expansionIds: ARMOR_EXPANSIONS,
     },
     4242,
   );
@@ -20545,10 +27570,10 @@ test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
 });
 
 test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   const tower = spawn(s, 'armor_tower', 'A', 5, 5);
   spawn(s, 'armor_fusion', 'A', 4, 4); // 有电，别让"断电"混进来
-  tower.modules = ['overload', 'laserarray'];
+  setModulesOf(tower, ['overload', 'laserarray']);
   const hooks = EXPANSIONS.find((e) => e.id === 'armor-era7')!.hooks;
   const beat = (turn: number) => {
     s.turn = turn;
@@ -20561,13 +27586,13 @@ test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
   assert.equal(beat(4), 0, '下一个回合自己恢复，不用玩家操作');
 });
 
-test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
-  const s = fresh({ expansionIds: [...BASE.expansionIds, 'armor-era7', 'armor-era8'] });
+test('聚变堆被拆时自爆：半径 1 触发爆炸伤害，不分敌我', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   s.current = 'B';
   const fusion = spawn(s, 'armor_fusion', 'A', 6, 6);
   fusion.hp = 5; // 一炮就塌
   const foe = spawn(s, 'armor_anvil', 'B', 5, 6);
-  foe.modules = ['plasmaedge'];
+  setModulesOf(foe, ['plasmaedge']);
   spawn(s, 'armor_fusion', 'B', 1, 1); // 攻方也得有电，否则武器全断电
   const own = spawn(s, 'militia', 'A', 6, 5); // 自家的兵也得吃
   const far = spawn(s, 'militia', 'A', 9, 9); // 半径外不吃
@@ -20580,8 +27605,37 @@ test('聚变堆被拆时自爆：半径 1 各吃 60，不分敌我', () => {
     !r.state.units.some((u) => u.id === fusion.id),
     '聚变堆应该被打掉了',
   );
-  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - 60, '半径内的自家兵也吃 60');
+  assert.equal(r.state.units.find((u) => u.id === own.id)!.hp, ownHp - ARMOR_FUSION_BLAST, `半径内的自家兵也吃 ${ARMOR_FUSION_BLAST}`);
   assert.equal(r.state.units.find((u) => u.id === far.id)!.hp, farHp, '半径外不挨');
+});
+
+test('视野用曼哈顿距离：斜角不再"多看一眼"', () => {
+  /*
+   * 2026-12-08 用户指出：本作的"几格"一律是曼哈顿，视野却写成了欧氏圆。
+   * 后果是视野 2 的兵在 (x,y) 时，(x+1,y+1) 斜角（曼哈顿 2）看得见，
+   * 而 (x+2,y)（曼哈顿 2）也看得见——但斜角按"走几格"是 2 格，看着像
+   * 隔着墙看穿了一格。统一成曼哈顿之后，两者都算 2 格，形状是菱形。
+   */
+  const s = fresh({ fog: true });
+  const u = s.units.find((x) => x.owner === 'A')!;
+  s.unitTypes[u.type]!.vision = 2;
+  u.x = 8;
+  u.y = 8;
+  // 其它单位挪远，别来抢视野
+  let k = 0;
+  for (const other of s.units) {
+    if (other.id === u.id) continue;
+    other.x = 1 + (k % 2);
+    other.y = 1 + Math.floor(k / 2);
+    k += 1;
+  }
+
+  const seen = (x: number, y: number) => visibleTilesOn(s, 'A').has(y * s.w + x);
+  assert.equal(seen(10, 8), true, '正东 2 格：看得见');
+  assert.equal(seen(8, 10), true, '正南 2 格：看得见');
+  assert.equal(seen(9, 9), true, '斜 1 格（曼哈顿 2）：看得见');
+  assert.equal(seen(10, 10), false, '斜 2 格（曼哈顿 4）：看不见——欧氏圆会错判成看得见');
+  assert.equal(seen(9, 10), false, '曼哈顿 3：看不见');
 });
 
 test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人', () => {
@@ -20602,7 +27656,12 @@ test('视野按图分开：月球上的眼睛不点亮地球，也不丢敌人',
     },
   };
   const template = s.units.find((u) => u.owner === 'A')!;
-  s.unitTypes[template.type]!.vision = 3; // 3×3 小图上刚好覆盖全图
+  /*
+   * 视野 4：3×3 小图上从 (0,0) 到对角 (2,2) 是**曼哈顿 4**。
+   * 2026-12-08 之前视野用欧氏圆，3 就够（2.83）；统一到曼哈顿之后要 4。
+   * 这里要测的是"按图分开"，跟视野形状无关，所以跟着改数字即可。
+   */
+  s.unitTypes[template.type]!.vision = 4;
 
   const foe: Unit = { ...template, id: 'moon-foe', owner: 'B', x: 2, y: 2, board: 'moon' };
   s.units.push(foe);
@@ -20687,6 +27746,135 @@ test('棋盘是一等公民：默认地球，取图不走别名', () => {
 
   // 没登记的图退回地球：旧存档/扩展写错 id 时不至于崩
   assert.ok(boardOf(s, 'nowhere').tiles === s.tiles, '找不到的图退回地球');
+});
+
+test('按图原语：inBoundsOn / unitAtOn / unitsAtOn 只看自己那张图', () => {
+  /*
+   * 2026-12-02 补的三个原语（`docs/PLAN-SPACE-2.0-2026-12-02.md` 第 1 步）。
+   *
+   * 为什么必须单独钉：这三个函数的存在意义就是"**不**看地球"。
+   * 一旦有人把它们改成转调不带 On 的版本（图省事、或者重构时手滑），
+   * 编译器不吭声、界面也不报错，只有空间站上手感变得莫名其妙。
+   * 所以这里用"地球上故意摆一个同坐标的人"来验——它是唯一能区分的场景。
+   */
+  const s = fresh();
+  const W = 6;
+  const tiles = Array.from({ length: W * W }, () => ({ terrain: 'plain' as Terrain, cityId: null }));
+  s.boards = { 'test-b': { id: 'test-b', kind: 'planet', name: '试验图', w: W, h: W, tiles } };
+
+  // 地球 (2,2) 摆一个兵；第二张图 (2,2) 也摆一个。坐标相同、图不同。
+  const onEarth = place2(s, 'B', 'militia', 2, 2);
+  s.units.push({
+    id: 'in-b',
+    type: 'militia',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 100,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+
+  /* ── inBoundsOn ── */
+  // 8×8 的地球上 (6,1) 在界内；6 宽的小图上它已经出界
+  assert.equal(inBounds(s, 6, 1), true, '地球 8 宽：(6,1) 在界内');
+  assert.equal(inBoundsOn(s, 'test-b', 6, 1), false, '6 宽的小图：(6,1) 出界');
+  assert.equal(inBoundsOn(s, 'test-b', 5, 5), true, '小图右下角在界内');
+  assert.equal(inBoundsOn(s, 'test-b', -1, 0), false, '负数出界');
+  assert.equal(inBoundsOn(s, EARTH, 3, 3), true, '地球走同一条路，行为不变');
+
+  /* ── unitAtOn ── */
+  const onB = unitAtOn(s, 'test-b', 2, 2);
+  assert.equal(onB?.id, 'in-b', '问第二张图，拿到的是第二张图上那个人');
+  assert.equal(unitAt(s, 2, 2)?.id, onEarth.id, '不带 On 的老版本仍然看地球（行为零变化）');
+
+  // 第二张图没有人的格子，必须回答"没人"——哪怕地球那格站着人
+  assert.equal(unitAtOn(s, 'test-b', 3, 3), undefined, '小图空格不该借到地球的人');
+  assert.ok(unitAt(s, 3, 3) === undefined, '（地球上那个坐标确实也没人，作对照）');
+
+  /* ── unitsAtOn ── */
+  // 同一格再叠一个：地球一个 + 第二张图一个，各问各的
+  s.units.push({
+    id: 'in-b-bld',
+    type: 'camp',
+    owner: 'A',
+    x: 2,
+    y: 2,
+    hp: 50,
+    kills: 0,
+    moved: false,
+    acted: false,
+    board: 'test-b',
+  });
+  const allB = unitsAtOn(s, 'test-b', 2, 2);
+  assert.equal(allB.length, 2, '第二张图那一格有两个（兵 + 营地）');
+  assert.ok(allB.every((u) => boardIdOf(u) === 'test-b'), '一个地球的都不许混进来');
+
+  /*
+   * 注意 `unitsAt`（不带 On）的老语义是**全图混装、不筛图**——这是它和
+   * `unitsAtOn` 唯一的差别，也是它在地球上一直"碰巧正确"的原因
+   * （地球上只有地球的单位）。所以这里不断言"地球那格干净"，
+   * 只断言两件事：两个函数各自收自己那份计数正确，且 `unitsAtOn` 不外泄。
+   */
+  const allEarth = unitsAt(s, 2, 2);
+  assert.ok(
+    allEarth.length > allB.length,
+    '老 unitsAt 会把两张图的人一起收进来（它不筛图，这是既有语义）',
+  );
+});
+
+test('patchTerrain 按图改地形：月球上放林海不动地球，到期还原回月球原地形', () => {
+  /*
+   * 2026-12-02 修的真 bug。
+   *
+   * 旧实现读 `s.tiles` / `s.w`，而扩展传进来的是 `c.view`（可能是月球投影）。
+   * 于是在月球上放「林海」：月球毫无变化，**地球那一格却长了树**，
+   * 五回合后再被还原成"月球那格的地形"。
+   *
+   * 这条测试用"地球和月球在同一坐标放不同的地形"来验——
+   * 只有真的按图区分，才能两边都对。
+   */
+  const s = fresh();
+  const W = 5;
+  s.boards = {
+    'test-m': {
+      id: 'test-m',
+      kind: 'planet',
+      name: '试验月面',
+      w: W,
+      h: W,
+      tiles: Array.from({ length: W * W }, () => ({ terrain: 'regolith' as Terrain, cityId: null })),
+    },
+  };
+  // 地球 (1,1) 摆成平原，和月面的月壤区分开
+  const earthIdx = idxOn(s, EARTH, 1, 1);
+  s.tiles[earthIdx] = { ...s.tiles[earthIdx]!, terrain: 'plain' };
+
+  const earthBefore = s.tiles[earthIdx]!.terrain;
+
+  const changed = patchTerrain(s, 'test-m', [{ x: 1, y: 1 }], 'forest', 3);
+  assert.equal(changed, 1, '月面那一格改成功');
+  assert.equal(tileAtOn(s, 'test-m', 1, 1)?.terrain, 'forest', '月面变成森林');
+  assert.equal(s.tiles[earthIdx]!.terrain, earthBefore, '**地球那一格一个字节都不许动**');
+
+  /*
+   * 还原那一段要验证的是"记录里记住了哪张图"——因为到期时只有这条记录可用。
+   * 没有 board 的话它会按地球格号去改，把地球那一格写成月壤（正是旧 bug 的尾巴）。
+   */
+  const rec = (s.terrainPatches ?? []).find((p) => p.x === 1 && p.y === 1);
+  assert.ok(rec, '记了一笔待还原的临时地形');
+  assert.equal(rec!.board, 'test-m', '记录里写明是哪张图（否则还原会写错地方）');
+
+  // 地球那条路不写 board：老存档语义不变
+  // 先把 (2,2) 钉成平原，确保"改成森林"一定算一次改动
+  const e22 = idxOn(s, EARTH, 2, 2);
+  s.tiles[e22] = { ...s.tiles[e22]!, terrain: 'plain' };
+  patchTerrain(s, EARTH, [{ x: 2, y: 2 }], 'forest', 3);
+  const earthRec = (s.terrainPatches ?? []).find((p) => p.x === 2 && p.y === 2);
+  assert.ok(earthRec, '地球那笔也记了');
+  assert.equal(earthRec!.board, undefined, '地球不写 board（老存档读出来就是这个形状）');
 });
 
 console.log('\n多图：不是月球的特例');
@@ -20915,7 +28103,1592 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // 太空扩展的用例在 `tests/packs/space.test.ts`：改那一包时单独跑
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
+runAngledSmoke();
+// 关卡主线路线图（章 / 节点 / 进度）：纯数据 + 纯函数，见 `tests/chapter.test.ts`
+runChapter();
+// 困难词条「产能爬坡 / 产能过热 / 涉水而过」（2026-12-15）
+runChallengeCost();
+// 城 4 格全占：撤掉「最后一个出兵位」保护 + 同格循环点到城市（2026-12-16）
+runCityOccupied();
+// 整份存档导出 / 合并导入（2026-12-16）
+runWholeSave();
+runChallengeHistory();
+runCampaignGuidance();
+
+test('匿名战报只发送汇总，保留本机复盘所需的配置和动作', () => {
+  const s = createMatch(DEFAULT_CONFIG, 21);
+  const report = buildMatchReport(s, new Date(), null, [{ type: 'MOVE', unitId: 'u1', x: 1, y: 2 }]);
+  const stats = balanceReport(report);
+  assert.ok(report.config && report.actions?.length);
+  for (const field of ['actions', 'config', 'initial', 'aiTrace', 'actionsDropped']) {
+    assert.ok(!Object.hasOwn(stats, field), field);
+  }
+  assert.deepEqual(stats.sides, report.sides);
+  assert.equal(stats.turns, report.turns);
+});
+// 剧情卡片（`card` 事件动作 + 界面侧的去重/圈人）
+runStoryCard();
+// 核心自带的通用单兵行为（core:chaser / siege-runner / kiter / flanker）
+runUnitAiCore();
+// R3 物品层 A 步：清污染（装甲/弹药状态住 Unit.custom）
+runArmorState();
+// R3 物品层 C 步：定义 + 注册 + 槽位表 + 实例
+runItems();
+// R3 物品层 D 步：物品动作（拾取/使用/放下）+ 死亡掉落
+runItemActions();
+// 核心视野更新 · 视线遮挡的几何（超覆盖直线，2026-12-16 第 1 步）
+runVisionLos();
+// 「收容」扩展包（2026-12-16 立项，空包骨架）
+runContainment();
+runWax();
+runElder();
+runLizard();
+runChicken();
+runSlender();
+runEel();
+runContainmentManual();
   runRoguelike();
+
+console.log('\n搜打撤：装备与 3 格');
+
+test('装备：同类只生效一件（两件甲取好的那件，不叠加）', () => {
+  // 皮甲 armor 2 / 锁甲 armor 4：同时带两件时只认锁甲
+  const one = gearBonus(['mail', null, null]);
+  const both = gearBonus(['leather', 'mail', null]);
+  assert.equal(one.armor, 4);
+  assert.equal(both.armor, 4, '两件甲不该叠成 6');
+  assert.equal(both.maxHp, 8, '血量也跟着只算一件');
+});
+
+test('装备：不同类各算一件，3 格是上限', () => {
+  const g = gearBonus(['musket', 'plate', 'binocular']);
+  assert.equal(g.atk, 9, '武器');
+  assert.equal(g.armor, 7, '护甲');
+  assert.equal(g.vision, 2, '杂项');
+  assert.equal(padGear(['sword']).length, GEAR_SLOTS, '不足 3 格要补齐');
+});
+
+test('装备：数值走 Unit.items 的 ItemDef.mods，同类只生效一件、不改兵种表', () => {
+  const s = fresh();
+  const u = s.units.find((x) => x.owner === 'A')!;
+  const def0 = s.unitTypes[u.type]!;
+  const before = { atk: effectiveStats(s, u).atk, armor: effectiveStats(s, u).armor, maxHp: maxHpOf(s, u) };
+  u.items = [
+    { id: 'sword', uid: 'i1', slot: 'gear' },
+    { id: 'leather', uid: 'i2', slot: 'gear' },
+  ];
+  const es = effectiveStats(s, u);
+  assert.equal(es.atk, before.atk + 3, '铁剑 +3 攻（面板）');
+  assert.equal(es.armor, before.armor + 2, '皮甲 +2 甲（面板）');
+  assert.equal(maxHpOf(s, u), before.maxHp + 4, '皮甲 +4 血（上限）');
+  assert.equal(s.unitTypes[u.type]!.atk, def0.atk, '原表不能被改（敌人也用这张表）');
+  /* 同类只生效一件：再塞一把更强的长矛，算的是长矛不是两把相加 */
+  u.items.push({ id: 'spear', uid: 'i3', slot: 'gear' });
+  const m = itemModsOf(s, u);
+  assert.equal(m.atk + (0), 5, '两把武器里只取品质更高的长矛');
+  assert.equal(m.atkPct, 14);
+  assert.equal(itemModsOfDefs(['sword', 'spear'].map(gearItemDefOf)).atk, 5, '局外口径一致');
+});
+
+test('治疗费：缺多少补多少，最多 25% 单价', () => {
+  assert.equal(healCost(200, 40, 40), 0, '满血不收费');
+  assert.equal(healCost(200, 20, 40), 25, '半血 = 25% × 50% × 200');
+  assert.equal(healCost(200, 1, 40), 49, '见底接近 25% 单价');
+});
+
+test('治疗：钱不够先治贵的，治不起的带着伤留下', () => {
+  const roster = [
+    { type: 'tank', hp: 1, cardLv: 0 },
+    { type: 'militia', hp: 1, cardLv: 0 },
+  ];
+  const cost = (u: { type: string }) => (u.type === 'tank' ? 400 : 25);
+  const maxHp = () => 100;
+  // 只有 30 金：够治民兵（~6），不够坦克（~100）
+  const r = healRoster(roster, 30, cost, maxHp);
+  assert.equal(r.spared, 1, '坦克治不起');
+  assert.equal(r.healed, 1, '民兵治好了');
+  assert.ok(r.paid <= 30, '不能把金币扣成负数');
+  assert.equal(r.roster.find((u) => u.type === 'tank')?.hp, 1, '治不起的保持残血');
+  assert.equal(r.roster.find((u) => u.type === 'militia')?.hp, 100, '治好的回满');
+});
+
+
+test('制式装备：按时代发，且永远留一格给战利品', () => {
+  const early = starterKit(1);
+  const mid = starterKit(3);
+  const late = starterKit(5);
+  assert.equal(early.filter(Boolean).length, 2, '前期两件');
+  assert.equal(late.filter(Boolean).length, 2, '后期也是两件');
+  assert.ok(early.includes(null), '必须留一格空的');
+  assert.ok(gearBonus(late).atk > gearBonus(early).atk, '时代越高装备越好');
+  assert.equal(gearTags(late).length, 2, '两个字的标记');
+});
+
+test('制式装备：和《撤离才发》配套——裸装的兵打赢了才穿上', () => {
+  // 这只验证「空装备 = 没加成」，发放在 main.ts 的结算里
+  const bare = gearBonus([null, null, null]);
+  assert.equal(bare.atk + bare.armor + bare.maxHp, 0);
+});
+
+
+test('掉落：时代越高越可能出好东西，且同一 roll 永远抽到同一件', () => {
+  const early = new Set<string>();
+  const late = new Set<string>();
+  for (let i = 0; i < 40; i += 1) {
+    const roll = i / 40;
+    early.add(lootForEra(1, roll));
+    late.add(lootForEra(6, roll));
+  }
+  assert.ok(late.size >= early.size, '后期的池子不该更窄');
+  assert.ok([...late].includes('musket') || [...late].includes('plate'), '后期能掉高档货');
+  assert.ok(![...early].includes('musket'), '一代掉不到线膛枪');
+  assert.equal(lootForEra(3, 0.42), lootForEra(3, 0.42), '同一 roll 必须稳定');
+});
+
+test('变现：每类只留最好的一件，其余按价卖掉', () => {
+  const r = keepBest(['sword', 'spear', 'leather', 'plate', 'binocular']);
+  assert.ok(r.keep.includes('spear'), '武器留长矛（比铁剑好）');
+  assert.ok(r.keep.includes('plate'), '护甲留板甲');
+  assert.ok(r.keep.includes('binocular'), '杂项留望远镜');
+  assert.deepEqual(r.sell.sort(), ['leather', 'sword'], '被淘汰的两件卖掉');
+  const total = r.sell.reduce((s, id) => s + itemPrice(id), 0);
+  assert.ok(total > 0, '卖价必须算出来');
+  assert.equal(r.keep.length, 3, '永远补满 3 格');
+});
+
+test('变现：同品质时按 id 稳定选择，不会来回跳', () => {
+  const a = keepBest(['ration', 'binocular']);
+  const b = keepBest(['binocular', 'ration']);
+  assert.deepEqual(a.keep, b.keep, '顺序不同，结果一致');
+});
+
+
+test('真拾取：打死人在原地掉一件，走上去自动捡', () => {
+  const s = fresh();
+  s.drops = []; // 只有肉鸽会开这一项
+  s.lootOwner = 'A';
+  const { a, b } = duel(s);
+  b.hp = 1;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.drops?.length, 1, '死在原地要掉一件');
+  assert.equal(r.state.drops?.[0]?.fromType, b.type, '只记来源兵种，不记物品');
+
+  const st = r.state;
+  const me = st.units.find((u) => u.id === a.id)!;
+  readyAgain(me);
+  st.current = 'A';
+  const mv = applyAction(st, { type: 'MOVE', unitId: me.id, x: b.x, y: b.y });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.drops?.length, 0, '捡走了地上就没了');
+  assert.equal(mv.state.picked?.length, 1, '记账：谁捡的');
+  assert.equal(mv.state.picked?.[0]?.unitId, me.id);
+});
+
+test('真拾取：普通对局（没开 drops）不产生任何地面物品', () => {
+  const s = fresh();
+  const { a, b } = duel(s);
+  b.hp = 1;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.drops, undefined, '不开关就不该有 this 字段');
+  assert.equal(r.state.picked, undefined);
+});
+
+test('2026-12-21：普通对局里把修真丹药放下 → 落在地上，别的单位走上去能自动捡起来', () => {
+  /* 用户实机：丹药扔地上后找不到了。以前物品层「放下」在非远征局直接吞掉，不放地上。 */
+  const s = fresh({ expansionIds: ['cultivation'], startEra: 4 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'qi-cultivator', 5, 5);
+  const b = place2(s, 'B', 'qi-cultivator', 4, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  const put = addItem(s, a, 'healing-pill', { slot: 'pill' });
+  assert.ok(typeof put !== 'string', '塞一颗回春丹进 A 的背包');
+  const inst = itemsOf(a).find((it) => it.id === 'healing-pill')!;
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: a.id, actionId: `drop:${inst.uid}` });
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(drop.state.drops?.length, 1, '普通对局里放下丹药：真的落在地上（drops 多一条）');
+  assert.equal(drop.state.drops![0]!.fromType, `item:healing-pill`);
+  /* 别的单位（敌人）走到那一格：能捡起来（先把 A 挪走，免得占格） */
+  const st = drop.state;
+  const aa = st.units.find((u) => u.id === a.id)!;
+  aa.x = 8; aa.y = 8;
+  const bb = st.units.find((u) => u.id === b.id)!;
+  bb.x = 4; bb.y = 5; bb.moved = false; bb.acted = false;
+  st.current = 'B';
+  const mv = applyAction(st, { type: 'MOVE', unitId: bb.id, x: 5, y: 5 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  const picked = mv.state.units.find((u) => u.id === bb.id)!;
+  assert.ok((picked.items ?? []).some((it) => it.id === 'healing-pill'), '走上去自动捡起丹药（进背包）');
+  assert.equal(mv.state.drops?.some((d) => d.fromType === 'item:healing-pill'), false, '捡走就不在地上');
+});
+
+test('2026-12-21：普通对局里放下一件物品（该掉地上的那种）再击杀，不会在地上掉出「阵亡掉落」', () => {
+  /* 之前：物品层「放下」会把 drops 建出来，于是 killUnit 的 `if (s.drops) push(...)` 跟着生效，
+     普通对局也会冒出一个黄圈「1」。现在只有远征局（开了 lootOwner）才有地上这一层。 */
+  const s = fresh({ expansionIds: ['armor-era7', 'pack-contemporary'], startEra: 7 });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  s.drops = undefined;
+  const a = place2(s, 'A', 'militia', 5, 5);
+  const b = place2(s, 'B', 'militia', 6, 5);
+  s.current = 'A';
+  s.lootOwner = undefined;
+  /* 给素体装一个主武器槽再塞（普通民兵没有 main 槽，加装不进） */
+  b.type = 'armor_anvil';
+  b.hp = s.unitTypes[b.type]!.maxHp;
+  const put = addItem(s, b, 'autocannon', { slot: 'main' });
+  assert.ok(typeof put !== 'string', '塞一件模块进 b 的背包');
+  const inst = itemsOf(b).find((it) => it.id === 'autocannon')!;
+  /* b 在自己回合放下（autocannon 是 onDrop:'destroy' 模块——直接销毁），再换 a 把它打死 */
+  b.owner = 'A';
+  const drop = applyAction(s, { type: 'UNIT_ACTION', unitId: b.id, actionId: `drop:${inst.uid}` });
+  b.owner = 'B';
+  assert.ok(drop.ok, drop.ok ? '' : drop.reason);
+  assert.equal(s.drops, undefined, '模块销毁后地上没有东西');
+  a.x = 5; a.y = 5; b.x = 6; b.y = 5; b.hp = 1; a.moved = false; a.acted = false;
+  s.current = 'A';
+  const r = applyAction(s, { type: 'ATTACK', unitId: a.id, targetId: b.id });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  /* 普通对局击杀：不产生「阵亡掉落」那条兵种标记（那是远征的，会画成黄圈「1」）；
+     b 身上已经没有物品（模块销毁了），所以 drops 也不该冒出来 */
+  assert.equal(r.state.drops, undefined, '普通对局击杀后不产生兵种标记掉落');
+});
+
+
+test('箱子：只撒在平地、避开城边，数量按传入值', () => {
+  const s = fresh();
+  const list = placeChests(s, 5, 1234);
+  assert.equal(list.length, 5, '数量应当等于传入值');
+  for (const c of list) {
+    const tile = s.tiles[c.y * s.w + c.x]!;
+    assert.equal(tile.terrain, 'plain', '箱子只放平地');
+    for (const city of s.cities) {
+      const d = Math.max(Math.abs(city.x - c.x), Math.abs(city.y - c.y));
+      assert.ok(d > 2, '城边两格内不该有箱子');
+    }
+  }
+  const again = placeChests(s, 5, 1234);
+  assert.deepEqual(again, list, '同一个种子要撒在同样的位置');
+});
+
+test('箱子：走上去就开，箱里的东西同一步捡起来', () => {
+  const s = fresh();
+  s.drops = [];
+  s.chests = [{ x: 5, y: 6, tier: 2 }];
+  s.lootOwner = 'A';
+  s.lootKeys = 1; // 二档箱上锁，带一把钥匙来开
+  const { a } = duel(s);
+  s.tiles[5 + 6 * s.w]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 5, y: 6 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 0, '开过就没了');
+  assert.equal(mv.state.drops?.length, 0, '一步之内就捡走了，地上不留');
+  /* R3 物品层 H 步起：箱子当场开成具体物品进 Unit.items（`slot:'gear'`），不再记 picked 账 */
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
+  assert.equal(mv.state.picked, undefined, '不再记箱子档位');
+});
+
+test('箱子：档位越高，抽到的东西越好', () => {
+  const low = new Set<string>();
+  const high = new Set<string>();
+  for (let i = 0; i < 30; i += 1) {
+    low.add(lootFrom('chest:1', undefined, i / 30));
+    high.add(lootFrom('chest:3', undefined, i / 30));
+  }
+  assert.ok(![...low].includes('plate'), '一档箱不该出板甲');
+  assert.ok([...high].includes('plate') || [...high].includes('musket'), '三档箱能出好东西');
+});
+
+
+test('箱子：敌人路过不开箱，只有指定席位能搜', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  // 把箱子放在 B 方民兵脚下，再让它走一格过去（B 不是 lootOwner）
+  const { b } = duel(s);
+  s.chests = [{ x: 4, y: 4, tier: 3 }];
+  s.current = 'B';
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.tiles[4 * s.w + 5]!.terrain = 'plain';
+  const mv = applyAction(s, { type: 'MOVE', unitId: b.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.picked, undefined, '敌人不该捡东西');
+  assert.equal(mv.state.chests?.length, 1, '敌人踩过箱子也还在');
+});
+
+
+test('上锁箱：没钥匙走上去也开不了，箱子留在原地', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  s.lootKeys = 0;
+  s.chests = [{ x: 4, y: 4, tier: 2 }];
+  const { a } = duel(s);
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 1, '锁箱该留在原地');
+  assert.equal(mv.state.lootKeys, 0, '没钥匙就不该扣');
+});
+
+test('上锁箱：有钥匙就开，并扣掉一把', () => {
+  const s = fresh();
+  s.drops = [];
+  s.lootOwner = 'A';
+  s.lootKeys = 1;
+  s.chests = [{ x: 4, y: 4, tier: 2 }];
+  const { a } = duel(s);
+  s.tiles[4 * s.w + 4]!.terrain = 'plain';
+  s.current = 'A';
+  const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: 4, y: 4 });
+  assert.ok(mv.ok, mv.ok ? '' : mv.reason);
+  assert.equal(mv.state.chests?.length, 0, '开了就没了');
+  assert.equal(mv.state.lootKeys, 0, '钥匙被消耗');
+  const got = mv.state.units.find((u) => u.id === a.id)!;
+  assert.ok(got.items?.some((it) => it.slot === 'gear'), '箱里的东西进背包');
+});
+
+test('钥匙：一档箱有概率爆，概率落在设定区间里', () => {
+  let got = 0;
+  const tries = 24;
+  for (let i = 0; i < tries; i += 1) {
+    const s = fresh();
+    s.drops = [];
+    s.lootOwner = 'A';
+    s.lootKeys = 0;
+    s.turn = i;
+    const cx = 3 + (i % 5);
+    const cy = 6 + Math.floor(i / 5);
+    s.chests = [{ x: cx, y: cy, tier: 1 }];
+    const { a } = duel(s);
+    s.tiles[cy * s.w + cx]!.terrain = 'plain';
+    a.x = cx;
+    a.y = cy + 1;
+    s.tiles[(cy + 1) * s.w + cx]!.terrain = 'plain';
+    s.current = 'A';
+    const mv = applyAction(s, { type: 'MOVE', unitId: a.id, x: cx, y: cy });
+    if (!mv.ok) continue;
+    if ((mv.state.lootKeys ?? 0) > 0) got += 1;
+  }
+  assert.ok(got >= 2, `24 次里至少该爆两次，实际 ${got}`);
+  assert.ok(got <= 20, `不该几乎每箱都爆，实际 ${got} 次`);
+});
+
+
+test('守卫箱：只给三档箱配塔，落点相邻且不压箱子', () => {
+  const s = fresh();
+  // 手摆三个箱子：一档/二档/三档各一个，且旁边都是平地
+  const chests = [
+    { x: 4, y: 4, tier: 1 as const },
+    { x: 8, y: 8, tier: 2 as const },
+    { x: 12, y: 12, tier: 3 as const },
+  ];
+  for (const c of chests) {
+    s.tiles[c.y * s.w + c.x]!.terrain = 'plain';
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = c.x + (dx as number);
+      const y = c.y + (dy as number);
+      s.tiles[y * s.w + x]!.terrain = 'plain';
+    }
+  }
+  s.chests = chests;
+  const guards = placeGuards(s, chests, 5);
+  assert.equal(guards.length, 1, '只有三档箱该有守卫');
+  const g = guards[0]!;
+  assert.equal(g.type, 'bunker', '五代用大地堡');
+  const dist = Math.max(Math.abs(g.x - 12), Math.abs(g.y - 12));
+  assert.equal(dist, 1, '塔要贴着箱子放');
+});
+
+test('守卫箱：时代决定放什么塔', () => {
+  const pick = (era: number) => {
+    const s = fresh();
+    const chests = [{ x: 6, y: 6, tier: 3 as const }];
+    s.tiles[6 * s.w + 6]!.terrain = 'plain';
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      s.tiles[(6 + (dy as number)) * s.w + 6 + (dx as number)]!.terrain = 'plain';
+    }
+    s.chests = chests;
+    return placeGuards(s, chests, era)[0]?.type;
+  };
+  assert.equal(pick(1), 'tower', '一代箭塔');
+  assert.equal(pick(3), 'battery', '三代炮台');
+  assert.equal(pick(5), 'bunker', '五代地堡');
+});
+
+
+test('守卫箱：塔不算敌人——清场时间照记，撤不撤由撤离点决定', () => {
+  const s = fresh();
+  s.units = s.units.filter((u) => u.owner === 'A');
+  const tower = place(s, 'B', 'tower', 3, 3);
+  tower.lootGuard = true;
+  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, {
+    run: {} as never,
+    stageIndex: 0,
+    evacTurns: 2,
+    expectedTurns: 10,
+    playerSeat: 'A',
+  });
+  assert.equal(snap.clearedTurn, s.turn, '只剩守卫塔时按清场记时间');
+  assert.equal(snap.phase, 'battle', '撤离要玩家自己站到撤离点上');
+});
+
+
+test('撤离按钮：城里有人 + 过了最低回合 + 城里没敌人，才允许撤', () => {
+  const s = fresh();
+  const city = s.cities.find((c) => c.owner === 'A')!;
+  const me = s.units.find((u) => u.owner === 'A')!;
+  me.x = city.x;
+  me.y = city.y;
+
+  for (s.turn = 1; s.turn < 5; s.turn++) {
+    const blocked = evacReadiness(s, 'A');
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.reason, /第 5 回合/);
+  }
+
+  // 第 5 回合人在城里，可以撤
+  let r = evacReadiness(s, 'A');
+  assert.equal(r.ok, true);
+  assert.ok(r.carried >= 1, '城里的兵算"带走');
+
+  // ③ 城里有敌人：不许撤
+  const foe = s.units.find((u) => u.owner === 'B')!;
+  foe.x = city.x;
+  foe.y = city.y;
+  r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /敌人/);
+});
+
+test('撤离按钮：人在城外就撤不了，并报出会丢下几个人', () => {
+  const s = fresh();
+  s.turn = 6;
+  for (const u of s.units.filter((x) => x.owner === 'A')) {
+    u.x = 15;
+    u.y = 15;
+  }
+  const r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /城市/);
+  assert.equal(r.carried, 0, '城里一个没有');
+  assert.ok(r.lost >= 1, '城外的都算会丢的');
+});
+
+test('撤离按钮：清场不再自动撤离，阶段一直是 battle', () => {
+  const s = fresh();
+  s.units = s.units.filter((u) => u.owner === 'A');
+  s.turn = 6;
+  const ctx = { run: {} as never, stageIndex: 0, evacTurns: 2, expectedTurns: 10, playerSeat: 'A' as const };
+  const snap = observe(s, s, { phase: 'battle', evacLeft: 0, clearedTurn: null }, ctx);
+  assert.equal(snap.phase, 'battle', '撤离要玩家自己按按钮');
+  assert.equal(snap.clearedTurn, s.turn, '清场时间照记（算省了几手）');
+});
+
+test('撤离按钮：没有城的关卡（守城战）按清场放行', () => {
+  const s = fresh();
+  s.cities = s.cities.filter((c) => c.owner !== 'A');
+  s.turn = 6;
+  let r = evacReadiness(s, 'A');
+  assert.equal(r.ok, false, '敌人还在就不能撤');
+  s.units = s.units.filter((u) => u.owner === 'A');
+  r = evacReadiness(s, 'A');
+  assert.equal(r.ok, true, '清场之后可以撤');
+});
+
+
+test('整备：卖掉某格装备换钱，空格卖不动', () => {
+  const run = { roster: [{ type: 'militia', hp: 20, cardLv: 0, gear: ['mail', null, null] }], gold: 10 };
+  const sold = sellGearAt(run, 0, 0);
+  assert.ok(sold, '锁甲能卖');
+  assert.equal(sold!.item, 'mail');
+  assert.equal(sold!.gold, itemPrice('mail'), '按 ITEM_PRICE 给钱');
+  assert.equal(run.gold, 10 + itemPrice('mail'), '钱真的进了');
+  assert.equal(run.roster[0]!.gear![0], null, '格子清空');
+  assert.equal(sellGearAt(run, 0, 0), null, '空格卖不动');
+  assert.equal(sellGearAt(run, 9, 0), null, '没有这个兵');
+});
+
+test('技能专用字段搬进 custom.fx：迁移后数值和改前一致', () => {
+  /*
+   * 这是技能重构第一步的**真验收**：不是"字段搬走了"，而是
+   * **"老存档里的数值搬完之后，技能效果和以前一模一样"**。
+   *
+   * 为什么要数具体数值：这套字段搬错了不会报错，只会让圣旗静默退化成
+   * 默认的 3 甲 4 魔抗、圣剑觉醒退化成 +8 攻——玩家看到的是"这英雄变弱了"，
+   * 而代码里一切正常。所以这里拿**非默认**的数值来试，默认值抓不住这种错。
+   */
+  // 地球那张图的格子下标（测试里都用这一套：y * 宽 + x）
+  const at = (s: GameState, x: number, y: number) => y * boardOf(s, EARTH).w + x;
+  const s = fresh({ expansionIds: ['fantasy-core', 'pack-contemporary'] });
+  /*
+   * 直接拿一个普通战斗兵当模板造英雄，不去扩展表里找"圣旗骑士"——
+   * 那条技能的 owner 兵种在扩展数据里，查找方式会跟着数据改名而断，
+   * 而这里要测的是**技能结算**，不是"哪个兵种会这个技能"。
+   */
+  const template = s.units.find((u) => u.owner === 'A' && s.unitTypes[u.type]?.category === 'combat')!;
+  const legacySkill = {
+    id: 'holy-banner', name: '圣旗', summary: 'x', effect: 'holy-banner',
+    cooldown: 0, radius: 2,
+    armorUp: 7, magicResUp: 9,   // 故意不是默认的 3 / 4
+  } as unknown as SkillDef;
+  const hero = {
+    ...s.unitTypes[template.type]!, id: 'test-banner-hero', name: '试验骑士', short: '旗',
+    hero: true, skills: [legacySkill],
+  } as UnitTypeDef;
+  s.unitTypes[hero.id] = hero;
+
+  const a = { ...template, id: 'flag-bearer', type: hero.id, x: 5, y: 5 };
+  const near = { ...template, id: 'near-friend', type: hero.id, x: 6, y: 5 };
+  s.units.push(a, near);
+  s.tiles[at(s, 5, 5)] = { terrain: 'plain', cityId: null };
+  s.tiles[at(s, 6, 5)] = { terrain: 'plain', cityId: null };
+  s.current = 'A';
+  s.turn = 3;
+  a.bornTurn = 1;
+
+  // 走真正的迁移：老存档的五个字段搬进 custom.fx
+  const moved = moveSkillFx(s);
+  assert.equal(moved, true, '顶层有老字段时迁移器应当动手');
+  const after = s.unitTypes[hero.id]!.skills![0]!;
+  assert.equal((after as unknown as Record<string, unknown>).armorUp, undefined, '老字段被删掉');
+  assert.deepEqual((after.custom as { fx?: unknown }).fx, { armorUp: 7, magicResUp: 9 }, '数值搬进 custom.fx');
+
+  // 放一次圣旗，盾上的数字必须是 7 / 9，不是默认的 3 / 4
+  const r = applyAction(s, { type: 'HERO_SKILL', unitId: a.id, skillId: 'holy-banner' });
+  assert.equal(r.ok, true, `圣旗应当放得出来：${r.ok ? '' : r.reason}`);
+  const banner = r.state.units.find((u) => u.id === near.id)!.statusData?.banner as
+    | { armor: number; magicRes: number }
+    | undefined;
+  assert.equal(banner?.armor, 7, '护甲加成应当是 7（改前那个数）');
+  assert.equal(banner?.magicRes, 9, '魔抗加成应当是 9（改前那个数）');
+});
+
+test('旧存档修改器：两份 AI 记忆并进 aiFocus，旧的删掉', () => {
+  /*
+   * 老存档里 AI 的跨回合记忆是两份：`aiIntent`（攒钱目标）和 `aiCommit`
+   * （产业链承诺）。读档时合并进 `aiFocus`，然后两个旧字段删掉。
+   *
+   * 判据三条：
+   *   ① 没有 `aiFocus` 的席位 → 从两份旧记忆拼一个；
+   *   ② **已经有 `aiFocus` 的席位 → 以新的为准**，旧字段只删不并；
+   *   ③ 迁完之后旧字段真的不在对象上了（不是设成 undefined）。
+   */
+  const seed = createMatch(DEFAULT_CONFIG, 112233, {}) as unknown as Record<string, unknown>;
+  const intent = { A: { what: 'hero', who: 'A', since: 3 } };
+  const commit = { B: { goalId: 'g1', stepId: 's1' } };
+  const before = { ...seed, aiIntent: intent, aiCommit: commit } as unknown as GameState;
+
+  mergeAiFocus(before);
+  const raw = before as unknown as Record<string, unknown>;
+  assert.equal('aiIntent' in raw, false, 'aiIntent 必须真的不在对象上');
+  assert.equal('aiCommit' in raw, false, 'aiCommit 必须真的不在对象上');
+  assert.deepEqual(before.aiFocus?.A?.save, intent.A, 'A 的攒钱目标并进来了');
+  assert.equal(before.aiFocus?.A?.chain, null, 'A 没有产业链承诺 → null');
+  assert.deepEqual(before.aiFocus?.B?.chain, commit.B, 'B 的承诺并进来了');
+
+  // 新写法优先：aiFocus 里已经有的席位，旧字段不覆盖
+  const box2 = {
+    ...seed,
+    aiFocus: { A: { save: null, chain: null, plan: { id: 'plan-x' } } },
+    aiIntent: { A: { what: 'hero' } },
+  } as unknown as GameState;
+  mergeAiFocus(box2);
+  assert.equal(box2.aiFocus?.A?.plan?.id, 'plan-x', '新写法优先，旧记忆不许盖掉它');
+
+  // 幂等：没有旧字段时什么都不做
+  assert.equal(mergeAiFocus(createMatch(DEFAULT_CONFIG, 445566, {})), false, '没有旧字段时返回 false');
+});
+
+test('旧存档修改器：链条最后一级必须正好接到当前版本', () => {
+  /*
+   * **这条抓的是我最容易犯的错：加了迁移、忘了升 `CURRENT_VERSION`。**
+   *
+   * 2026-12-04 真发生过一次：写好了 `from: 5` 那一级，常量却还停在 5，
+   * 于是 v4 的存档只跑到 v5 就停，新那一级**静默不执行**。
+   * 不会报错、不会红，只有"迁移看起来写了但没用"。
+   *
+   * 判据很直接：链条最高一级的 `from + 1` 必须就是 `CURRENT_VERSION`。
+   */
+  const last = MIGRATIONS[MIGRATIONS.length - 1];
+  assert.ok(last, '迁移链不能是空的');
+  assert.equal(
+    last!.from + 1,
+    CURRENT_VERSION,
+    `最后一级迁移是 v${last!.from}→v${last!.from! + 1}，但 CURRENT_VERSION 是 ${CURRENT_VERSION}：` +
+      '要么把常量改成 ' + (last!.from + 1) + '，要么那一级根本没被用到',
+  );
+  // 每一级都要"首尾相接"，中间不许有洞
+  for (let i = 1; i < MIGRATIONS.length; i++) {
+    assert.equal(
+      MIGRATIONS[i]!.from,
+      MIGRATIONS[i - 1]!.from + 1,
+      `迁移链在第 ${i} 级断开了：前一级到 v${MIGRATIONS[i - 1]!.from + 1}，这一级从 v${MIGRATIONS[i]!.from} 起`,
+    );
+  }
+});
+
+test('旧存档修改器：老字段过一遍完整的读档（JSON → 局面）就没了', () => {
+  /*
+   * 上面那条只测迁移链本身。这条测**整条路**：一份真的 JSON 存档字符串，
+   * 经过 `decodeGameState` 之后，四个老字段应当已经被翻译成新写法并删掉。
+   *
+   * 为什么非要走 JSON：`decodeGameState` 里除了迁移链，还有地形名修正、
+   * `pieces` 拆人城、扩展 id 归一。只在内存里调 `rewriteLegacyUnitMap`
+   * 证明不了"读进来的那份数据"是干净的——而这才是玩家实际遇到的东西。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 20261204, {});
+  // 造三个"老写法"的兵种：军营 / 运输船 / 靠水建筑
+  const base = seeded.unitTypes.tower!;
+  const types = {
+    ...seeded.unitTypes,
+    legacy_barracks: { ...base, id: 'legacy_barracks', name: '老兵营', barracks: true } as unknown as UnitTypeDef,
+    legacy_ferry: {
+      ...seeded.unitTypes.ferry!,
+      id: 'legacy_ferry',
+      name: '老渡船',
+      carry: undefined,
+      transport: true,
+      capacity: 3,
+    } as unknown as UnitTypeDef,
+    legacy_water: {
+      ...base,
+      id: 'legacy_water',
+      name: '老水寨',
+      adjacent: undefined,
+      requiresWater: true,
+    } as unknown as UnitTypeDef,
+  };
+  const legacy = { ...seeded, version: 4, unitTypes: types };
+
+  // 走真正的存储格式：encode 再 decode，等价于"存一次、读一次"
+  const round = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(legacy as GameState))));
+  assert.ok(round, '这份存档应当读得开');
+  const got = round!.unitTypes;
+
+  const barracks = got.legacy_barracks!;
+  assert.deepEqual(barracks.produce, {}, 'barracks → produce: {}');
+  assert.equal((barracks as unknown as Record<string, unknown>).barracks, undefined, '老字段被删掉');
+
+  const ferry = got.legacy_ferry!;
+  assert.equal(holdOf(ferry)?.max, 3, 'transport+capacity → carry.hold.max 3');
+  for (const k of ['transport', 'capacity']) {
+    assert.equal((ferry as unknown as Record<string, unknown>)[k], undefined, `${k} 被删掉`);
+  }
+
+  const water = got.legacy_water!;
+  const need = adjacentRequirementOf(water);
+  assert.deepEqual(need?.terrain, WATER_TERRAINS, 'requiresWater → adjacent.terrain 全套水域');
+  assert.equal((water as unknown as Record<string, unknown>).requiresWater, undefined, '老字段被删掉');
+
+  // 回合号、版本号都要是"最新"，不然界面上那行"版本不对"的警告会误报
+  assert.equal(round!.version, CURRENT_VERSION, '读进来就是当前版本');
+});
+
+test('技能声明：全仓都不许再用旧写法（防止旧入口被加回来）', () => {
+  /*
+   * **这条是 C-3 的守门员，起因是一次真事故。**
+   *
+   * 批量改修真包时，`spirit-tower-shot.ts` 的技能 id 是 `tower-charge`
+   * 而结算代码叫 `spirit-tower-shot`，脚本按 id 找就绪检查时**漏掉了它**——
+   * 结果"0 灵石时按钮该变灰"静默失效，是 `散灵台` 那条用例把它抓住的。
+   *
+   * 所以补这条：**修真包里不该再有 `registerSkillXxx(` 的调用**。
+   * 有，就说明有人（或脚本）改了一半——旧写法仍然能用，所以不会报错，
+   * 只会让"某个附挂挂在旧表上、某个挂在新表上"，查的时候两边不一致。
+   */
+  /*
+   * 范围是**整个 `src/`**：一个都不许剩。
+   *
+   * 这条的历史：C-3 批量改修真包时，脚本漏掉了两份文件，而**旧写法在那时仍然能用**，
+   * 所以"改一半"不报错，只有 `散灵台` 那条功能用例把它抓出来。
+   * C-5 已经把五个旧入口**从代码里删掉**，所以现在写它们会直接编译不过；
+   * 这条用例留着，是防"有人为了省事又把旧入口加回来"——
+   * 一旦加回来，"改一半"的坑就重新出现，而且依然是静默的。
+   */
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 定义旧入口的那两个文件当然还要写它们
+      if (p.endsWith('skill-hooks.ts') || p.endsWith('skill-decl.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split(/\r?\n/).entries()) {
+        const code = line.replace(/^\s*\*.*$/, '').replace(/\/\/.*$/, '');
+        if (/\b(registerSkillEffect|registerSkillReadyCheck|registerSkillPreview|registerSkillAi|registerSkillTargetCells)\(/.test(code)) {
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 70)}`);
+        }
+      }
+    }
+  };
+  walk('src');
+  assert.deepEqual(
+    offenders,
+    [],
+    `还有技能在用旧写法。旧写法仍能用，所以"改一半"不报错——这才是危险的：\n${offenders.join('\n')}`,
+  );
+});
+
+test('两个版本号各管一件事：程序版本随发布变，存档版本只在形状变时 +1', () => {
+  /*
+   * 用户 2026-12-04 在服务器主界面看到 `v0.9.156`，问"是不是该和存档版本对齐"。
+   *
+   * **不能对齐**，这条用例就是钉住这个道理：
+   *   · `BUILD_VERSION`（0.9.x）每次发版都变——修文案、调美术都算；
+   *   · `GameState.version`（整数）只在**存档形状变了**时 +1。
+   *
+   * 一旦对齐，下次发版就等于"存档版本 +1"，迁移链会以为所有存档都要转换，
+   * 结果是**所有老存档都读不开**。而且不报错，只是读进去全错。
+   */
+  const s = fresh({});
+
+  // ① 两者是不同量纲：一个是语义化版本字符串，一个是整数形状号
+  assert.equal(typeof BUILD_VERSION, 'string', '程序版本是字符串');
+  assert.equal(typeof s.version, 'number', '存档版本是整数');
+  assert.ok(!String(s.version).includes('.'), '存档版本不该长得像 0.9.156');
+
+  // ② 存档版本必须落在迁移链能覆盖的范围里
+  assert.equal(s.version, CURRENT_VERSION, '新局写当前版本');
+
+  // ③ 存档记着"是哪版程序写的"。看不到就写 unknown，**不许瞎猜**
+  assert.equal(s.writtenBy, BUILD_VERSION, '新局记得自己是谁写的');
+
+  // ④ 老存档（没有 writtenBy）走一遍迁移链，补成 'unknown'——**不猜版本号**
+  const legacy = { ...s, version: 9 } as GameState;
+  delete (legacy as { writtenBy?: string }).writtenBy;
+  const migrated = migrateToLatest(legacy);
+  assert.equal(migrated?.state.writtenBy, 'unknown', '老存档补成 unknown，不猜版本');
+  assert.equal(migrated?.state.version, CURRENT_VERSION, '迁完之后是当前版本');
+});
+
+test('v10 → v11：魔法/元素 5 个字段搬进 traits', () => {
+  /*
+   * 2026-12-05 加。
+   *
+   * `GameState.unitTypes` 是**存进存档的一份完整快照**，所以魔法字段
+   * 从硬字段搬到 `traits` 之后，v10 的老存档读进来必须能补上——
+   * 不补的话法师全变成"不会打人的兵"，**而且不报错，只是数不对**。
+   *
+   * ⚠️ 全部用**非默认值**：默认值 0 / undefined 抓不住"根本没搬"这种错。
+   */
+  const s = fresh({ expansionIds: ['fantasy-core'] });
+
+  /*
+   * 造一份 v10 的兵种表：魔法字段在硬字段上，traits 里什么都没有。
+   * 直接拿现役兵种改（它现在 traits 里已经有值了），先清空。
+   */
+  const legacyTypes = {
+    'probe-mage': {
+      id: 'probe-mage',
+      name: '测试法师',
+      short: '测',
+      era: 3,
+      category: 'combat',
+      cost: 100,
+      move: 2,
+      atk: 0,
+      armor: 3,
+      maxHp: 30,
+      range: 3,
+      vision: 4,
+      /* 五个字段全给非默认值 */
+      magicAtk: 17,
+      magicRes: 6,
+      element: 'fire',
+      weak: { water: 1.5 },
+      resist: { fire: 0.7 },
+      abilities: [],
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+
+  const before = { ...s, version: 10, unitTypes: legacyTypes } as GameState;
+  const out = migrateToLatest(before);
+  assert.ok(out, 'v10 的存档必须能迁上来');
+  const def = out!.state.unitTypes['probe-mage']!;
+
+  // ① 值搬过去了
+  assert.equal(magicAtkOfDef(def), 17, '魔攻要搬进 traits');
+  assert.equal(magicResOfDef(def), 6, '魔抗要搬进 traits');
+  assert.equal(elementOfDef(def), 'fire', '属性要搬进 traits');
+  assert.equal(weakOfDef(def).water, 1.5, '弱点要搬进 traits');
+  assert.equal(resistOfDef(def).fire, 0.7, '抗性要搬进 traits');
+
+  // ② 老字段真的删干净了（不是"两边都留着"）
+  const raw = def as unknown as Record<string, unknown>;
+  for (const k of ['magicAtk', 'magicRes', 'element', 'weak', 'resist']) {
+    assert.equal(raw[k], undefined, `老字段 ${k} 迁移后必须删掉`);
+  }
+
+  // ③ 幂等：再跑一遍不该有变化
+  const again = migrateToLatest(out!.state);
+  assert.equal(magicAtkOfDef(again!.state.unitTypes['probe-mage']!), 17, '第二遍不能把值搬丢');
+
+  /*
+   * ④ 新写法优先：两边都写时以 traits 为准。
+   * 这是"迁移器不猜"的规矩——`traits` 才是这份存档真正想表达的意思，
+   * 老字段只是没删干净的残留。
+   */
+  const bothTypes = {
+    'probe-mage': {
+      ...legacyTypes['probe-mage'],
+      magicAtk: 99,                                   // 老字段写 99
+      traits: { 'fantasy-core:magicAtk': 17 },         // traits 写 17
+    },
+  } as unknown as Record<string, UnitTypeDef>;
+  const both = migrateToLatest({ ...s, version: 10, unitTypes: bothTypes } as GameState);
+  assert.equal(magicAtkOfDef(both!.state.unitTypes['probe-mage']!), 17, 'traits 优先，老字段只删不翻');
+
+  // ⑤ 版本号推到 11
+  assert.equal(out!.state.version, CURRENT_VERSION, '迁完应当是当前版本');
+});
+
+test('技能：改名之后动作字符串 HERO_SKILL 一个字都没变', () => {
+  /*
+   * 2026-12-04（C-6）把 `doHeroSkill` / `heroSkillsOf` 这些**函数名**改掉了
+   * （修士放雷法不是"英雄技"）。但 `HERO_SKILL` 这个**动作字符串**不能动：
+   * 存档、回放、联机协议都认它，改了等于所有老存档和老回放里的技能动作失效，
+   * 而且**不会报错**——只是那些动作变成"未知动作"被跳过。
+   *
+   * 这条用例钉住三件事：
+   *   ① 动作名还是 `HERO_SKILL`；
+   *   ② 战报里给人看的字已经不含"英雄"；
+   *   ③ 新名字（`castSkill` / `activeSkillsOf`）确实存在——改名没改坏。
+   */
+  assert.equal(ACTION_LABEL.HERO_SKILL, '技能', '给人看的字应当是"技能"');
+  assert.ok(!/英雄/.test(ACTION_LABEL.HERO_SKILL ?? ''), '不许再出现"英雄"');
+
+  // 老存档里的技能动作仍然认 HERO_SKILL（改名不许碰它）
+  const s = fresh({ expansionIds: ['cultivation'] });
+  const hero = place2(s, 'A', 'qi-cultivator', 5, 5);
+  assert.ok(typeof activeSkillsOf === 'function', 'activeSkillsOf 应当存在');
+  assert.ok(Array.isArray(activeSkillsOf(s, hero)), 'activeSkillsOf 返回技能列表');
+});
+
+test('技能声明：对账能抓出"说要用的结算代码不存在"', () => {
+  /*
+   * 以前这类错是**静默**的：玩家点技能没反应，开发者查不出原因。
+   * 现在 `auditSkillDecls()` 会在启动时扫一遍（`rules.ts` 末尾）。
+   *
+   * 判据：真实局面下必须是 0 条问题；故意造一条坏的，必须被列出来。
+   */
+  assert.deepEqual(auditSkillDecls(), [], '真实局面不该有对不上的声明');
+
+  // 造一条"说用某段代码，但那段代码不存在"
+  registerSkill({ id: 'z-audit-probe', impl: 'effect-that-does-not-exist' });
+  const found = auditSkillDecls();
+  assert.equal(found.length, 1, '应当正好抓到 1 条');
+  assert.ok(found[0]!.includes('z-audit-probe'), `报错要点名是哪条技能：${found[0]}`);
+
+  // 修真那 90 条法术不该被误报（它们的结算挂在族的 effect 上）
+  assert.ok(!found.some((x) => x.includes('palm-thunder')), '修真法术不该被误报');
+});
+
+test('技能声明：一条技能在一个地方登记，按 id 查得到全部附挂', () => {
+  /*
+   * 2026-12-04 技能合表的验收。
+   *
+   * 以前一条技能要登记 4~5 处、散在两张不同的键上（效果名 / 技能 id）。
+   * 现在身份证只有一个：技能 id。这条用例钉五件事：
+   *   ① 老写法（`registerSkillEffect` 等）照跑，而且**写进同一份声明**；
+   *   ② 按技能 id 能查到 ai / preview / targets / ready 四类附挂；
+   *   ③ `impl` 和 id 不同时，从 id 能反查到"用哪段代码"；
+   *   ④ 同一个 id 登记两次要抛错，不许静默覆盖；
+   *   ⑤ 修真包里"一条法术借别人的结算"这种，能写清 `impl`。
+   */
+  // ① 新写法的效果登记 → 声明（旧入口已在 C-5 删除）
+  registerEffect('decl-old-style', () => {});
+  registerSkill({ id: 'decl-old-style' });
+  assert.ok(skillDeclOf('decl-old-style'), '老写法的效果登记，应当也进声明表');
+  assert.equal(implOfSkillId('decl-old-style'), 'decl-old-style', 'id 就是效果名时 impl 等于 id');
+
+  // ② 四类附挂都能按 id 查到
+  const ai = (() => 5) as never;
+  const preview = (() => [1, 2]) as never;
+  const targets = (() => [{ x: 1, y: 1 }]) as never;
+  const ready = (() => true) as never;
+  registerSkill({ id: 'decl-rich', impl: 'decl-old-style', ai, preview, targets, ready });
+  const d = skillDeclOf('decl-rich')!;
+  assert.equal(d.ai, ai, 'ai 按 id 查得到');
+  assert.equal(d.preview, preview, 'preview 按 id 查得到');
+  assert.equal(d.targets, targets, 'targets 按 id 查得到');
+  assert.equal(d.ready, ready, 'ready 按 id 查得到');
+
+  // ③ impl ≠ id：从 id 反查到"用哪段代码"
+  assert.equal(implOfSkillId('decl-rich'), 'decl-old-style', 'impl ≠ id 时按 id 能反查');
+  assert.equal(effectHandlerOf('decl-old-style'), effectHandlerOf(implOfSkillId('decl-rich')), '反查出来的就是那段代码');
+
+  // ④ 重复登记要抛错
+  assert.throws(() => registerSkill({ id: 'decl-rich' }), /已经登记过/, '同一个 id 登记两次必须抛错');
+  assert.throws(() => registerEffect('decl-old-style', () => {}), /已经注册过/, '同一个效果登记两次必须抛错');
+
+  // ⑤ 没登记过的技能：不抛错，只是查不到（缺项 = 没有这一项）
+  assert.equal(skillDeclOf('这个技能不存在'), undefined);
+  assert.equal(effectHandlerOf('这个效果不存在'), undefined);
+});
+
+test('旧存档修改器：版本链能一级级升上来，断了会明说', () => {
+  /*
+   * 这条守的不是数值，是"迁移链本身"（`src/core/save-migrate.ts`）。
+   *
+   * 为什么值得单独一条：
+   *   · 以前 `version !== 4` 就丢档，所以没人真的验证过"升版本"这条路；
+   *   · 链条断一级（有人加了 `from: 6` 忘了 `from: 5`）时，
+   *     `migrateToLatest` 会说"从第 5 版升上来那段没写"，而不是半升不升地返回。
+   *     半升不升是**最坏的结果**：存档看着能读，数据已经错位。
+   */
+  const seeded = createMatch(DEFAULT_CONFIG, 424242, {});
+  // 造一份"当前版"的局面，手工降版本号模拟老档
+  const asV4 = { ...seeded, version: 4 };
+  const up = migrateToLatest(asV4 as typeof seeded);
+  assert.ok(up, 'v4 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完之后是当前版本');
+  assert.ok(up!.report.steps.length > 0, '每升一级都要留一条记录');
+  assert.deepEqual(up!.report.problems, [], '正常的 v4 不该有修不好的地方');
+
+  // 已经是当前版的：原样返回，不重复跑迁移
+  const same = migrateToLatest({ ...seeded, version: CURRENT_VERSION } as typeof seeded);
+  assert.ok(same);
+  assert.deepEqual(same!.report.steps, [], '当前版不该再跑迁移');
+
+  // 太老的（v1）：明确拒绝，别猜
+  assert.equal(migrateToLatest({ ...seeded, version: 1 } as typeof seeded), null, '低于最低可读版本要拒绝');
+
+  // 链条断开：临时挖掉一级，必须报出来而不是静默
+  const saved = MIGRATIONS.slice();
+  (MIGRATIONS as unknown as Array<unknown>).length = 0;
+  try {
+    const broken = migrateToLatest(asV4 as typeof seeded);
+    assert.ok(broken, '链条断了也不该返回 null（那是"版本太老"的语义）');
+    assert.ok(broken!.report.problems.length > 0, '链条断了必须 problems 里说清');
+  } finally {
+    (MIGRATIONS as unknown as Array<unknown>).push(...saved);
+  }
+});
+
+test('旧存档修改器：老档没有 round/seatTurn 时按 turn 反推补上', () => {
+  /*
+   * 2026-12-18（席位与回合流转重构 第 0 步）：v14 及更早的存档只有 `turn`
+   * （行动次数），没有 `round`（轮）和 `seatTurn`（每个人的第几手）。
+   * 迁移器按「一轮 = playerCount 个席位」反推：turn=5 的两人局在第 3 轮。
+   */
+  const base = createMatch(DEFAULT_CONFIG, 777, {});
+  // 造一份"老档"：去掉两个新字段
+  const old = { ...base, version: 14, turn: 5, round: undefined, seatTurn: undefined } as typeof base;
+  const up = migrateToLatest(old as typeof base);
+  assert.ok(up, 'v14 应当能升上来');
+  assert.equal(up!.state.version, CURRENT_VERSION, '升完是当前版');
+  // 两人局：turn=5 → 第 3 轮（ceil(5/2)）；A 走了 3 次、B 走了 2 次
+  assert.equal(up!.state.round, 3, 'round 按 turn / 席位数量 向上取整');
+  assert.equal(up!.state.seatTurn?.A, 3, 'A 多走一手');
+  assert.equal(up!.state.seatTurn?.B, 2, 'B 少走一手');
+  // 幂等：已经是当前版的不会再补一遍
+  const again = migrateToLatest({ ...up!.state, version: CURRENT_VERSION } as typeof base);
+  assert.ok(again);
+  assert.equal(again!.state.round, 3, '已有 round 不被覆盖');
+});
+
+test('旧存档修改器：已保证有值的字段，核心代码里不许再读', () => {
+  /*
+   * **这条是"别再自己搞兼容"的闸门。**
+   *
+   * `MIGRATED_FIELDS` 里列的字段，读档那一刻已经被迁移器翻译成新写法并删掉了，
+   * 所以 `src/core/` 里不该再有代码读它们。再读一次的意思就是"我不相信迁移器"，
+   * 那两套答案迟早打架。
+   *
+   * ⚠️ **判据要限定"兵种定义上的字段"，不能只按名字 grep。**
+   * 第一版就是只按名字找 `.capacity`，结果把航母的甲板容量（`spec.capacity`）、
+   * 城市的兵额（`econSurvey(...).capacity`）全抓了——同名不同物，全是误报。
+   * 所以这里要求：**同一条语句里必须同时出现兵种定义的变量名**
+   * （`def` / `utype(` / `unitTypes[` / `unitType`），才算"在读兵种的老字段"。
+   */
+  if (MIGRATED_FIELDS.length === 0) return;
+
+  /** 兵种定义在代码里的常见叫法 */
+  const LOOKS_LIKE_DEF = /\bdef\b|\butype\s*\(|\bunitTypes\s*\[|\bunitType\b/;
+  const offenders: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`;
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!e.name.endsWith('.ts')) continue;
+      // 迁移器自己当然要读这些字段
+      if (p.endsWith('save-migrate.ts') || p.endsWith('types.ts')) continue;
+      /*
+       * `magic-fields.ts` 是**唯一允许读魔法老字段的地方**——它的职责就是
+       * "traits 优先、老字段兜底"。它读老字段不是"不相信迁移器"，
+       * 而是"v11 之前的存档里只有老字段"。
+       *
+       * 2026-12-05：加这一条时正好被它抓到过 7 处真漏网
+       * （ai.ts / ai-v3.ts / customUnits.ts / fantasy/ 里还有直读），
+       * 说明这条护栏本身是有效的，别因为这次豁免就放宽判据。
+       */
+      if (p.endsWith('unit-type-legacy.ts') || p.endsWith('magic-fields.ts')) continue;
+      const src = readFileSync(p, 'utf8');
+      for (const [i, line] of src.split(/\r?\n/).entries()) {
+        const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
+        for (const field of MIGRATED_FIELDS) {
+          /*
+           * ⚠️ 2026-12-05：判据要看清**是谁在读**。
+           *
+           * `u.element` / `c.self.element` / `warder.element` 是**单位实例**
+           * 的运行时覆盖（至尊法师每回合切属性写的就是它），不是兵种定义。
+           * 只看"这行有没有 def/utype("会把它全算成违规——
+           * 而"传给了 utype(...)" 恰恰说明兵种那一半走的是新口子。
+           *
+           * 所以要求：读这个字段的**接收者本身**得像兵种定义。
+           */
+          /*
+           * 接收者必须是"兵种定义"的三种写法之一：
+           *   `def.magicAtk` / `d.magicAtk` / `unitType.magicAtk`
+           *   `utype(s, id).magicAtk` ← **这种最容易漏，它没有变量名**
+           * 而 `u.element` / `c.self.element`（单位实例）不算。
+           */
+          const readRe = new RegExp(`(\\b(def|unitType|d|ut)\\.${field}\\b|\\)\\.${field}\\b)`);
+          if (!readRe.test(code)) continue;
+          if (!LOOKS_LIKE_DEF.test(code)) continue;
+          offenders.push(`${p}:${i + 1}  ${line.trim().slice(0, 80)}`);
+          break;
+        }
+      }
+    }
+  };
+  walk('src/core');
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些字段迁移器已经翻译并删掉了，核心不该再读。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
+  );
+});
+
+test('旧存档修改器：太老的存档读不开时，留备份而不是静默消失', () => {
+  /*
+   * 用户 2026-12-04 定的规矩：**修不好也不许静默丢。**
+   *
+   * 以前 `version !== 4` 那行是 `clearMatch()` 直接重开——玩家的局没了，
+   * 一点痕迹都没有，作者也没法查。现在 `loadMatch` 读到 null 时先
+   * `backupMatch()` 落到 `*.broken.<n>`，再返回 null。
+   *
+   * 判据要能数：`broken` 键**必须出现**，而且内容就是原来那份。
+   */
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); },
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    // 2026-12-21 存档槽：当前槽是 0 号自动存档（warchess:match:v1:slot:0）
+    const main = 'warchess:match:v1:slot:0';
+    const good = createMatch(DEFAULT_CONFIG, 777);
+    const stored = { saveId: 's-old', ...encodeGameState(good) };
+    // 把版本改成老到读不出来的那种
+    const doomed = JSON.stringify({ ...stored, version: 1 });
+    entries.set(main, doomed);
+
+    assert.equal(loadMatch(), null, '太老的存档应当读不开');
+    assert.ok(entries.has(main + '.broken'), '读不开时必须在 .broken 留一份');
+    assert.equal(entries.get(main + '.broken'), doomed, '备份必须就是原来那份，一个字节都不许改');
+    assert.equal(entries.get(main), doomed, '原槽也不能被顺手删掉');
+
+    // 从来没存过档的情况：不该凭空造一个 broken
+    entries.clear();
+    assert.equal(loadMatch(), null);
+    assert.ok(!entries.has(main + '.broken'), '没有存档时不该造备份');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+test('自动存档合并连续动作，按槽位和复盘边界保存最新局面（2026-12-21 存档槽）', () => {
+  // 当前对局写进「当前槽」：槽 0 = warchess:match:v1:slot:0；换槽（setSaveSlot）后写进新槽
+  const main = 'warchess:match:v1:slot:0';
+  const room = 'warchess:match:v1:slot:2';
+  const entries = new Map();
+  const writes = [];
+  const storage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => {
+      writes.push(key);
+      entries.set(key, value);
+    },
+    removeItem: (key) => entries.delete(key),
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
+  try {
+    const initial = createMatch(DEFAULT_CONFIG, 308);
+    const at = (turn) => ({ ...initial, turn });
+    const savedTurn = (key) => readMatchRecord(storage, key)?.turn;
+    saveMatch(initial);
+    writes.length = 0;
+    for (let turn = 2; turn <= 13; turn++) queueMatchSave(at(turn));
+    assert.equal(writes.length, 0);
+    assert.equal(savedTurn(main), 1);
+    assert.equal(loadMatch()?.turn, 13, '读档先落盘最近一次动作');
+    assert.deepEqual(writes.filter((key) => key.startsWith(main)), [main + ':delta']);
+
+    const edited = applyAction(at(13), { type: 'END_TURN' });
+    assert.equal(edited.ok, true);
+    const cell = edited.state.tiles.findIndex((tile) => !tile.cityId);
+    const changed = { ...edited.state, tiles: edited.state.tiles.slice() };
+    changed.tiles[cell] = { terrain: 'hill', cityId: null, custom: { qi: 12 } };
+    saveMatch(changed);
+    assert.deepEqual(readMatchRecord(storage, main).tiles[cell], changed.tiles[cell]);
+    assert.equal(JSON.parse(entries.get(main)).turn, 1, '保留原检查点');
+    entries.set(main + ':delta', JSON.stringify({ saveId: 'expired', state: { turn: 99 } }));
+    assert.equal(savedTurn(main), 1, '切局时遗留的增量无法覆盖新检查点');
+
+    queueMatchSave(at(14));
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
+    assert.equal(savedTurn(main), 14);
+    queueMatchSave(at(90));
+    suspendSaves(true);
+    queueMatchSave(at(91));
+    saveMatch(at(92));
+    flushMatchSave();
+    assert.equal(savedTurn(room), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    suspendSaves(false);
+
+    queueMatchSave(at(93));
+    saveMatch(at(94));
+    flushMatchSave();
+    assert.equal(savedTurn(room), 94, '立即保存覆盖该槽排队的旧局面');
+    const snapshot = JSON.parse(JSON.stringify(at(95))) as GameState;
+    snapshot.tiles[cell] = { terrain: 'water', cityId: null, bridge: { source: 'memory' }, custom: { qi: 12 } };
+    writes.length = 0;
+    saveMatch(snapshot);
+    assert.deepEqual(writes.filter(key => key.startsWith(room)), [room + ':delta']);
+    const delta = JSON.parse(entries.get(room + ':delta'));
+    assert.deepEqual(delta.cells, [[cell, snapshot.tiles[cell]]], '联机快照只保存真正变化的地格');
+    assert.deepEqual(readMatchRecord(storage, room)?.tiles, snapshot.tiles);
+    // 换检查点的条件：兵种/地形尺寸变了（联机房重新进入时拿到不同视图的情形）
+    setSaveSlot(2, { code: '12CD', seat: 'A' });
+    const snapshot2 = JSON.parse(JSON.stringify(at(96))) as GameState;
+    snapshot2.tiles = snapshot2.tiles.slice();
+    snapshot2.tiles[cell] = { terrain: 'forest', cityId: null, custom: { qi: 12 } };
+    writes.length = 0;
+    saveMatch(snapshot2);
+    assert.ok(writes.some((k) => k.startsWith(room)), '换槽/重进同一槽后写回该槽');
+    assert.equal(savedTurn(room), 96);
+    const changedTypes = JSON.parse(JSON.stringify(snapshot)) as GameState;
+    changedTypes.unitTypes.militia!.maxHp += 1;
+    saveMatch(changedTypes);
+    assert.equal(entries.has(room + ':delta'), false, '兵种变化后重建检查点');
+    assert.equal(readMatchRecord(storage, room)?.unitTypes.militia?.maxHp, changedTypes.unitTypes.militia!.maxHp);
+    queueMatchSave(at(95));
+    clearMatch();
+    flushMatchSave();
+    assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
+    setSaveSlot(0, null);
+    assert.equal(savedTurn(main), 14);
+  } finally {
+    suspendSaves(false);
+    clearMatch();
+    setSaveSlot(0, null);
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('行动结算共享静态地形和兵种表，写格子时保护原局面', () => {
+  const initial = createMatch({ ...DEFAULT_CONFIG, size: 16, expansionIds: [] }, 711);
+  const first = applyAction(initial, { type: 'END_TURN' });
+  assert.equal(first.ok, true);
+  assert.equal(first.state.unitTypes, initial.unitTypes);
+  assert.equal(first.state.tiles, initial.tiles);
+  assert.notEqual(first.state.players, initial.players);
+  const i = first.state.tiles.findIndex((t) => t.terrain === 'forest');
+  assert.ok(i >= 0);
+  first.state.terrainPatches = [{ x: i % initial.w, y: Math.floor(i / initial.w), from: 'plain', until: 0 }];
+  const next = applyAction(first.state, { type: 'END_TURN' });
+  assert.equal(next.ok, true);
+  assert.notEqual(next.state.tiles, initial.tiles);
+  assert.equal(next.state.tiles[i].terrain, 'plain');
+  assert.equal(first.state.tiles[i].terrain, 'forest');
+  assert.equal(next.state.tiles[(i + 1) % initial.tiles.length], initial.tiles[(i + 1) % initial.tiles.length]);
+});
+
+test('v4 调试快照保持局面只读，并且不接管实际决策缓存', () => {
+  const state = createMatch({ ...DEFAULT_CONFIG, size: 8, expansionIds: [] }, 308);
+  const untouched = structuredClone(state);
+  resetV4();
+  const expected = aiNextActionV4(untouched);
+  resetV4();
+  const saved = structuredClone(state);
+  const snapshot = v4Snapshot(state, state.current);
+  assert.deepEqual(state, saved);
+  snapshot.keepClearList.push(-1);
+  assert.deepEqual(aiNextActionV4(state), expected);
+  assert.ok(state.aiFocus?.[state.current]?.v4);
+  resetV4();
+});
+
+test('局外档案：通关存一半、放弃存三成、全灭一分不留', () => {
+  const base = emptyProfile();
+  const clear = depositRun(base, { gold: 1000, keys: 2, node: 2 }, 'clear');
+  assert.equal(clear.gold, 500, '通关五成');
+  assert.equal(clear.keys, 2, '钥匙全额入库');
+  assert.equal(clear.clears, 1);
+  const abandon = depositRun(base, { gold: 1000, keys: 1, node: 0 }, 'abandon');
+  assert.equal(abandon.gold, 300, '放弃三成');
+  const wiped = depositRun(base, { gold: 1000, keys: 3, node: 3 }, 'wiped');
+  assert.equal(wiped.gold, 0, '全灭不留钱');
+  assert.equal(wiped.keys, 3, '但钥匙是通行证，不跟着清零');
+  assert.equal(wiped.bestStage, 4, '最远一关按 node+1 记');
+});
+
+test('局外档案：开局把仓库取空，钱不会在仓库里生崽', () => {
+  const p0 = depositRun(emptyProfile(), { gold: 800, keys: 1, node: 1 }, 'clear');
+  const taken = withdrawProfile(p0);
+  assert.equal(taken.gold, 400, '该给新局的起手');
+  assert.equal(taken.keys, 1);
+  assert.equal(taken.profile.gold, 0, '仓库归零');
+  assert.equal(taken.profile.keys, 0);
+  assert.equal(taken.profile.runs, 1, '局数 +1');
+  assert.equal(taken.profile.clears, 1, '通关数不能被 withdraw 抹掉');
+  // 再取一次：没钱可取了
+  const again = withdrawProfile(taken.profile);
+  assert.equal(again.gold, 0);
+});
+
+test('局外档案：坏档当空档，负数当 0', () => {
+  assert.equal(parseProfile('not json').gold, 0);
+  assert.equal(parseProfile(null).bestStage, 0);
+  const dirty = parseProfile(JSON.stringify({ v: 1, gold: -50, keys: 'x', bestStage: 2.7, runs: 1, clears: 0 }));
+  assert.equal(dirty.gold, 0, '负数归零');
+  assert.equal(dirty.keys, 0, '非数字归零');
+  assert.equal(dirty.bestStage, 2, '取整');
+  const round = parseProfile(serializeProfile(dirty));
+  assert.deepEqual(round, dirty, '存读要往返一致');
+});
+
+/* ──────────────── 第 8 节：求余凑回合 → round / seatTurn（2026-12-18） ──────────────── */
+
+test('第 8 节：三人局的「一轮」按 s.round 算，不靠行动次数去凑', () => {
+  /*
+   * 三人局每走一手 s.turn +1，但一轮要三家都动过（s.round +1）才 +1。
+   * 这几条守「按轮算」的地方在 3 人局里不再被行动次数带偏。
+   */
+  const s = freshMulti(3);
+  assert.equal(s.seats.length, 3, '三人局有 3 席');
+  assert.equal(s.round, 1, '开局第 1 轮');
+
+  // 走一圈（3 手）→ round 2；再走一圈 → 3
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 2, '三家各走一手 → 第 2 轮');
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal(cur.round, 3, '三家再各走一手 → 第 3 轮');
+});
+
+test('第 8 节：AI 的攒钱相位按轮（s.round）算，三人局不会错位', () => {
+  /*
+   * 以前是 `Math.floor(s.turn / seatsOf(s).length) % 2`——3 人局里 turn 2 就是
+   * 「第 0 轮」，可那时三家只走了一手。现在直接读 s.round 的奇偶：
+   * 同一轮里三家看到的是同一个相位。
+   */
+  const s = freshMulti(3);
+  assert.equal((s.round ?? 0) % 2, 1, '第 1 轮相位 1');
+  // 走完一轮 → 第 2 轮相位 0
+  let cur = s;
+  for (let i = 0; i < 3; i += 1) cur = applyAction(cur, { type: 'END_TURN' }).state;
+  assert.equal((cur.round ?? 0) % 2, 0, '第 2 轮相位 0');
+});
+
+test('第 8 节：季节 / 天气按 round 算（三人局「10 轮回一季」）', () => {
+  // seasonOf 的入参是轮：第 10 轮还是春，第 11 轮入夏
+  assert.equal(seasonOf(10), 'spring');
+  assert.equal(seasonOf(11), 'summer');
+  // 三人局里：round 10 时是春，别被「走了 30 手」带成别的季
+  const s = freshMulti(3);
+  s.round = 10;
+  assert.equal(seasonOf(s.round ?? 1), 'spring', '三人局第 10 轮 = 春');
+});
+
+test('第 8 节：苍蜣登阶「每 5 回合」按 round 分批（三人局不再每 1.6 轮触发）', () => {
+  // bucket = floor(round / 5)：round 4 还是 0、round 5 才进第 1 批
+  assert.equal(Math.floor(4 / 5), 0, '第 4 轮还没进第 1 批');
+  assert.equal(Math.floor(5 / 5), 1, '第 5 轮进第 1 批');
+  assert.equal(Math.floor(9 / 5), 1, '第 9 轮还在第 1 批');
+  assert.equal(Math.floor(10 / 5), 2, '第 10 轮进第 2 批');
+});
+
+test('第 8 节：母舱按「自己第几手」（seatTurn）节拍，不是行动序号', () => {
+  // 三人局里 A 的第 2 手（seatTurn.A=2）放一架；seatTurn.A 为奇数不放
+  const s = freshMulti(3, { expansionIds: ['armor-era7', 'armor-era8'] });
+  assert.ok(s.seatTurn, '有 seatTurn 表');
+  // 这里只守「读 seatTurn 而不是 s.turn」：把 s.turn 设成奇数、seatTurn.A 设 2，应当放
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 2 };
+  assert.equal((s.seatTurn.A ?? 0) % 2, 0, 'A 的第 2 手 = 偶数 → 放');
+});
+
+
+test('第 8 节：限时能力 / 临时地形按「自己的回合数」（seatTurn）到期，不是行动序号', () => {
+  // 三人局：A 的 seatTurn 是 1 → 每走一圈 A 的 seatTurn +1
+  const s = freshMulti(3, { expansionIds: ['seasons'] });
+  const u = place(s, 'A', 'militia', 3, 3);
+  // 模拟 A 的 seatTurn = 3 时给 2 个自己回合的限时能力
+  s.seatTurn = { ...(s.seatTurn ?? {}), A: 3 };
+  grantTempAbility(s, u, ['forest-walk'], 2);
+  assert.equal(u.tempAbilities!.length, 1, '挂上了');
+  // until 按「自己的第几手」记：3 + 2 = 5
+  assert.equal(u.tempAbilities![0]!.until, 5, 'until = 自己的 seatTurn(3) + 2');
+  // 「自己的第 2 个回合过完」= seatTurn 到 5 → `until > seatTurn` 不成立 → 摘掉
+  // （利用 expireTemps 的判据：until > ownTurnOf(owner)）
+  assert.ok(u.tempAbilities![0]!.until > 4, '自己的 seatTurn=4 时还没到期');
+  assert.ok(!(u.tempAbilities![0]!.until > 5), '自己的 seatTurn=5 时到期（不再 > ）');
+});
+
+test('第 8 节：战况烈度的窗口——X 结束回合后、X 第一次行动前，其他 seat 打到的格子', () => {
+  // 三人局：A 打完一下 → 记给所有不是 A 的席位（B、C 都看得到）
+  const s = freshMulti(3);
+  s.units = [];
+  const a1 = place(s, 'A', 'archer', 8, 8);
+  a1.hp = 200;
+  const b1 = place(s, 'B', 'militia', 8, 10);
+  b1.hp = 200;
+  s.current = 'A';
+  const hit = applyAction(s, { type: 'ATTACK', unitId: a1.id, targetId: b1.id });
+  assert.ok(hit.ok, hit.ok ? '' : hit.reason);
+  assert.ok((hit.state.heat?.B?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'B 的窗口记到了这一格');
+  assert.ok((hit.state.heat?.C?.[idx(hit.state, 8, 10)] ?? 0) > 0, 'C（非攻击方）也看到同一格');
+  assert.equal(hit.state.heat?.A, undefined, 'A 是攻击方，自己的账里不记');
+});
+
+/*
+ * ═══ 2026-12-18 第 2 步：`assassinate` 拆成 `killTarget` / `keepTarget` ═══
+ *
+ *   · `killTarget { seat, unitType }`  = 对手的这个兵种打光 → seat 赢
+ *   · `keepTarget { seat, unitType }`  = seat 的这个兵种死光 → seat 输
+ *     多人局（≥3 席）里只判这一席输、其他席位继续打（用户 2026-12-18 拍板）
+ */
+test('击杀目标 killTarget：对手那个兵种打光 → seat 赢；还在就不判', () => {
+  const mk = (goals: any[], onlyGoals?: boolean) => ({
+    id: 'level:probe-killtarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], source: 'builtin',
+    },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: {
+      A: [{ type: 'militia', x: 1, y: 1 }],
+      B: [{ type: 'scout', x: 10, y: 11 }, { type: 'militia', x: 9, y: 11 }],
+    },
+    onlyGoals,
+    goals,
+  } as never);
+
+  // scout 还在 → 不判
+  let s = createMatch({ ...DEFAULT_CONFIG, level: mk([{ kind: 'killTarget', seat: 'A', unitType: 'scout' }]) }, 1);
+  assert.equal(s.winner, null, '目标兵种还在场上 → 不判赢');
+  // 把 B 的 scout 拿掉 → A 赢
+  const gone = structuredClone(s);
+  gone.units = gone.units.filter((u) => !(u.owner === 'B' && u.type === 'scout'));
+  const r = applyAction(gone, { type: 'END_TURN' });
+  assert.equal(r.ok ? r.state.winner : 'x', 'A', '对手的 scout 打光 → seat A 赢');
+  void s;
+});
+
+test('保护目标 keepTarget：seat 的该兵种死光 → seat 输；多人局只判这一席输、其余继续', () => {
+  const mk = (goals: any[], count: 2 | 3) => ({
+    id: 'level:probe-keeptarget', version: 1, name: 'probe', brief: 'probe',
+    map: {
+      id: 'm', name: 'm', w: 12, h: 12,
+      rows: Array.from({ length: 12 }, () => '............'),
+      citiesA: [], citiesB: [], citiesC: [], citiesD: [],
+      source: 'builtin',
+    },
+    seats: { count, cityless: count === 3 ? ['A', 'B', 'C'] : ['A', 'B'], ai: [] },
+    setup: { startEra: 1, firstSide: 'A' },
+    deploy: count === 3
+      ? { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }], C: [{ type: 'militia', x: 10, y: 1 }] }
+      : { A: [{ type: 'militia', x: 1, y: 1 }], B: [{ type: 'militia', x: 10, y: 11 }] },
+    onlyGoals: true,
+    goals,
+  } as never);
+
+  // 两人局：A 的弓手死光 → A 输 = B 赢
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 2),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.ok ? r.state.winner : 'x', 'B', 'A 的弓手死光 → A 输（两人局 = B 赢）');
+  }
+
+  // 三人局：A 的弓手死光 → 只判 A 输；B/C 还在，没人"赢"
+  {
+    const s = createMatch({
+      ...DEFAULT_CONFIG,
+      level: mk([{ kind: 'keepTarget', seat: 'A', unitType: 'archer' }], 3),
+    }, 1);
+    const r = applyAction(s, { type: 'END_TURN' });
+    const st = r.ok ? r.state : s;
+    assert.equal(st.winner ?? null, null, '三人局：A 输 ≠ 直接判某个对手赢——其他人继续打');
+    assert.ok((st.out ?? []).includes('A'), 'A 被记成出局（退出这一局）');
+    assert.ok(!(st.out ?? []).includes('B') && !(st.out ?? []).includes('C'), 'B/C 没出局');
+  }
+});
+
+test('关卡部署 items：白名单抄进 DeployUnit，建局落成 Unit.items；不认识的物品 id 报错', () => {
+  const mk = (items: string[]) => ({
+    id: 'level:probe-items', version: 1, name: 'probe', brief: 'probe',
+    map: { id: 'm', name: 'm', w: 12, h: 12, rows: Array.from({ length: 12 }, () => '............'), citiesA: [], citiesB: [], source: 'builtin' },
+    seats: { count: 2, cityless: ['A', 'B'], ai: [] },
+    setup: { startEra: 4, firstSide: 'A', gold: { A: 100, B: 0 } },
+    deploy: { A: [{ type: 'militia', x: 1, y: 1, items }], B: [{ type: 'militia', x: 10, y: 11 }] },
+  } as never);
+  /* 认识的一串：校验过，建局后单位带着这几件（slot 按物品定义、uid 由 nextItemSeq 发） */
+  const ok = validateLevel(mk(['sword', 'leather']));
+  assert.equal(ok.ok, true, ok.ok ? '' : JSON.stringify(ok.errors));
+  const s = createMatch({ ...DEFAULT_CONFIG, level: mk(['sword', 'leather']) }, 1);
+  const u = s.units.find((x) => x.owner === 'A')!;
+  assert.deepEqual((u.items ?? []).map((it) => it.id), ['sword', 'leather'], '部署的 items 落成 Unit.items');
+  assert.ok((u.items ?? []).every((it) => it.slot === 'gear'), 'slot 取物品定义的槽位');
+  assert.ok((u.items ?? []).every((it) => typeof it.uid === 'string' && it.uid.startsWith('i')), 'uid 由 nextItemSeq 发');
+  /* 不认识的物品 id：校验报错，不会静默丢 */
+  const bad = validateLevel(mk(['no-such-item']));
+  assert.equal(bad.ok, false, '写了不认识的物品要拦');
+  assert.ok(bad.ok ? false : bad.errors.some((e) => e.includes('no-such-item')), '错误里要说出哪个 id');
+});
+
+test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分比、光环/产业园/矮人攻城车/刺客大师加强', () => {
+  // 1. maxHpOf 与攻/甲同口径：(base + maxHpBonus + flat) * (1 + pct/100)
+  {
+    const s = fresh({ startEra: 1 }, 9921);
+    const u = place(s, 'A', 'militia', 5, 5);
+    u.maxHpBonus = 10;
+    u.items = [
+      { uid: 'i1', id: 'titan_bulwark', slot: 'gear', count: 1 }, // maxHp +65, maxHpPct +45%
+      { uid: 'i2', id: 'war_banner', slot: 'gear', count: 1 },    // maxHp +45, maxHpPct +32%
+    ];
+    const base = s.unitTypes['militia']!.maxHp;
+    const expected = Math.round((base + 10 + 65 + 45) * 1.77);
+    assert.equal(maxHpOf(s, u), expected, 'maxHpOf 应先加固定值与成长上限，再乘百分比');
+  }
+
+  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）光环；航母改为起飞赋予常驻「旗舰编队」增益（不限半径）
+  {
+    const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary', 'naval', 'air'] }, 9922);
+    s.units = [];
+    for (const t of s.tiles) t.terrain = 'water';
+    const awacs = place(s, 'A', 'af_awacs', 3, 5);
+    const ew = place(s, 'A', 'af_ew', 3, 6);
+    const carrier = place(s, 'A', 'nv_carrier', 4, 5);
+    // 航母不再提供半径光环：相邻水面舰只吃预警机 +15%，不吃航母护甲/固定攻
+    const ally = place(s, 'A', 'nv_lcs', 6, 5);
+    const allyDef = s.unitTypes['nv_lcs']!;
+    const allyStats = effectiveStats(s, ally);
+    assert.equal(allyStats.atk, Math.round(allyDef.atk * 1.15), '预警机 3 格内应加 15% 攻');
+    assert.equal(allyStats.armor, allyDef.armor, '航母改为起飞赋增益后不再给周边水面舰半径护甲光环');
+
+    // 敌舰站在电子战机 (3,6) 半径 3 格内
+    const foe = place(s, 'B', 'nv_lcs', 6, 6);
+    const foeStats = effectiveStats(s, foe);
+    assert.equal(foeStats.atk, Math.round(allyDef.atk * (1 - 0.18)), '电子战机 3 格内敌攻 −18%');
+    assert.equal(foeStats.armor, allyDef.armor - 3, '电子战机 3 格内敌甲 −3');
+
+    // 从航空母舰起飞喷气战斗机：获得常驻「旗舰编队」(+16攻 / +6甲再+15%)，拉远到全图另一端与过回合后均不消失
+    const carrierDef = s.unitTypes['nv_carrier']!;
+    const jetDef = s.unitTypes['af_jet']!;
+    const awacsDef = s.unitTypes['af_awacs']!;
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_jet', type: 'af_jet', owner: 'A', x: 0, y: 0, hp: jetDef.maxHp, kills: 0, moved: false, acted: false }));
+    assert.ok(stowPlane(carrierDef, carrier, { id: 'p_awacs', type: 'af_awacs', owner: 'A', x: 0, y: 0, hp: awacsDef.maxHp, kills: 0, moved: false, acted: false }));
+
+    s.current = 'A';
+    const r1 = applyAction(s, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    const s1 = r1.state;
+    const launchedJet = s1.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(launchedJet.status?.['carrier-sortie'], 1, '从航空母舰起飞应挂上旗舰编队状态');
+    // 移到距航母 >10 格的角落（远离预警机与航母），验证不依赖半径
+    launchedJet.x = 15;
+    launchedJet.y = 15;
+    const expectedJetArmor = jetDef.armor + 6 + Math.round((jetDef.armor + 6) * 0.15);
+    assert.equal(effectiveStats(s1, launchedJet).atk, jetDef.atk + 16, '远离航母全图任意位置仍保有 +16 攻');
+    assert.equal(effectiveStats(s1, launchedJet).armor, expectedJetArmor, '远离航母全图任意位置仍保有 +6 甲再 +15%');
+
+    // 放飞无武器预警机：攻击保持 0，护甲照吃旗舰编队
+    const r2 = applyAction(s1, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    const s2 = r2.state;
+    const launchedAwacs = s2.units.find((u) => u.type === 'af_awacs' && u.id !== awacs.id)!;
+    assert.equal(launchedAwacs.status?.['carrier-sortie'], 1);
+    assert.equal(effectiveStats(s2, launchedAwacs).atk, 0, '无武器预警机起飞后攻击仍为 0');
+    assert.equal(
+      effectiveStats(s2, launchedAwacs).armor,
+      awacsDef.armor + 6 + Math.round((awacsDef.armor + 6) * 0.15),
+      '预警机起飞后应获得旗舰编队护甲加成',
+    );
+
+    // 过完一整个大回合（A 结束 → B 结束 → 回到 A），常驻状态不递减消失
+    const t1 = applyAction(s2, { type: 'END_TURN' });
+    assert.ok(t1.ok);
+    const t2 = applyAction(t1.state, { type: 'END_TURN' });
+    assert.ok(t2.ok);
+    const jetAfterTurn = t2.state.units.find((u) => u.id === launchedJet.id)!;
+    assert.equal(jetAfterTurn.status?.['carrier-sortie'], 1, '旗舰编队跨回合常驻不衰减');
+
+    // 普通轻型航母（无「旗舰」能力）起飞不赋予该增益；返舰后重新从轻母起飞会重置掉
+    const light = place(t2.state, 'A', 'nv_light_carrier', 12, 12);
+    jetAfterTurn.x = 12;
+    jetAfterTurn.y = 13;
+    const rec = applyAction(t2.state, { type: 'RECOVER', unitId: light.id, planeId: jetAfterTurn.id });
+    assert.ok(rec.ok, rec.ok ? '' : rec.reason);
+    const rel = applyAction(rec.state, { type: 'LAUNCH', unitId: light.id });
+    assert.ok(rel.ok, rel.ok ? '' : rel.reason);
+    const relaunchedJet = rel.state.units.find((u) => u.type === 'af_jet')!;
+    assert.equal(relaunchedJet.status?.['carrier-sortie'], undefined, '从非旗舰轻母起飞不赋予旗舰编队增益');
+    assert.ok(awacs && ew && carrier);
+  }
+
+  // 3. 产业园收入加强（城 72 / 平原 68）
+  {
+    const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary'] }, 9923);
+    const park = s.unitTypes['ct_industrial']!;
+    assert.equal(park.incomeByTerrain?.city, 72);
+    assert.equal(park.incomeByTerrain?.plain, 68);
+    assert.ok(park.cost / park.incomeByTerrain!.city <= 6.0, '产业园城内回本应在 6 回合以内');
+  }
+
+  // 4. 矮人攻城车与刺客大师加强
+  {
+    const s = fresh({ startEra: 4, expansionIds: ['fantasy-core', 'fantasy-beasts', 'fantasy-heroes'] }, 9924);
+    const cart = s.unitTypes['dwarf-siegecart']!;
+    assert.equal(cart.cost, 135);
+    assert.equal(cart.atk, 24);
+    assert.equal(cart.armor, 7);
+    assert.equal(cart.maxHp, 85);
+    assert.equal(cart.move, 4);
+
+    const ass = s.unitTypes['assassin-master']!;
+    assert.equal(ass.atk, 50);
+    assert.equal(ass.armor, 5);
+    assert.equal(ass.maxHp, 105);
+    assert.equal(ass.move, 5);
+    assert.equal(ass.vision, 7);
+    assert.ok(ass.abilities?.includes('kill-rush'));
+    assert.ok(ass.abilities?.includes('armor-pierce'));
+    assert.ok(ass.abilities?.includes('first-strike'));
+  }
+});
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

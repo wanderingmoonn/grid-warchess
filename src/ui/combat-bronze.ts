@@ -1,0 +1,25 @@
+import { close, ranged } from './combat-joints.ts';
+
+export const bronzeMoves = [
+  close('militia', 18, 1.13, 1.04),
+  close('ge', 17, 1.24, 1.08),
+  close('scout', 14, 0.84, 0.89),
+  close('farmer', 14, 1.22, 0.95, 0.19),
+  close('herder', 13, 1.18, 1, 0.19),
+  close('laborer', 13, 1.32, 1.04, 0.22),
+  close('anc_axeman', 14, 1.34, 1.18, 0.33),
+  close('anc_skirmisher', 17, 1.08, 1.02),
+  close('anc_engineer', 13, 1.26, 1.04, 0.23),
+  close('anc_chariot', 21, 1.22, 1.15, 0.32),
+  close('anc_standard', 21, 1.35, 1.13, 0.21),
+  close('anc_ram', 22, 1.48, 1.22, 0.355),
+  close('boat', 15, 1.11, 1.04),
+  close('anc_trireme', 18, 1.38, 1.14, 0.31),
+  ranged('anc_slinger', 'stone', [7, -23], 1.11, 0.64, [16, -21]),
+  ranged('anc_javelineer', 'javelin', [20, -16], 1.09, 0.54),
+  ranged('anc_nubian', 'arrow', [7, -18], 1.19, 0.65, [15, -14]),
+  ranged('tower', 'arrow', [6, -21], 0.6, 0.56),
+  ranged('anc_watchtower', 'arrow', [5, -30], 0.68, 0.65),
+  ranged('camp', 'javelin', [9, -7], 0.57, 0.34),
+  ranged('mill', 'stone', [8, -7], 0.54, 0.38),
+];

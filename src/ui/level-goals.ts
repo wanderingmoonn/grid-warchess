@@ -9,19 +9,21 @@
  *      不用另写失败条件。
  */
 
-import { UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
 import { goalText, type LevelDef, type LevelGoal, type LevelZone } from '../core/level.ts';
-import { bindZoneDrag, cityLookup, gridFromRows, renderLevelGrid } from './level-grid.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import type { PlayerId } from '../core/types.ts';
+import { bindGridCoords, bindZoneDrag, centerZone, levelGrid, renderLevelGrid, zoneText } from './level-grid.ts';
+import { esc, levelOptions } from './level-html.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 const KIND_NAME: Record<string, string> = {
   survive: '守住一段时间',
   escort: '把兵送到某处',
-  assassinate: '消灭某个目标',
+  killTarget: '击杀目标',
+  keepTarget: '保护目标',
   gold: '攒到指定金币',
+  takeCity: '打下某座城',
+  waxBelow: '到点时蜡像少于 N 只',
 };
 
 export interface LevelGoalsOptions {
@@ -30,27 +32,12 @@ export interface LevelGoalsOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : ''));
-
 export function openLevelGoals(opts: LevelGoalsOptions): void {
   const level = opts.level;
-  const w = level.map.w;
-  const h = level.map.h;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEAT_ORDER.slice(0, seatCount);
-  const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(
-    {
-      A: level.map.citiesA,
-      B: level.map.citiesB,
-      ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-      ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-    },
-    2,
-  );
-  const catalog = { ...UNIT_TYPES, ...(level.units ?? {}) };
-  const unitList = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
+  const board = levelGrid(level);
+  const { w, h } = board;
+  const { seats, catalog, unitOptions: unitList, seatOptions: seatOpts, unitOptionsHtml: unitOpts } = levelOptions(level);
+  const seatCount = seats.length;
 
   let goals: LevelGoal[] = structuredClone(level.goals ?? []);
   /** 正在给第几条选护送区 */
@@ -102,28 +89,20 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   const pickHintEl = q<HTMLDivElement>('[data-pick-hint]');
   const footEl = q<HTMLDivElement>('[data-foot]');
 
-  const centerZone = (): LevelZone => ({ x0: Math.floor(w / 2), y0: Math.floor(h / 2), x1: Math.floor(w / 2), y1: Math.floor(h / 2) });
-
-  const seatOpts = (cur: PlayerId | undefined): string =>
-    seats.map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`).join('');
-
-  const unitOpts = (cur: string | undefined, allowAny: boolean): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何兵种</option>` : ''}${unitList
-      .map((d) => `<option value="${esc(d.id)}" ${cur === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
-      .join('')}`;
-
   const defaultGoal = (kind: LevelGoal['kind']): LevelGoal => {
-    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone() };
-    if (kind === 'assassinate') {
+    if (kind === 'escort') return { kind: 'escort', seat: seats[0] ?? 'A', zone: centerZone(w, h) };
+    if (kind === 'killTarget' || kind === 'keepTarget') {
       const target = unitList.find((d) => d.summonedOnly === true)?.id;
       return {
-        kind: 'assassinate',
-        winner: seats[0] ?? 'A',
-        loser: seats[1] ?? 'B',
+        kind,
+        seat: seats[0] ?? 'A',
         ...(target ? { unitType: target } : {}),
       };
     }
     if (kind === 'gold') return { kind: 'gold', seat: seats[0] ?? 'A', amount: 300 };
+    if (kind === 'takeCity') {
+      return { kind: 'takeCity', seat: seats[0] ?? 'A', target: seats[1] ?? 'B', which: 'strongest' };
+    }
     return { kind: 'survive', seat: seats[0] ?? 'A', untilTurn: 20 };
   };
 
@@ -132,7 +111,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       <select class="level-mini-select" data-kind="${i}">${Object.entries(KIND_NAME)
         .map(([k, n]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${esc(n)}</option>`)
         .join('')}</select>
-      <label class="level-goal-group" title="同一组的条件要**全部**满足才算赢；不同组之间是或">
+      <label class="level-goal-group" title="同一组的条件要全部满足才算赢；不同组之间是或">
         第 <input type="number" class="level-mini-num" min="1" max="9" data-group="${i}" value="${
           g.group ?? 1
         }"> 组
@@ -161,15 +140,42 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
           <input type="number" class="level-mini-num" min="1" max="99999" data-amount="${i}" value="${g.amount}">
           金币<span class="field-hint">（看的是当前钱包，花钱会把它推远）</span>
         </span>`;
-    } else {
+    } else if (g.kind === 'waxBelow') {
       body = `<span class="level-when-arg">
-          <select class="level-mini-select" data-winner="${i}">${seatOpts(g.winner)}</select>
-          消灭
-          <select class="level-mini-select" data-loser="${i}">${seatOpts(g.loser)}</select>
+          <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
+          到第
+          <input type="number" class="level-mini-num" min="1" max="999" data-after="${i}" value="${g.afterTurn}">
+          次行动时，全场「增殖蜡像」少于
+          <input type="number" class="level-mini-num" min="1" max="999" data-max="${i}" value="${g.max}">
+          只
+        </span>`;
+    } else if (g.kind === 'takeCity') {
+      /*
+       * 打下某座城（2026-12-08）。编辑器里只让选"谁打谁、打哪座"，
+       * 具体是哪座城由地图上的城位和时代决定——不在这一行里画。
+       */
+      body = `<span class="level-when-arg">
+          <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
+          打下
+          <select class="level-mini-select" data-target="${i}">${seatOpts(g.target ?? g.seat)}</select>
           的
+          <select class="level-mini-select" data-which="${i}">
+            <option value="strongest"${g.which === 'strongest' || !g.which ? ' selected' : ''}>时代最高那座</option>
+            <option value="weakest"${g.which === 'weakest' ? ' selected' : ''}>时代最低那座</option>
+            <option value="all"${g.which === 'all' ? ' selected' : ''}>全部（清零才算赢）</option>
+          </select>
+          <span class="field-hint">（城塌了或被占了都算）</span>
+        </span>`;
+    } else if (g.kind === 'killTarget' || g.kind === 'keepTarget') {
+      body = `<span class="level-when-arg">
+          <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
+          ${g.kind === 'killTarget' ? '去消灭' : '保住'}
           <select class="level-mini-select" data-unit="${i}">${unitOpts(g.unitType, true)}</select>
           <input class="level-say-input" data-label="${i}" value="${esc(g.label ?? '')}" placeholder="叫它什么（顶栏会显示，比如「守将」）">
+          <span class="field-hint">${g.kind === 'killTarget' ? '（打死它这一席赢）' : '（它死光这一席输）'}</span>
         </span>`;
+    } else {
+      body = '';
     }
 
     return `<div class="level-event-card level-goal-card" data-goal="${i}">
@@ -186,9 +192,11 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   }
 
   function previewText(g: LevelGoal): string {
-    const who = g.kind === 'assassinate' ? `（${SEAT_NAME[g.winner] ?? g.winner}赢）` : `（${SEAT_NAME[g.seat] ?? g.seat}赢）`;
+    const who = g.kind === 'keepTarget'
+      ? `（输：${SEAT_NAME[g.seat] ?? g.seat}）`
+      : `（${SEAT_NAME[g.seat] ?? g.seat}赢）`;
     let extra = '';
-    if (g.kind === 'assassinate' && g.unitType) {
+    if ((g.kind === 'killTarget' || g.kind === 'keepTarget') && g.unitType) {
       const def = catalog[g.unitType];
       // 只提示、不拦：作者可能就是想让对面"再也补不出来"（比如把它唯一的城打掉）
       if (def && def.summonedOnly !== true) {
@@ -197,15 +205,6 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
     }
     const grp = (g.group ?? 1) > 1 ? `　· 第 ${g.group} 组（与同组条件同时满足）` : '';
     return `${goalText(g)}${who}${extra}${grp}`;
-  }
-
-  function zoneText(z: LevelZone): string {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
-    const cells = (x1 - x0 + 1) * (y1 - y0 + 1);
-    return `${x0},${y0} → ${x1},${y1}（${cells} 格）`;
   }
 
   function renderList(): void {
@@ -234,21 +233,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
 
   function renderMap(): void {
     const zone = preview ?? (picking !== null && goals[picking]?.kind === 'escort' ? (goals[picking] as { zone: LevelZone }).zone : null);
-    const inZone = (x: number, y: number): boolean =>
-      !!zone &&
-      x >= Math.min(zone.x0, zone.x1) &&
-      x <= Math.max(zone.x0, zone.x1) &&
-      y >= Math.min(zone.y0, zone.y1) &&
-      y <= Math.max(zone.y0, zone.y1);
-
-    renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      extraClass: (x, y) => (inZone(x, y) ? 'is-selected' : ''),
-    });
+    renderLevelGrid(canvasEl, { ...board, selectedZone: zone });
     pickStateEl.textContent = picking !== null ? '正在框选「送到哪里」…' : '';
   }
 
@@ -258,10 +243,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   };
 
   /* ---- 地图：拖框选护送区 ---- */
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = (ev.target as HTMLElement).closest<HTMLElement>('[data-x]');
-    if (cell) coordEl.textContent = `第 ${cell.dataset.x}, ${cell.dataset.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   bindZoneDrag(canvasEl, {
     enabled: () => picking !== null,
@@ -281,6 +263,17 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
   });
 
   /* ---- 表单 ---- */
+  // 输入时先保存，失焦重绘时再刷新摘要。金额和回合数各自的表单字段都要读到。
+  const updateGoalNumber = (el: HTMLElement): boolean => {
+    const index = el.getAttribute('data-until') ?? el.getAttribute('data-amount');
+    if (index === null) return false;
+    const g = goals[Number(index)];
+    const value = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
+    if (g?.kind === 'survive') g.untilTurn = value;
+    if (g?.kind === 'gold') g.amount = Math.min(99999, value);
+    return true;
+  };
+
   mask.addEventListener('input', (ev) => {
     const el = ev.target as HTMLElement;
     const groupAttr = el.getAttribute('data-group');
@@ -296,19 +289,11 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       renderList();
       return;
     }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number((el as HTMLInputElement).value) || 1));
-      if (g && g.kind === 'gold') {
-        g.amount = Math.max(1, Math.min(99999, Math.round(Number((el as HTMLInputElement).value) || 1)));
-      }
-      return;
-    }
+    if (updateGoalNumber(el)) return;
     const label = el.getAttribute('data-label');
     if (label !== null) {
       const g = goals[Number(label)];
-      if (g && g.kind === 'assassinate') {
+      if (g && (g.kind === 'killTarget' || g.kind === 'keepTarget')) {
         const v = (el as HTMLInputElement).value.trim();
         if (v) g.label = v;
         else delete g.label;
@@ -329,40 +314,43 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
     const seat = el.getAttribute('data-seat');
     if (seat !== null) {
       const g = goals[Number(seat)];
-      if (g && (g.kind === 'survive' || g.kind === 'escort' || g.kind === 'gold')) g.seat = val as PlayerId;
+      if (g && (g.kind === 'survive' || g.kind === 'escort' || g.kind === 'gold' || g.kind === 'takeCity'
+        || g.kind === 'killTarget' || g.kind === 'keepTarget')) {
+        g.seat = val as PlayerId;
+      }
+      renderList();
+      return;
+    }
+    /* 打下某座城：目标方 */
+    const target = el.getAttribute('data-target');
+    if (target !== null) {
+      const g = goals[Number(target)];
+      if (g && g.kind === 'takeCity') g.target = val as PlayerId;
+      renderList();
+      return;
+    }
+    /* 打下某座城：打哪一座（时代最高 / 最低 / 全部）*/
+    const which = el.getAttribute('data-which');
+    if (which !== null) {
+      const g = goals[Number(which)];
+      if (g && g.kind === 'takeCity') {
+        if (val === 'strongest' || val === 'weakest' || val === 'all') g.which = val;
+        else delete g.which;
+      }
       renderList();
       return;
     }
     const unit = el.getAttribute('data-unit');
     if (unit !== null) {
       const g = goals[Number(unit)];
-      if (g && (g.kind === 'escort' || g.kind === 'assassinate')) {
+      if (g && (g.kind === 'escort' || g.kind === 'killTarget' || g.kind === 'keepTarget')) {
         if (val) g.unitType = val;
         else delete g.unitType;
       }
       renderList();
       return;
     }
-    const winner = el.getAttribute('data-winner');
-    if (winner !== null) {
-      const g = goals[Number(winner)];
-      if (g && g.kind === 'assassinate') g.winner = val as PlayerId;
-      renderList();
-      return;
-    }
-    const loser = el.getAttribute('data-loser');
-    if (loser !== null) {
-      const g = goals[Number(loser)];
-      if (g && g.kind === 'assassinate') g.loser = val as PlayerId;
-      renderList();
-      return;
-    }
-    const until = el.getAttribute('data-until');
-    if (until !== null) {
-      const g = goals[Number(until)];
-      if (g && g.kind === 'survive') g.untilTurn = Math.max(1, Math.round(Number(val) || 1));
-      renderList();
-    }
+    if (updateGoalNumber(el)) renderList();
   });
 
   mask.addEventListener('click', (ev) => {
@@ -418,12 +406,12 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
       return;
     }
     if (act === 'apply') {
-      // 只拦"必然永远不成立"的那一种：斩首目标根本不存在
+      // 只拦"必然永远不成立"的那一种：目标兵种根本不存在
       const broken = goals.filter(
-        (g) => g.kind === 'assassinate' && !!g.unitType && !catalog[g.unitType],
+        (g) => (g.kind === 'killTarget' || g.kind === 'keepTarget') && !!g.unitType && !catalog[g.unitType],
       );
       if (broken.length > 0) {
-        footEl.textContent = '有一条「消灭某个目标」选中的兵种在这一局不存在，先换一个。';
+        footEl.textContent = '有一条「击杀目标 / 保护目标」选中的兵种在这一局不存在，先换一个。';
         return;
       }
       const next: LevelDef = { ...level };

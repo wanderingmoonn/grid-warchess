@@ -765,11 +765,11 @@ export function planCtxOf(
     view,
     me,
     era: eraOf(me),
-    foeEra: Math.max(1, ...view.cities.filter((c) => c.owner !== me).map((c) => c.owner).map(eraOf)),
+    foeEra: Math.max(1, ...view.cities.flatMap((c) => c.owner && c.owner !== me ? [eraOf(c.owner)] : [])),
     army: armySize(view, me),
     foeArmy: Math.max(0, ...view.cities
       .filter((c) => c.owner !== me)
-      .map((c) => c.owner)
+      .flatMap((c) => c.owner ? [c.owner] : [])
       .filter((p, i, a) => a.indexOf(p) === i)
       .map((p) => armySize(view, p))),
     income: incomeOf(view, me),

@@ -48,7 +48,7 @@ export const SPIRIT_CULTIVATOR: UnitTypeDef = {
   layer: 'air',
   flight: true, 
   summonedOnly: true,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [SPIRIT_REBIRTH_SKILL],
 };
 export const CULTIVATOR: UnitTypeDef = {
@@ -64,7 +64,7 @@ export const CULTIVATOR: UnitTypeDef = {
   maxHp: 20,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'], 
+  traits: { 'cultivation:trueDamage': 0 },
 };
 export const SWORD_CULTIVATOR: UnitTypeDef = {
   id: UNIT_IDS.SWORD_CULTIVATOR,
@@ -79,7 +79,7 @@ export const SWORD_CULTIVATOR: UnitTypeDef = {
   maxHp: 20,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'], 
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [SWORD_SWEEP_SKILL],
 };
 
@@ -91,7 +91,6 @@ export const SWORD_CULTIVATOR: UnitTypeDef = {
  * 结果是它前期能顶、后期也能打人，但永远比同伴慢半步、近一格。
  *
  * `body-ward`（金刚不坏）是它的招牌：挨打时按剩余血量减免 30%~50%，
- * 真元与持续伤害不受影响——所以炼气士和剑修天然克它。
  *
  * 30 点基础血不是拍的：同代剑修 20、长枪兵 40，体修夹在中间；
  * 它没有额外的生命成长系数，靠的是减免，所以基础值要给够。
@@ -109,14 +108,15 @@ export const BODY_CULTIVATOR: UnitTypeDef = {
   maxHp: 30,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage', 'body-ward'],
+  traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['body-ward'],
 };
 
 /**
  * 魔修（时代 3）：靠血祭炼化生灵的一支。
  *
  * 它**不走常规修炼路**：打坐只有 1 点（见 progression.ts 的 getExpGrowth），
- * 击杀历练也被关掉（hooks.ts 的 onUnitKilled），全部修为来自「血祭」——
+ * 历练转化效率只有 0.5（stats.ts 的 drillConvOf），主要修为来自「血祭」——
  * 那条路的经验绕过了每回合击杀上限，所以不能再叠一份击杀经验。
  *
  * 代价是实打实的：打坐几乎不涨，血祭每次减 1 年寿元，而且折算率随境界下降
@@ -138,7 +138,7 @@ export const BLOOD_CULTIVATOR: UnitTypeDef = {
   maxHp: 22,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
   skills: [BLOOD_RITE_SKILL],
 };
 
@@ -170,7 +170,7 @@ export const SOUL_CULTIVATOR: UnitTypeDef = {
   maxHp: 24,
   range: 1,
   vision: 3,
-  abilities: ['qi-true-damage'],
+  traits: { 'cultivation:trueDamage': 0 },
 };
 
 export const SERVANT: UnitTypeDef = {
@@ -270,7 +270,7 @@ export const SPIRIT_TOWER: UnitTypeDef = {
   armor: 2,
   maxHp: 28,
   range: 4,
-  vision: 5,
+  vision: 6,
   autoAttack: true,
   burst: 0,
   skills: [TOWER_CHARGE_SKILL]
@@ -289,7 +289,7 @@ export const SPIRIT_FIELD: UnitTypeDef = {
   armor: 2,
   maxHp: 30,
   range: 1,
-  vision: 2,
+  vision: 3,
   yield: { [GOLD]: 6, [SPIRIT_STONE]: 1 },
   yieldByTerrain: {
     plain:  { [GOLD]: 11, [SPIRIT_STONE]: 1 }, // 平原偏金币
@@ -311,7 +311,7 @@ export const SPIRIT_MINE: UnitTypeDef = {
   armor: 4,
   maxHp: 45,
   range: 1,
-  vision: 2,
+  vision: 3,
   yield: { [GOLD]: 5, [SPIRIT_STONE]: 1 },
   yieldByTerrain: {
     hill: { [GOLD]: 5, [SPIRIT_STONE]: 5 },
@@ -344,7 +344,7 @@ export const SILENT_PAVILION: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 1,
-  vision: 3,
+  vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
 };
 
@@ -376,7 +376,7 @@ export const ALCHEMY_FURNACE: UnitTypeDef = {
   armor: 2,
   maxHp: 50,
   range: 1,
-  vision: 2,
+  vision: 3,
 };
 
 // ── 藏经阁（2026-11-08）────────────────────────────
@@ -398,6 +398,9 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   short: '经',
   era: 3,
   category: 'building',
+  /* 书架 2 格（藏书物品 `book` 槽） */
+  /* 书架 2 格（`LIBRARY_BOOK_SLOTS`，与 items.ts 同值；这里写字面量避免 units.ts ↔ items.ts 循环导入） */
+  slots: { book: 2 },
   cost: 120,
   costRes: { 'spirit-stone': 10 },
   // 执事每回合 18 点 → 两回合立起来。藏书楼不该比宗门还难盖
@@ -407,7 +410,7 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   armor: 3,
   maxHp: 60,
   range: 1,
-  vision: 3,
+  vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
 };
 
@@ -438,7 +441,7 @@ export const SECT: UnitTypeDef = {
   armor: 5,
   maxHp: 120,
   range: 1,
-  vision: 4,
+  vision: 5,
   /*
    * 名单写死四条流派，能不能招由 `produceBlocked` 按"相邻师父"判。
    *
@@ -476,7 +479,7 @@ export const SPIRIT_SPRING: UnitTypeDef = {
   armor: 5,
   maxHp: 70,
   range: 1,
-  vision: 3,
+  vision: 4,
   skills: [SPRING_SURGE_SKILL],
 };
 
@@ -507,7 +510,7 @@ export const FORGE_1: UnitTypeDef = {
   armor: 4,
   maxHp: 90,
   range: 0,
-  vision: 3,
+  vision: 4,
   // 炉子自己可以建在林子里：站在森林格上，脚下那格就算"挨着森林"
   buildOn: ['plain', 'hill', 'forest'],
   produce: {
@@ -529,7 +532,7 @@ export const FORGE_2: UnitTypeDef = {
   armor: 5,
   maxHp: 120,
   range: 0,
-  vision: 3,
+  vision: 4,
   buildOn: ['plain', 'hill', 'forest'],
   // 多认一样：水边（或灵泉旁）的寒水镜
   produce: {
@@ -551,7 +554,7 @@ export const FORGE_3: UnitTypeDef = {
   armor: 6,
   maxHp: 150,
   range: 0,
-  vision: 4,
+  vision: 5,
   buildOn: ['plain', 'hill', 'forest'],
   produce: {
     units: [
@@ -804,7 +807,7 @@ export const KILL_FORMATION: UnitTypeDef = {
   armor: 4,
   maxHp: 30,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-kill'],
 };
 
@@ -822,7 +825,7 @@ export const SEAL_FORMATION: UnitTypeDef = {
   armor: 5,
   maxHp: 34,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-seal'],
 };
 
@@ -840,7 +843,7 @@ export const TELEPORT_FORMATION: UnitTypeDef = {
   armor: 4,
   maxHp: 32,
   range: 1,
-  vision: 3,
+  vision: 4,
   // 只有主动技能，没有被动光环：它的价值全在"能把兵搬到哪"
   skills: [TELEPORT_SKILL],
 };
@@ -867,7 +870,7 @@ export const GUARD_FORMATION: UnitTypeDef = {
   armor: 6,
   maxHp: 80,
   range: 1,
-  vision: 2,
+  vision: 3,
   abilities: ['formation-guardian'],
 };
 
@@ -936,7 +939,7 @@ export const MIAO_MEN: UnitTypeDef = {
   armor: 4,
   maxHp: 60,
   range: 1,
-  vision: 4,
+  vision: 5,
 };
 
 /**
@@ -957,5 +960,5 @@ export const HUN_DENG: UnitTypeDef = {
   armor: 2,
   maxHp: 40,
   range: 1,
-  vision: 4,
+  vision: 5,
 };

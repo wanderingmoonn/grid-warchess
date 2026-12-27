@@ -32,7 +32,7 @@
  *   · 额外攻击**拦得住**：`modifyAttacks` 决定这一回合能有几次攻击，
  *     E 不够就不给第二次。
  *   · 首击、技能**拦不住**：`doAttack` 在第一次攻击时把次数兜底成 `max(1, …)`，
- *     `doHeroSkill` 只看冷却/充能，两处都没有扩展的否决位。所以这两件事
+ *     `castSkill` 只看冷却/充能，两处都没有扩展的否决位。所以这两件事
  *     照常发生，但**账要记**：超支的部分变成"透支"，下个回合从池里先扣掉。
  *     与其假装拦住（把伤害改成 0），不如把"透支"写成规则——玩家看得懂，
  *     也不会出现"我明明没 E 了却打空了"这种说不清的结果。
@@ -304,7 +304,16 @@ export interface ApLedger {
  * 正是靠这一点，在整个对面回合里都还挂着。
  */
 function ledgerTurn(s: GameState, u: Unit): number {
-  return u.owner === s.current ? s.turn : s.turn - 1;
+  if (u.owner === s.current) return s.turn;
+  /*
+   * 2026-12-18 第 8 节（C5）：这个扩展包很久没人维护了。原来这里是 `s.turn - 1`，
+   * 意思是"上一手一定是对方"——两人局成立，3 人局不成立（A 的账开在 turn=1，
+   * 到了 C 的回合 s.turn=3，`s.turn - 1 = 2` 对不上 A 的 `mark.turn=1`，会被读成"没开账"）。
+   * 修法很省事：**用这个单位自己上次开账那一刻的 `mark.turn`**——它记的就是开账时的
+   * `s.turn`，不管中间隔了几个席位都对得上。没开过账（刚招出来）就退回满池。
+   */
+  const mark = readMark(u);
+  return mark !== undefined ? mark.turn : s.turn - 1;
 }
 
 /**

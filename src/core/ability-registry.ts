@@ -15,10 +15,13 @@ import type { AbilityDef } from './abilities.ts';
 import type { 
   AbilityHooks, 
   AuraSpec,
-  Staged 
+  BaseStatKey,
+  Staged,
+  StatItem
 } from './ability-hooks.ts';
 import { EXPANSIONS } from './expansions.ts';
-import type { Terrain, UnitTypeDef } from './types.ts';
+import type { Terrain, Unit, UnitTypeDef } from './types.ts';
+import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -28,6 +31,13 @@ for (const e of EXPANSIONS) {
     if (!byId.has(a.id)) byId.set(a.id, a);
   }
 }
+
+/**
+ * 给扩展用：把"按 id 查能力定义"注入到收容包（其文件不能自己 import 本模块——
+ * 本模块顶层遍历 EXPANSIONS，而 EXPANSIONS 正在导入收容包，会形成循环）。
+ * 2026-12-19：信息深度比较（收容物侧）要按 id 查 `AbilityDef.infoDepth`。
+ */
+injectAbilityLookup((id) => byId.get(id));
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。
@@ -109,6 +119,25 @@ export function hooksFor(def: UnitTypeDef | undefined, extra?: string[]): Abilit
   return frozen;
 }
 
+export function applyBaseStatModifiers(
+  def: UnitTypeDef,
+  unit: Unit,
+  key: BaseStatKey,
+  value: number,
+  items?: StatItem[],
+): number {
+  const ids = def.abilities ?? [];
+  for (const [index, id] of ids.entries()) {
+    const modifier = byId.get(id)?.hooks?.baseStats?.[key];
+    if (!modifier || ids.indexOf(id) !== index) continue;
+    const adjusted = modifier.modify(def, unit, value);
+    if (adjusted === undefined) continue;
+    items?.push({ label: modifier.label, delta: adjusted - value });
+    value = adjusted;
+  }
+  return value;
+}
+
 /**
  * 这个兵种站在各种地形上能多拿多少护甲（来自 terrainArmor 声明）。
  *
@@ -139,10 +168,19 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
   def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter',
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious',
   extra?: string[],
 ): boolean {
   return hooksFor(def, extra).some((h) => h[flag] === true);
+}
+
+/** 此单位可免疫的最高负面状态等级（0 = 不免疫） */
+export function immuneDebuffTierOf(def: UnitTypeDef | undefined, extra?: string[]): number {
+  let max = 0;
+  for (const h of hooksFor(def, extra)) {
+    if (h.immuneDebuffTier && h.immuneDebuffTier > max) max = h.immuneDebuffTier;
+  }
+  return max;
 }
 
 /** 带时机的钩子字段名 */

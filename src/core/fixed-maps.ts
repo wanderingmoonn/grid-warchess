@@ -27,6 +27,7 @@
  */
 
 import { MAP_TERRAIN_CHARS } from './mapgen.ts';
+import type { ExtraSeat, PlayerId } from './types.ts';
 
 /** 一份固定地图 */
 export interface FixedMap {
@@ -41,6 +42,13 @@ export interface FixedMap {
   citiesA: MapPoint[];
   /** 乙方（蓝方）城的左上角 */
   citiesB: MapPoint[];
+  /**
+   * 第 3~6 席的城位（2026-12-01）。
+   *
+   * A/B 用上面两个字段，其余席位在这里按 `{ C: [...], D: [...] }` 写。
+   * 不写就是两/三人局——老地图文件一个字都不用改。
+   */
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   author?: string;
   /** 上传时间（ISO 或时间戳字符串），内置图为空 */
   createdAt?: string;
@@ -59,6 +67,26 @@ export interface FixedMap {
 export interface MapPoint {
   x: number;
   y: number;
+  /**
+   * **这一座城自己的时代**（2026-12-08 加的，可选）。
+   *
+   * 不写＝跟着 `setup.startEra`（老地图全是这种，一个字都不用改）。
+   *
+   * ── 为什么需要它 ────────────────────────────────────────────────
+   *
+   * 城的 `era` 本来就是逐城独立的（收入、可造兵种、升级都读它），
+   * 但**建局时所有城被统一写成同一个数**，所以"一关里两座敌城时代不同"
+   * 写不出来。
+   *
+   * 用户 2026-12-08 写 3-3 时要求：「敌方的 2 个城市也不一定全是时代 3 的城市，
+   * 可以一个时代 3 一个时代 2」——一座火器大军城、一座铁器经济城。
+   * 这不是"随便设个数"，而是那一关的核心结构：**两座城的威胁程度天然不同**，
+   * 玩家一眼能看出哪座是钱袋子、哪座是要命的。
+   *
+   * `seats.cityEra` 管的是"整席"，这里管的是"这一座"，粒度更细。
+   * 两者都有时**以这里为准**（更具体的那条说了算）。
+   */
+  era?: number;
 }
 
 /**
@@ -100,6 +128,24 @@ export const TERRAIN_CHARS: string = MAP_TERRAIN_CHARS;
 
 /** 给界面用的一句话图例（跟着上面那份自动对齐，别再手写一遍） */
 export const TERRAIN_LEGEND = `（可用字符：${TERRAIN_CHARS.split('').join(' ')}）`;
+
+/** 只保留可用坐标和合法的逐城时代。地图和关卡追加的城位使用同一份白名单。 */
+export function normalizeMapPoints(list: unknown): MapPoint[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((p) => {
+      const src = p as MapPoint;
+      const point: MapPoint = {
+        x: Math.round(Number(src?.x)),
+        y: Math.round(Number(src?.y)),
+      };
+      // 时代无效时交给席位和开局配置决定。
+      const era = Math.round(Number(src?.era));
+      if (Number.isFinite(era) && era >= 1 && era <= 8) point.era = era;
+      return point;
+    })
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+}
 
 /**
  * 校验一份"来路不明"的地图数据。
@@ -154,14 +200,15 @@ export function validateFixedMap(
     }
   }
 
-  const norm = (list: unknown): MapPoint[] => {
-    if (!Array.isArray(list)) return [];
-    return list
-      .map((p) => ({ x: Math.round(Number((p as MapPoint)?.x)), y: Math.round(Number((p as MapPoint)?.y)) }))
-      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-  };
-  const citiesA = norm(obj.citiesA);
-  const citiesB = norm(obj.citiesB);
+  const citiesA = normalizeMapPoints(obj.citiesA);
+  const citiesB = normalizeMapPoints(obj.citiesB);
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const rawExtra = (obj.cities ?? {}) as Record<string, unknown>;
+  for (const seat of ['C', 'D', 'E', 'F'] as const) {
+    const list = normalizeMapPoints(rawExtra[seat]);
+    if (list.length > 0) extraCities[seat] = list;
+  }
+  const allCities = [...citiesA, ...citiesB, ...Object.values(extraCities).flat()];
   if (citiesA.length === 0 && !allowEmpty.has('A')) errors.push('甲方一座城都没有（citiesA）');
   if (citiesB.length === 0 && !allowEmpty.has('B')) errors.push('乙方一座城都没有（citiesB）');
   if (citiesA.length > 8 || citiesB.length > 8) errors.push('每方最多 8 座城');
@@ -178,7 +225,7 @@ export function validateFixedMap(
    * 开「城郭」变 3×3 时可能溢出，那一步在 setup 里按棋盘边长夹一次（物理约束，
    * 不是政策），见 `clampCityInto`。
    */
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     if (c.x < 0 || c.y < 0 || c.x + 2 > w || c.y + 2 > h) {
       errors.push(
         `城位 (${c.x}, ${c.y}) 超出棋盘了：2×2 的城左上角最多到 ${w - 2}, ${h - 2}`,
@@ -188,7 +235,7 @@ export function validateFixedMap(
   }
   // 城与城不许叠：两份地图叠在一起会出"同一格两个城"的崩坏
   const seen = new Set<string>();
-  for (const c of [...citiesA, ...citiesB]) {
+  for (const c of allCities) {
     const k = `${c.x},${c.y}`;
     if (seen.has(k)) {
       errors.push(`两座城叠在 (${c.x}, ${c.y}) 上了`);
@@ -209,6 +256,7 @@ export function validateFixedMap(
       rows,
       citiesA,
       citiesB,
+      ...(Object.keys(extraCities).length > 0 ? { cities: extraCities } : {}),
       author: typeof obj.author === 'string' ? obj.author.slice(0, 24) : undefined,
       createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : undefined,
       source: obj.source === 'builtin' ? 'builtin' : 'user',
@@ -484,3 +532,34 @@ export function mapStats(map: FixedMap): Record<string, number> {
  * 城会变大，而地图数据一个字都不用改。
  */
 export const DEFAULT_CITY_SIZE = 2;
+
+export interface CityHit {
+  seat: PlayerId;
+  origin: MapPoint;
+}
+
+/**
+ * 把"每家几座城"摊成"每一格属于谁"。
+ *
+ * 每次重画都算一遍是有意的：格子总数最多 40×40，而城的数量个位数，
+ * 相比维护一份"增量更新"的索引，重算更不容易出错。
+ */
+export function cityLookup(
+  cities: Partial<Record<PlayerId, MapPoint[]>>,
+  size = DEFAULT_CITY_SIZE,
+): (x: number, y: number) => CityHit | null {
+  const cells: Array<CityHit & { x: number; y: number }> = [];
+  for (const [seat, list] of Object.entries(cities)) {
+    for (const c of list ?? []) {
+      for (let dy = 0; dy < size; dy += 1) {
+        for (let dx = 0; dx < size; dx += 1) {
+          cells.push({ seat: seat as PlayerId, origin: c, x: c.x + dx, y: c.y + dy });
+        }
+      }
+    }
+  }
+  return (x, y) => {
+    const hit = cells.find((c) => c.x === x && c.y === y);
+    return hit ? { seat: hit.seat, origin: hit.origin } : null;
+  };
+}

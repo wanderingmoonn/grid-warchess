@@ -30,7 +30,7 @@ const GAMES = Number(argOf('games', '4'));
 const SIZE = Number(argOf('size', '24'));
 const ERA = Number(argOf('era', '1'));
 const CAP = Number(argOf('cap', '160'));
-const EXP = argOf('exp', 'cultivation,naval,armor-era7').split(',').filter(Boolean);
+const EXP = argOf('exp', 'cultivation,naval,pack-contemporary,armor-era7').split(',').filter(Boolean);
 
 /**
  * 要数的东西。**按内容分组**，加新链时往这里加一行就够——

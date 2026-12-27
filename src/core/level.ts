@@ -26,13 +26,55 @@
  * 到那时候"来源"会多一种（玩家上传），但"进局面的是一份快照"这条不变。
  */
 
-import { validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
-import { expansionById } from './expansions.ts';
+import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
+import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
+import { itemDefOf } from './items.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
+import { TERRAIN_DEFS } from './terrain-defs.ts';
+import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
+import { containment01Evac } from '../levels/containment-01-evac.ts';
+import { containment02Wax } from '../levels/containment-02-wax.ts';
+/*
+ * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
+ *
+ * 为什么不走 `registerLevelSource` 再注册一遍：那要多一份"注册"的概念
+ * （谁注册、什么时候注册、注册了会不会重复）。拆完之后数据文件不依赖任何东西，
+ * 直接 import 就行。这是 2026-12-05 那次拆分的全部意义。
+ */
+import { basics as tutorialBasics } from './tutorial-basics.ts';
+import { crossing as tutorialCrossing } from './tutorial-crossing.ts';
+import { build as tutorialBuild } from './tutorial-build.ts';
+import { supply as tutorialSupply } from './tutorial-supply.ts';
+import { mainFord } from '../levels/main-01-ford.ts';
+import { mainCounter } from '../levels/main-02-counter.ts';
+import { musouLoneScout } from '../levels/musou-01-lone-scout.ts';
+import { musouTwinCrossings } from '../levels/musou-02-twin-crossings.ts';
+import { musouDesertCommand } from '../levels/musou-03-desert-command.ts';
+import { musouStoneHarbor } from '../levels/musou-04-stone-harbor.ts';
+import { musouDragonVale } from '../levels/musou-05-dragon-vale.ts';
+/* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
+import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
+import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
+import { mainCh2Hold } from '../levels/main-ch2-02b-hold.ts';
+import { mainCh2Duel } from '../levels/main-ch2-03-duel.ts';
+import { mainCh2Stronghold } from '../levels/main-ch2-04-stronghold.ts';
+import { mainCh3FirstContact } from '../levels/main-ch3-01-contact.ts';
+import { mainCh3Assault } from '../levels/main-ch3-02a-assault.ts';
+import { mainCh3HoldBridge } from '../levels/main-ch3-02b-hold-bridge.ts';
+import { mainCh3TwoCities } from '../levels/main-ch3-03-two-cities.ts';
+import { mainCh3Chase } from '../levels/main-ch3-04-chase.ts';
+/* 第 4 章「蒸汽」第一关（2026-12-15） */
+import { mainCh4FirstContact } from '../levels/main-ch4-01-contact.ts';
+import { mainCh4IronRiders } from '../levels/main-ch4-02a-iron-riders.ts';
+import { mainCh4HoldIron } from '../levels/main-ch4-02b-hold-iron.ts';
+import { mainCh4OilPort } from '../levels/main-ch4-03-oil-port.ts';
+import { mainCh4IronDock } from '../levels/main-ch4-04-iron-dock.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
-import type { MatchConfig, PlayerId, Terrain, UnitTypeDef } from './types.ts';
+import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
+import { validateLevelChallenges, type LevelChallenge } from './level-challenges.ts';
+export type { LevelChallenge, LevelChallengeCheck, LevelChallengeModifier } from './level-challenges.ts';
 
 /**
  * 关卡规定的一个开局兵。
@@ -44,6 +86,71 @@ export interface DeployUnit {
   type: string;
   x: number;
   y: number;
+  /**
+   * **这一个兵**的单兵行为，覆盖兵种上写的那个（2026-12-06）。
+   *
+   * 用途：同一波兵要各干各的——「三个正面冲门、两个绕后偷经济」。
+   * 兵的 `type` 一样，但按兵种只能给一个行为，所以得落到单位上。
+   *
+   * ── 为什么不加字段到 `Unit`，而是塞 `custom` ────────────────────
+   *
+   * `Unit.custom` 就是"只存不读、只透传"的口袋，引擎永远不会解释它——
+   * 加一个 `Unit.aiProfile` 等于核心开始认识"AI"这个概念，
+   * 而那正是这次要避免的（核心里已经有 `aiUnitClaims` 这类运行时记录，
+   * 那些是**跑起来才有**的，这是**配置**，两件事）。
+   *
+   * 落进局面时它变成 `unit.custom.unitAiProfile`，读的地方只有 `unit-ai.ts`。
+   *
+   * 不写 = 听兵种的（`UnitTypeDef.aiProfile`）；两者都不写 = 不接管。
+   */
+  aiProfile?: string;
+  /**
+   * 这一个兵的自主分，语义同 `UnitTypeDef.aiAutonomy`（0~1，不写＝听兵种的）。
+   *
+   * **和 `aiProfile` 一起写**：只写 profile 不写这个，自主分还是兵种的那个，
+   * 而兵种可能压根没写（= 0）——那时这个覆盖就是空的，查起来很费劲。
+   * 校验会拦这种写法。
+   */
+  aiAutonomy?: number;
+  /**
+   * 这个兵开局就带着的物品：一串物品 id（`ItemDef.id`），
+   * 例如 `['sword', 'leather']`——落到单位时写进 `Unit.items`（`slot` 取物品定义的 slot、
+   * `uid` 由 `nextItemSeq` 发）。校验用 `itemDefOf` 查：查不到的 id 报错（不会静默丢）。
+   */
+  items?: string[];
+  /**
+   * **开局就当作"已经建好了"**（2026-12-07）。
+   *
+   * 原本只有一种"开局在场上"的建筑：建造单位动手之前的样子——带 `buildNeed`
+   * / `buildLeft` 的**工地**。工地不能开火、不能产兵，`settleCompletedBridges`
+   * 也会跳过它，所以**桥面永远铺不上**。
+   *
+   * 写 `built: true` 表示"这不是工地，是成品"：
+   *   · `underConstruction()` 对它返回 false（把 `buildNeed` / `buildLeft` 清掉）；
+   *   · 开局、登场、事件增援共用 `finishDeployedBridge`，保留桥单位并铺设能拆的桥面。
+   *
+   * ── 为什么要有这个开关（用户 2026-12-07 定的）──────────────────────
+   *
+   * 用户原话：「关卡初始送的"地形桥"是拆不掉的，但是工人造出来的桥可以，
+   * 得想办法能让关卡开局走正常的建造路径生成某一方的桥，而不是像现在那样
+   * 只能生成无敌桥，顺带把初始生成某一方的桥和初始生成无敌地形桥收口成
+   * 一种动作，免得后面来的人重蹈覆辙。」
+   *
+   * 以前的两种写法是**两套东西**，而且很容易搞错：
+   *
+   *   | 写法 | 结果 |
+   *   |---|---|
+   *   | 地图 `rows` 里画 `=` | `{ source: 'map' }`——**无敌，打不掉** |
+   *   | `deploy` 里摆 `type: 'bridge'` | 带 `buildNeed` 的工地，**桥面铺不上，还会挡住寻路** |
+   *
+   * 两种都不对，但都很像"我要一座桥"。现在收成一句：
+   * **`deploy` 里写 `{ type: 'bridge', ..., built: true }`** ——
+   * 这就是"这一方开局有一座自己的、能拆的桥"。
+   *
+   * ⚠️ 地图上的 `=` 仍然是"无敌地形桥"（那是给"过路"用的，不是给"战术目标"用的），
+   * 它和这个是两件事，别混。要**能拆的**就用这个。
+   */
+  built?: boolean;
 }
 
 /**
@@ -119,7 +226,26 @@ export type LevelWhenLeaf =
    */
   | { kind: 'cityHp'; seat: PlayerId; op?: TurnOp; value: number }
   /** 这一席手上的金币。`op` 默认 `>=` */
-  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number };
+  | { kind: 'gold'; seat: PlayerId; op?: TurnOp; value: number }
+  /**
+   * 这一局勾选了某条**困难要求**（2026-12-09）。
+   *
+   * 用来把"只有困难模式才出现的东西"写进关卡：比如「断桥」的臼炮增援，
+   * 普通模式不该来，勾了「砲石飞空」才刷。普通对局里 `levelChallenges` 为空，
+   * 这条条件恒为 false——不会影响任何没勾困难的对局。
+   */
+  | { kind: 'challenge'; id: string }
+  /** 无双守军首次成功进化到本局可选路线的终点后成立。 */
+  | { kind: 'musouPeak' }
+  /**
+   * 某方场上**已经没有**这种兵了（2026-12-10）。
+   *
+   * 和 `unitDied` 互补：那个是"有人死了"（边沿），这个是"现在一个都不剩"
+   * （局势）。判"最后一个人倒下"这类收尾必须用它——
+   * 只看 `unitDied` 的话，困难模式里多放一个同型兵，**死第一个就触发**了
+   * （2-4 大本营「天地双雄」踩的就是这个）。
+   */
+  | { kind: 'noUnits'; owner: PlayerId; type: string };
 
 /**
  * 事件条件：叶子，或者一棵组合树。
@@ -161,17 +287,60 @@ export type LevelDo =
   | { kind: 'branch'; when: LevelWhen; then: LevelDo[]; else?: LevelDo[] }
   /** 刷兵：不看钱、不看产线，只看"这一格站不站得住"*/
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
-  /** 播报一句。写进战报，双方都能看到（`open`） */
-  | { kind: 'say'; text: string }
+  /**
+   * **只进战报，不挡屏**（2026-12-06，取代原来的 `say`）。
+   *
+   * 用它的情况：这一句"看到更好、错过也不影响"——
+   * 比如「对面倒下了一个」这种系统播报。
+   *
+   * ── 为什么把 `say` 删了换个名字 ────────────────────────────────
+   *
+   * 用户原话：「用 say 写的信息很可能被漏过去……后面的人总是会用错，
+   * 现在趁早全改了」。
+   *
+   * `say` 这个名字**看不出它不挡屏**。作者写剧情时会顺手用它，
+   * 然后玩家漏掉整段剧情（实际发生过）。名字改成 `log` 之后，
+   * "这是一条日志"本身就说清了它的分量。
+   *
+   * **剧情一律用 `card`。** 两者的区别不再是"要不要打断"这种需要
+   * 作者临场判断的事，而是"这是剧情还是播报"这种一眼能分的事。
+   */
+  | { kind: 'log'; text: string }
+  /**
+   * 弹一张卡，**挡住画面等玩家点继续**（2026-12-05 步 3.8）。
+   *
+   * **剧情演出一律用它。** 点了继续之后它仍会留在战报里，
+   * 所以不存在"用 card 就丢记录"的问题。
+   *
+   * `highlight` 只写"圈谁"（`unitType` / `city`），坐标由界面按当前局面算。
+   */
+  | { kind: 'card'; text: string; title?: string; highlight?: CardHighlight }
   /** 改这一席电脑的打法（守/攻/经营/停手），AI 下一手就按它来 */
   | { kind: 'doctrine'; seat: PlayerId; strategy: 'auto' | 'rush' | 'boom' | 'hold'; targetSeat?: PlayerId }
+  /** 把某席位交给 AI 托管若干「该席位的回合」，到数后自动收回（2026-12-17，收容第 2 关） */
+  | { kind: 'aiControl'; seat: PlayerId; turns: number }
   /**
-   * 让一个"未登场"的席位上场：放它的城、摆 `level.deploy` 里给它写好的兵。
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
    *
-   * 只做一次（调用后把它从 `hidden` 里去掉）。重复调用不会放两座城。
-   * 兵源固定用关卡自己的 `deploy`——事件里再写一遍坐标，作者会有两处要同步。
+   * 之前根本没坐人的席位——中途改打一个它。新席位进 `s.seats`、参与轮转。
+   * 可带 `city`（坐标）—— 放这座城用哪个时代可用 `cityEra` 指定；
+   * 可带 `units`（和 `deploy` 同一种写法）—— 登场时摆的兵。
+   * 不写 `priority` 就给「比现有最低的还低」；不写 `controller` 就是本地真人。
+   *
+   * 2026-12-18 第 4 步：原来另有一条 `deploy` 动作（配合 `seats.hidden` 让未登场席位上场），
+   * 现在统一用 `addSeat`（城/时代/兵全写在事件里）。
    */
-  | { kind: 'deploy'; seat: PlayerId }
+  | {
+      kind: 'addSeat';
+      seat: PlayerId;
+      controller?: 'human' | 'ai';
+      priority?: number;
+      team?: string;
+      color?: string;
+      city?: { x: number; y: number; era?: number };
+      cityEra?: number;
+      units?: DeployUnit[];
+    }
   /**
    * 改地形：把 `zone` 里符合条件的地形改成 `to`。
    *
@@ -183,7 +352,8 @@ export type LevelDo =
    */
   | { kind: 'terrain'; zone: LevelZone; to: LevelTerrain; only?: LevelTerrain[] }
   /**
-   * 点亮一片区域：这些格子此后**一直可见**（地形和上面的单位都不再被迷雾遮住）。
+   * 点亮一片区域：这些格子**亮若干手**（地形和上面的单位在这段时间里不再被迷雾遮住），
+   * 到期后重新没入迷雾。`turns` 写负数 = 一直亮（引擎仍支持，但关卡里别用，见下）。
    *
    * 用在不希望玩家瞎猜的地方：护送关的终点（不然开着雾根本不知道往哪走）、
    * 伏兵刷出来的位置（让"那儿有人"这件事立刻成立）。
@@ -195,6 +365,9 @@ export type LevelDo =
    * `turns`：亮几次行动（默认 1）。1 已经覆盖"当下 + 下一手"两个行动序号
    * （事件常在对方回合触发，只亮当下一手等于玩家没看见）。
    * **写负数 = 一直亮**（比如 `turns: -1`），给"地图上永久该知道的位置"用。
+   *
+   * 但作者注意：一直亮着的格子后期容易让人误解成"那里还看得见"（2026-12-15 用户
+   * 反馈）——**关卡里别写负数**，写一个有限的手数（比如 60），到点就熄。
    */
   | { kind: 'reveal'; zone: LevelZone; turns?: number }
   /**
@@ -216,7 +389,7 @@ export type LevelDo =
    */
   | { kind: 'win'; seat: PlayerId }
   /**
-   * **对区域内的每个单位造成伤害**（2026-11-19）。
+   * **对区域内的单位或城墙造成伤害**（2026-11-19）。
    *
    * 给爆炸、毒雾、落石这类"一次性打到一片"的东西用。和刷兵一样，不经过普攻流程。
    *
@@ -232,11 +405,13 @@ export type LevelDo =
       kind: 'damage';
       zone: LevelZone;
       amount: number;
+      /** 默认只打部队和普通建筑。 */
+      targets?: 'units' | 'cities' | 'both';
       /** 真＝完全无视护甲；不写＝走护甲减免 */
       ignoreArmor?: boolean;
       /** 打几段（默认 1，最多 20） */
       times?: number;
-      /** 只打这一家的兵；不写＝区域内不分敌我 */
+      /** 只打这一方的目标；不写＝区域内不分敌我 */
       owner?: PlayerId;
     };
 
@@ -359,22 +534,21 @@ export interface LevelSetup {
  */
 export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
 
-/** 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份） */
-export const LEVEL_TERRAINS: readonly LevelTerrain[] = [
-  'plain',
-  'forest',
-  'hill',
-  'water',
-  'shallow',
-  'deep',
-  'mountain',
-  'plateau',
-  'valley',
-  'marsh',
-  'dune',
-  'regolith',
-  'crater',
-];
+/**
+ * 运行时白名单，和上面的类型一一对应（类型在运行期查不了，所以留一份）。
+ *
+ * 2026-12-20（R1 / D 步）：从**写死的 11 种**改成从 `TERRAIN_DEFS` 派生——
+ * 全部已登记的地形去掉三种不能改的（`city` / `void` / `bridge`）。
+ * 谁的包带了新地形（`Expansion.terrainDefs`），它就自动进这张表，核心一行不用改。
+ * 注意：`LEVEL_TERRAINS` 是**模块加载时**算好的快照（依赖扩展已登记）；
+ * 关卡校验走它，是"所有注册过的地形"口径，不是"这一局开了哪些包"口径
+ * （「关卡地形 = 这一关必须开的包带的」是后续的事，见计划文档第四节）。
+ */
+export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
+  Object.values(TERRAIN_DEFS)
+    .filter((d) => d.hidden !== true) /* 2026-12-21：验收探针地形（hidden）不进关卡编辑器的地形下拉 */
+    .map((d) => d.id)
+).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
 /**
  * 这一关怎么算赢。
@@ -409,26 +583,129 @@ export type LevelGoal =
    */
   | { kind: 'escort'; seat: PlayerId; zone: LevelZone; unitType?: string; label?: string; group?: number }
   /**
-   * 斩首：`loser` 场上再没有该兵种的兵时，`winner` 赢。
+   * 击杀目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **把对手（敌方）这个兵种打光 → `seat` 赢**。
    *
-   * **限制**：这个兵种必须是"造不出来、这一关独有"的（关卡部署摆上去的那个）。
-   * 否则对方一边死一边补同型兵，这个条件永远不会成立。P4 里没有关卡用它，
-   * 留待以后给单位加"标记"之后再用它做真正的首领。
+   * 「对手」= 所有不同队的席位（`sameTeam` 那套口径）；2 人局就是那一家。
+   * `unitType` 不写 = 对方**兵全打光**才算（"清场"，不是"斩某个兵种"）。
+   *
+   * **限制**：指定 `unitType` 时那个兵种最好是"造不出来、这一关独有"的
+   * （`summonedOnly: true`）。否则对面一边死一边补同型兵，这个条件很难成立。
    */
-  | { kind: 'assassinate'; winner: PlayerId; loser: PlayerId; unitType?: string; label?: string; group?: number }
+  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
+  /**
+   * 保护目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
+   * **`seat` 自己的这个兵种死光 → 这一席输**。
+   *
+   * 多人局口径（用户 2026-12-18）：只判**这一席输**，其他席位继续战斗决出后续胜负；
+   * 不凭空给某个对手判赢。两人局里「这一席输了」= 对手赢。
+   *
+   * `unitType` 不写 = `seat` 的**兵全死光**才算（"全灭"）。
+   */
+  | { kind: 'keepTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
   /**
    * 攒钱：这一席手上金币到 `amount` 就算赢。
    *
    * 和"守到第 N 次行动"是同一类"过程目标"，区别只在于衡量的是经济而不是时间。
    * 读的是**当前**金币（不是累计收入）——所以花钱会把它推远，作者想让它成立，
    * 就得保证这一关的金矿/收入撑得起这个数（或者由 `gold` 事件往里面注钱）。
+   *
+   * **`alertWhen`（2026-12-15 用户加的通用提醒）**：局势条件 `LevelWhen` 成立时，
+   * 顶栏这个目标高亮闪烁提醒玩家（比如「对方快攒到 `amount` 了」）。只在**读当前局面**
+   * 的叶子（gold / cityEra / cityHp / noUnits / all / any / not）上有效——
+   * 带时间/边沿的条件（turn / fired / enter / unitDied）视为不提醒。
+   * 由 `levelGoalDisplay` 评估、`panel.ts` 加 `is-alert` 类、`shell.css` 做闪烁动画。
    */
-  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number };
+  | { kind: 'gold'; seat: PlayerId; amount: number; group?: number; alertWhen?: LevelWhen }
+  /**
+   * **到 `afterTurn` 次行动时，全场「增殖蜡像」数量 < `max`** → `seat` 赢（2026-12-17，收容第 2 关）。
+   * 到达之后若仍 >= max → 继续（判不了输，除非 `onlyGoals` 的目标方出局）。
+   */
+  | { kind: 'waxBelow'; seat: PlayerId; afterTurn: number; max: number; group?: number }
+  /**
+   * 打掉（或占领）**指定的某座城**算赢（2026-12-08 加的）。
+   *
+   * ── 为什么要有这一种 ────────────────────────────────────────────
+   *
+   * 用户 2026-12-08 写 3-3 时的要求：「打下时代 3 的那个城市就够了」。
+   * 可原来的四种目标都做不到"指定某座城"：
+   *
+   *   | 目标 | 能表达什么 | 差在哪 |
+   *   |---|---|---|
+   *   | `survive` | 守时间 | 和城无关 |
+   *   | `escort` / `assassinate` / `gold` | 兵/钱 | 和城无关 |
+   *   | 事件 `cityHp` | **这一席最高的那座城** | **只能挑最高的，指定不了具体哪座** |
+   *
+   * 于是"两座敌城、打下其中特定的那座就算赢"写不出来。
+   *
+   * 用户明确：**「不要专门给这关开特例」**——所以这是一个**通用目标**，
+   * 以后任何"打下某某的城"的关卡都能用，不是 3-3 私有。
+   *
+   * ── 怎么算"打下" ────────────────────────────────────────────────
+   *
+   * **城不再是 `owner` 的**：要么被打成废墟（`ruined`，`owner` 变 null），
+   * 要么被占了（`owner` 换成别人）。两种情况都算。
+   *
+   * 判据写的是"**没有任何一座还属于 `owner`**"，不是"某座坐标的城 hp>0"。
+   * 理由：坐标会被 `validateFixedMap` 悄悄挪（城压在河上就会挪，2026-12-07 踩过），
+   * 而死死的 id 又会随关卡编辑变。按"归属"判，作者不用关心它最后落在哪。
+   *
+   * ── `which`：对方有多座城时挑哪座 ──────────────────────────────
+   *
+   *   · 不写（`'all'`）  → 对方**所有**城都要没（对方只有一座时就是它）
+   *   · `'strongest'`    → 只看对方**时代最高**的那座（同级取先列出的）
+   *   · `'weakest'`      → 只看对方时代最低的那座
+   *
+   * 3-3 用的是 `'strongest'`：敌方有时代 3 和时代 2 两座城，
+   * 打下那座位高的就算赢，森林里那座经济城**打不打都行**。
+   */
+  | {
+      kind: 'takeCity';
+      seat: PlayerId;
+      /** 谁的城要被打掉。不写＝除 `seat` 以外的所有席位都要清空（多人局用） */
+      target?: PlayerId;
+      which?: 'all' | 'strongest' | 'weakest';
+      /**
+       * **必须占领才算赢**（`true`），打塌不算（2026-12-08 用户要的）。
+       *
+       * 用户原话：「把胜利改成占领城市，光打掉城市还是太简单了。」
+       *
+       * 不写（`false`）＝老行为：打成废墟 **或** 被占了，都算赢。
+       *
+       * 写 `true` 之后判据变成"**这座城已经归 `seat` 了**"——
+       * 玩家得先破城、再派兵进去、付重建金。多出来的那一步正好卡在
+       * 城防射程里（3-3 的炮台就等着这个时机）。
+       */
+      capture?: boolean;
+      label?: string;
+      group?: number;
+    };
 
-/** 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞 */
-export function goalText(goal: LevelGoal): string {
-  if (goal.kind === 'survive') return `守住 ${goal.untilTurn} 次行动`;
-  if (goal.kind === 'gold') return `手上攒到 ${goal.amount} 金币`;
+/**
+ * 胜利条件的人话版本。顶栏、选关页、开局战报都用它，免得三处各写一遍措辞。
+ *
+ * `me` 是**看这句话的人坐在哪一席**，可选。
+ *
+ *   · 不传（选关页、开局战报）＝"以目标所有者的口吻说"，外面会补上席位名，
+ *     读起来是"红方：消灭对方全部「X」"。
+ *   · 传了（顶栏）＝**改写成这个人该做的事**。差别只在 `assassinate`：
+ *     第二关的目标写成 `winner: 'B', loser: 'A'`（弓手死就输），
+ *     等于从敌方视角声明。不翻译的话顶栏会显示
+ *     "消灭对方全部我方弓手"——主语是乱的（2026-12-05 实机截图看到的）。
+ */
+export function goalText(goal: LevelGoal, me?: PlayerId): string {
+  if (goal.kind === 'survive') {
+    // 守方是别人、我要去打它的时候，说的是"在多少步内解决掉它"
+    if (me && goal.seat !== me) return `${goal.untilTurn} 次行动内解决对方`;
+    return `守住 ${goal.untilTurn} 次行动`;
+  }
+  if (goal.kind === 'waxBelow') {
+    return `从第 ${goal.afterTurn} 回合起，场上增殖蜡像少于 ${goal.max} 只时获胜`;
+  }
+  if (goal.kind === 'gold') {
+    if (me && goal.seat !== me) return `对方要攒到 ${goal.amount} 金币（别让它攒到）`;
+    return `手上攒到 ${goal.amount} 金币`;
+  }
   if (goal.kind === 'escort') {
     const { x0, y0, x1, y1 } = goal.zone;
     const at = x0 === x1 && y0 === y1 ? `(${x0}, ${y0})` : `(${x0}, ${y0})–(${x1}, ${y1})`;
@@ -437,10 +714,46 @@ export function goalText(goal: LevelGoal): string {
       : goal.unitType
         ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」`
         : '一个兵';
+    if (me && goal.seat !== me) return `别让${who}走到 ${at}`;
     return `把${who}送到 ${at}`;
   }
-  const what = goal.label ?? (goal.unitType ? `「${goal.unitType}」` : '主力');
-  return `消灭对方全部${what}`;
+  if (goal.kind === 'takeCity') {
+    /*
+     * 人话：从"我要打谁家的哪座城"和"别人要打我的城"两个角度说。
+     *
+     * 3-3 用的就是这一条（敌方有两座城，打下时代 3 那座算赢），
+     * 所以措辞要能说清"哪一座"，而不是笼统一句"打下对方一座城"。
+     */
+    const which = goal.which === 'strongest' ? '最强的' : goal.which === 'weakest' ? '最弱的' : '';
+    const what = goal.label ? `「${goal.label}」` : `${which}那座城`;
+    if (me && goal.seat === me) {
+      const verb = goal.capture ? '占领' : '打下';
+      return goal.target
+        ? `${verb}对方的${what}`
+        : `${verb}对手的${what}`;
+    }
+    if (me && goal.target === me) return `保住${what}（丢了就输）`;
+    return `对方要打下${what}`;
+  }
+  /*
+   * `label` 是**作者自己起的名字**（第二关写的是"我方弓手"）。
+   * 从对面念的时候必须换掉"我方/敌方"这两个词，否则会念出
+   * "消灭对方全部我方弓手"——2026-12-05 顶栏就是这个毛病。
+   *
+   * 只换这两个词，不重写整个名字：作者起的名字（"信使""守将"）要保住。
+   */
+  const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
+  const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
+  if (!me || goal.seat === me) {
+    /* 站在 `seat` 这一边说 */
+    if (goal.kind === 'keepTarget') return `保住${raw}`;
+    // 击杀目标：把对手的这个兵种打光。名字里已写归属（"对方弓手"）就别再补"对方"
+    return /对方|敌方/.test(raw) ? `消灭${raw}` : `消灭对方全部${raw}`;
+  }
+  /* 站在对面（会被打的一方）说 */
+  const theirs = flip(raw);
+  if (goal.kind === 'keepTarget') return `对方要消灭${theirs}`;
+  return `保住${theirs}`;
 }
 
 /**
@@ -481,14 +794,15 @@ export interface LevelExpansionRules {
  */
 export interface LevelSeats {
   /** 这一关几家 */
-  count: 2 | 3 | 4;
+  count: SeatCount;
   /**
    * 第三、第四席的城（左上角）。A/B 用地图自带的那两组，这里只写多出来的。
    *
    * `count` 是 3 就必须给 C；是 4 就必须给 C 和 D。
-   * **例外**：在 `cityless` 里点名的席位不需要城，见下面那个字段。
+   * 2026-12-18 第 3 步起**没城是常态**：任何席位都可以没有城（无城是关卡设计，
+   * 不再需要 `cityless` 那个字段来点名）。
    */
-  cities?: Partial<Record<'C' | 'D', MapPoint[]>>;
+  cities?: Partial<Record<ExtraSeat, MapPoint[]>>;
   /** 哪些席位由电脑操作。不写＝全是真人；写了 B 就是 B 交给电脑 */
   ai?: PlayerId[];
   /**
@@ -501,18 +815,7 @@ export interface LevelSeats {
    * **时代的领先是暂时的**：玩家花钱升两三次城就追平。所以想让第三方真的强，
    * 要落在"入场那一刻的兵力和兵种"上，别指望科技差一直压着。
    */
-  cityEra?: Partial<Record<PlayerId, number>>;  /**
-   * **没有城的席位**（2026-11-16 新增）。
-   *
-   * 语义：这一席开局就没有城、没有产线、没有收入，靠 `deploy` 摆的兵打一场。
-   * 出局条件跟着变：**兵打光即出局**（不是"城全丢光"——它从来没有城）。
-   *
-   * 用来表达"孤军""决斗图"这类玩法。三件事要注意：
-   *   · 必须写 `deploy`，否则开局零兵＝第一帧就出局（校验会拦）；
-   *   · 不能同时有城（`map.citiesA/B` 或 `seats.cities` 里给它城是自相矛盾的）；
-   *   · **兵打光就输，引擎不看你后面还有没有援军**。带波次的关卡要自己保证前期不被打光。
-   */
-  cityless?: PlayerId[];
+  cityEra?: Partial<Record<PlayerId, number>>;
   /**
    * **同盟**（2026-11-16）：同一组里的席位互为友军。
    *
@@ -530,15 +833,43 @@ export interface LevelSeats {
    */
   teams?: PlayerId[][];
   /**
-   * 开局**不在场上**的席位。
+   * **席位状态**（2026-12-19 预留，用户定）：给某一席指定 `'active' | 'passive' | 'dormant'`。
+   * 不写 = `'active'`（正常占回合）。
    *
-   * 和"出局"是两件事：出局是打没了，未登场是还没来。所以它不占回合、不算出局、
-   * 不参与"还剩几家"的统计；地图上没有它的城，也没有它的兵。
-   * 要靠一个 `deploy` 事件把它叫上场（那时才放城、摆兵）。
+   *   · `'passive'`  不进回合流转、不参与「还剩几家」的胜负统计
+   *                   （肉鸽 2.0 的中立单位就是它：站在场上、有兵、能被攻击）。
+   *   · `'dormant'`  中间态（预留，现在没人用）：平时同 `'passive'`，
+   *                   **一旦有单位挨打，整席转 `'active'`**。
    *
-   * 这一条是整套里最省事的表达方式：不用发明"中立阵营"，只是让某一席**晚一点上班**。
+   * 2026-12-18 第 4 步原来的 `passive?: PlayerId[]`（便捷写法）被它取代。
    */
-  hidden?: PlayerId[];
+  state?: Partial<Record<PlayerId, SeatState>>;
+  /**
+   * **这一席的城市不许升级时代**（2026-12-06）。
+   *
+   * 用来表达"他们抢来什么城就用什么城，自己升不上去"——主线第 2 章那伙人的
+   * 核心设定。写在这一席的任何一座城上都不许升，玩家那几家不受影响。
+   *
+   * ── 为什么必须放在规则层，而不是调 AI ────────────────────────
+   *
+   * AI 的升级评分里有一条"落后就要补课"（对手时代更高就 +26 分），
+   * 它的本意是"AI 别被科技甩开"——但和"他们永远升不上去"直接冲突。
+   * 光调 AI 参数改不掉这条（那是评分表里的一行，不是倾向）。
+   *
+   * 而单兵 AI 的接管层**明确管不到这一层**：`unit-ai-turn.ts` 的白名单挡掉了
+   * 招募 / 升级 / 结束回合，那些是席位级的决定。所以这条只能落在这里。
+   *
+   * ── 为什么不是"整关禁升级" ────────────────────────────────────
+   *
+   * 主线的设定是"**他们**不会升级"，玩家当然能升——而"升级"恰恰是第 2 章
+   * 要教的东西。所以按席位写，不按关写。
+   *
+   * ── 对 AI 没有副作用 ──────────────────────────────────────────
+   *
+   * AI 试走时拿到的是"动作被拒"，然后选下一个最好的（造兵 / 走位）。
+   * 那条路和"钱不够升不起"完全同一条，AI 天天在走，不会卡住。
+   */
+  noUpgrade?: PlayerId[];
 }
 
 /**
@@ -573,11 +904,15 @@ export interface LevelDef {
   /** 写死的开局设定（时代 / 先手 / 双城）。没写的仍然归玩家 */
   setup?: LevelSetup;
   /**
-   * 测试夹具：**不进玩家菜单**，只留给探针和自检。
+   * **不进玩家的自由选关列表**（`playableLevels()` 会滤掉）。
    *
-   * 这些图的存在意义是各验一条机制（部署、改地形、晚到的一家……），
-   * 不追求好玩。放在选关列表里，玩家点进去只会觉得是半成品。
-   * 关掉标记也不会删掉它们——探针二十多段全靠它们，删了等于把回归覆盖一起删。
+   * 两种用途：
+   *   · 测试夹具（平地探针 / 三岔口 / 断后……）——各验一条机制，不追求好玩，
+   *     放进选关列表玩家点进去只会觉得是半成品；
+   *   · **新手教学的四张关**（2026-12-05 起）——它们从「关卡」页的新手章进，
+   *     不该在自由对局里再出现一次（否则同一关有两个入口，其中一个还不记进度）。
+   *
+   * 关掉标记也不会删掉它们——探针二十多段全靠夹具，删了等于把回归覆盖一起删。
    */
   dev?: boolean;
   /**
@@ -593,16 +928,16 @@ export interface LevelDef {
    */
   demo?: boolean;
   /**
-   * **支线关**（2026-11-18）：进菜单的「支线」栏。
+   * **支线关**。已编入独立路线图的支线（如无双）只在对应章节显示。
    *
    * 为什么要有第三栏：「关卡」栏是主线 / 教学关，那条线有专人按顺序填，
    * 别人往里塞一张剧情关会打乱节奏（而且顺序、前后依赖都不在自己手里）。
-   * 支线是"和主线共用世界观、但可以单独打"的关——**不占主线位置、不要求顺序**。
+   * 支线不占主线位置。未编入章节的关卡可自由选择，编入章节后由章数据决定顺序。
    *
    * 三栏的关系：
    *   · 不写任何标记 = 主线（进「关卡」）；
    *   · `demo: true`   = 编辑器示例关（进「编辑器」）；
-   *   · `side: true`   = 支线（进「支线」）。
+   *   · `side: true`   = 支线（独立章节或「支线」栏）。
    * 优先级：`demo` > `side` > 主线。两个都写时按 `demo` 算（示例关优先，别偷偷进支线）。
    */
   side?: boolean;
@@ -648,8 +983,23 @@ export interface LevelDef {
    * 已经在场上的兵也不会被删（读档、或者禁用是后来才加的）。
    */
   banUnits?: string[];
+  /**
+   * **无双模式**（2026-12-11）：有城但造不了兵，靠击杀换钱、沿进化链升级。
+   *
+   * 写一个空对象 `musou: {}` 就是"按默认规则开无双"；细则（每杀人给多少钱、
+   * 单条进化多少钱）在对象里覆盖。不写＝普通关卡，一行相关逻辑都不会跑。
+   *
+   * 关卡要自己负责：摆一座己方城（`map.citiesA`）、给开局兵（`deploy`）、
+   * 以及把敌人放够——这些都不是新机制，是普通关卡字段。
+   */
+  musou?: MusouConfig;
   /** 这一关专属的 AI 参数（见 `LevelAiTuning`）。不写＝用默认 AI */
   ai?: LevelAiTuning;
+  /**
+   * 困难模式挑战列表（最多 3 项，每项对应 1 颗星）。
+   * 通关本关后再次进入可自由勾选 0~3 项；不写则由 `resolveLevelChallenges` 按关卡特征自动生成 3 项。
+   */
+  challenges?: LevelChallenge[];
   /**
    * 每席开局的兵。**没写的席位照旧按规则自动撒**（这是"加字段不改变老行为"的写法：
    * 关卡没提这件事，就等于这件事不存在）。
@@ -675,8 +1025,58 @@ export interface LevelDef {
    * 怎么算赢。不写＝按普通规则（把对手打光）。
    *
    * 写了就是"**提前**宣布赢"：目标达成立刻结束，不必等对手出局。
+   *
+   * ⚠️ 它**拦不住"输"**：城被占光、没兵也造不起，通用规则仍然照判。
+   * 想让一关"只能按目标结束"，还要写 `onlyGoals`。
    */
   goals?: LevelGoal[];
+  /**
+   * **这一关只按 `goals` 判胜负**，不走通用规则（2026-12-06）。
+   *
+   * ── 为什么要有 ────────────────────────────────────────────────
+   *
+   * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss，关卡胜利条件没有
+   * 拦住核心的胜利条件」。
+   *
+   * 根因在引擎的分层：`goals` 是**加在**通用判定**之上**的一层"提前赢"
+   * （`checkWinner` 里排在最前面，成立就返回），它成立之前/之后都还会
+   * 走到"城被打光就判负"那条通用规则。boss 关的 B 只有一座城，
+   * 玩家一占，`isEliminated(B)` 就成立 → A 直接赢，斩首目标根本没机会生效。
+   *
+   * 这是**故意的设计**（那条注释写着"只做提前赢，不接管怎么算输"），
+   * 对绝大多数关卡是对的：守城关城破了自然该输。
+   * 但对"boss 关"这种"**唯一目标就是斩首**"的关卡，它把设计意图盖掉了。
+   *
+   * ── 语义 ──────────────────────────────────────────────────────
+   *
+   * `onlyGoals: true` ＝ `checkWinner` **只看 `goals`**：
+   *   · 目标成立 → 那一席赢；
+   *   · 目标不成立 → 谁都不赢，**哪怕一方城全丢、一个兵都没有**（这一局继续）。
+   *
+   * 所以作者要自己保证"这关能结束"：至少得有一条目标会真的成立
+   * （或者用 `survive` 之类的过程目标兜底），否则两边会一直耗下去。
+   * `lintLevel` 会提醒这一点。
+   *
+   * 不写＝老行为，一个字都不变。
+   */
+  onlyGoals?: boolean;
+  /**
+   * 这一关用哪套**分步引导**（`ui/tutorial.ts` 里那套"一步一步教你做什么"的卡片）。
+   *
+   * 值是一个名字，对应 `ui/tutorial.ts` 里登记的一套步骤：
+   *   `'basics'` / `'crossing'` / `'supply'` / `'counter'`
+   *
+   * **为什么放关卡上而不是节点上**：引导是"这一关怎么教"的一部分，
+   * 和地图、兵力、事件同层。放在节点上会让"同一张关在两个章里引导不同"
+   * 变成可能，而那不是想要的行为。
+   *
+   * 不写＝这一关没有引导，开打就直接是普通对局。
+   *
+   * **引导步骤本身还是代码**（要读局面：圈哪一格、判断做到了没有），
+   * 这里只声明"用哪一套"。以后要做"剧情演出也写进数据"，那是另一条路
+   * （见 `docs/DESIGN-CHAPTER-MAP-2026-12-05.md` 第 3.8 步）。
+   */
+  guide?: string;
 }
 
 /**
@@ -865,281 +1265,6 @@ const DRAGON_PAINT: Array<[number, number, string]> = (() => {
   out.push([13, 14, 'f'], [14, 14, 'f']);
   return out;
 })();
-
-/**
- * 「潮」系列：三张对称关的生成器（2026-11-18）。
- *
- * 三张关的**地图、玩家兵力、敌人群数完全一样**，只有两群敌人的成分不同。
- * 这样"哪一支更难缠"是可比出来的，而不是各写一张关、各配一套兵再猜。
- *
- * 一群敌人固定是 1 头领 + 3 中坚 + 2 杂兵：
- *   · 影系：影主 + 3 暗影 + 2 蚀影
- *   · 血系：血核 + 3 淤血 + 2 血肉
- *
- * 胜负只认"头领全死"。混编那关两个头领**同属一组**（组内是"且"），
- * 所以必须两个都杀掉——这正是我们想要的；分到两组的话就变成"杀一个就赢"。
- */
-/** 「潮」系列里一队敌人的编制：1 头领 + 2 中坚 + 1 杂兵 */
-const TIDE_SQUAD = {
-  shadow: { boss: 'shadow-lord', mid: 'shade', low: 'shadow-beast' },
-  blood: { boss: 'blood-core', mid: 'blood-pool', low: 'flesh' },
-  bone: { boss: 'bone-unnamed', mid: 'bone-corpse', low: 'bone-skeleton' },
-} as const;
-
-type TideKind = keyof typeof TIDE_SQUAD;
-
-function tideLevel(o: {
-  id: string;
-  name: string;
-  brief: string;
-  groups: TideKind[];
-  leader: string;
-  unit?: string;
-  opening: string;
-  growing: string;
-  down: string;
-}): LevelDef {
-  const squad = TIDE_SQUAD;
-
-  /**
-   * 一群敌人：1 头领 + 2 中坚 + 1 杂兵 = 4 个。
-   *
-   * 为什么是 4 而不是 6：第一版按"1+3+2"配，两群就是 12 个，比改动前的影潮（7 个）
-   * 多了近一倍，AI 打 AI 的结果直接从"玩家能压着打"变成"20 个行动被打穿"。
-   * 编队规模要贴着原来那关走，否则三张关之间能比、但和玩家记忆里的影潮对不上。
-   */
-  const group = (kind: TideKind, y: 'top' | 'bottom') => {
-    const t = squad[kind];
-    const y0 = y === 'top' ? 2 : 15;
-    const dir = y === 'top' ? 1 : -1;
-    return [
-      { type: t.boss, x: 15, y: y0 },
-      { type: t.mid, x: 14, y: y0 + dir },
-      { type: t.mid, x: 16, y: y0 + dir * 2 },
-      { type: t.low, x: 13, y: y0 },
-    ];
-  };
-
-  const kinds = new Set(o.groups);
-  const leaders = [...kinds].map((k) => squad[k].boss);
-
-  return {
-    id: o.id,
-    version: LEVEL_VERSION,
-    /*
-     * 支线关（`side`）：进菜单「关卡」栏里的「黑暗动乱」那一卷，不占主线的位置。
-     * 主线那条线有别人按顺序填，这张塞进去会打乱节奏。
-     */
-    side: true,
-    chapter: '黑暗动乱',
-    name: o.name,
-    brief: `${o.brief}（数值是占位版，先看这一关的节奏对不对。）`,
-    map: {
-      id: `levelmap:${o.id.replace('level:', '')}`,
-      name: o.name,
-      w: 18,
-      h: 18,
-      rows: rowsOf(18, 18, [
-        // 中间一片林子，把两边隔开一点，也给玩家一段可以撤退的路
-        [7, 4, 'f'], [8, 4, 'f'], [7, 5, 'f'], [8, 5, 'f'], [9, 5, 'f'],
-        [8, 12, 'f'], [9, 12, 'f'], [9, 13, 'f'],
-        [4, 9, 'h'], [5, 9, 'h'], [12, 9, 'h'], [13, 9, 'h'],
-      ]),
-      citiesA: [{ x: 1, y: 8 }],
-      // B 席没有城（cityless），这两组都不会用到
-      citiesB: [],
-      source: 'builtin',
-    },
-    /*
-     * B 是没有城的席位：敌人不造兵，只靠"自己长大"（暗影杀人、化血、增生）。
-     * 它也因此不吃"丢城"那套出局判定——兵打光才完。
-     */
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    // 第 5 代：玩家得拿得出打得穿 10+ 甲的东西，不然这关只有挨打的份
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'tank', x: 4, y: 7 },
-        { type: 'tank', x: 4, y: 10 },
-        { type: 'commando', x: 3, y: 7 },
-        { type: 'commando', x: 3, y: 10 },
-        { type: 'hmg', x: 2, y: 11 },
-        { type: 'crew', x: 2, y: 6 },
-      ],
-      B: [...group(o.groups[0]!, 'top'), ...group(o.groups[1] ?? o.groups[0]!, 'bottom')],
-    },
-    /*
-     * 只认"头领全死"。不要"守住 N 回合"那种保底胜利条件——玩家实际打下来能压着打，
-     * 守满就判赢等于白打（这两版都试过了，见设计文档）。
-     * 混编关两个头领写在同一组里：组内是"且"，所以必须两个都死。
-     */
-    goals: leaders.map((t) => ({
-      kind: 'assassinate' as const,
-      winner: 'A' as const,
-      loser: 'B' as const,
-      unitType: t,
-      label: o.leader,
-      group: 1,
-    })),
-    events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 10 }, do: [{ kind: 'say', text: o.growing }] },
-      ...leaders.map((t, i) => ({
-        id: `down-${i}`,
-        when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'say' as const, text: o.down }],
-      })),
-    ],
-  };
-}
-
-/**
- * 「大势」模板：24×24、**玩家双城**、**三队敌人**（2026-11-18）。
- *
- * 为什么另起一个模板而不是把「潮」关拉大：两群敌人只能比"两支谁更强"，
- * 要比"1 系 / 2 系 / 3 系混编"就得三群。地图也跟着放大（18→24）、玩家多一座城
- * （对面三路，一座城的经济撑不住）。
- *
- * 三队各占一条路（上/中/下），玩家两座城一上一下，中间靠机动。
- */
-function tideBigLevel(o: {
-  id: string;
-  name: string;
-  brief: string;
-  groups: [TideKind, TideKind, TideKind];
-  leader: string;
-  opening: string;
-  growing: string;
-  down: string;
-}): LevelDef {
-  /** 一队敌人：头领 + 中坚 + 杂兵，围着锚点摆 */
-  const group = (kind: TideKind, y0: number) => {
-    const t = TIDE_SQUAD[kind];
-    return [
-      { type: t.boss, x: 21, y: y0 },
-      { type: t.mid, x: 20, y: y0 - 1 },
-      { type: t.mid, x: 20, y: y0 + 1 },
-      { type: t.low, x: 22, y: y0 },
-    ];
-  };
-
-  const kinds = new Set(o.groups);
-  const leaders = [...kinds].map((k) => TIDE_SQUAD[k].boss);
-
-  return {
-    id: o.id,
-    version: LEVEL_VERSION,
-    side: true,
-    chapter: '黑暗动乱 · 大势',
-    name: o.name,
-    brief: `${o.brief}（数值是占位版，先看这一关的节奏对不对。）`,
-    map: {
-      id: `levelmap:${o.id.replace('level:', '')}`,
-      name: o.name,
-      w: 24,
-      h: 24,
-      rows: rowsOf(24, 24, [
-        // 上中下三条路各有一段林子和丘陵，给玩家卡位的地方
-        [8, 5, 'f'], [9, 5, 'f'], [8, 6, 'f'], [9, 6, 'f'],
-        [12, 11, 'h'], [13, 11, 'h'], [12, 12, 'h'],
-        [8, 18, 'f'], [9, 18, 'f'], [8, 19, 'f'],
-        [15, 8, 'h'], [16, 8, 'h'],
-        [15, 16, 'h'], [16, 16, 'h'],
-      ]),
-      // 玩家两座城，一上一下——三队敌人从右边三路压过来
-      citiesA: [{ x: 1, y: 4 }, { x: 1, y: 18 }],
-      citiesB: [],
-      source: 'builtin',
-    },
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        // 上路
-        { type: 'tank', x: 4, y: 5 },
-        { type: 'commando', x: 5, y: 6 },
-        { type: 'hmg', x: 3, y: 6 },
-        // 中路机动
-        { type: 'tank', x: 5, y: 11 },
-        { type: 'commando', x: 5, y: 12 },
-        // 下路
-        { type: 'tank', x: 4, y: 18 },
-        { type: 'commando', x: 5, y: 17 },
-        { type: 'hmg', x: 3, y: 17 },
-        // 经济
-        { type: 'crew', x: 2, y: 3 },
-        { type: 'crew', x: 2, y: 19 },
-      ],
-      B: [
-        ...group(o.groups[0], 4),
-        ...group(o.groups[1], 12),
-        ...group(o.groups[2], 20),
-      ],
-    },
-    /*
-     * 头领全死才算赢。同系三队只有一个头领兵种（一条目标就够），
-     * 混编时每种头领一条——写在同一组里（组内是"且"），所以必须全清。
-     */
-    goals: leaders.map((t) => ({
-      kind: 'assassinate' as const,
-      winner: 'A' as const,
-      loser: 'B' as const,
-      unitType: t,
-      label: o.leader,
-      group: 1,
-    })),
-    events: [
-      { id: 'opens', when: { kind: 'turn', at: 1 }, do: [{ kind: 'say', text: o.opening }] },
-      { id: 'grows', when: { kind: 'turn', at: 12 }, do: [{ kind: 'say', text: o.growing }] },
-      ...leaders.map((t, i) => ({
-        id: `down-${i}`,
-        when: { kind: 'unitDied' as const, type: t },
-        do: [{ kind: 'say' as const, text: o.down }],
-      })),
-    ],
-  };
-}
-
-/**
- * 「满潮」的地形：一条竖河把战场切成两半，只有两处渡口。
- *
- * 为什么给两个玩家一条河：同盟最怕"各打各的"，河把战场逼成两条战线，
- * 两个人必须先商量"谁守上渡口、谁守下渡口"，不然总有一边被穿过去。
- */
-function fullTidePaint(): Array<[number, number, string]> {
-  const paint: Array<[number, number, string]> = [];
-  const crossings = new Set([9, 10, 22, 23]);
-  for (let y = 0; y < 32; y += 1) {
-    const ch = crossings.has(y) ? '=' : '~';
-    paint.push([14, y, ch], [15, y, ch]);
-  }
-  // 东岸的山：分割出三条走廊，避免"一马平川"
-  for (const [x, y] of [
-    [24, 3], [25, 3], [24, 4], [30, 4], [30, 5], [24, 11], [25, 11],
-    [24, 12], [30, 19], [30, 20], [25, 27], [24, 27], [24, 28], [30, 27],
-  ] as const) {
-    paint.push([x, y, '^']);
-  }
-  // 西岸（玩家侧）的林子和丘陵：给防守方一点遮蔽和卡位
-  for (const [x, y] of [
-    [7, 3], [8, 3], [7, 4], [9, 10], [10, 10], [8, 11], [7, 20], [8, 20], [9, 21],
-    [10, 30], [11, 30], [8, 31], [12, 15], [12, 16],
-  ] as const) {
-    paint.push([x, y, 'f']);
-  }
-  for (const [x, y] of [
-    [6, 12], [7, 12], [11, 6], [11, 7], [6, 18], [10, 25], [11, 26],
-  ] as const) {
-    paint.push([x, y, 'h']);
-  }
-  // 东岸的沼泽：飞行单位不怕，地面单位得绕
-  for (const [x, y] of [[20, 8], [21, 9], [20, 23], [21, 24], [22, 15]] as const) {
-    paint.push([x, y, 'w']);
-  }
-  return paint;
-}
 
 /* ══════════════════════════════════════════════════════════════════
  * 「骨海」：64×64 的程序化地形
@@ -1413,7 +1538,61 @@ function boneSeaDeploy(cities: MapPoint[]): Array<{ type: string; x: number; y: 
   return out;
 }
 
+/**
+ * 新手教学的四张关——**唯一一处"关卡文件 → 关卡对象"的登记**。
+ *
+ * ── 加一张新手关要改哪几处 ──────────────────────────────────────
+ *
+ *   **两处**：
+ *     1. 写一个 `LevelDef`（`tutorial-xxx.ts`）；
+ *     2. 在 `levels/chapters.ts` 的节点里写它的 `levelId`。
+ *
+ * 还要在下面这张表里加一行 import —— 但**这不是"加关要记得改的地方"**，
+ * 它是"TS 怎么知道有这么一个文件"的手续。漏了的话 tsc 当场红
+ * （章节里的 id 查不到），不会像以前那样静默跑到运行时才出问题。
+ *
+ * ── 以前错在哪 ──────────────────────────────────────────────────
+ *
+ * 以前是 `TUTORIAL_LEVELS: LevelDef[] = [...]` 一张手写的顺序清单，
+ * 它和章节里的节点**说的是同一件事**（"这几张关存在"）。两边都要改，
+ * 漏一处不报错——2026-12-05 的"点新手关跳到战役页"就是这么来的。
+ *
+ * 现在只留一张 `Record<id, LevelDef>`：**id 是键，不存在"顺序"这一层含义**。
+ * 顺序归章节管。`TUTORIAL_LEVELS` 从这张表派生，不再是第二份数据。
+ *
+ * ── 为什么还要 `dev: true` ──────────────────────────────────────
+ *
+ * 这四关从「关卡」页的新手章进，不该在自由选关里再出现一次
+ * （同一关两个入口、其中一个还不记进度）。`dev` 是"进不进自由选关"的安排，
+ * 不写进关卡文件——那是这一层的事，不是关卡本身的性质。
+ */
+const TUTORIAL_BY_ID: Record<string, LevelDef> = {
+  [tutorialBasics.id]: tutorialBasics,
+  [tutorialCrossing.id]: tutorialCrossing,
+  [tutorialBuild.id]: tutorialBuild,
+  [tutorialSupply.id]: tutorialSupply,
+};
+
+/**
+ * 新手教学的四张关，带 `dev`。——**从上面那张表派生，不是第二份数据**。
+ *
+ * `allLevels()` 用它（让"全部关卡"里有这四张），`levelById()` 走同一个来源。
+ * 顺序取对象键的顺序（= 上面字面量的书写顺序），但**别依赖这个顺序**：
+ * 真正的顺序在 `levels/chapters.ts`。
+ */
+export const TUTORIAL_LEVELS: LevelDef[] = Object.values(TUTORIAL_BY_ID).map((l) => ({ ...l, dev: true as const }));
+
+/** 按 id 找教程关。返回的是 `TUTORIAL_LEVELS` 里的那一份（带 `dev`） */
+function tutorialById(id: string): LevelDef | null {
+  return TUTORIAL_LEVELS.find((l) => l.id === id) ?? null;
+}
+
 export const LEVELS: LevelDef[] = [
+  musouLoneScout,
+  musouTwinCrossings,
+  musouDesertCommand,
+  musouStoneHarbor,
+  musouDragonVale,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',
@@ -1472,7 +1651,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-1',
         when: { kind: 'turn', at: 6 },
         do: [
-          { kind: 'say', text: '北边冒出斥候，小心之后更多的援兵。' },
+          { kind: 'log', text: '北边冒出斥候，小心之后更多的援兵。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'scout', x: 2, y: 0 }] },
         ],
       },
@@ -1480,7 +1659,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-1',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '对岸有人在动。' },
+          { kind: 'log', text: '对岸有人在动。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }] },
         ],
       },
@@ -1488,7 +1667,7 @@ export const LEVELS: LevelDef[] = [
         id: 'blow',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '桥被洪水冲垮了。' },
+          { kind: 'log', text: '桥被洪水冲垮了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'deep' },
         ],
       },
@@ -1496,7 +1675,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-2',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '东岸又有人在集结。' },
+          { kind: 'log', text: '东岸又有人在集结。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }] },
         ],
       },
@@ -1504,7 +1683,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-2',
         when: { kind: 'turn', at: 15 },
         do: [
-          { kind: 'say', text: '北边骑兵绕行来了，南边也有先遣部队。' },
+          { kind: 'log', text: '北边骑兵绕行来了，南边也有先遣部队。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 2, y: 0 }, { type: 'scout', x: 3, y: 13 }] },
         ],
       },
@@ -1512,7 +1691,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-3',
         when: { kind: 'turn', at: 15 },
         do: [
-          { kind: 'say', text: '又上来一队人，这次带着长弓手。' },
+          { kind: 'log', text: '又上来一队人，这次带着长弓手。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }, { type: 'longbow', x: 13, y: 7 }, { type: 'longbow', x: 13, y: 8 }] },
         ],
       },
@@ -1520,7 +1699,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ebb',
         when: { kind: 'turn', at: 18 },
         do: [
-          { kind: 'say', text: '水位退了。整条河都能淌过去。' },
+          { kind: 'log', text: '水位退了。整条河都能淌过去。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'shallow' },
         ],
       },
@@ -1528,7 +1707,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-4',
         when: { kind: 'turn', at: 18 },
         do: [
-          { kind: 'say', text: '又上来一队长弓手。' },
+          { kind: 'log', text: '又上来一队长弓手。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'longbow', x: 13, y: 7 }, { type: 'longbow', x: 13, y: 8 }] },
         ],
       },
@@ -1536,7 +1715,7 @@ export const LEVELS: LevelDef[] = [
         id: 'end',
         when: { kind: 'turn', at: 22 },
         do: [
-          { kind: 'say', text: '河断流了。' },
+          { kind: 'log', text: '河断流了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 8, y1: 13 }, to: 'plain' },
         ],
       },
@@ -1544,7 +1723,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-5',
         when: { kind: 'turn', at: 22 },
         do: [
-          { kind: 'say', text: '东岸又有人在集结。' },
+          { kind: 'log', text: '东岸又有人在集结。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 12, y: 7 }, { type: 'knight', x: 12, y: 8 }, { type: 'knight', x: 13, y: 7 }, { type: 'knight', x: 13, y: 8 }] },
         ],
       },
@@ -1552,7 +1731,7 @@ export const LEVELS: LevelDef[] = [
         id: 'flank-3',
         when: { kind: 'turn', at: 24 },
         do: [
-          { kind: 'say', text: '这次是南北夹击。' },
+          { kind: 'log', text: '这次是南北夹击。' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'knight', x: 2, y: 0 }, { type: 'knight', x: 3, y: 0 }, { type: 'knight', x: 2, y: 13 }, { type: 'knight', x: 3, y: 13 }] },
         ],
       },
@@ -1637,7 +1816,7 @@ export const LEVELS: LevelDef[] = [
      * （2026-11-18 实测：把守将删掉之后交棒，胜者仍是"未决"）。
      */
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'warden', label: '守将', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'warden', label: '守将', group: 1 },
       { kind: 'survive', seat: 'B', untilTurn: 18, group: 2 },
     ],
     events: [
@@ -1674,19 +1853,8 @@ export const LEVELS: LevelDef[] = [
       source: 'builtin',
     },
     seats: {
-      count: 3,
-      cities: { C: [{ x: 12, y: 12 }] },
-      ai: ['B', 'C'],
-      /*
-       * 绿方开局**不在场上**：没有城、没有兵、不占回合。
-       * 前 8 次行动就是红蓝两家的事。
-       */
-      hidden: ['C'],
-      /*
-       * 它一进城就是**铁器时代**的城：能直接造长枪兵、长弓手，
-       * 不用像玩家那样先攒钱升城。这是它"后发而强"的全部来源。
-       */
-      cityEra: { C: 2 },
+      count: 2,
+      ai: ['B'],
     },
     setup: { startEra: 1, firstSide: 'A' },
     deploy: {
@@ -1702,25 +1870,36 @@ export const LEVELS: LevelDef[] = [
         { type: 'militia', x: 11, y: 4 },
         { type: 'archer', x: 10, y: 5 },
       ],
-      /*
-       * 绿方入场时的兵：五个铁器兵。对它来说这是"开局"，对打了 8 次行动的
-       * 两家来说这是**压过来的一堵墙**——所以数量不再给多，强在兵种和那座城。
-       */
-      C: [
-        { type: 'spearman', x: 10, y: 11 },
-        { type: 'spearman', x: 11, y: 11 },
-        { type: 'longbow', x: 10, y: 13 },
-        { type: 'longbow', x: 11, y: 13 },
-        { type: 'knight', x: 9, y: 12 },
-      ],
     },
     events: [
       {
         id: 'arrive',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '东南角立起一座城——旌旗是铁器时代的。第三家来了。' },
-          { kind: 'deploy', seat: 'C' },
+          { kind: 'log', text: '东南角立起一座城——旌旗是铁器时代的。第三家来了。' },
+          /*
+           * 第三家在第 8 次行动才**加入这一局**（`addSeat`，2026-12-18 第 4 步）。
+           * 开局只有 A/B 两家；城的坐标、铁器时代、五个兵全写在这里。
+           * 它一进城就是铁器时代的城：能直接造长枪兵、长弓手，不用先攒钱升城。
+           */
+          {
+            kind: 'addSeat',
+            seat: 'C',
+            controller: 'ai',
+            city: { x: 12, y: 12 },
+            cityEra: 2,
+            /*
+             * 绿方入场时的兵：五个铁器兵。对它来说这是"开局"，对打了 8 次行动的
+             * 两家来说这是**压过来的一堵墙**——所以数量不再给多，强在兵种和那座城。
+             */
+            units: [
+              { type: 'spearman', x: 10, y: 11 },
+              { type: 'spearman', x: 11, y: 11 },
+              { type: 'longbow', x: 10, y: 13 },
+              { type: 'longbow', x: 11, y: 13 },
+              { type: 'knight', x: 9, y: 12 },
+            ],
+          },
           /*
            * 直接扑向人数最多的那一家。
            *
@@ -1759,7 +1938,6 @@ export const LEVELS: LevelDef[] = [
        * 这正是这一关想展示的"孤军"玩法——护送一个目标穿越敌境，打不起也守不起，
        * 只能靠移动和走位。兵打光就输（cityless 的出局条件），所以护卫队不能乱送。
        */
-      cityless: ['A'],
       /*
        * 敌方的城**压回青铜**：这一关的"玩家兵种领先"就落在这里。
        *
@@ -1844,7 +2022,7 @@ export const LEVELS: LevelDef[] = [
         id: 'first-gate',
         when: { kind: 'turn', at: 1 },
         do: [
-          { kind: 'say', text: '护送信使穿过走廊，到东边去。别让追兵追上。' },
+          { kind: 'card', title: '护送', text: '护送信使穿过走廊，到东边去。别让追兵追上。' },
           /*
            * 开局把**终点区域**点亮，亮 10 次行动（约 5 轮）。
            *
@@ -1866,7 +2044,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ambush-1',
         when: { kind: 'enter', zone: { x0: 7, y0: 3, x1: 8, y1: 4 }, owner: 'A' },
         do: [
-          { kind: 'say', text: '北边的林子后头窜出一队追兵！' },
+          { kind: 'log', text: '北边的林子后头窜出一队追兵！' },
           { kind: 'spawn', owner: 'B', units: [{ type: 'militia', x: 8, y: 2 }, { type: 'archer', x: 9, y: 2 }] },
           // 伏兵的位置亮一下就走（默认 1 次）：玩家看清"那儿有人"，下一手重新没入迷雾
           { kind: 'reveal', zone: { x0: 7, y0: 1, x1: 10, y1: 3 } },
@@ -1879,7 +2057,7 @@ export const LEVELS: LevelDef[] = [
         id: 'ambush-2',
         when: { kind: 'enter', zone: { x0: 11, y0: 3, x1: 12, y1: 5 }, owner: 'A' },
         do: [
-          { kind: 'say', text: '身后又追上来一队——退路被断了。' },
+          { kind: 'log', text: '身后又追上来一队——退路被断了。' },
           /*
            * 追兵用**青铜兵**（民兵），比玩家的铁器兵弱：玩家单挑打得过，
            * 但它们是**从身后堵退路**的，逼玩家往前、不能回头磨。
@@ -1895,7 +2073,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'messenger-down',
         when: { kind: 'unitDied', type: 'messenger' },
-        do: [{ kind: 'say', text: '信使倒下了——护送失败了。' }],
+        do: [{ kind: 'card', title: '护送', text: '信使倒下了——护送失败了。' }],
       },
     ],
     /*
@@ -1940,7 +2118,6 @@ export const LEVELS: LevelDef[] = [
        * 打光邪龙那一队就一起赢。
        */
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     /*
@@ -2049,7 +2226,7 @@ export const LEVELS: LevelDef[] = [
         id: 'omen',
         when: { kind: 'turn', at: 1 },
         do: [
-          { kind: 'say', text: '北面的山裂开了一道缝。有东西要下来了——趁现在把兵攒起来。' },
+          { kind: 'card', title: '邪龙', text: '北面的山裂开了一道缝。有东西要下来了——趁现在把兵攒起来。' },
           { kind: 'reveal', zone: { x0: 11, y0: 0, x1: 16, y1: 6 }, turns: 12 },
         ],
       },
@@ -2065,7 +2242,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-1',
         when: { kind: 'turn', at: 7 },
         do: [
-          { kind: 'say', text: '又一队龙骑兵从裂隙里钻出来，贴着山脊往南飞。' },
+          { kind: 'log', text: '又一队龙骑兵从裂隙里钻出来，贴着山脊往南飞。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2083,7 +2260,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-2',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '一些恶魔跟着下来了。' },
+          { kind: 'log', text: '一些恶魔跟着下来了。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2108,7 +2285,7 @@ export const LEVELS: LevelDef[] = [
         id: 'wave-3',
         when: { kind: 'turn', at: 17 },
         do: [
-          { kind: 'say', text: '骷髅飞龙从云里钻出来了——它专门拆城，别让它靠近。' },
+          { kind: 'card', title: '邪龙', text: '骷髅飞龙从云里钻出来了——它专门拆城，别让它靠近。' },
           { kind: 'spawn', owner: 'C', units: [
             { type: 'bone-dragon', x: 13, y: 1 },
             { type: 'bone-dragon', x: 13, y: 2 },
@@ -2132,7 +2309,7 @@ export const LEVELS: LevelDef[] = [
         id: 'full',
         when: { kind: 'turn', at: 26 },
         do: [
-          { kind: 'say', text: '天黑了。邪龙王亲自下来了——它身后还跟着一整队。' },
+          { kind: 'card', title: '邪龙', text: '天黑了。邪龙王亲自下来了——它身后还跟着一整队。' },
           {
             kind: 'spawn',
             owner: 'C',
@@ -2161,321 +2338,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'dragon-down',
         when: { kind: 'unitDied', type: 'evil-dragon-king' },
-        do: [{ kind: 'say', text: '邪龙王栽下去了。剩下的不过是一群没了主人的野兽——清干净。' }],
-      },
-    ],
-  },
-
-  /* ── 玩家关 6：黑暗动乱（剧情 / 限时）────────────────────────── */
-  {
-    id: 'level:dark-turmoil',
-    version: LEVEL_VERSION,
-    // 2026-11-18：从「编辑器」栏挪到「支线」——它是剧情关，不是编辑器示例
-    side: true,
-    chapter: '黑暗动乱',
-    name: '黑暗动乱',
-    brief:
-      '16×16。尸骸仙帝在沉眠地苟延残喘，寿元将尽。在它把天地吃干之前杀掉它——或者，等它自己老死。' +
-      '（数值是占位版，先看循环能不能跑。）',
-    map: {
-      id: 'levelmap:dark-turmoil',
-      name: '黑暗动乱',
-      w: 16,
-      h: 16,
-      rows: rowsOf(16, 16, [
-        [5, 5, 'f'], [6, 5, 'f'], [5, 6, 'f'], [6, 6, 'f'],
-        [10, 9, 'f'], [11, 9, 'f'], [10, 10, 'f'],
-        [7, 2, 'h'], [8, 2, 'h'], [7, 3, 'h'],
-        [3, 12, 'h'], [4, 12, 'h'],
-      ]),
-      citiesA: [{ x: 1, y: 7 }],
-      // B 席没有城（cityless），这两组都不会用到
-      citiesB: [],
-      source: 'builtin',
-    },
-    /*
-     * B 是**没有城的席位**：仙帝的军团没有产线，全靠开局摆上去的那几个。
-     * 它也因此不吃"丢城"那套出局判定——兵打光就完。
-     */
-    seats: { count: 2, ai: ['B'], cityless: ['B'] },
-    setup: { startEra: 2, firstSide: 'A' },
-    // 这一关讲的是修真包的事，两个包都必须开
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'qi-cultivator', x: 2, y: 6 },
-        { type: 'qi-cultivator', x: 2, y: 8 },
-        { type: 'sword-cultivator', x: 3, y: 7 },
-        { type: 'body-cultivator', x: 3, y: 9 },
-        { type: 'cultivation-servant', x: 1, y: 10 },
-      ],
-      B: [
-        { type: 'corpse-emperor', x: 12, y: 5 },
-        { type: 'slumber-site', x: 12, y: 7 },
-        // 两具"应急食品"：仙帝饿起来会先吃它们，玩家能亲眼看到这一幕
-        { type: 'qi-cultivator', x: 11, y: 6 },
-        { type: 'qi-cultivator', x: 13, y: 6 },
-      ],
-    },
-    /*
-     * 两条判据顺序很关键：
-     *   1. 仙帝没了（被打死，或者老死）→ 玩家赢。**老死也算赢**，这是这一关的核心张力：
-     *      你可以不打，但你得熬得住它出山吃人。
-     *   2. 它撑到第 60 次行动 → 它赢（不能无限拖）。
-     */
-    goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
-      { kind: 'survive', seat: 'B', untilTurn: 60, group: 2 },
-    ],
-    events: [
-      {
-        id: 'wake',
-        when: { kind: 'turn', at: 1 },
-        do: [
-          { kind: 'say', text: '沉眠地的白骨又动了一下。它在数这个天地间还剩多少活物。' },
-        ],
-      },
-      {
-        id: 'devour-warning',
-        when: { kind: 'turn', at: 6 },
-        do: [{ kind: 'say', text: '仙帝的呼吸越来越重——它快饿死了，而它带来的那两个"侍从"正站在它身边。' }],
-      },
-      {
-        id: 'emperor-down',
-        when: { kind: 'unitDied', type: 'corpse-emperor' },
-        do: [{ kind: 'say', text: '尸骸散落一地。天地间忽然安静下来，只剩下风声。' }],
-      },
-    ],
-  },
-
-  /* ── 支线 1~3：三张对称关（影 / 血 / 混编）─────────────────────
-   *
-   * 为什么要做成**对称**的三张：这一套敌人（影系、血系）都是"越打越多"的设计，
-   * 强度到底合不合适，只跑空场看不出来。三张关的地图、玩家兵力、敌人**群数**
-   * 完全一样，只有两群敌人的成分不同：
-   *
-   *   影潮 = 影 + 影      血潮 = 血 + 血      浊潮 = 影 + 血
-   *
-   * 同一张图、同一批玩家兵，打三遍就能对照出"哪一支更难缠"，
-   * 而且不用改任何别的东西。等数值定下来，这三张关可以只留一张。
-   */
-  tideLevel({
-    id: 'level:shadow-tide',
-    name: '影潮',
-    brief:
-      '18×18。两团影主在远处的黑暗里醒来，它们会自己长大：影主定期分裂出暗影，' +
-      '暗影杀掉的每一个兵都会变成蚀影。**把两个影主都杀掉**，影潮才会退。',
-    groups: ['shadow', 'shadow'],
-    leader: '影主',
-    unit: 'shadow-lord',
-    opening: '远处的黑先动了。那不是夜——那是影潮。',
-    growing: '它们比开战时更多了。你打死的每一个，都会站起来。',
-    down: '一团影主散开了。剩下的那片黑，收得更紧了。',
-  }),
-  tideLevel({
-    id: 'level:blood-tide',
-    name: '血潮',
-    brief:
-      '18×18。两团血肉结晶在远处鼓胀：血核每回合自愈，满血就剥出新的血肉；' +
-      '每一具被它们打死的尸体都会重新站起来。**把两个血核都杀掉**，血潮才会干。',
-    groups: ['blood', 'blood'],
-    leader: '血核',
-    unit: 'blood-core',
-    opening: '风里有股铁锈味。地上的血在往一处聚。',
-    growing: '它们比开战时更多了。你流出来的每一滴，都成了它们。',
-    down: '一颗血核塌了。血还在流，但慢了。',
-  }),
-  tideLevel({
-    id: 'level:mixed-tide',
-    name: '浊潮',
-    brief:
-      '18×18。一边是影，一边是血——两种"会自己长大"的东西撞在同一片地上。' +
-      '**把影主和血核都杀掉**，这一夜才算过去。',
-    groups: ['shadow', 'blood'],
-    leader: '影主 / 血核',
-    unit: undefined,
-    opening: '一边在暗，一边在红。它们不是一伙的，但它们都在往你这边来。',
-    growing: '影在长，血也在长。你打死的每一个，都会换个样子站起来。',
-    down: '一头栽下去了。另一边的呼吸，变得更响。',
-  }),
-
-  /* ── 大势 1~5：24×24、玩家双城、三队敌人 ────────────────────────
-   *
-   * 三队分别占上/中/下三条路。五张关的**玩家兵力、地图、群数完全相同**，
-   * 只有三队的成分不同，所以"1 系 → 2 系 → 3 系混编"是能一条线比下来的：
-   *
-   *   三影 / 三血 / 三骨   ← 单系基线
-   *   影血               ← 两系
-   *   影血骨             ← 三系全上
-   */
-  tideBigLevel({
-    id: 'level:tide-all-shadow',
-    name: '三影',
-    brief:
-      '24×24，你有两座城，对面三条路各压来一队影。纯影系的基线：看它把三条路铺满要多久。',
-    groups: ['shadow', 'shadow', 'shadow'],
-    leader: '影主',
-    opening: '三条路上，黑一起涌过来了。',
-    growing: '影在复制自己。你杀掉的，正站在你面前。',
-    down: '一个影主散了。另外两片黑没有回头。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-all-blood',
-    name: '三血',
-    brief:
-      '24×24，双城对三条路上的三队血肉。纯血系的基线：它们不会追你，但你也杀不干净。',
-    groups: ['blood', 'blood', 'blood'],
-    leader: '血核',
-    opening: '三条路上的土都湿了，腥味从三个方向来。',
-    growing: '血越铺越厚。你打出去的每一刀都在喂它。',
-    down: '一颗血核塌了。地上的血还在往别处流。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-all-bone',
-    name: '三骨',
-    brief:
-      '24×24，双城对三条路上的三队枯骨。骨系不吃人，它**拼人**：骨头会吞掉血肉和暗影，长成更麻烦的东西。',
-    groups: ['bone', 'bone', 'bone'],
-    leader: '不详',
-    opening: '三条路上响起了骨头摩擦的声音。',
-    growing: '它们开始互相拼了。你打碎的每一块，都会去找下一块。',
-    down: '一具"不详"散了。地上散落的骨、血、影，正各自爬起来。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-shadow-blood',
-    name: '影血',
-    brief:
-      '24×24，双城对三队敌人：两路影、一路血。两系混编——影会再生，血会吸血，看它们怎么互相掩护。',
-    groups: ['shadow', 'shadow', 'blood'],
-    leader: '影主 / 血核',
-    opening: '一边是黑，一边是红，中间那道最安静。',
-    growing: '影在长，血也在长。它们不打起来，只一起朝你来。',
-    down: '一队倒了。另外两队的呼吸没变。',
-  }),
-  tideBigLevel({
-    id: 'level:tide-three',
-    name: '影血骨',
-    brief:
-      '24×24，双城对**三系全上**。骨的零件会变成血、血会被骨吞掉长成骨——这是这套设计最极端的形状。',
-    groups: ['shadow', 'blood', 'bone'],
-    leader: '影主 / 血核 / 不详',
-    opening: '上、中、下三条路，三种东西同时醒了。',
-    growing: '它们开始交换零件了。你已经分不清哪一摊是哪一系。',
-    down: '一路清空了。另外两路，正把它剩下的东西捡走。',
-  }),
-
-  /*
-   * ── 满潮：32×32、两座城、三家（两个真人同盟 vs 全系列诡异）──────────
-   *
-   * 这是给"两个人一起打"用的：A/B 是同盟的两座城（各在北岸 / 南岸），
-   * C 是同一条河北岸……不，是**南岸**的荒野，铺满了三系 + 三个零散的东西。
-   * 河把两边隔开，只有两处渡口，所以"谁守哪一段、什么时候过河"是两个人要商量的事。
-   */
-  {
-    id: 'level:full-tide',
-    version: LEVEL_VERSION,
-    side: true,
-    chapter: '黑暗动乱 · 大势',
-    name: '满潮',
-    brief:
-      '32×32，两座城（A / B 同盟）对**全系列诡异**：影、血、骨三支 + 黑茧、黑蝗、诡异。' +
-      '一条河隔开两岸，只有两处渡口。把影主、血核、不详三个头都砍掉就算赢，' +
-      '但在这之前它们会一直往外长。（数值是占位版。）',
-    map: {
-      id: 'levelmap:full-tide',
-      name: '满潮',
-      w: 32,
-      h: 32,
-      rows: rowsOf(32, 32, fullTidePaint()),
-      citiesA: [{ x: 2, y: 6 }],
-      citiesB: [{ x: 2, y: 24 }],
-      source: 'builtin',
-    },
-    seats: {
-      count: 3,
-      ai: ['C'],
-      cityless: ['C'],
-      // A 和 B 是同盟：不能互打、可以穿过对方的兵，胜负按队算
-      teams: [['A', 'B'], ['C']],
-    },
-    setup: { startEra: 5, firstSide: 'A' },
-    expansions: { require: ['cultivation', 'dark-turmoil'] },
-    deploy: {
-      A: [
-        { type: 'tank', x: 5, y: 5 },
-        { type: 'tank', x: 5, y: 8 },
-        { type: 'commando', x: 4, y: 6 },
-        { type: 'commando', x: 4, y: 9 },
-        { type: 'hmg', x: 3, y: 8 },
-        { type: 'crew', x: 3, y: 4 },
-      ],
-      B: [
-        { type: 'tank', x: 5, y: 23 },
-        { type: 'tank', x: 5, y: 26 },
-        { type: 'commando', x: 4, y: 24 },
-        { type: 'commando', x: 4, y: 27 },
-        { type: 'hmg', x: 3, y: 25 },
-        { type: 'crew', x: 3, y: 28 },
-      ],
-      C: [
-        // 影
-        { type: 'shadow-lord', x: 28, y: 6 },
-        { type: 'shade', x: 27, y: 7 },
-        { type: 'shade', x: 29, y: 7 },
-        { type: 'shadow-beast', x: 27, y: 6 },
-        // 血
-        { type: 'blood-core', x: 28, y: 16 },
-        { type: 'blood-pool', x: 27, y: 17 },
-        { type: 'blood-pool', x: 29, y: 17 },
-        { type: 'flesh', x: 27, y: 16 },
-        // 骨
-        { type: 'bone-unnamed', x: 28, y: 26 },
-        { type: 'bone-corpse', x: 27, y: 25 },
-        { type: 'bone-skeleton', x: 29, y: 25 },
-        // 不成系的三个
-        { type: 'black-cocoon', x: 30, y: 11 },
-        { type: 'black-locust', x: 29, y: 12 },
-        { type: 'black-locust', x: 29, y: 13 },
-        { type: 'unnamable', x: 26, y: 21 },
-        // 仆从：会占城的东西。带两个是为了让「断传承」在实战里看得见
-        { type: 'bronze-guard', x: 20, y: 10 },
-        { type: 'bronze-guard', x: 20, y: 22 },
-        { type: 'shadow-guard', x: 18, y: 6 },
-        { type: 'horn-guard', x: 19, y: 16 },
-        // 仆系：会造兵、会拉人、会（带毒地）治疗
-        { type: 'puppet-master', x: 22, y: 13 },
-        { type: 'soul-hooker', x: 19, y: 25 },
-        { type: 'blood-medic', x: 22, y: 8 },
-        // 裔系：仙帝的直系——看到弱城会撤
-        { type: 'offspring', x: 24, y: 20 },
-        { type: 'descendant', x: 25, y: 9 },
-        { type: 'kindred', x: 23, y: 26 },
-      ],
-    },
-    /*
-     * 三个头都死才算赢——写在同一组里（组内是"且"）。
-     * C 没有城，兵打光本来也会出局，所以"清剿干净"是另一条路。
-     */
-    goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'shadow-lord', label: '影主', group: 1 },
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'blood-core', label: '血核', group: 1 },
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'bone-unnamed', label: '不详', group: 1 },
-    ],
-    events: [
-      {
-        id: 'opens',
-        when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'say', text: '河对岸开始动了。不是一支，是整片。' }],
-      },
-      {
-        id: 'grows',
-        when: { kind: 'turn', at: 14 },
-        do: [{ kind: 'say', text: '它们已经过了河。你们得决定谁守哪一段。' }],
-      },
-      {
-        id: 'one-down',
-        when: { kind: 'unitDied', type: 'bone-unnamed' },
-        do: [{ kind: 'say', text: '那具拼起来的东西散了。地上的零件还在动。' }],
+        do: [{ kind: 'card', title: '邪龙', text: '邪龙王栽下去了。剩下的不过是一群没了主人的野兽——清干净。' }],
       },
     ],
   },
@@ -2499,9 +2362,9 @@ export const LEVELS: LevelDef[] = [
     chapter: '黑暗动乱 · 终局',
     name: '帝骸渡',
     brief:
-      '64×64，两人合作，各四座城。中间是海，只有三条堤坝；对岸只有尸骸仙帝和他的沉眠地，' +
-      '成帝碑立在海心的小岛上，而**骨灰罐藏在东南角**。' +
-      '目标：杀死尸骸仙帝。但罐子还在的话，他会一次次站起来，一次比一次薄。',
+      '64×64，两人合作，各四座城。中间隔海，仅三条堤坝相通；对岸为尸骸仙帝与沉眠地，' +
+      '成帝碑立在海心小岛，骨灰罐藏在东南角。' +
+      '目标：击杀尸骸仙帝——骨灰罐未毁前他会反复复活，但每次更脆弱。',
     map: {
       id: 'levelmap:bone-sea',
       name: '帝骸渡',
@@ -2516,11 +2379,20 @@ export const LEVELS: LevelDef[] = [
     seats: {
       count: 3,
       ai: ['C'],
-      cityless: ['C'],
       teams: [['A', 'B'], ['C']],
     },
     setup: { startEra: 1, firstSide: 'A' },
-    expansions: { require: ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air'] },
+    /*
+     * 2026-12-01（作者）：
+     *   · **必须开浓雾蔽野**——这一关的核心是"你不知道那边有什么"，
+     *     配合黑暗动乱的"暗影抹记忆"，才叫未知的恐怖；
+     *   · **禁止血战**——血战会给双方加金币、提前解锁高阶兵，
+     *     把前期那段"摸黑发展"直接跳过去了，和关卡节奏冲突。
+     */
+    expansions: {
+      require: ['dark-turmoil', 'cultivation', 'era-arms', 'naval', 'air', 'blackout'],
+      forbid: ['bloodbath'],
+    },
     deploy: {
       // 开局兵从城位派生（每城一民兵一工兵），不手写坐标
       A: boneSeaDeploy(BONE_SEA_MAP.citiesA),
@@ -2531,42 +2403,109 @@ export const LEVELS: LevelDef[] = [
         { type: 'corpse-emperor', x: 55, y: 31 },
         // 海心小岛上的碑（陆军上不去，只有飞得到）
         { type: 'imperial-stele', x: 36, y: 28 },
-        // 东南角藏着的罐子
-        { type: 'funerary-urn', x: 61, y: 61 },
+        /*
+         * 罐子在沉眠地正右方（2026-12-01 从东南角 (61,61) 挪过来）。
+         *
+         * 为什么挪：玩家反馈"生成的怪物对下方玩家不友好"。实测距离 ——
+         *   原位置 (61,61)：A 玩家最近 87 格，**B 玩家最近 53 格**（差 34 格）
+         *   新位置 (62,31)：A 58 格，B 65 格（差 7 格）
+         * 原来罐子每回合召唤的怪物直接砸进下方玩家脸上，上方隔着一整片海。
+         *
+         * 顺带也更合剧情：罐子是他的来历，放在他歇脚的地方，
+         * 比扔在地图角落更说得通。
+         */
+        { type: 'funerary-urn', x: 62, y: 31 },
       ],
     },
     goals: [
-      { kind: 'assassinate', winner: 'A', loser: 'C', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
+      { kind: 'killTarget', seat: 'A', unitType: 'corpse-emperor', label: '尸骸仙帝', group: 1 },
     ],
     events: [
       {
-        id: 'opens',
-        when: { kind: 'turn', at: 1 },
-        do: [{ kind: 'say', text: '海那边很安静。安静得不像有活物。' }],
-      },
-      {
         /*
-         * 这件事必须在开局就说：他倒下了还会从东南角的罐子里爬回来，
-         * 一次比一次薄。不说的话玩家会以为"打一次就完了"，然后被第二次吓一跳。
+         * ── 开局那半张地图（2026-12-01，作者）────────────────────────
+         *
+         * 浓雾蔽野是这一关的硬要求，可一开局全黑的话玩家连自己的城在哪都要摸，
+         * 前几回合全花在"试探地图"上，没有发展窗口。
+         *
+         * 所以**前 5 回合把河左边那半张图点亮**——x 0~28，全高。
+         *
+         * 为什么是"河的左边"而不是"上下各一半"（2026-12-01 作者改正）：
+         *   · 两家的城全在左岸（A 的 x 是 1/2/10/12，B 的 x 是 2/3/10/13）；
+         *   · 河在 x 29~44，右岸只有帝骸渡和海心碑；
+         *   · 按上下分的话，两边各自那半加起来就是**整张图**，等于开局没雾。
+         *
+         * 按左右分才留得住"那边是什么"——河对岸永远是黑的，
+         * 直到你自己过去看。
+         *
+         * `turns: 15` = 持续 15 次行动。**这一关是三家（A/B/C），
+         * 所以 5 回合 = 15 次行动**，不是 10 次——实测写 10 会在第 11 次
+         * 就熄灯，只亮了不到 4 回合。
+         *
+         * 5 回合之后熄灭——**从亮着到全黑**这个转折就是"黑暗正在笼罩"。
+         * 比一开局就黑更有压迫感：你刚刚看清了自己的家，然后灯灭了。
          */
-        id: 'urn-hint',
-        when: { kind: 'turn', at: 2 },
+        id: 'first-light',
+        when: { kind: 'turn', at: 1 },
         do: [
+          { kind: 'reveal', zone: { x0: 0, y0: 0, x1: 28, y1: 63 }, turns: 15 },
+          /*
+           * 开场**只弹这一张**（2026-12-14）。
+           *
+           * 原来第 1 手同时挂了两张卡（这条 + `opens`），玩家一进关就是"关一个、
+           * 又一个"，而且第二张和这一张说的是同一件事（"那边看不清楚"）。
+           * 两句合成一句，`opens` 删掉。
+           */
           {
-            kind: 'say',
-            text: '他倒下不是结束——东南角有一只罐子，里面还留着一份他自己。想让他真的死，先砸了那只罐子。',
+            kind: 'card',
+            title: '帝骸渡',
+            text: '还有一点光。趁它还在，把家看好——海那边很安静，安静得不像有活物。',
           },
         ],
       },
       {
-        id: 'cross',
-        when: { kind: 'turn', at: 10 },
-        do: [{ kind: 'say', text: '三条堤坝都在退潮时露出来——它们也知道。' }],
+        /*
+         * 罐子这件事**只说一句，不弹卡**（2026-12-14 用户定：第 2 手的弹卡去掉）。
+         *
+         * 罐子只是**可选**的一条捷径：砸了它，仙帝少回来几次；不砸，硬耗也行
+         * （血量上限每复活一次减半，薄到 200 以下就站不起来了）。
+         * 一个"可选项"不值得在第 2 手拦一次屏——玩家想找就找得到，
+         * 罐子复活时战报里也会自己说"他又站起来了，比上一次更薄"。
+         */
+        id: 'urn-hint',
+        when: { kind: 'turn', at: 2 },
+        do: [{ kind: 'log', text: '东南角那只罐子里，还留着一份他自己。' }],
       },
       {
+        /*
+         * 灯灭的那一刻（2026-12-01，作者要的氛围）。
+         *
+         * `first-light` 亮了 15 次行动（三家 × 5 回合），第 16 次起不再点亮。
+         * 这条放在第 16 次行动，正好接上"刚刚还看得见，现在看不见了"。
+         *
+         * 用 `>=` 而不是 `=`：万一某次结算没跑到（动作被拒之类），
+         * `=` 会让这一刻永久错过且不报错。
+         *
+         * ── 2026-12-14 用户定：**这一条要弹卡**，但只说四个字 ──────────
+         *
+         * 这是整张图上唯一一个"规则真的变了"的瞬间（视野从亮变黑），
+         * 值得拦一下。之前那段"刚才还看得清的地方，现在只剩下记忆"是我写的
+         * 抒情，玩家看两遍就烦——按用户要求砍成一句。
+         */
+        id: 'dark-closing',
+        when: { kind: 'turn', at: 16 },
+        do: [{ kind: 'card', title: '帝骸渡', text: '黑暗正在笼罩。' }],
+      },
+      {
+        /*
+         * 仙帝倒下。
+         *
+         * **这条会触发很多次**（罐子每把他拉回来一次，他就得再倒一次），
+         * 所以短：只说"罐子还开着"，罐子是什么在 `urn-hint` 的战报里说过一次了。
+         */
         id: 'down',
         when: { kind: 'unitDied', type: 'corpse-emperor' },
-        do: [{ kind: 'say', text: '他倒下了。但海那边，罐子还开着。' }],
+        do: [{ kind: 'card', title: '帝骸渡', text: '他倒下了。但海那边，罐子还开着。' }],
       },
     ],
   },
@@ -2683,7 +2622,7 @@ export const LEVELS: LevelDef[] = [
       {
         id: 'reinforce',
         when: { kind: 'turn', at: 3 },        do: [
-          { kind: 'say', text: '对岸的旌旗又多了两面——他们加了人。' },
+          { kind: 'log', text: '对岸的旌旗又多了两面——他们加了人。' },
           {
             kind: 'spawn',
             owner: 'B',
@@ -2705,13 +2644,13 @@ export const LEVELS: LevelDef[] = [
          * 攻方推进的第一步就会经过它。
          */
         when: { kind: 'enter', zone: { x0: 7, y0: 7, x1: 7, y1: 7 }, owner: 'B' },
-        do: [{ kind: 'say', text: '他们推到桥头了，桥随时会丢。' }],
+        do: [{ kind: 'log', text: '他们推到桥头了，桥随时会丢。' }],
       },
       {
         id: 'bridge-lost',
         when: { kind: 'unitDied', owner: 'A' },
         do: [
-          { kind: 'say', text: '桥头那个兵倒下了。' },
+          { kind: 'card', title: '断后', text: '桥头那个兵倒下了。' },
           { kind: 'doctrine', seat: 'B', strategy: 'rush' },
         ],
       },
@@ -2730,7 +2669,7 @@ export const LEVELS: LevelDef[] = [
     version: LEVEL_VERSION,
     dev: true,
     name: '死守',
-    brief: '12×12，守住 20 次行动。城破了就输——这是第一张能赢也能输的关卡。',
+    brief: '12×12，守住 20 次行动，城破即败。',
     map: {
       id: 'levelmap:hold-out',
       name: '死守',
@@ -2775,7 +2714,7 @@ export const LEVELS: LevelDef[] = [
         id: 'relief',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '后面来人了——援军到了，堵上去。' },
+          { kind: 'log', text: '后面来人了——援军到了，堵上去。' },
           {
             kind: 'spawn',
             owner: 'A',
@@ -2833,7 +2772,7 @@ export const LEVELS: LevelDef[] = [
         id: 'blow-bridge',
         when: { kind: 'turn', at: 4 },
         do: [
-          { kind: 'say', text: '轰的一声——桥没了。' },
+          { kind: 'log', text: '轰的一声——桥没了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 7, x1: 8, y1: 7 }, to: 'deep' },
         ],
       },
@@ -2841,12 +2780,43 @@ export const LEVELS: LevelDef[] = [
         id: 'ebb',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '水位落下去了一截，河床露了出来——他们能淌过来了。' },
+          { kind: 'log', text: '水位落下去了一截，河床露了出来——他们能淌过来了。' },
           { kind: 'terrain', zone: { x0: 7, y0: 0, x1: 7, y1: 13 }, to: 'shallow', only: ['water'] },
         ],
       },
     ],
   },
+  /*
+   * ── 主线前两关（2026-12-05 从新手教程搬过来）──────────────────
+   *
+   * 它们**既不标 demo 也不标 dev**，于是自动进 `storyLevels()`
+   * （见那个函数的注释：`LEVELS` 里没标 demo 的内建关算主线）。
+   *
+   * 为什么不标 dev：dev 是"不进自由选关"的安排，而这正是要给玩家打的主线。
+   */
+  mainFord,
+  mainCounter,
+  /* ── 第 2 章「铁器」（2026-12-06）── */
+  mainCh2Recon,
+  mainCh2Assault,
+  mainCh2Hold,
+  mainCh2Duel,
+  mainCh2Stronghold,
+  /* ── 第 3 章「火器」（2026-12-07）── */
+  mainCh3FirstContact,
+  mainCh3Assault,
+  mainCh3HoldBridge,
+  mainCh3TwoCities,
+  mainCh3Chase,
+  /* ── 第 4 章「蒸汽」（2026-12-15 起，一关一关加）── */
+  mainCh4FirstContact,
+  mainCh4IronRiders,
+  mainCh4HoldIron,
+  mainCh4OilPort,
+  mainCh4IronDock,
+  /* ── 收容扩展章节（2026-12-17）── */
+  containment01Evac,
+  containment02Wax,
 ];
 
 /**
@@ -2907,9 +2877,18 @@ function storyList(): LevelDef[] {
 export function allLevels(): LevelDef[] {
   const extra = extraLevels();
   const story = storyList();
-  // 没有外部来源时返回同一个数组引用：老代码（和探针）里 `=== LEVELS` 用得着
-  if (extra.length === 0 && story.length === 0) return LEVELS;
-  return [...LEVELS, ...story, ...extra];
+  /*
+   * 教程关也算"全部关卡"（2026-12-05 补）。
+   *
+   * 漏过这一步，选关面板就点不动新手教学：那里面板查 `allLevels()`，
+   * 查不到就把 `picked` 当成 null，于是被当成"点了自由对局"、直接切到战役页。
+   * 表现是"点新手关跳去了战役页"，完全不报错——`smoke-dom` 有一条用例
+   * 盯着这个（只验渲染不验点击是抓不到的）。
+   *
+   * **注意 `playableLevels()` 会把它们滤掉**（标了 `dev`），所以自由选关里
+   * 还是看不到教程关，只在「关卡」页的新手章里出现。
+   */
+  return [...LEVELS, ...TUTORIAL_LEVELS, ...story, ...extra];
 }
 
 /** 玩家能选到的关卡（去掉 `dev` 那些测试夹具） */
@@ -2967,6 +2946,7 @@ export function levelById(id: string | null | undefined): LevelDef | null {
   if (!id) return null;
   return (
     LEVELS.find((l) => l.id === id) ??
+    tutorialById(id) ??
     storyList().find((l) => l.id === id) ??
     extraLevels().find((l) => l.id === id) ??
     null
@@ -2987,11 +2967,19 @@ export function levelById(id: string | null | undefined): LevelDef | null {
  * 谁也说不清最后用的是哪一份。
  */
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
-  if (!level) return { ...base, level: undefined };
+  if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
+  // 建局后 expansionIds 含关卡强制加入的包。从战报连打或回选关页换关时，
+  // 去掉上一关独有的必开包。保留共同前置和玩家另选的包，新关要求由 createMatch 补齐。
+  const prev = base.level;
+  const previousOnly = prev?.musou && level.musou && prev.id !== level.id
+    ? prev.expansions?.require?.filter((id) => !level.expansions?.require?.includes(id))
+    : undefined;
   return {
     ...base,
+    ...(previousOnly?.length ? { expansionIds: base.expansionIds.filter((id) => !previousOnly.includes(id)) } : {}),
     level,
+    levelChallenges: undefined,
     fixedMap: undefined,
     /*
      * 关卡是"照着打的一局"，不是沙盒也不是观战：
@@ -3037,16 +3025,13 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   if (name.length > 24) errors.push('关卡名太长（最多 24 个字）');
 
   /*
-   * 先看 `seats.cityless`，再校验地图。
+   * 关卡的地图校验**总是允许空城**（2026-12-18 第 3 步：删了 `cityless`）。
    *
-   * 顺序不能反：地图校验会拦"某一方没有城"，而"没有城"正是无城席位该有的样子。
-   * 这里只做**最宽松的预读**（能认出席位就行），真正的合法性由 `normalizeSeats` 判。
+   * 「没城」是关卡里常见的设计（双方无城、攻方无城、邪龙无城……），
+   * 只有标准模式才要求双方有城——地图文件上传那条路（`validateFixedMap` 不传
+   * `allowEmpty`）仍然要求双方有城。
    */
-  const rawSeats = (obj.seats ?? {}) as Partial<LevelSeats> & Record<string, unknown>;
-  const rawCityless = (Array.isArray(rawSeats.cityless) ? rawSeats.cityless : [])
-    .map((p) => String(p).toUpperCase())
-    .filter((p) => SEAT_ORDER.includes(p as 'A' | 'B' | 'C' | 'D'));
-  const checkedMap = validateFixedMap(obj.map, { allowEmpty: rawCityless });
+  const checkedMap = validateFixedMap(obj.map, { allowEmpty: [...SEAT_ORDER] });
   if (!checkedMap.ok) {
     // 地图的错因原样带出来：作者在关卡里写错一格，和在地图文件里写错一格，
     // 要看到的是同一句话。
@@ -3058,12 +3043,27 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const seats = normalizeSeats(obj.seats, map, errors);
   const expansions = normalizeExpansions(obj.expansions, errors);
   const deploy = normalizeDeploy(obj.deploy, map, seats, errors);
-  const events = normalizeEvents(obj.events, map, seats, errors);
+  /*
+   * `units` 要排在 `events` 前面（2026-12-06）。
+   *
+   * 事件里的 `card.highlight` 会圈一个兵种，校验时要去兵种表里核对。
+   * 原来只认全局 `UNIT_TYPES`，于是**关卡自带的兵种（`summonedOnly` 那种首领）
+   * 圈不了自己**——报"没这个兵种"，而它明明就在同一份数据里。
+   * 把顺序换一下、把这一关的兵种传进去，就能认了。
+   */
+  const units = normalizeLevelUnits(obj.units, errors);
+  // 卡片还可以圈出本关必开的扩展兵种。只用作校验，不把扩展复制到关卡存档。
+  const targets = obj.events?.length && expansions?.require?.length
+    ? { ...expansionUnitsFor(normalizeExpansionIds(expansions.require)), ...units }
+    : units;
+  const events = normalizeEvents(obj.events, map, seats, errors, targets);
   const goals = normalizeGoals(obj.goals, map, seats, errors);
   const setup = normalizeSetup(obj.setup, seats, errors);
-  const units = normalizeLevelUnits(obj.units, errors);
   const banUnits = normalizeBanUnits(obj.banUnits, errors);
   const aiTuning = normalizeAiTuning(obj.ai, errors);
+  const checkedChallenges = validateLevelChallenges(obj.challenges);
+  if (!checkedChallenges.ok) errors.push(checkedChallenges.error);
+  const challenges = checkedChallenges.ok && checkedChallenges.challenges.length > 0 ? checkedChallenges.challenges : undefined;
   if (errors.length > 0) return { ok: false, errors };
 
   return {
@@ -3081,11 +3081,31 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
       ...(expansions ? { expansions: structuredClone(expansions) } : {}),
       ...(events ? { events: structuredClone(events) } : {}),
       ...(goals ? { goals: structuredClone(goals) } : {}),
+      /* `onlyGoals` 也要点名列出来，漏了的话关卡上写了、建局后就没有（见下面那段） */
+      ...(obj.onlyGoals === true ? { onlyGoals: true } : {}),
       ...(setup ? { setup: structuredClone(setup) } : {}),
       ...(units ? { units: structuredClone(units) } : {}),
       ...(banUnits ? { banUnits: [...banUnits] } : {}),
       ...(obj.story === true ? { story: true } : {}),
       ...(aiTuning ? { ai: aiTuning } : {}),
+      ...(challenges ? { challenges: structuredClone(challenges) } : {}),
+      /*
+       * `musou` 必须显式列出：这个函数是白名单，漏写＝关卡上写了、建局后没有
+       * （2026-12-05 `guide` 就栽在这，见下面那段注释）。
+       */
+      ...(obj.musou && typeof obj.musou === 'object' ? { musou: structuredClone(obj.musou) as MusouConfig } : {}),
+      /*
+       * `guide` 必须在这里显式列出（2026-12-05 步 3.7）。
+       *
+       * 这个函数是**白名单**：只把上面点过名的字段返回给调用方。新加一个字段
+       * 忘了写在这里，表现是"关卡上明明写了，建局之后就是没有"——
+       * 而且不报错。步 3.7 第一次就是栽在这：`createMatch` 拿到的是这里的返回值，
+       * 于是 `state.config.level.guide` 是 undefined，引导永远挂不上。
+       *
+       * 只收字符串、并且认得出是哪一套（`GUIDE_TO_LESSON` 里有它），
+       * 认不出的当没有——写错名字不该让一整关打不开。
+       */
+      ...(typeof obj.guide === 'string' && obj.guide ? { guide: String(obj.guide).slice(0, 40) } : {}),
     },
   };
 }
@@ -3106,7 +3126,11 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
     const out: string[] = [];
     for (const item of Array.isArray(list) ? list : []) {
       const id = String(item);
-      if (!expansionById(id)) {
+      /*
+       * 2026-12-20 R2 / B 步：关卡可以点名**子条目 id**（如 tactics 的 `high-mobility`）——
+       * 它属于某个包，也算已知。
+       */
+      if (!expansionById(id) && !subRuleOwnerOf(id)) {
         errors.push(`${label}里的「${id}」不是一个已知的扩展`);
         continue;
       }
@@ -3126,9 +3150,28 @@ function normalizeExpansions(raw: unknown, errors: string[]): LevelExpansionRule
   const warn = clean(obj.warn, '会变难的扩展').filter(
     (id) => !require.includes(id) && !forbid.includes(id),
   );
+  /*
+   * 2026-12-20 R2 / C 步：包 id 与它的子条目 id 互斥（同写时子条目被包 id 吞掉）。
+   * 关卡里同一侧同时写 tactics 和它的某条子条目是作者写岔了，报错让他改。
+   */
+  const samePackBoth = (list: string[]): string[] => {
+    const packs = new Set(list.filter((id) => expansionById(id)));
+    const out: string[] = [];
+    for (const id of list) {
+      const owner = subRuleOwnerOf(id);
+      if (owner && packs.has(owner.id) && !out.includes(owner.id)) out.push(owner.id);
+    }
+    return out;
+  };
+  for (const [label, list] of [['必须开的扩展', require], ['禁用的扩展', forbid]] as const) {
+    const clash = samePackBoth(list);
+    if (clash.length > 0) {
+      errors.push(`${label}里同时写了包和它的子条目：${clash.map((id) => expansionNameOf(id)).join('、')}（只能写整包或某几条子条目）`);
+    }
+  }
   const both = require.filter((id) => forbid.includes(id));
   if (both.length > 0) {
-    errors.push(`「${both.map((id) => expansionById(id)?.name ?? id).join('、')}」被同时要求开启和禁用`);
+    errors.push(`「${both.map((id) => expansionNameOf(id)).join('、')}」被同时要求开启和禁用`);
   }
   if (require.length === 0 && forbid.length === 0 && warn.length === 0) return undefined;
   return {
@@ -3160,7 +3203,7 @@ function normalizeDeploy(
   const taken = new Set<string>();
   for (const key of Object.keys(obj)) {
     const seat = String(key).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`部署里的席位「${key}」不是 A/B/C/D`);
       continue;
     }
@@ -3225,13 +3268,75 @@ function normUnits(
       continue;
     }
     taken.add(key);
-    units.push({ type, x, y });
+    /*
+     * 单个兵的 AI 覆盖（2026-12-06）。
+     *
+     * `aiProfile` 和 `aiAutonomy` **必须一起写**：只写 profile 的话，
+     * 自主分还是兵种那个，而兵种可能没写（= 0），于是覆盖静默无效——
+     * 那种"写了却没生效"是这个代码库里最难查的一类 bug，直接拦掉。
+     */
+    const unit: DeployUnit = { type, x, y };
+    /*
+     * `built` 必须在这里抄一遍（2026-12-07）。
+     *
+     * ⚠️ **这个函数是白名单**：它只把认识的字段放进 `unit`，
+     * 关卡文件里写了别的字段会被**静默丢掉**（不报错）。
+     * 我第一次加 `built` 就是这样：关卡里写了，`validateLevel` 之后没了，
+     * 表现是"桥还是摆不上、也不报错"——和 2026-12-06 那次加字段踩的是同一个坑。
+     *
+     * 以后往 `DeployUnit` 加字段，除了改 interface，**必须回来改这里**。
+     */
+    if (u.built === true) unit.built = true;
+    /*
+     * 开局带物品：**白名单**——写了就抄进返回对象，不认识的在最后跟着
+     * `validateLevel` 之后会静默没了。这里对 id 逐一校验：`itemDefOf` 查不到就报错。
+     */
+    if (u.items !== undefined) {
+      if (!Array.isArray(u.items)) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 的 items 必须是一串物品 id`);
+        continue;
+      }
+      const ids: string[] = [];
+      let bad = false;
+      for (const rawId of u.items) {
+        const id = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!id || !itemDefOf(id)) {
+          errors.push(`${label}里的「${type}」(@${x},${y}) 写了一个不认识的物品「${String(rawId)}」`);
+          bad = true;
+          continue;
+        }
+        ids.push(id);
+      }
+      if (bad) continue;
+      if (ids.length > 0) unit.items = ids;
+    }
+    if (u.aiProfile !== undefined) {
+      const prof = typeof u.aiProfile === 'string' ? u.aiProfile.trim() : '';
+      if (!prof) {
+        errors.push(`${label}里的「${type}」(@${x},${y}) 写了 aiProfile 但是空的`);
+        continue;
+      }
+      const auto = Number(u.aiAutonomy);
+      if (!Number.isFinite(auto) || auto <= 0 || auto > 1) {
+        errors.push(
+          `${label}里的「${type}」(@${x},${y}) 写了 aiProfile 就必须一起写 aiAutonomy（0~1），` +
+            `否则自主分是兵种那个，覆盖会静默失效`,
+        );
+        continue;
+      }
+      unit.aiProfile = prof;
+      unit.aiAutonomy = auto;
+    } else if (u.aiAutonomy !== undefined) {
+      errors.push(`${label}里的「${type}」(@${x},${y}) 只写了 aiAutonomy 没写 aiProfile：这个覆盖没有意义`);
+      continue;
+    }
+    units.push(unit);
   }
   return units;
 }
 
 /** 席位顺序。和 `PLAYER_ORDER` 同一份；本地重复一遍是为了不把运行期依赖引进来 */
-const SEAT_ORDER = ['A', 'B', 'C', 'D'] as const;
+const SEAT_ORDER = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 /**
  * 校验事件表。
@@ -3245,7 +3350,44 @@ const SEAT_ORDER = ['A', 'B', 'C', 'D'] as const;
  * 反过来，**兵种存不存在**这里查不了（要等建局时的兵种表），那一条在 `createMatch`
  * 里处理：查不到就跳过那个兵并在战报里说一声，不炸整局。
  */
+/**
+ * 正在校验的这份关卡自带及必开扩展里的兵种。
+ *
+ * 为什么用模块级变量而不是一路传参：`card.highlight` 在
+ * `normalizeEvents → normalizeDoList → normalizeDo → branch` 四层深处，
+ * 为了一个"认不认得出这个兵种"给四层都加参数不划算，而且每加一层就多一个
+ * 忘了传的地方。校验是同步、单线程、一次一份的，用完就清，没有并发风险。
+ */
+let validatingLevelUnits: Record<string, UnitTypeDef> = {};
+
+/**
+ * 校验这份关卡时，「中途加入」的席位（`addSeat` 事件里写到的 seat）。
+ *
+ * 这些席位在开局不在 `seated`（`seats.count` 展开的那几家）里，但它们会在事件里加入——
+ * 同一个事件里的 `doctrine` / `spawn` 指向它们、或别的条件里引用它们，都是合法的。
+ * 由 `normalizeEventsInner` 在扫描事件时填好，用完即清。
+ */
+let validatingJoinSeats: Set<PlayerId> = new Set();
+
 function normalizeEvents(
+  raw: unknown,
+  map: FixedMap,
+  seats: LevelSeats | undefined,
+  errors: string[],
+  /** 本关卡片可标记的额外兵种 */
+  levelUnits: Record<string, UnitTypeDef> = {},
+): LevelEvent[] | undefined {
+  /* 记下来给深层的 `normalizeDo` 用；本函数返回时恢复，别影响下一份 */
+  const prevUnits = validatingLevelUnits;
+  validatingLevelUnits = levelUnits;
+  try {
+    return normalizeEventsInner(raw, map, seats, errors);
+  } finally {
+    validatingLevelUnits = prevUnits;
+  }
+}
+
+function normalizeEventsInner(
   raw: unknown,
   map: FixedMap,
   seats: LevelSeats | undefined,
@@ -3260,6 +3402,28 @@ function normalizeEvents(
   const seen = new Set<string>();
   const out: LevelEvent[] = [];
 
+  /* 第 4 步：先扫一遍事件表里 `addSeat` 的席位 —— 它们在事件里"中途加入"，
+     同一个事件里的 doctrine / spawn / 条件指向它们是合法的（校验用 widened 名单） */
+  const joinSeats = new Set<PlayerId>();
+  {
+    const scan = (list: unknown): void => {
+      if (!Array.isArray(list)) return;
+      for (const a of list) {
+        if (!a || typeof a !== 'object') continue;
+        const o = a as { kind?: unknown; seat?: unknown; then?: unknown; else?: unknown };
+        if (o.kind === 'addSeat') {
+          const seat = String(o.seat ?? '').toUpperCase() as PlayerId;
+          if (!seated.includes(seat)) joinSeats.add(seat);
+        }
+        if (o.kind === 'branch') { scan(o.then); scan(o.else); }
+      }
+    };
+    for (const item of raw) scan((item as { do?: unknown } | null)?.do);
+  }
+
+  const prevJoin = validatingJoinSeats;
+  validatingJoinSeats = joinSeats;
+  try {
   for (const item of raw) {
     const e = (item ?? {}) as Partial<LevelEvent>;
     const id = typeof e.id === 'string' ? e.id.trim() : '';
@@ -3287,6 +3451,9 @@ function normalizeEvents(
     if (when && acts.length > 0) {
       out.push({ id, when, do: acts, ...(e.repeat === true ? { repeat: true } : {}) });
     }
+  }
+  } finally {
+    validatingJoinSeats = prevJoin;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -3347,7 +3514,7 @@ function normalizeWhen(
   const ownerOf = (value: unknown): PlayerId | undefined | null => {
     if (value === undefined || value === null || value === '') return undefined;
     const seat = String(value).toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seated.includes(seat) && !validatingJoinSeats.has(seat)) {
       errors.push(`事件「${id}」的条件指了第 ${String(value)} 家，但这一关只坐 ${seated.join(' / ')}`);
       return null;
     }
@@ -3390,15 +3557,78 @@ function normalizeWhen(
     return out;
   }
 
+  if (kind === 'musouPeak') return { kind: 'musouPeak' };
+
+  if (kind === 'noUnits') {
+    const seat = ownerOf(w.owner);
+    if (!seat) {
+      errors.push(`事件「${id}」的「已无此兵」条件要写是哪一家（owner）`);
+      return undefined;
+    }
+    const ref = typeof w.type === 'string' ? w.type.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「已无此兵」条件没写兵种（type）`);
+      return undefined;
+    }
+    return { kind: 'noUnits', owner: seat, type: ref };
+  }
+
+  if (kind === 'challenge') {
+    const ref = typeof w.id === 'string' ? w.id.trim() : '';
+    if (!ref) {
+      errors.push(`事件「${id}」的「困难要求」条件没写 id`);
+      return undefined;
+    }
+    return { kind: 'challenge', id: ref };
+  }
+
   if (kind === 'fired') {
     const ref = typeof w.id === 'string' ? w.id.trim() : '';
     if (!ref) {
       errors.push(`事件「${id}」的「已发生」条件没写事件 id`);
       return undefined;
     }
-    if (ref === id) {
-      errors.push(`事件「${id}」的条件引用了它自己：永远不会触发`);
-      return undefined;
+    /*
+     * 自引用：`fired(自己)`。
+     *
+     * **不是一律禁止**（2026-12-06 改）。要分清两种：
+     *
+     *   ① 不带 `times`、或者写 `times: 0` / `<= 0`——
+     *      要求"触发之前它就已经触发过"，永远不可能成立，事件真的死掉了。禁掉。
+     *
+     *   ② **带 `times >= 1`**——这是"至少触发过一次"，靠 `not` 包起来
+     *      就是教科书式的"只做一次"写法：
+     *
+     *      ```
+     *      repeat: true,
+     *      when: { all: [ 别的条件, { not: { all: [ fired(seen), fired(自己, times: 1) ] } } ] }
+     *      ```
+     *
+     *      第一次触发后 counts 涨到 1，条件变成"看过 + 刷过"→ 假，于是不再进 pending。
+     *      这是**写"每个级别只触发一次"的唯一手段**（主线的"升一次时代刷一波兵"
+     *      就靠它）。禁掉它等于逼作者给每个级别手工编一对事件，而级别上限还会变。
+     *
+     * 判据只看 `times` 和 `op`：`>=` / `>` 配 `>= 1` 是安全的；`=` 配 0 是死的。
+     */
+    {
+      /*
+       * 自引用能不能成立，只看一件事：**触发之后条件会不会变成真**。
+       * 触发之前 counts 是 0，触发之后是 1（至少）。
+       * 所以"counts 到达 1 之后仍然成立的比较"，自引用才有意义。
+       *
+       *   `times: 1` + `>=`  → 触发后 1 >= 1 成立  ✅
+       *   `times: 1` + `>`   → 触发后 1 > 1 不成立  ❌（要 2 次，可它只响一次）
+       *   `times: 0` + `>=`  → 触发前就已经成立，等于没条件，起不到"只做一次"的作用
+       *   `times` 不写        → 等价于 `>= 1`，但它只用于 `fired` 的"发生过吗"，
+       *                        不带计数的自引用在判定里读的是"这一遍开头"的快照，
+       *                        永远看到 0 —— 真死了
+       */
+      const selfSafe =
+        ref === id && w.times !== undefined && Math.round(Number(w.times)) >= 1 && (w.op ?? '>=') === '>=';
+      if (ref === id && !selfSafe) {
+        errors.push(`事件「${id}」的条件引用了它自己：永远不会触发`);
+        return undefined;
+      }
     }
     let times: number | undefined;
     if (w.times !== undefined) {
@@ -3698,23 +3928,48 @@ function normalizeGoals(
       continue;
     }
 
-    if (kind === 'assassinate') {
-      const winner = seatOf(g.winner, '胜利条件「斩首」的获胜方');
-      const loser = seatOf(g.loser, '胜利条件「斩首」的被斩方');
-      if (!winner || !loser) continue;
-      if (winner === loser) {
-        errors.push('胜利条件「斩首」的获胜方和被斩方是同一家');
+    if (kind === 'killTarget' || kind === 'keepTarget') {
+      const label = kind === 'killTarget' ? '击杀目标' : '保护目标';
+      const seat = seatOf(g.seat, `胜利条件「${label}」的那一方`);
+      if (!seat) continue;
+      const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
+      const unitLabel = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
+      out.push({
+        kind,
+        seat,
+        ...(unitType ? { unitType } : {}),
+        ...(unitLabel ? { label: unitLabel } : {}),
+        ...groupOf(g.group, label, errors),
+      });
+      continue;
+    }
+
+    if (kind === 'takeCity') {
+      const seat = seatOf(g.seat, '胜利条件「打下某座城」的获胜方');
+      if (!seat) continue;
+      const target = typeof g.target === 'string' ? seatOf(g.target, '胜利条件「打下某座城」的目标方') : undefined;
+      if (g.target !== undefined && !target) continue;
+      if (target === seat) {
+        errors.push('胜利条件「打下某座城」的获胜方和目标方是同一家');
         continue;
       }
-      const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
-      const label = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
+      const rawWhich = typeof g.which === 'string' ? g.which.trim() : '';
+      const which = rawWhich === 'strongest' || rawWhich === 'weakest' || rawWhich === 'all'
+        ? rawWhich
+        : undefined;
+      if (rawWhich && !which) {
+        errors.push(`胜利条件「打下某座城」的 which 只能写 all / strongest / weakest（现在「${rawWhich}」）`);
+        continue;
+      }
+      const label = typeof g.label === 'string' && g.label.trim() ? g.label.trim().slice(0, 12) : undefined;
       out.push({
-        kind: 'assassinate',
-        winner,
-        loser,
-        ...(unitType ? { unitType } : {}),
+        kind: 'takeCity',
+        seat,
+        ...(target ? { target } : {}),
+        ...(which && which !== 'all' ? { which } : {}),
+        ...(g.capture === true ? { capture: true } : {}),
         ...(label ? { label } : {}),
-        ...groupOf(g.group, '斩首', errors),
+        ...groupOf(g.group, '打下某座城', errors),
       });
       continue;
     }
@@ -3727,11 +3982,38 @@ function normalizeGoals(
         errors.push(`胜利条件「攒钱」的金额要在 1~99999（现在 ${String(g.amount)}）`);
         continue;
       }
-      out.push({ kind: 'gold', seat, amount, ...groupOf(g.group, '攒钱', errors) });
+      /* 目标提醒（2026-12-15）：`alertWhen` 用同一套 `normalizeWhen` 校验并保留 */
+      const alertWhen = g.alertWhen === undefined || g.alertWhen === null
+        ? undefined
+        : normalizeWhen(g.alertWhen, '攒钱目标提醒', map, seated, errors);
+      out.push({
+        kind: 'gold',
+        seat,
+        amount,
+        ...groupOf(g.group, '攒钱', errors),
+        ...(alertWhen ? { alertWhen } : {}),
+      });
       continue;
     }
 
-    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / assassinate / gold）`);
+    if (kind === 'waxBelow') {
+      const seat = seatOf(g.seat, '胜利条件「蜡像少于」的那一方');
+      if (!seat) continue;
+      const afterTurn = Math.round(Number(g.afterTurn));
+      const max = Math.round(Number(g.max));
+      if (!Number.isFinite(afterTurn) || afterTurn < 1 || afterTurn > 999) {
+        errors.push(`胜利条件「蜡像少于」的判定回合要在 1~999（现在 ${String(g.afterTurn)}）`);
+        continue;
+      }
+      if (!Number.isFinite(max) || max < 1 || max > 999) {
+        errors.push(`胜利条件「蜡像少于」的上限要在 1~999（现在 ${String(g.max)}）`);
+        continue;
+      }
+      out.push({ kind: 'waxBelow', seat, afterTurn, max, ...groupOf(g.group, '蜡像少于', errors) });
+      continue;
+    }
+
+    errors.push(`胜利条件「${kind}」不认识（只能是 survive / escort / killTarget / keepTarget / takeCity / gold / waxBelow）`);
   }
   return out.length > 0 ? out : undefined;
 }
@@ -3767,6 +4049,8 @@ function normalizeDo(
   depth = 0,
 ): LevelDo | undefined {
   const a = (raw ?? {}) as Record<string, unknown>;
+  /* 第 4 步：`addSeat` 中途加入的席位也算「这一关的席位」（同一个事件里后面引用它们合法） */
+  const seatOk = (p: PlayerId): boolean => seated.includes(p) || validatingJoinSeats.has(p);
   const kind = String(a.kind ?? '');
 
   if (depth > 3) {
@@ -3794,7 +4078,7 @@ function normalizeDo(
 
   if (kind === 'spawn') {
     const owner = String(a.owner ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(owner)) {
+    if (!seatOk(owner)) {
       errors.push(`事件「${id}」刷的兵归「${String(a.owner)}」所有，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -3803,7 +4087,10 @@ function normalizeDo(
     return { kind: 'spawn', owner, units };
   }
 
-  if (kind === 'say') {
+  /*
+   * `log` = 只进战报、不挡屏。校验规矩和 `card` 的正文一样（非空、不超过 120 字）。
+   */
+  if (kind === 'log') {
     const text = typeof a.text === 'string' ? a.text.trim() : '';
     if (!text) {
       errors.push(`事件「${id}」的播报是空的`);
@@ -3813,12 +4100,71 @@ function normalizeDo(
       errors.push(`事件「${id}」的播报太长（最多 120 字）`);
       return undefined;
     }
-    return { kind: 'say', text };
+    return { kind: 'log', text };
+  }
+  /*
+   * `say` 已经删了（2026-12-06）。这里**主动报错**而不是默默当 `log`：
+   * 关卡数据是写给人看的，写错了就要立刻知道，不能让它"碰巧还能跑"。
+   * 老存档里的 `say` 由 `save-migrate.ts` 兜住，不走这条校验。
+   */
+  if (kind === 'say') {
+    errors.push(`事件「${id}」用了已删除的 say 动作：剧情用 card（挡屏），播报用 log（不挡屏）`);
+    return undefined;
+  }
+
+  if (kind === 'card') {
+    /*
+     * 弹卡（2026-12-05 步 3.8）。正文的规矩和 `say` 一样（非空、不超过 120 字），
+     * 标题更短（一行放得下）。`highlight` 只收认得的两种写法——
+     * 写错就报错而不是静默丢掉：作者会以为"我明明写了圈谁"。
+     */
+    const text = typeof a.text === 'string' ? a.text.trim() : '';
+    if (!text) {
+      errors.push(`事件「${id}」的卡片是空的`);
+      return undefined;
+    }
+    if (text.length > 120) {
+      errors.push(`事件「${id}」的卡片正文太长（最多 120 字）`);
+      return undefined;
+    }
+    const title = typeof a.title === 'string' ? a.title.trim() : '';
+    if (title.length > 24) {
+      errors.push(`事件「${id}」的卡片标题太长（最多 24 字，一行放不下）`);
+      return undefined;
+    }
+    let highlight: CardHighlight | undefined;
+    if (a.highlight !== undefined && a.highlight !== null) {
+      const h = a.highlight as Record<string, unknown>;
+      if (h.kind === 'unitType') {
+        const type = String(h.type ?? '');
+        if (!UNIT_TYPES[type] && !validatingLevelUnits[type]) {
+          errors.push(`事件「${id}」的卡片要圈兵种「${type}」，但没这个兵种`);
+          return undefined;
+        }
+        const owner = h.owner === undefined ? undefined : (String(h.owner).toUpperCase() as PlayerId);
+        if (owner !== undefined && !seatOk(owner)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.owner)} 家的兵，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'unitType', type, ...(owner ? { owner } : {}) };
+      } else if (h.kind === 'city') {
+        const seat = String(h.seat ?? '').toUpperCase() as PlayerId;
+        if (!seatOk(seat)) {
+          errors.push(`事件「${id}」的卡片要圈第 ${String(h.seat)} 家的城，但这一关只坐 ${seated.join(' / ')}`);
+          return undefined;
+        }
+        highlight = { kind: 'city', seat };
+      } else {
+        errors.push(`事件「${id}」的卡片 highlight 只支持 unitType / city，实际写了「${String(h.kind)}」`);
+        return undefined;
+      }
+    }
+    return { kind: 'card', text, ...(title ? { title } : {}), ...(highlight ? { highlight } : {}) };
   }
 
   if (kind === 'doctrine') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」要改第 ${String(a.seat)} 家的打法，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -3830,7 +4176,7 @@ function normalizeDo(
     let targetSeat: PlayerId | undefined;
     if (a.targetSeat !== undefined && a.targetSeat !== '') {
       const t = String(a.targetSeat).toUpperCase() as PlayerId;
-      if (!seated.includes(t)) {
+      if (!seatOk(t)) {
         errors.push(`事件「${id}」指定了主攻第 ${String(a.targetSeat)} 家，但这一关没这一家`);
         return undefined;
       }
@@ -3839,13 +4185,92 @@ function normalizeDo(
     return { kind: 'doctrine', seat, strategy, ...(targetSeat ? { targetSeat } : {}) };
   }
 
-  if (kind === 'deploy') {
+  if (kind === 'aiControl') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
-      errors.push(`事件「${id}」要让第 ${String(a.seat)} 家登场，但这一关只坐 ${seated.join(' / ')}`);
+    if (!seatOk(seat)) {
+      errors.push(`事件「${id}」要把第 ${String(a.seat)} 家交给 AI，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
-    return { kind: 'deploy', seat };
+    const turns = Math.round(Number(a.turns));
+    if (!Number.isFinite(turns) || turns < 1 || turns > 99) {
+      errors.push(`事件「${id}」交给 AI 的回合数要在 1~99（现在 ${String(a.turns)}）`);
+      return undefined;
+    }
+    return { kind: 'aiControl', seat, turns };
+  }
+
+  if (kind === 'addSeat') {
+    /*
+     * 中途加入一个新席位（2026-12-18 第 2 步；第 4 步起替代 `deploy`）。
+     * 要求 seat **还没坐人**（不在 seated 里），不然就是重复加。
+     * seat 得是有效席位名（A~F）。
+     * 可带 `city`（坐标）—— 放这座城；`cityEra`（时代）；`units`（登场时摆的兵，写法同 deploy）。
+     */
+    const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`事件「${id}」要加入的第 ${String(a.seat)} 家不是有效席位（只能是 A~F）`);
+      return undefined;
+    }
+    if (seated.includes(seat)) {
+      errors.push(`事件「${id}」要让第 ${String(a.seat)} 家加入，但这一关已经坐了这一家`);
+      return undefined;
+    }
+    const controller = a.controller === 'ai' ? 'ai' : a.controller === 'human' ? 'human' : undefined;
+    const priority = a.priority === undefined ? undefined : Math.round(Number(a.priority));
+    if (a.priority !== undefined && !Number.isFinite(priority!)) {
+      errors.push(`事件「${id}」加入席位时的 priority 要是数字（现在 ${String(a.priority)}）`);
+      return undefined;
+    }
+    const team = typeof a.team === 'string' && a.team ? a.team : undefined;
+    const color = typeof a.color === 'string' && a.color ? a.color : undefined;
+    /* 城（坐标 + 可选逐城时代） */
+    let city: { x: number; y: number; era?: number } | undefined;
+    if (a.city !== undefined) {
+      const cx = Math.round(Number((a.city as { x?: unknown }).x));
+      const cy = Math.round(Number((a.city as { y?: unknown }).y));
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx < 0 || cy < 0 || cx >= map.w || cy >= map.h) {
+        errors.push(`事件「${id}」给第 ${String(a.seat)} 家放城的位置 (${String((a.city as { x?: unknown }).x)}, ${String((a.city as { y?: unknown }).y)}) 超出棋盘`);
+        return undefined;
+      }
+      const ce = (a.city as { era?: unknown }).era;
+      let era: number | undefined;
+      if (ce !== undefined) {
+        const n = Math.round(Number(ce));
+        if (!Number.isFinite(n) || n < 1 || n > 9) {
+          errors.push(`事件「${id}」给第 ${String(a.seat)} 家的城时代要在 1~9（现在 ${String(ce)}）`);
+          return undefined;
+        }
+        era = n;
+      }
+      city = { x: cx, y: cy, ...(era !== undefined ? { era } : {}) };
+    }
+    /* 城时代 */
+    let cityEra: number | undefined;
+    if (a.cityEra !== undefined) {
+      const ce = Math.round(Number(a.cityEra));
+      if (!Number.isFinite(ce) || ce < 1 || ce > 9) {
+        errors.push(`事件「${id}」给第 ${String(a.seat)} 家的城时代要在 1~9（现在 ${String(a.cityEra)}）`);
+        return undefined;
+      }
+      cityEra = ce;
+    }
+    /* 登场兵 */
+    let units: DeployUnit[] | undefined;
+    if (a.units !== undefined) {
+      units = normUnits(a.units, `事件「${id}」给第 ${String(a.seat)} 家摆的兵`, map, new Set(), errors);
+      if (units.length === 0) return undefined;
+    }
+    return {
+      kind: 'addSeat',
+      seat,
+      ...(controller ? { controller } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(team ? { team } : {}),
+      ...(color ? { color } : {}),
+      ...(city ? { city } : {}),
+      ...(cityEra !== undefined ? { cityEra } : {}),
+      ...(units ? { units } : {}),
+    };
   }
 
   if (kind === 'terrain') {
@@ -3892,7 +4317,7 @@ function normalizeDo(
 
   if (kind === 'gold') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」给金币的对象是「${String(a.seat)}」，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -3909,6 +4334,11 @@ function normalizeDo(
   if (kind === 'damage') {
     const zone = normZone(a.zone, `事件「${id}」的伤害区域`, map, errors);
     if (!zone) return undefined;
+    const targets = a.targets;
+    if (targets !== undefined && targets !== 'units' && targets !== 'cities' && targets !== 'both') {
+      errors.push(`事件「${id}」的伤害目标应为单位、城墙或两者`);
+      return undefined;
+    }
     const amount = Math.round(Number(a.amount));
     if (!Number.isFinite(amount) || amount < 1 || amount > 9999) {
       errors.push(`事件「${id}」的伤害值要在 1~9999（现在 ${String(a.amount)}）`);
@@ -3925,7 +4355,7 @@ function normalizeDo(
     let owner: PlayerId | undefined;
     if (a.owner !== undefined && a.owner !== '') {
       const seat = String(a.owner).toUpperCase() as PlayerId;
-      if (!seated.includes(seat)) {
+      if (!seatOk(seat)) {
         errors.push(`事件「${id}」的伤害只打「${String(a.owner)}」，但这一关只坐 ${seated.join(' / ')}`);
         return undefined;
       }
@@ -3935,6 +4365,7 @@ function normalizeDo(
       kind: 'damage',
       zone,
       amount,
+      ...(targets === 'cities' || targets === 'both' ? { targets } : {}),
       ...(a.ignoreArmor === true ? { ignoreArmor: true } : {}),
       // 1 段是默认值，不写进 JSON
       ...(times !== undefined && times !== 1 ? { times } : {}),
@@ -3944,7 +4375,7 @@ function normalizeDo(
 
   if (kind === 'win') {
     const seat = String(a.seat ?? '').toUpperCase() as PlayerId;
-    if (!seated.includes(seat)) {
+    if (!seatOk(seat)) {
       errors.push(`事件「${id}」判胜利的那一方是「${String(a.seat)}」，但这一关只坐 ${seated.join(' / ')}`);
       return undefined;
     }
@@ -3989,42 +4420,11 @@ function normalizeSeats(
   const obj = raw as Partial<LevelSeats> & Record<string, unknown>;
 
   const count = Math.round(Number(obj.count));
-  if (!(count === 2 || count === 3 || count === 4)) {
-    errors.push(`关卡有几家（seats.count）只能是 2 / 3 / 4，现在是 ${String(obj.count)}`);
+  if (!(count >= 2 && count <= 6)) {
+    errors.push(`关卡有几家（seats.count）只能是 2~6，现在是 ${String(obj.count)}`);
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];
-
-  /*
-   * 无城席位（`cityless`）。
-   *
-   * 两道判断：① 只能是这一局坐人的席位；② 不能和城位同时存在——
-   * 两边都写是自相矛盾的配置，静默取一个会让作者查半天。
-   */
-  const cityless: PlayerId[] = [];
-  for (const p of Array.isArray(obj.cityless) ? obj.cityless : []) {
-    const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-      errors.push(`「没有城」的席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
-      continue;
-    }
-    if (!seated.includes(seat)) {
-      errors.push(`「没有城」的席位「${seat}」这一局没坐人（这一关只有 ${seated.join(' / ')} 家）`);
-      continue;
-    }
-    if (!cityless.includes(seat)) cityless.push(seat);
-  }
-  for (const seat of cityless) {
-    const own = [
-      ...(seat === 'A' ? map.citiesA : seat === 'B' ? map.citiesB : []),
-      ...(((obj.cities ?? {}) as Partial<Record<'C' | 'D', MapPoint[]>>)[seat as 'C' | 'D'] ?? []),
-    ];
-    if (own.length > 0) {
-      errors.push(
-        `第 ${seat} 家同时被标成「没有城」又有 ${own.length} 座城位：这两件事只能选一个（想让它没城就把城位删掉）`,
-      );
-    }
-  }
 
   /*
    * 同盟。三条都是"写错就会造出坏局面"的：
@@ -4040,8 +4440,8 @@ function normalizeSeats(
       const group: PlayerId[] = [];
       for (const p of Array.isArray(raw) ? raw : []) {
         const seat = String(p).toUpperCase() as PlayerId;
-        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A/B/C/D）`);
+        if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+          errors.push(`同盟第 ${gi + 1} 队里有「${String(p)}」，不是有效席位（只能是 A~F）`);
           continue;
         }
         if (!seated.includes(seat)) {
@@ -4071,7 +4471,7 @@ function normalizeSeats(
   const ai: PlayerId[] = [];
   for (const p of aiRaw) {
     const seat = String(p).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
       errors.push(`AI 席位「${String(p)}」不是有效席位（只能是 A/B/C/D）`);
       continue;
     }
@@ -4082,9 +4482,9 @@ function normalizeSeats(
     if (!ai.includes(seat)) ai.push(seat);
   }
 
-  const cities: Partial<Record<'C' | 'D', MapPoint[]>> = {};
-  const extraSeats = seated.slice(2) as Array<'C' | 'D'>;
-  const rawCities = (obj.cities ?? {}) as Partial<Record<'C' | 'D', unknown>>;
+  const cities: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+  const extraSeats = seated.slice(2) as Array<ExtraSeat>;
+  const rawCities = (obj.cities ?? {}) as Partial<Record<ExtraSeat, unknown>>;
   /** 已经占掉的城位：地图自带的 A/B 也进来，防止第三家的城压在别人的城上 */
   const taken: MapPoint[] = [...map.citiesA, ...map.citiesB];
   const overlaps = (p: MapPoint): boolean =>
@@ -4092,27 +4492,12 @@ function normalizeSeats(
     taken.some((q) => Math.abs(q.x - p.x) < 2 && Math.abs(q.y - p.y) < 2);
 
   for (const p of extraSeats) {
-    const list = rawCities[p];
-    const pts: MapPoint[] = Array.isArray(list)
-      ? list
-          .map((c) => ({ x: Math.round(Number((c as MapPoint)?.x)), y: Math.round(Number((c as MapPoint)?.y)) }))
-          .filter((c) => Number.isFinite(c.x) && Number.isFinite(c.y))
-      : [];
+    const pts = normalizeMapPoints(rawCities[p]);
     /*
-     * 「没有城」的席位（合作关里靠事件刷兵的邪龙军团）**故意**没有城。
-     * 以前这里一刀切要求第三/第四家必须有城，于是 cityless 只能用在两家局
-     * （护送关的 A 走的是 citiesA 为空那条路）——三家局的"无城敌人"根本写不出来。
+     * 2026-12-18 第 3 步：**没城是常态**（删了 cityless）。第三/第四家也可以没有城位；
+     * 想让它有城就在 seat.cities.${p} 里写。没有城就不建城，不进 cities。
      */
-    if (cityless.includes(p)) {
-      if (pts.length > 0) {
-        errors.push(`第 ${p} 家既标了「没有城」，又在 seats.cities.${p} 里写了城位：二选一`);
-      }
-      continue;
-    }
-    if (pts.length === 0) {
-      errors.push(`第 ${p} 家没有城：这一关是 ${count} 家局，必须在 seats.cities.${p} 里给它一座城`);
-      continue;
-    }
+    if (pts.length === 0) continue;
     if (pts.length > 8) errors.push(`第 ${p} 家的城太多（最多 8 座）`);
     for (const c of pts) {
       if (c.x < 0 || c.y < 0 || c.x + 2 > map.w || c.y + 2 > map.h) {
@@ -4152,30 +4537,52 @@ function normalizeSeats(
   }
 
   /*
-   * 未登场的席位：必须是这一局坐人的。
-   * 它有没有城由下面的 extraSeats 那段管（C/D 必须有 seats.cities，A/B 用地图的）。
+   * 不许升级的席位（2026-12-06）。和 `ai` 同一套写法：
+   * 按席位名收，写了个这一局没坐人的席位就报错——静默忽略会让作者
+   * 以为设好了，而敌人照样升级。
    */
-  const hidden: PlayerId[] = [];
-  for (const raw of Array.isArray(obj.hidden) ? obj.hidden : []) {
+  const noUpgrade: PlayerId[] = [];
+  for (const raw of Array.isArray(obj.noUpgrade) ? obj.noUpgrade : []) {
     const seat = String(raw).toUpperCase() as PlayerId;
-    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | 'C' | 'D')) {
-      errors.push(`未登场的席位「${String(raw)}」不是 A/B/C/D`);
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`不许升级的席位「${String(raw)}」不是有效席位（只能是 A~F）`);
       continue;
     }
     if (!seated.includes(seat)) {
-      errors.push(`第 ${seat} 家被写成未登场，但这一关只坐 ${seated.join(' / ')}`);
+      errors.push(`第 ${seat} 家被写成"不许升级"，但这一关没坐这一家`);
       continue;
     }
-    if (!hidden.includes(seat)) hidden.push(seat);
+    if (!noUpgrade.includes(seat)) noUpgrade.push(seat);
+  }
+
+  /* 席位状态：active / passive / dormant（2026-12-19 预留，用户定；replace 掉 12-18 的 passive 数组） */
+  const SEAT_STATES = ['active', 'passive', 'dormant'] as const;
+  const seatState: Partial<Record<PlayerId, SeatState>> = {};
+  for (const [rawSeat, rawState] of Object.entries((obj.state ?? {}) as Record<string, unknown>)) {
+    const seat = String(rawSeat).toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`席位的状态写了「${String(rawSeat)}」，不是有效席位（只能是 A~F）`);
+      continue;
+    }
+    if (!seated.includes(seat)) {
+      errors.push(`第 ${seat} 家被写了状态，但这一关没坐这一家`);
+      continue;
+    }
+    const st = String(rawState) as SeatState;
+    if (!SEAT_STATES.includes(st as (typeof SEAT_STATES)[number])) {
+      errors.push(`第 ${seat} 家的状态「${String(rawState)}」不认识（只能是 ${SEAT_STATES.join(' / ')}）`);
+      continue;
+    }
+    seatState[seat] = st;
   }
 
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
-    ...(cityless.length > 0 ? { cityless } : {}),
     ...(teams ? { teams } : {}),
     ai,
-    ...(hidden.length > 0 ? { hidden } : {}),
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
+    ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
+    ...(Object.keys(seatState).length > 0 ? { state: seatState } : {}),
   };
 }

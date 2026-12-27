@@ -285,7 +285,7 @@ for (const [e, group] of [...byEraG.entries()].sort((a, b) => a[0] - b[0])) {
 console.log('\n各代战斗单位均值与「击杀所需命中数」（同代对打）');
 for (let e = 1; e <= 5; e++) {
   const us = Object.values(UNIT_TYPES).filter(
-    (u) => u.era === e && u.category === 'combat' && !u.transport,
+    (u) => u.era === e && u.category === 'combat' && !(u.carry?.hold?.max || u.carry?.deck),
   );
   if (us.length === 0) continue;
   const atk = avg(us.map((u) => (u.atk ?? 0) * (u.burst ?? 1)));

@@ -14,11 +14,12 @@
  *
  * 我们**不碰规则层任何一行**：`createMatch` / `applyAction` / `ai.ts` 都是现成接口。
  */
+import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { UNIT_TYPES } from '../core/config.ts';
-import { applyAction, maxHpOf } from '../core/rules.ts';
+import { isPassiveSeat, maxHpOf, seatsOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
 import type { LevelDef } from '../core/level.ts';
-import type { Action, GameState, PlayerId, Unit, UnitTypeDef } from '../core/types.ts';
+import type { GameState, PlayerId, Unit } from '../core/types.ts';
 import type { ArmyEntry, BattleInit, BattleResult } from './types.ts';
 import {
   expForRank,
@@ -29,6 +30,7 @@ import {
 } from '../core/cultivation/progression.ts';
 import { ALL_UNITS, CULTIVATORS, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
 import { makeRng } from './rng.ts';
+import { unitStatVariant } from '../core/unit-variant.ts';
 
 const VARIANT = 'rg:';
 
@@ -44,7 +46,13 @@ export function baseTypeOf(type: string): string {
   return t;
 }
 
-/** 给我军注册"带加成"的兵种变体，返回变体 id */
+/**
+ * 给我军注册"带加成"的兵种变体，返回变体 id。
+ *
+ * 克隆逻辑在 `core/unit-variant.ts`（2026-12-09 统一）。这里只负责
+ * **保留肉鸽自己的 id 格式** `rg:兵种@攻@移@甲@血`——它会被存档和回放引用，
+ * 统一实现不该顺手改掉。
+ */
 function variantOf(
   s: GameState,
   type: string,
@@ -54,21 +62,13 @@ function variantOf(
   hp: number,
 ): string {
   if (atk === 0 && move === 0 && armor === 0 && hp === 0) return type;
-  const def = s.unitTypes[type];
-  if (!def) return type;
-  const id = `${VARIANT}${type}@${atk}@${move}@${armor}@${hp}`;
-  if (!s.unitTypes[id]) {
-    const clone: UnitTypeDef = {
-      ...def,
-      id,
-      atk: Math.max(0, def.atk + atk),
-      move: Math.max(0, def.move + move),
-      armor: Math.max(0, def.armor + armor),
-      maxHp: Math.max(1, def.maxHp + hp),
-    };
-    s.unitTypes[id] = clone;
-  }
-  return id;
+  if (!s.unitTypes[type]) return type;
+  return unitStatVariant(
+    s.unitTypes,
+    type,
+    { atk, move, armor, hp },
+    { id: `${VARIANT}${type}@${atk}@${move}@${armor}@${hp}` },
+  );
 }
 
 // ------------------------------------------------------------------ 地图
@@ -190,7 +190,7 @@ function makeLevel(init: BattleInit): {
   sizesB: number[];
   /** C 席（守城战的攻方）的格子 */
   cellsC: Cell[];
-  /** 中立单位站的格子（隐藏席位 C） */
+  /** 中立单位站的格子（不占回合的席位 C，`seats.passive`） */
   neutralCells: Cell[];
 } {
   const w = init.size;
@@ -517,15 +517,6 @@ function makeLevel(init: BattleInit): {
       })
     : [];
 
-  const noCity: PlayerId[] = [];
-  if (!init.playerCity) noCity.push('A');
-  if (allyCity) {
-    noCity.push('C');
-  } else if (init.enemyCityCount === 0) {
-    noCity.push('B');
-  }
-  // 隐藏的中立席位也没有城（校验只认 cityless，不认 hidden）
-  if (neutralCells.length > 0) noCity.push('C');
   const id = `rogue2:${init.layer}:${init.kind}:${init.seed}`;
 
   const level: LevelDef = {
@@ -542,15 +533,15 @@ function makeLevel(init: BattleInit): {
       citiesB,
     },
     seats: allyCity
-      ? { count: 3, ai: ['B', 'C'], cityless: noCity, teams: [['A', 'B'], ['C']] }
+      ? { count: 3, ai: ['B', 'C'], teams: [['A', 'B'], ['C']] }
       : neutralCells.length > 0
         ? /*
-           * 中立单位用**隐藏席位 C**：不占回合（引擎跳过 hidden）、不算出局、
-           * 也不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
+           * 中立单位用**不占回合的席位 C**（`seats.state: { C: 'passive' }`，2026-12-19 三态化）：
+           * 不占回合、不参与胜负；把它编进 B 的队里，AI 眼里它就是友军，不会去打。
            * 玩家和它不同队，所以可以主动攻击它——它只反击。
            */
-          { count: 3, ai: ['B'], hidden: ['C'], cityless: noCity, teams: [['A'], ['B', 'C']] }
-        : { count: 2, ai: ['B'], cityless: noCity },
+          { count: 3, ai: ['B'], state: { C: 'passive' }, teams: [['A'], ['B', 'C']] }
+        : { count: 2, ai: ['B'] },
     deploy: allyCity ? { A: deployA, B: deployB, C: deployC } : { A: deployA, B: deployB },
     /*
      * 关卡自己持有"这一关开哪些扩展"。
@@ -769,9 +760,9 @@ export function buildBattle(init: BattleInit): GameState {
   if (s.players.C) s.players.C.name = init.allyCity ? '攻方' : '中立';
 
   /*
-   * 中立单位：主人是隐藏席位 C。
+   * 中立单位：主人是不占回合的席位 C（`seats.passive`，2026-12-18 第 4 步）。
    *
-   * `moved/acted: true` 让它连"自己回合"都没有（隐藏席位本来也不轮）；
+   * `moved/acted: true` 让它连"自己回合"都没有（不占回合的席位本来也不轮）；
    * `countersLeft` 给足，是因为它永远等不到"自己回合开始"的重置——
    * 不给的话，反击一次就再也不还手了。
    */
@@ -1183,15 +1174,15 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
     }
   }
   const rows: string[][] = [];
-  for (let y = 0; y < s.h; y += 1) {
+  for (let y = 0; y < earthH(s); y += 1) {
     const row: string[] = [];
-    for (let x = 0; x < s.w; x += 1) {
-      const t = s.tiles[y * s.w + x]?.terrain;
+    for (let x = 0; x < earthW(s); x += 1) {
+      const t = earthTiles(s)[y * earthW(s) + x]?.terrain;
       row.push(t === 'water' || t === 'deep' ? '~' : t === 'mountain' ? '^' : '.');
     }
     rows.push(row);
   }
-  const cells = pickCells(s.w, s.h, rows, blocked, { x: Math.floor(s.w / 2), y: 0 }, types.length, seed ^ 0x3c6ef372);
+  const cells = pickCells(earthW(s), earthH(s), rows, blocked, { x: Math.floor(earthW(s) / 2), y: 0 }, types.length, seed ^ 0x3c6ef372);
   const out: Unit[] = [];
   for (let i = 0; i < types.length; i += 1) {
     const cell = cells[i];
@@ -1216,7 +1207,7 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
       moved: false,
       acted: false,
       bornTurn: s.turn,
-      ...(typeof def.ammo === 'number' ? { ammoLeft: def.ammo } : {}),
+      ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
       ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
     };
     s.units.push(u);
@@ -1225,6 +1216,16 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
   return out;
 }
 
+/**
+ * 肉鸽守城的胜负判定（**走 `outcomeOf` 这一套，不走 `checkWinner`**）。
+ *
+ * 2026-12-18 胜负条件重构第 5 步的登记：`config.holdWinner`（守城）/ `extractZoneId`（远征）
+ * / `examId`（考试）在 `outcomeOf(s)` 里都归为 `manual` —— 规则层的 `checkWinner` 直接返回
+ * `null`（不判胜负），这些模式自己算。这里就是肉鸽守城那一套：玩家兵打光 = 输、
+ * 守满 N 轮且城还站着 = 赢（规则层看不见「守几轮」这种关卡私事）。
+ * 三套 `manual` 入口**不合并**（判定标准本来就不同），但都在这里登记，改的时候知道
+ * 「胜负有四个入口，别只改 checkWinner」。
+ */
 export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | null {
   /*
    * 玩家这一侧的"人"打光了就算输——**建筑不算人**。
@@ -1248,8 +1249,8 @@ export function outcomeOf(s: GameState, init?: BattleInit): 'win' | 'lose' | nul
     const cityOwner: PlayerId = ally ? 'B' : 'A';
     const foe: PlayerId = ally ? 'C' : 'B';
     if (!s.cities.some((c) => c.owner === cityOwner && !c.ruined)) return 'lose';
-    const hidden = s.config.level?.seats?.hidden?.length ?? 0;
-    const seats = Math.max(1, (s.config.playerCount ?? 2) - hidden);
+    /* 第 4 步：hidden 删了——「轮转的席位」= 全部席位里去掉 passive（不占回合）的 */
+    const seats = Math.max(1, seatsOf(s).filter((p) => !isPassiveSeat(s, p)).length);
     const rounds = Math.ceil(s.turn / seats);
     /*
      * 提前赢：**所有波次都到齐了，而且都打光了**。
@@ -1269,8 +1270,8 @@ export function survivorsOf(s: GameState): ArmyEntry[] {
   const map = new Map<string, number>();
   for (const u of s.units) {
     if (u.owner !== 'A' || u.hp <= 0) continue;
-    // 工事不是"兵"，不跟着队伍跨层；下一关要用会重新发
-    if (s.unitTypes[u.type]?.category === 'building') continue;
+    // 工事与召唤物不跟着队伍跨层；下一关要用会重新发/重新召
+    if (s.unitTypes[u.type]?.category === 'building' || u.summoned || s.unitTypes[u.type]?.summonedOnly) continue;
     const base = baseTypeOf(u.type);
     map.set(base, (map.get(base) ?? 0) + 1);
   }
@@ -1286,7 +1287,7 @@ export function survivorsOf(s: GameState): ArmyEntry[] {
  * 这两样都在这里算，因为这里才拿得到逐单位的 hp / exp。
  */
 export function resultOf(s: GameState, win: boolean): BattleResult {
-  const mine = s.units.filter((u) => u.owner === 'A' && u.hp > 0);
+  const mine = s.units.filter((u) => u.owner === 'A' && u.hp > 0 && !u.summoned && !s.unitTypes[u.type]?.summonedOnly);
   const wounds: Record<string, number> = {};
   const cultivation: Record<string, number> = {};
   const agg = new Map<string, { hp: number; max: number }>();
@@ -1312,11 +1313,4 @@ export function resultOf(s: GameState, win: boolean): BattleResult {
     wounds,
     cultivation,
   };
-}
-
-/** 应用一个动作；失败时原样返回，调用方决定是提示还是重试 */
-export function step(s: GameState, action: Action): { state: GameState; ok: boolean; reason?: string } {
-  const r = applyAction(s, action);
-  if (!r.ok) return { state: s, ok: false, reason: r.reason };
-  return { state: r.state, ok: true };
 }

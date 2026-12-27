@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>六兵种演武场 Ⅱ · 时代与回旋镖</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #0e1922;
+        color: #f6f2e6;
+        font:
+          15px 'Microsoft YaHei UI',
+          'PingFang SC',
+          sans-serif;
+      }
+      body {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        overflow: hidden;
+        --gold: #f7cb7e;
+        --muted: #acbcc3;
+        --bg: #101e28;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+        user-select: none;
+        color: inherit;
+        border: 0;
+        background: none;
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+        min-height: 36px;
+        padding: 0 13px;
+        border-radius: 7px;
+        transition: background 0.15s;
+        color: #c2cfd3;
+        touch-action: manipulation;
+      }
+      button:hover {
+        color: #fff;
+        background: #ffffff14;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--gold);
+        outline-offset: 1px;
+      }
+      button[aria-pressed='true'] {
+        color: var(--gold);
+        background: #f4cb841c;
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        flex: none;
+        vertical-align: middle;
+      }
+      header,
+      footer {
+        position: relative;
+        z-index: 2;
+        background: linear-gradient(105deg, #192c38, #101b25 74%);
+        box-shadow: 0 3px 14px #07192340;
+      }
+      header {
+        min-height: 64px;
+        padding: 12px clamp(14px, 3vw, 54px);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        border-bottom: 1px solid #cfba902e;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+      .brand svg {
+        width: 32px;
+        height: 34px;
+        color: var(--gold);
+      }
+      header small {
+        border-left: 1px solid #aabbc044;
+        padding-left: 16px;
+        font-size: 14px;
+        color: #b7cacf;
+        letter-spacing: 0.15em;
+      }
+      .tools {
+        display: flex;
+        align-items: center;
+        margin-left: auto;
+        gap: 8px;
+      }
+      .switch {
+        border: 1px solid #a3bfd427;
+        border-radius: 9px;
+        background: #06141d7a;
+        display: flex;
+        padding: 3px;
+      }
+      .switch button {
+        min-height: 30px;
+        font-size: 14px;
+      }
+      .switch button[aria-pressed='true'] {
+        background: #374b55;
+        color: #ffdfa6;
+      }
+      main {
+        position: relative;
+        isolation: isolate;
+        background: #344b53;
+        overflow: hidden;
+      }
+      #scene {
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      footer {
+        padding: 0 clamp(12px, 3vw, 54px) 14px;
+        box-shadow: 0 -4px 25px #06121944;
+        border-top: 1px solid #89a9b23b;
+      }
+      .transport,
+      .units {
+        max-width: 1400px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+      }
+      .transport {
+        height: 62px;
+        gap: 8px;
+      }
+      #play {
+        background: var(--gold);
+        color: #172833;
+        border-radius: 50%;
+        min-width: 36px;
+        padding: 0;
+      }
+      #play:hover {
+        background: #ffe4a4;
+      }
+      #seek {
+        min-width: 40px;
+        flex: 1;
+        cursor: pointer;
+        height: 22px;
+        appearance: none;
+        background: transparent;
+        margin: 0 9px;
+        --pos: 0%;
+      }
+      #seek::-webkit-slider-runnable-track {
+        background: linear-gradient(to right, var(--gold) var(--pos), #ffffff25 var(--pos));
+        height: 4px;
+        border-radius: 4px;
+      }
+      #seek::-webkit-slider-thumb {
+        appearance: none;
+        width: 12px;
+        height: 12px;
+        background: var(--gold);
+        border: 2px solid #fff3c9;
+        box-shadow: 0 0 8px #ffbd5480;
+        border-radius: 50%;
+        margin-top: -4px;
+      }
+      #seek::-moz-range-track {
+        background: #71828a;
+        height: 4px;
+      }
+      #seek::-moz-range-progress {
+        background: var(--gold);
+      }
+      #timer {
+        font:
+          13px Consolas,
+          monospace;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      #speed {
+        min-width: 65px;
+        color: #ffe1a6;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .units {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 10px;
+      }
+      .units button {
+        position: relative;
+        min-width: 0;
+        justify-content: flex-start;
+        height: 82px;
+        padding: 3px 6px;
+        gap: 2px;
+        background: linear-gradient(115deg, #2d424c, #1d2e39);
+        border: 1px solid #87a4aa38;
+        overflow: hidden;
+      }
+      .units button:before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 15%;
+        height: 70%;
+        width: 3px;
+        border-radius: 2px;
+      }
+      .units button[aria-pressed='true'] {
+        border-color: #e9bd78;
+        background: linear-gradient(115deg, #655038, #32332d);
+        box-shadow: inset 0 0 20px #f3c07110;
+      }
+      .units button[aria-pressed='true']:before {
+        background: #ffda8d;
+      }
+      .units button:hover {
+        border-color: #f4d69399;
+      }
+      .units canvas {
+        width: 46%;
+        max-width: 100px;
+        min-width: 0;
+        object-fit: contain;
+        filter: drop-shadow(0 4px 4px #04141d5e);
+      }
+      .units b {
+        display: block;
+        text-align: left;
+        color: #f7f4ed;
+        line-height: 1.6;
+        font-size: clamp(14px, 1.25vw, 18px);
+      }
+      .units small {
+        display: block;
+        text-align: left;
+        color: #aabec3;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+      }
+      .units button[aria-pressed='true'] b,
+      .units button[aria-pressed='true'] small {
+        color: #ffdb94;
+      }
+      .units i {
+        position: absolute;
+        top: 6px;
+        right: 8px;
+        font: 11px Consolas;
+        color: #e6ede66b;
+      }
+      #sound {
+        padding: 0 9px;
+      }
+      #mode {
+        min-width: 114px;
+      }
+      @media (max-width: 990px) {
+        header small,
+        .units i,
+        .tools button span {
+          display: none;
+        }
+        header {
+          gap: 6px;
+        }
+        .brand {
+          font-size: 16px;
+          letter-spacing: 0;
+        }
+        .tools {
+          gap: 4px;
+        }
+        button {
+          padding: 0 8px;
+        }
+        .units {
+          gap: 5px;
+        }
+        .units button {
+          height: 68px;
+        }
+        .units small {
+          font-size: 10px;
+        }
+        .units b {
+          font-size: 13px;
+        }
+        .switch button {
+          font-size: 13px;
+        }
+      }
+      @media (max-width: 760px) {
+        header {
+          padding: 6px 8px;
+          min-height: 48px;
+        }
+        .brand {
+          font-size: 0;
+          gap: 0;
+        }
+        .brand svg {
+          width: 25px;
+        }
+        .tools {
+          flex: 1;
+          justify-content: flex-end;
+        }
+        .switch button {
+          padding: 0 7px;
+          font-size: 12px;
+        }
+        .tools {
+          gap: 3px;
+        }
+        #sound,
+        #zoom {
+          padding: 0 6px;
+        }
+        .units {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        footer {
+          padding: 0 8px calc(8px + env(safe-area-inset-bottom));
+        }
+        .transport {
+          height: 50px;
+          gap: 3px;
+        }
+        .transport button {
+          font-size: 12px;
+          padding: 0 6px;
+          min-height: 32px;
+        }
+        #mode {
+          min-width: 0;
+        }
+        #mode svg,
+        .transport button span,
+        #timer {
+          display: none;
+        }
+        #speed {
+          min-width: 47px;
+        }
+        #play {
+          min-width: 32px;
+        }
+        .units button {
+          height: 58px;
+          padding: 0 1px;
+        }
+        .units small {
+          letter-spacing: 0;
+        }
+        .units canvas {
+          width: 44%;
+        }
+        .units b {
+          font-size: 12px;
+        }
+        #seek {
+          margin: 0 4px;
+        }
+      }
+      @media (max-width: 390px) {
+        .brand,
+        .units small {
+          display: none;
+        }
+        .tools {
+          justify-content: space-between;
+        }
+        .units b {
+          font-size: 11px;
+        }
+      }
+      @media (max-height: 540px) and (orientation: landscape) {
+        header {
+          min-height: 40px;
+          padding: 2px 10px;
+        }
+        .brand {
+          font-size: 14px;
+        }
+        .units {
+          display: flex;
+          gap: 3px;
+          flex: 1;
+        }
+        .units canvas,
+        .units small,
+        .units i {
+          display: none;
+        }
+        .units button {
+          height: 34px;
+          min-height: 32px;
+          padding: 0 6px;
+          flex: 1;
+          justify-content: center;
+        }
+        .units b {
+          font-size: 12px;
+        }
+        footer {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding: 3px 8px;
+        }
+        .transport {
+          height: 40px;
+          gap: 3px;
+        }
+        #timer,
+        #seek,
+        #mode svg,
+        .transport span,
+        #replay {
+          display: none;
+        }
+        #speed,
+        #mode {
+          min-width: 0;
+          padding: 0 5px;
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 40" fill="none">
+          <path d="M3 4H33V24L18 36 3 24Z" stroke="currentColor" stroke-width="2" />
+          <path fill="currentColor" d="M8 9H27L21 15H14ZM8 13L16 21 28 11V19L16 29 8 21Z" /></svg
+        >时代与回旋镖
+      </div>
+      <small>演武场</small>
+      <div class="tools">
+        <div class="switch"><button id="simple">精简</button><button id="full">完整</button></div>
+        <div class="switch"><button id="iso">斜俯视</button><button id="flat">正俯视</button></div>
+        <button id="zoom" title="全图 / 特写 (F)"></button
+        ><button id="sound" aria-label="音效 (M)" title="开启音效 (M)"></button>
+      </div>
+    </header>
+    <main><canvas id="scene" aria-label="河谷演武场，点按暂停或播放"></canvas></main>
+    <footer>
+      <div class="transport">
+        <button id="play" title="播放 / 暂停 (空格)"></button><button id="replay" title="从头重播 (R)"></button>
+        <input id="seek" aria-label="逐帧查看" type="range" min="0" max="1000" value="0" />
+        <div id="timer"></div>
+        <button id="speed" title="切换播放速度">1×</button>
+        <button id="mode" title="切换三兵轮播、单兵循环、六兵轮播"></button>
+      </div>
+      <div id="units" class="units"></div>
+    </footer>
+    <script src="stage.js"></script>
+  </body>
+</html>

@@ -36,9 +36,12 @@
  * ⚠️ 红线：本文件不许 import `../rules.ts`（初始化链会成环，见 skills/sky-step.ts）。
  * 需要的东西全在 query / progression / mana / identity 里。
  */
+import { earthW, earthH, earthTiles, idxOn } from '../query.ts';
+import { terrainNameOf } from '../terrain-defs.ts';
+import { EARTH } from '../board.ts';
 import type { GameState, Terrain, Tile, Unit } from '../types.ts';
-import { CONFIG } from '../config.ts';
-import { idx, underConstruction } from '../query.ts';
+import { setBoardTile } from '../board.ts';
+import { underConstruction } from '../query.ts';
 import { getRank } from './progression.ts';
 import { manaOf, maxManaOf, setMana } from './mana.ts';
 import { UNIT_IDS } from './identity.ts';
@@ -140,11 +143,15 @@ export function qiOfTile(tile: Tile | undefined): number {
 }
 
 export function qiAt(s: GameState, x: number, y: number): number {
-  return qiOfTile(s.tiles[idx(s, x, y)]);
+  return qiOfTile(earthTiles(s)[idxOn(s, EARTH, x, y)]);
 }
 
-function writeQi(tile: Tile, v: number): void {
-  tile.custom = { ...(tile.custom ?? {}), qi: round2(clampQi(v)) };
+function writeQi(s: GameState, i: number, v: number): void {
+  const tile = earthTiles(s)[i];
+  const qi = round2(clampQi(v));
+  if (tile && tile.custom?.qi !== qi) {
+    setBoardTile(s, i, { ...tile, custom: { ...tile.custom, qi } });
+  }
 }
 
 // ── 源汇 ──────────────────────────────────────────
@@ -158,7 +165,7 @@ function buildingSources(s: GameState): Map<number, number> {
     if (underConstruction(u)) continue;
     const d = QI_BUILDING_SOURCE[u.type];
     if (!d) continue;
-    const i = idx(s, u.x, u.y);
+    const i = idxOn(s, EARTH, u.x, u.y);
     out.set(i, (out.get(i) ?? 0) + d);
   }
   return out;
@@ -172,14 +179,14 @@ function buildingSources(s: GameState): Map<number, number> {
  * 别把这个函数放进逐格循环——那个位置请用 `stepQiField` 里的预建表。
  */
 export function qiSourceLabel(s: GameState, x: number, y: number): string {
-  const tile = s.tiles[idx(s, x, y)];
+  const tile = earthTiles(s)[idxOn(s, EARTH, x, y)];
   if (!tile) return '';
   const parts: string[] = [];
   // 用数学减号（−）而不是连字符：源是 +、汇是 −，并排时数字才对得齐
   const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}`;
   const terrainSrc = QI_TERRAIN_SOURCE[tile.terrain] ?? 0;
   if (terrainSrc) {
-    const name = CONFIG.terrainName[tile.terrain] ?? tile.terrain;
+    const name = terrainNameOf(tile.terrain);
     parts.push(`${name} ${signed(terrainSrc)}`);
   }
   for (const u of s.units) {
@@ -202,20 +209,20 @@ export function qiSourceLabel(s: GameState, x: number, y: number): string {
  * `applyAction` 的克隆），别在外面再包一层克隆。
  */
 export function stepQiField(s: GameState): void {
-  const w = s.w;
-  const h = s.h;
+  const w = earthW(s);
+  const h = earthH(s);
   if (w <= 0 || h <= 0) return;
   const n = w * h;
-  if (s.tiles.length < n) return;
+  if (earthTiles(s).length < n) return;
 
   // 0) 快照：后面所有计算都基于这一刻的值
   const q = new Float64Array(n);
-  for (let i = 0; i < n; i++) q[i] = qiOfTile(s.tiles[i]);
+  for (let i = 0; i < n; i++) q[i] = qiOfTile(earthTiles(s)[i]);
 
   // 1) 源 / 汇
   const built = buildingSources(s);
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
+    const tile = earthTiles(s)[i];
     if (!tile) continue;
     const src = (QI_TERRAIN_SOURCE[tile.terrain] ?? 0) + (built.get(i) ?? 0);
     if (src) q[i] = clampQi(q[i] + src);
@@ -238,8 +245,7 @@ export function stepQiField(s: GameState): void {
   }
 
   for (let i = 0; i < n; i++) {
-    const tile = s.tiles[i];
-    if (tile) writeQi(tile, next[i]);
+    writeQi(s, i, next[i]);
   }
 }
 
@@ -265,7 +271,8 @@ export interface ManaExchange {
  * 无底的灵气黑洞，站在森林里把周围抽干——他明明不需要。
  */
 export function exchangeMana(s: GameState, u: Unit): ManaExchange {
-  const tile = s.tiles[idx(s, u.x, u.y)];
+  const i = idxOn(s, EARTH, u.x, u.y);
+  const tile = earthTiles(s)[i];
   if (!tile) return { delta: 0, tile: 0 };
 
   let q = qiOfTile(tile);
@@ -293,7 +300,7 @@ export function exchangeMana(s: GameState, u: Unit): ManaExchange {
     }
   }
 
-  if (delta !== 0) writeQi(tile, q);
+  if (delta !== 0) writeQi(s, i, q);
   return { delta, tile: clampQi(q) };
 }
 
@@ -310,12 +317,13 @@ export function exchangeMana(s: GameState, u: Unit): ManaExchange {
  * 玩家看到的"抽走 49"和"浓度从 100 掉到 50.25"不会打架。
  */
 export function drainQiAt(s: GameState, x: number, y: number, ratio: number): number {
-  const tile = s.tiles[idx(s, x, y)];
+  const i = idxOn(s, EARTH, x, y);
+  const tile = earthTiles(s)[i];
   if (!tile) return 0;
   const q = qiOfTile(tile);
   const take = Math.min(q, Math.floor(q * Math.max(0, Math.min(1, ratio))));
   if (take <= 0) return 0;
-  writeQi(tile, q - take);
+  writeQi(s, i, q - take);
   return take;
 }
 
@@ -327,7 +335,7 @@ export function drainQiAt(s: GameState, x: number, y: number, ratio: number): nu
  * 实际没涨"——所以这个函数是拿 `exchangeMana` 的同一组常量写的。
  */
 export function previewExchange(s: GameState, u: Unit): ManaExchange {
-  const tile = s.tiles[idx(s, u.x, u.y)];
+  const tile = earthTiles(s)[idxOn(s, EARTH, u.x, u.y)];
   if (!tile) return { delta: 0, tile: 0 };
   const q = qiOfTile(tile);
   const cur = manaOf(u);
@@ -365,11 +373,12 @@ export function previewExchange(s: GameState, u: Unit): ManaExchange {
  * 出现负数或者 120/100 这种格子。
  */
 export function raiseQiAt(s: GameState, x: number, y: number, amount: number): number {
-  const tile = s.tiles[y * s.w + x];
+  const i = idxOn(s, EARTH, x, y);
+  const tile = earthTiles(s)[i];
   if (!tile) return 0;
   const before = qiOfTile(tile);
-  writeQi(tile, before + amount);
-  return qiOfTile(tile) - before;
+  writeQi(s, i, before + amount);
+  return qiOfTile(earthTiles(s)[i]) - before;
 }
 
 export const QI_VIEW_TIERS = 5;
@@ -408,8 +417,8 @@ export function qiOverlayCells(
   s: GameState,
 ): Array<{ x: number; y: number; color: string }> {
   const out: Array<{ x: number; y: number; color: string }> = [];
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
+  for (let y = 0; y < earthH(s); y++) {
+    for (let x = 0; x < earthW(s); x++) {
       out.push({ x, y, color: QI_VIEW_COLORS[qiTierOf(qiAt(s, x, y))]! });
     }
   }

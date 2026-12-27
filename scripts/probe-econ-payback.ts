@@ -22,7 +22,8 @@
  *   node --experimental-strip-types scripts/probe-econ-payback.ts --qm 20      # 试算军需官城市产出
  */
 
-import { applyAction, reachableTiles, tileAt, unitYield, utype } from '../src/core/rules.ts';
+import { EARTH } from '../src/core/board.ts';
+import { applyAction, reachableTiles, tileAtOn, unitYield, utype } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
@@ -110,7 +111,7 @@ function playGame(typeId: string, seed: number): Curve | null {
     let bestD = Infinity;
     for (let y = 0; y < s.h; y++) {
       for (let x = 0; x < s.w; x++) {
-        const t = tileAt(s, x, y);
+        const t = tileAtOn(s, EARTH, x, y);
         if (!t || t.terrain !== bestTerrain || t.cityId) continue;
         if (s.units.some((u) => u.x === x && u.y === y)) continue;
         const d = Math.abs(x - spot.x) + Math.abs(y - spot.y);

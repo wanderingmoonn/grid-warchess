@@ -28,7 +28,7 @@ let s: GameState = JSON.parse(JSON.stringify(snap.state));
 s.current = ME as GameState['current'];
 resetV4();
 
-const v1 = ((await import('./baselines/ai-9efb961.ts')) as {
+const v1 = ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as {
   aiNextAction: (st: GameState, b: typeof DEFAULT_BUDGET, r: ReadonlySet<string>) => ReturnType<typeof import('../src/core/ai.ts')['aiNextAction']>;
 }).aiNextAction;
 

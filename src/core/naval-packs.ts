@@ -16,11 +16,9 @@
  *
  * ── 为什么不给海军加新地形 ────────────────────────────────────────────
  *
- * "浅水 / 深水"听起来是海军该有的东西，但它会渗进三处核心：`navigable()`、
- * 寻路、以及城市生成。扩展虽然能登记新地形（`Expansion.terrains`），
- * 却没法告诉 `navigable()` "这一格也算水面"——那就只能改引擎。
- * 所以这一版**不加地形**，改用两条不需要新地形的规则表达"海权"：
- * 封锁（船贴着城，城不回血）和港口抢修（船贴着自家城，每回合修）。
+ * "浅水 / 深水"听起来是海军该有的东西。2026-12-20（R1 重构）之后，扩展可以带
+ * 自己的地形了：`NAVAL.terrainDefs` 里的 `deep` 就是海军包自己的地形（`passage: 'water'`、
+ * `owner: 'naval'`），核心不再写死深水。海权的另外两条规则（封锁 / 港口抢修）照旧。
  *
  * ── 数值口径 ─────────────────────────────────────────────────────────
  *
@@ -36,16 +34,20 @@
  * E4 0.50~0.54、E5 0.38~0.52、E6 0.24~0.37。
  */
 
+import { terrainNavigable } from './terrain-defs.ts';
+import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
-import { navigable } from './config.ts';
-import { cityGap } from './geo.ts';
+import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+
+import { boardIdOf } from './board.ts';
+import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
-import { airwingOps, deckLine, deckSpecOf } from './naval-carrier.ts';
+import { airwingOps, CARRIER_LAUNCH_ABILITY_ID, CARRIER_SORTIE_STATUS_ID, deckLine, deckSpecOf } from './naval-carrier.ts';
+import { claimStatuses, registerStatus } from './statuses.ts';
 
 /* ===========================================================================
  * 一、能力（只在勾了这个包的局里存在）
@@ -227,8 +229,8 @@ const LAY_MINES: AbilityDef = {
               if (Math.abs(dx) + Math.abs(dy) > 2) continue;
               const x = c.self.x + dx;
               const y = c.self.y + dy;
-              if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-              const tile = s.tiles[y * s.w + x];
+              if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
+              const tile = earthTiles(s)[y * earthW(s) + x];
               if (!tile || !['water', 'deep', 'shallow', 'bridge'].includes(tile.terrain)) continue;
               // 那一格上已经有东西（自己的雷、别人的雷、或者一条船）就跳过：
               // 雷叠雷没有意义，把雷布到别人的船底下等于白送一次位移
@@ -281,7 +283,7 @@ const SUBMERGE: AbilityDef = {
   id: 'nv-submerge',
   name: '潜航',
   summary:
-    '迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。',
+    '水下层：可与水面舰船、空中单位同格叠放，互不阻挡航线。迷雾中同格或相邻的敌人能发现它，反潜单位可在 2 格内发现它；攻击不会引来反击。一出手就现形，换回合才重新潜下去。',
   group: 'move',
   hooks: { hidden: (c) => !c.self.acted, noCounter: true },
 };
@@ -307,8 +309,7 @@ const AA_COVER: AbilityDef = {
         stage: DAMAGE_STAGE.attackFlat,
         apply: (c) => {
           if (!c.foe) return;
-          const foe = c.api.utype(c.state, c.foe.type);
-          if (foe.layer === 'air') c.damage += 12;
+          if (c.api.isAirborne(c.state, c.foe)) c.damage += 12;
         },
       },
     ],
@@ -352,18 +353,40 @@ const FLEET_REPAIR: AbilityDef = {
 };
 
 /**
- * 旗舰：相邻友军 +2 攻 +2 甲。
+ * 旗舰编队：从带「旗舰」能力的航母（`nv_carrier`）起飞时挂在舰载机上的常驻增益。
  *
- * 航母在**没有空军扩展**的局里靠这条站住脚：它自己不打人（攻 26、射程 3），
- * 但它是全图视野最好（9）的移动指挥部。这条也让"航母必须待在舰队中间"
- * 成为一条真实的取舍——离得太远，光环就白给了。
+ * 脱离半径限制：只要是从航母甲板放飞的编队，飞到全图任意位置都保有攻击 +16、护甲 +6 再 +15%，
+ * 直到被击落或返舰回收（回收进甲板后自动重置）。
+ */
+registerStatus({
+  id: CARRIER_SORTIE_STATUS_ID,
+  name: '旗舰编队',
+  summary: '从航空母舰起飞获得的常驻增益：攻击 +16、护甲 +6 并额外 +15%（不限半径，返舰重置）。',
+  polarity: 'buff',
+  tier: 1,
+  from: 'naval',
+  order: 720,
+  persistent: true,
+  label: () => '旗舰编队',
+  detail: () => '从航空母舰起飞：攻击 +16、护甲 +6 并额外 +15%（全图生效，返舰重置）',
+  modifyAtk: (_s, _u, _val, atk) => (atk > 0 ? atk + 16 : atk),
+  modifyArmor: (_s, _u, _val, armor) => {
+    const next = armor + 6;
+    return next + Math.max(1, Math.round(next * 0.15));
+  },
+});
+
+/**
+ * 旗舰：从此航母起飞的舰载机获得常驻「旗舰编队」增益（不限半径，返舰重置）。
+ *
+ * 起飞时由空军侧 `AIRWING_OPS.launch` 识别该能力并贴上 `CARRIER_SORTIE_STATUS_ID`；
+ * 不再依赖站位半径，让航母真正扮演远程投送航空编队的海上核心。
  */
 const FLEET_COMMAND: AbilityDef = {
-  id: 'nv-fleet-command',
+  id: CARRIER_LAUNCH_ABILITY_ID,
   name: '旗舰',
-  summary: '相邻的友军 +2 攻击、+2 护甲。航母在空军接入前靠它站住脚。',
+  summary: '从此航母起飞的舰载机获得常驻「旗舰编队」增益（不限半径，返舰重置）：攻击 +16、护甲 +6 并额外 +15%。',
   group: 'support',
-  hooks: { aura: { allyAtk: 2, allyArmor: 2 } },
 };
 
 /**
@@ -388,7 +411,7 @@ const SUB_TENDER: AbilityDef = {
             if (u.owner !== c.owner || u.id === c.self.id) continue;
             const def = c.api.utype(c.state, u.type);
             if (!(def.abilities ?? []).includes('nv-submerge')) continue; // 只修潜艇
-            if (c.api.distance(u, c.self) > 1) continue;
+            if (boardIdOf(u) !== boardIdOf(c.self) || c.api.distance(u, c.self) > 1) continue;
             if (u.hp >= def.maxHp) continue;
             u.hp = Math.min(def.maxHp, u.hp + 6);
             fixed += 1;
@@ -753,6 +776,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 5,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     // 一战 U 艇：便宜、隐蔽、一发狠。它和第六时代的核潜艇是**同一条线**的两端，
     // 不是重复品——这里射程只有 3、甲 6，被逼出水面就是挨打。
@@ -866,6 +890,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 4,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     /*
      * U 艇 / 伊号：机械化那一代远洋潜艇，射程 3、甲 8、一发够狠。
@@ -1081,8 +1106,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 26,
     armor: 15,
     maxHp: 299,
-    range: 4,
-    vision: 10,
+    range: 5,
+    vision: 11,
     domain: 'water',
     // 2×2：占四格、四格都挡路、只在四格里挨一份伤害（见 rules 的 distBetweenUnits）。
     // 这是引擎里"大型单位"的唯一表达方式，也是城市与兵营在用的那套。
@@ -1103,9 +1128,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     //   · 血量从 200 提到 260、护甲 14→15、造价 1250→1350：占到四格之后
     //     被围住的风险更高，光靠 200 血撑不住一轮集火。
     //
-    // 没有空军扩展时它不是废铁：旗舰光环（相邻 +2/+2）+ 视野 9 + 防空，
-    // 是一艘"移动指挥部"。V = 26+117+75+9+7.5+13.5 = 248 → 0.18，
-    // 光是船体确实不值这个价——它的价值在甲板、光环和那四格航道上，这三样都不进公式。
+    // 核心卖点：4 机位甲板 + 起飞赋予常驻「旗舰编队」增益（+16 攻 / +6 甲再 +15%，不限半径）+ 视野 11 + 防空。
   },
   {
     id: 'nv_large_cruiser',
@@ -1118,14 +1141,12 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 85,
     armor: 17,
     maxHp: 175,
-    range: 7,
-    vision: 7,
+    range: 8,
+    vision: 8,
     domain: 'water',
     abilities: ['armor-pierce', 'nv-shore-bombard'],
     // 基洛夫级那种核动力大巡洋舰：**它接的是战列舰的位置，但不是战列舰**。
-    // 导弹时代的"大舰"是巡洋舰体量——炮只是副业，主战武器是射程 6 的导弹。
-    // 所以它没有溅射 2（舰炮不再是主角），但射程和护甲都压过普通巡洋舰。
-    // V = 85+78.75+85+18+12.5+9 = 288 → 0.27
+    // 导弹时代的"大舰"是巡洋舰体量——主战武器是超视距反舰导弹，射程和护甲都压过普通巡洋舰。
   },
   {
     id: 'nv_aegis',
@@ -1138,13 +1159,11 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 72,
     armor: 15,
     maxHp: 150,
-    range: 7,
-    vision: 8,
+    range: 8,
+    vision: 9,
     domain: 'water',
     abilities: ['nv-aa-cover', 'armor-pierce'],
-    // 舰队之伞：视野 7 比超巡好，区域防空对空中层多打 12 点。
-    // 空军扩展上线之前，它就是"视野好、能打、跑得快"的通用巡洋舰。
-    // V = 72+67.5+75+18+12.5+10.5 = 256 → 0.29
+    // 舰队之伞：视野比超巡更好，区域防空对空中层多打 12 点。
   },
   {
     id: 'nv_attack_sub',
@@ -1157,14 +1176,12 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 92,
     armor: 9,
     maxHp: 100,
-    range: 5,
-    vision: 6,
+    range: 6,
+    vision: 7,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     // 水下刺客：迷雾局里贴脸才现形，先手不被反击。
-    // 这条线现在有三段：E4 潜艇（便宜、射 3）→ E5 远洋潜艇（能真破交）
-    // → 它（射 4、攻 92、不用频繁上浮）。价格翻三倍，差的是"能不能单挑一支护航队"。
-    // V = 92+45+45+12+12.5+7.5 = 214 → 0.24（潜航的价值不在公式里）
   },
   {
     id: 'nv_ssk',
@@ -1177,20 +1194,14 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 74,
     armor: 7,
     maxHp: 72,
-    range: 5,
-    vision: 5,
+    range: 6,
+    vision: 6,
     domain: 'water',
+    layer: 'underwater',
     abilities: ['nv-submerge'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。
-     *
-     * 补的是第六时代的**价位**：能潜的船原本只有 900 金的核潜艇，
-     * 于是"穷的时候怎么办"没有答案。520 金这条能做的事和核潜艇很像，
-     * 只是慢一点、脆一点——够用了，敢沉。
-     *
-     * 和核潜艇的分工不是"弱化版"：核潜艇 900 金可以跟着航母编队跑半个地图，
-     * 这条只适合守家门口的水道（移 5、血 72，被发现就危险）。
-     * V = 74+32.4+35+12+12.5+6 = 171.9 → 0.33
+     * 适合守家门口的水道（移 5、血 72，被发现就危险）。
      */
   },
   {
@@ -1204,17 +1215,13 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 22,
     armor: 12,
     maxHp: 165,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     domain: 'water',
     // 两种装法并存：舱里的陆战队，甲板上的直升机。
     carry: { hold: { max: 4 }, deck: { max: 2, launchRange: 1 } },
     abilities: ['nv-aa-cover'],
-    // 登陆作战的核心：4 个舱位 + 2 个直升机位（就写在上面那行 carry 里）。
-    // 火力很弱（22 攻），它存在的意义是把四个兵送到对岸的城市旁边。
-    // 和「运输舰」的分工：运输舰只运（容量 5、更便宜），两栖能自保、能防空、
-    // 能带直升机——贵一倍多。
-    // V = 22+74.25+60+6+12.5+9 = 184 → 0.24
+    // 登陆作战的核心：4 个舱位 + 2 个直升机位。
   },
   {
     id: 'nv_missile_boat',
@@ -1227,12 +1234,10 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 58,
     armor: 5,
     maxHp: 58,
-    range: 5,
-    vision: 6,
+    range: 6,
+    vision: 7,
     domain: 'water',
-    // 空潜快里的"快"：400 金买不到的东西它都有——射程 4、移 7、58 攻。
-    // 代价是甲 5、血 58：挨一发战列舰的溅射就没了。
-    // V = 58+26.1+25+12+17.5+7.5 = 146 → 0.37（略高于同代，靠脆换来的）
+    // 空潜快里的"快"：高速导弹突击艇，代价是甲 5、血 58。
   },
   {
     id: 'nv_lcs',
@@ -1245,19 +1250,12 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 56,
     armor: 10,
     maxHp: 100,
-    range: 6,
-    vision: 6,
+    range: 7,
+    vision: 7,
     domain: 'water',
     abilities: ['armor-pierce'],
     /*
      * 濒海战斗舰 / 现代护卫舰（自由级、054A 那一档）：小、快、够用。
-     *
-     * 第六时代原来只有 620 的导弹驱逐舰和 880 的防空巡洋舰，
-     * 中间缺"能干活但不心疼"的那一条。它比导弹快艇能扛（甲 10、血 100），
-     * 比驱逐舰便宜一百金、快两格——适合贴着自家海岸线巡逻、反潜、护渔。
-     *
-     * 移 7 是全场并列最快（只有导弹快艇能比）：跑得掉，才敢去试探。
-     * V = 56+45+50+15+17.5+7.5 = 191 → 0.37
      */
   },
   {
@@ -1271,18 +1269,11 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     atk: 26,
     armor: 2,
     maxHp: 26,
-    range: 5,
-    vision: 4,
+    range: 6,
+    vision: 6,
     domain: 'water',
     /*
      * 无人水面艇（USV）：不载人，所以敢冲、敢死、敢贴近。
-     *
-     * 第六时代的水军一片"贵"，240 金这条是唯一的消耗品：
-     * 移 8（全场最快）、射 4、血 26 甲 2——挨一下就散。
-     * 用途是"先去探一下那片水域有没有雷/有没有潜艇"，或者凑数占航道。
-     * 不带破甲：它那点火力本来就不指望打穿军舰，打商船和落单快艇就行。
-     *
-     * V = 26+11.7+10+12+20+4.5 = 84.2 → 0.35
      */
   },
   {
@@ -1297,13 +1288,10 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     armor: 10,
     maxHp: 130,
     range: 0,
-    vision: 6,
+    vision: 7,
     domain: 'water',
     abilities: ['nv-fleet-oiler'],
-    // 和第五时代的「维修舰」刻意分工：维修舰修血，补给舰给**机动**
-    // （相邻友舰 +1 移动）。两种支援不该是同一条船的两个数值版本——
-    // 那样玩家只会买便宜的那条，另一条永远不出场。
-    // V = 0+58.5+50+0+10+9 = 128 → 0.30
+    // 和第五时代的「维修舰」刻意分工：维修舰修血，补给舰给**机动**（相邻友舰 +1 移动）。
   },
   {
     id: 'nv_oil_platform',
@@ -1325,7 +1313,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     armor: 6,
     maxHp: 90,
     range: 0,
-    vision: 3,
+    vision: 4,
     domain: 'water',
     incomeByTerrain: { deep: 50, water: 34, shallow: 20 },
     // 海上经济单位：**造出来就不动了**，收入看它站在什么水上。
@@ -1359,7 +1347,7 @@ const BLOCKADE_CAP = 24;
 function blockedIncome(state: GameState, player: PlayerId, income: number): number {
   let lost = 0;
   for (const city of state.cities) {
-    if (city.owner !== player || city.ruined) continue;
+    if (city.owner !== player || !isActiveCity(city)) continue;
     if (!blockaded(state, city, player)) continue;
     lost += BLOCKADE_PER_CITY;
     if (lost >= BLOCKADE_CAP) return Math.max(0, income - BLOCKADE_CAP);
@@ -1367,11 +1355,15 @@ function blockedIncome(state: GameState, player: PlayerId, income: number): numb
   return Math.max(0, income - lost);
 }
 
-/** 这一方有没有水面单位贴在城边（封锁） */
-function blockaded(s: GameState, city: { x: number; y: number; size: number }, owner: PlayerId): boolean {
-  return s.units.some(
-    (u) => u.owner !== owner && s.unitTypes[u.type]?.domain === 'water' && cityGap(city, u) <= 1,
-  );
+/** 港口服务与海上封锁共用同图、城墙状态和完整占地的判定。 */
+function atActivePort(s: GameState, city: City, ship: Unit): boolean {
+  return isActiveCity(city) && boardIdOf(city) === boardIdOf(ship) && distBetweenUnits(s, ship, city) <= 1;
+}
+
+function blockaded(s: GameState, city: City, owner: PlayerId): boolean {
+  return s.units.some((ship) =>
+    ship.hp > 0 && !sameTeam(s, ship.owner, owner) &&
+    s.unitTypes[ship.type]?.domain === 'water' && atActivePort(s, city, ship));
 }
 
 /* ---------------------------------------------------------------------------
@@ -1390,7 +1382,7 @@ function portRepair(state: GameState, player: PlayerId): void {
     const def = state.unitTypes[u.type];
     if (def?.domain !== 'water') continue;
     if (u.hp >= def.maxHp) continue;
-    const atPort = state.cities.some((c) => c.owner === player && cityGap(c, u) <= 1);
+    const atPort = state.cities.some((c) => c.owner === player && atActivePort(state, c, u));
     if (!atPort) continue;
     // 两个包同时开时这个钩子会被叫两次，靠哨兵挡住第二次
     if (u.custom?.portRepairedTurn === state.turn) continue;
@@ -1425,16 +1417,17 @@ function navalPanelLines(state: GameState, unit: Unit): string[] {
   const lines: string[] = [];
   // 大型单位的体量要写出来：玩家点了半天发现"怎么放不下"，
   // 得有一句话告诉他这不是 bug，是 2×2 的要求。
-  if (state.unitTypes[unit.type]?.footprint === 2) {
-    lines.push('占地 2×2');
+  const fp = state.unitTypes[unit.type]?.footprint ?? 1;
+  if (fp > 1) {
+    lines.push(`占地 ${fp}×${fp}`);
   }
   const deck = deckLine(state.unitTypes[unit.type], unit);
   if (deck) lines.push(deck);
   const def = state.unitTypes[unit.type];
   if (def?.domain === 'water') {
-    const enemyCity = state.cities.find((c) => c.owner !== unit.owner && cityGap(c, unit) <= 1);
+    const enemyCity = state.cities.find((c) => !sameTeam(state, c.owner, unit.owner) && atActivePort(state, c, unit));
     if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${BLOCKADE_PER_CITY} 金`);
-    const ownCity = state.cities.find((c) => c.owner === unit.owner && cityGap(c, unit) <= 1);
+    const ownCity = state.cities.find((c) => c.owner === unit.owner && atActivePort(state, c, unit));
     if (ownCity) lines.push('停在自家港口：每回合回复 4 点');
   }
   return lines;
@@ -1466,7 +1459,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
   const far = new Int16Array(w * h).fill(-1);
   const queue: number[] = [];
   for (let i = 0; i < g.length; i++) {
-    if (navigable(g[i]!)) continue;
+    if (terrainNavigable(g[i]!)) continue;
     far[i] = 0;
     queue.push(i);
   }
@@ -1479,7 +1472,7 @@ const deepenWater: NonNullable<Expansion['afterTerrain']> = (g, w, h) => {
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
       const k = ny * w + nx;
-      if (!navigable(g[k]!)) continue;
+      if (!terrainNavigable(g[k]!)) continue;
       if (far[k] !== -1) continue;
       far[k] = far[i]! + 1;
       queue.push(k);
@@ -1589,7 +1582,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     armor: 4,
     maxHp: 80,
     range: 0,
-    vision: 4,
+    vision: 5,
     buildCost: 10,
     buildOn: ['shallow', 'water'],
     // 二代的四条船。三代以后的不在这一档——想造大帆船得先把造船厂升起来。
@@ -1610,7 +1603,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     armor: 6,
     maxHp: 130,
     range: 0,
-    vision: 5,
+    vision: 6,
     buildCost: 26,
     buildOn: ['shallow', 'water'],
     produce: {
@@ -1652,7 +1645,7 @@ const MODERN_SHIPYARDS: UnitTypeDef[] = [
     armor: 8,
     maxHp: 190,
     range: 0,
-    vision: 6,
+    vision: 7,
     buildCost: 44,
     buildOn: ['shallow', 'water'],
     produce: {
@@ -1721,19 +1714,18 @@ function attachShipyards(state: GameState, ids: readonly string[]): void {
  */
 export const NAVAL: Expansion = {
   id: 'naval',
+  draftGroup: 'naval',
   name: '海军',
-  blurb: '从桨帆船到航母，加水雷与海权规则。',
+  blurb: '从桨帆船到航母，加入深水、水雷与港口封锁。',
   scale: 'large',
   // 第六代那几条船挂在「信息化」上：不开它，科技线到第五代为止
   recommends: ['pack-contemporary'],
   summary:
-    '第二到第六时代的水上力量：桨帆船、德罗蒙、卡拉克、盖伦、风帆巡航舰、护卫舰、鱼雷艇、' +
-    '布雷舰、扫雷舰、浅水重炮舰、潜艇、运输舰、铁甲舰、装甲巡洋舰、战列巡洋舰、战列舰、' +
-    '舰队航母；第六代再加航空母舰、超巡、防空巡洋舰、攻击核潜艇、濒海战斗舰、无人艇、' +
-    '两栖攻击舰、导弹快艇、舰队补给舰、海上钻井平台——**第六代这批要同时开「信息化」**。' +
-    '两条海权规则（封锁港口断税收、贴着自家城抢修）、**深水**地形（离岸两格以上的外海，' +
-    '只有船进得去，大舰吃水深进不了浅流），以及水雷（布雷 / 扫雷 / 反潜）。',
+    '第二至第六时代水面与水下舰队（第六代舰艇需同时开启「信息化」）。' +
+    '引入深水地形（大型舰艇受吃水限制无法进入浅流）、水雷（布雷 / 扫雷 / 反潜），' +
+    '以及封锁敌港断税与靠港抢修规则。',
   abilities: [...FLEET_ABILITIES, ...MODERN_ABILITIES],
+  statuses: claimStatuses('naval', [CARRIER_SORTIE_STATUS_ID]),
   /**
    * 这个包带来的"格子上留东西"的种类：水雷。
    *
@@ -1751,7 +1743,33 @@ export const NAVAL: Expansion = {
       requiresPack: 'pack-contemporary',
     })),
   ],
-  terrains: ['deep'],
+  /*
+   * 深水的定义归海军包（2026-12-20，R1 / A 步：以前写死在核心的
+   * `FOREIGN_TERRAIN_DEFS`，现在搬回这里——核心不再认识 deep）。
+   *
+   * 注意 `owner` 用的是**扩展 id** `'naval'`（`NAVAL.id`）：`terrainTableFor`
+   * 按这个字符串把「这一局开了海军包」的深水并进本局地形表；没开海军包的
+   * 对局读到深水会按 `void` 兜底 + 警告。`registerTerrainDefs` 的登记在
+   * `expansions.ts` 统一做（见 §C 步）。
+   */
+  terrainDefs: [
+    {
+      id: 'deep',
+      name: '深水',
+      cost: 99,
+      def: 0,
+      height: 0,
+      vision: 0,
+      char: 'D',
+      note: '外海，难以架桥。',
+      boards: ['earth', 'sea'],
+      owner: 'naval',
+      surface: true,
+      passage: 'water',
+      /* 说明卡特例（2026-12-20 R1 / D 步：从 info.ts 的 switch 搬过来） */
+      info: { cost: '船 1 移动力 / 陆军不可通行', defense: '无加成' },
+    },
+  ],
   afterTerrain: deepenWater,
   hooks: {
     /** 开局：会架桥的工程兵多会一样东西——修造船设施（两代的船台一起给） */

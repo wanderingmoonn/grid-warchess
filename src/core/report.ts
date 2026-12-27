@@ -15,6 +15,9 @@
  * "里面不许出现某个名字"。真发不发，由界面那边问玩家。
  */
 
+import { earthW, earthH, earthTiles } from './query.ts';
+import { campaignRuleName } from './campaign-economy.ts';
+import { isActiveCity } from './query.ts';
 import { BUILD_VERSION } from './build-info.ts';
 import { underConstruction } from './rules.ts';
 import { timelineSummary, type MatchTimeline } from './timeline.ts';
@@ -56,7 +59,7 @@ export const REPORT_VERSION = 3;
  *   目的是让这一局能在本地逐帧重放——报告从此可以回答"哪一手错了"，而不只是"比例是多少"。
  *   仍然不含玩家名、房间码、聊天内容。
  */
-export const REPORT_CONSENT_VERSION = '2026-11-04.v2';
+export const REPORT_CONSENT_VERSION = '2026-12-26.v3';
 
 export interface ReportSide {
   /** 只写 A/B，不写名字 */
@@ -101,6 +104,7 @@ export interface MatchReport {
   build: string;
   seed: number;
   board: { w: number; h: number; terrain: Record<string, number> };
+  campaignRule?: string;
   startEra: number;
   /**
    * 几个人在打（2/3/4）。
@@ -138,7 +142,7 @@ export interface MatchReport {
   /**
    * 逐回合摘要 + 行动/出兵计数。
    *
-   * 只有开局勾了「结束后上传详细数据」的局才有；没勾就是 undefined——
+   * 只有开局选择在本机记录详细数据的局才有，上传由单独的开关控制。
    * 报告里少一块，不影响其余字段的可比性（version 一样就能比）。
    */
   timeline?: MatchTimeline;
@@ -201,7 +205,7 @@ export interface MatchReport {
 
 function countTerrain(s: GameState): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const t of s.tiles) out[t.terrain] = (out[t.terrain] ?? 0) + 1;
+  for (const t of earthTiles(s)) out[t.terrain] = (out[t.terrain] ?? 0) + 1;
   return out;
 }
 
@@ -232,7 +236,7 @@ export function buildMatchReport(
       hp += Math.max(0, u.hp);
     }
 
-    const cities = s.cities.filter((c) => c.owner === side);
+    const cities = s.cities.filter((c) => isActiveCity(c) && c.owner === side);
     const res: Record<string, number> = {};
     for (const [id, n] of Object.entries(s.players[side].res ?? {})) {
       if (typeof n === 'number') res[id] = n;
@@ -256,7 +260,8 @@ export function buildMatchReport(
     at: now.toISOString(),
     build: BUILD_VERSION,
     seed: s.seed,
-    board: { w: s.w, h: s.h, terrain: countTerrain(s) },
+    board: { w: earthW(s), h: earthH(s), terrain: countTerrain(s) },
+    campaignRule: campaignRuleName(s.config),
     startEra: s.config.startEra,
     playerCount: seats.length,
     expansions: [...s.config.expansionIds],
@@ -309,6 +314,14 @@ export function buildMatchReport(
 }
 
 /** 给一局已经打过的对局做个指纹：用来判断"这局是不是已经传过了" */
+/** 发送白名单与可回放的本机文件分开。自定义关卡、坐标、逐步动作和 AI 调试信息不发送。 */
+export function balanceReport(r: MatchReport): MatchReport {
+  const { v, at, build, seed, board, startEra, playerCount, expansions, packSize, ai, aiSides, turns,
+    winner, sites, logLines, sides, recordRequested, timeline, fog } = r;
+  return { v, at, build, seed, board, startEra, playerCount, expansions, packSize, ai, aiSides, turns,
+    winner, sites, logLines, sides, recordRequested, ...(timeline ? { timeline } : {}), fog };
+}
+
 export function reportSignature(r: MatchReport): string {
   const tally = r.sides.map((x) => `${x.cities}-${x.units}-${x.hp}`).join('_');
   // 有没有逐回合摘要进指纹：同一局"详细版"和"精简版"是两份不同的东西，

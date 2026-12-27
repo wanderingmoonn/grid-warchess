@@ -1,0 +1,1995 @@
+{
+  "kind": "exam-actions",
+  "exam": null,
+  "seed": 3,
+  "at": "2026-11-29T12:58:18.158Z",
+  "dropped": 0,
+  "actions": [
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "herder",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "spearman",
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u5",
+      "x": 15,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u8",
+      "x": 20,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u6",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 17,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "herder",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "scout",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u5",
+      "x": 13,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u10",
+      "x": 15,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 16,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u8",
+      "x": 20,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u6",
+      "x": 20,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u11",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "herder",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "lumberjack",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "crossbow",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u12",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 5,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u5",
+      "x": 12,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u10",
+      "x": 13,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u13",
+      "x": 15,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u14",
+      "x": 16,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u8",
+      "x": 19,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 17,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u6",
+      "x": 20,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u11",
+      "x": 20,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "spearman",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u12",
+      "x": 8,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 6,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u5",
+      "x": 11,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u10",
+      "x": 12,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u13",
+      "x": 13,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u1",
+      "x": 14,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u14",
+      "x": 14,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 17,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u17",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u16",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u6",
+      "x": 20,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u11",
+      "x": 20,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 17,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "farmer",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "longbow",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "laborer",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u12",
+      "x": 10,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 8,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u22",
+      "x": 15,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u11",
+      "x": 20,
+      "y": 6,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u8",
+      "x": 20,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u17",
+      "x": 20,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u16",
+      "x": 20,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u21",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u20",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 16,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "longbow",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u12",
+      "x": 11,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u12",
+      "targetId": "u5",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 3,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 6,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 9,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u22",
+      "x": 14,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u17",
+      "x": 19,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u16",
+      "x": 20,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u21",
+      "x": 20,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u20",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 17,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 17,
+      "y": 8,
+      "by": "A"
+    },
+    {
+      "type": "UPGRADE",
+      "cityId": "c1",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u12",
+      "targetId": "u5",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "herder",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 4,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u24",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 10,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u22",
+      "x": 13,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u22",
+      "targetId": "u12",
+      "x": 11,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 18,
+      "y": 9,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 17,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "mortar",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u12",
+      "targetId": "u3",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "crossbow",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 11,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u9",
+      "targetId": "u10",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u25",
+      "x": 1,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 4,
+      "y": 3,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u24",
+      "x": 5,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 15,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u12",
+      "x": 11,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u22",
+      "targetId": "u12",
+      "x": 11,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 20,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u7",
+      "x": 19,
+      "y": 9,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 17,
+      "y": 8,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u16",
+      "x": 21,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u9",
+      "targetId": "u10",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "militia",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u24",
+      "x": 6,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 5,
+      "y": 3,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 8,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 6,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u28",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 14,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u9",
+      "x": 11,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u22",
+      "x": 11,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u22",
+      "targetId": "u9",
+      "x": 11,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 21,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "mortar",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u9",
+      "x": 12,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u9",
+      "targetId": "u3",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 6,
+      "y": 3,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 3,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u9",
+      "x": 12,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 15,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u22",
+      "x": 11,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u22",
+      "targetId": "u15",
+      "x": 8,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 21,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 23,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u32",
+      "x": 20,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u15",
+      "targetId": "u22",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u28",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 7,
+      "y": 3,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u24",
+      "x": 8,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 7,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 15,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 23,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u32",
+      "x": 22,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u34",
+      "x": 20,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u33",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u13",
+      "x": 12,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 13,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 8,
+      "y": 4,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u28",
+      "x": 6,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u24",
+      "x": 9,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u24",
+      "targetId": "u13",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 8,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 9,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u24",
+      "x": 9,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 13,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 23,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 23,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u32",
+      "x": 22,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u34",
+      "x": 22,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u33",
+      "x": 21,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u36",
+      "x": 20,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u35",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u18",
+      "x": 18,
+      "y": 9,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "hussar",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "mortar",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u24",
+      "targetId": "u13",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 10,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u23",
+      "x": 9,
+      "y": 4,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u28",
+      "x": 8,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 6,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u15",
+      "x": 10,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 12,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u19",
+      "x": 10,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 12,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u19",
+      "x": 10,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u34",
+      "x": 23,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u33",
+      "x": 23,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u36",
+      "x": 22,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u35",
+      "x": 21,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 15,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 16,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "planter",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u21",
+      "x": 20,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u20",
+      "x": 20,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "knight",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "crossbow",
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u24",
+      "targetId": "u26",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u19",
+      "x": 10,
+      "y": 3,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 11,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u24",
+      "x": 9,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u19",
+      "x": 10,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 11,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 16,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u40",
+      "x": 20,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u41",
+      "x": 19,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u39",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u28",
+      "x": 8,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 8,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u42",
+      "x": 4,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u43",
+      "x": 4,
+      "y": 0,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 10,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u30",
+      "x": 8,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 10,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u28",
+      "x": 8,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 9,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u37",
+      "targetId": "u23",
+      "x": 9,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 14,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 23,
+      "y": 6,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 23,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u32",
+      "x": 22,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u36",
+      "x": 22,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u33",
+      "x": 23,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u35",
+      "x": 23,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u40",
+      "x": 22,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u41",
+      "x": 21,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u39",
+      "x": 21,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "UPGRADE",
+      "cityId": "c1",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "armoredcar",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "spearman",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "longbow",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u42",
+      "x": 5,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u30",
+      "x": 8,
+      "y": 2,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 12,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 9,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u30",
+      "x": 8,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 9,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 7,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u44",
+      "x": 15,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "agribusiness",
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "knight",
+      "by": "B"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c2",
+      "unitType": "spearman",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u42",
+      "x": 6,
+      "y": 1,
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 5,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u37",
+      "targetId": "u4",
+      "x": 5,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 8,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u42",
+      "x": 6,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u26",
+      "x": 7,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u26",
+      "targetId": "u42",
+      "x": 6,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 10,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u44",
+      "x": 11,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u47",
+      "x": 19,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "agribusiness",
+      "by": "A"
+    },
+    {
+      "type": "RECRUIT",
+      "cityId": "c1",
+      "unitType": "agribusiness",
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u27",
+      "x": 23,
+      "y": 8,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u16",
+      "x": 21,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u32",
+      "x": 22,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u29",
+      "x": 23,
+      "y": 7,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u33",
+      "x": 23,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u36",
+      "x": 22,
+      "y": 5,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u34",
+      "x": 23,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u35",
+      "x": 23,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u40",
+      "x": 22,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u41",
+      "x": 21,
+      "y": 4,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u39",
+      "x": 21,
+      "y": 3,
+      "by": "A"
+    },
+    {
+      "type": "END_TURN",
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u43",
+      "targetId": "u26",
+      "by": "B"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u46",
+      "targetId": "u37",
+      "by": "B"
+    },
+    {
+      "type": "END_TURN",
+      "by": "B"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u38",
+      "x": 9,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u38",
+      "targetId": "u42",
+      "x": 6,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u31",
+      "x": 7,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u31",
+      "targetId": "u43",
+      "x": 4,
+      "y": 0,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u37",
+      "x": 6,
+      "y": 2,
+      "by": "A"
+    },
+    {
+      "type": "ATTACK",
+      "unitId": "u37",
+      "targetId": "u42",
+      "x": 6,
+      "y": 1,
+      "by": "A"
+    },
+    {
+      "type": "MOVE",
+      "unitId": "u44",
+      "x": 9,
+      "y": 1,
+      "by": "A"
+    }
+  ]
+}

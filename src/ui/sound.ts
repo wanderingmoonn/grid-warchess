@@ -51,6 +51,11 @@ export function chimeLabel(volume: number): string {
  */
 export function playChime(volume: number): void {
   if (volume <= 0) return;
+  /*
+   * 2026-12-19 用户：「各种音乐音效都搞成能在后台播放」——切到别的窗口/标签页时
+   * Chrome 默认会把新开的 AudioContext 挂在 suspended 上（声音出不来）。
+   * 这里照旧在用户手势后解锁；如果被挂起了，resume() 一下。
+   */
   try {
     const Ctx =
       window.AudioContext ??
@@ -58,6 +63,7 @@ export function playChime(volume: number): void {
     if (!Ctx) return;
 
     const ctx = new Ctx();
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     const now = ctx.currentTime;
     const freqs = [660, 880];
     for (let i = 0; i < freqs.length; i++) {

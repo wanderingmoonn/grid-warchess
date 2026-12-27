@@ -73,21 +73,28 @@ export const LOW_RANK_GROWTH: readonly number[] = [5, 4, 2];
 export const EXP_GROWTH_BLOOD = 1;
 
 /**
- * 高境界的经验墙：从这一级起，突破门槛额外乘 HIGH_RANK_EXP_MUL。
+ * ── 经验墙：**已删除**（2026-12-14）────────────────────────────────
  *
- * 存在理由：修士的寿元挂在境界上（升得慢 = 活得短），所以曲线**不能全局抬**——
- * 整体抬会把"纯挂机到 4 级"一起打掉，那是双重惩罚。墙只立在 6 级以上，
- * 就是只掐"能不能上 7 级"这一道坎。
+ * 这里原来有两个常量 `HIGH_RANK_EXP_FROM = 6` / `HIGH_RANK_EXP_MUL = 1.65`：
+ * 6 级以上的门槛额外乘 1.65，硬插一道坎。
  *
- * 现在 7/8/9 级的定位是"对标本体未来更高时代的内容"，本扩展不做过分数值膨胀，
- * 所以干脆做成"比赢一局还难的成就"：常规路线（挂机 + 灵田）到 6 级为止，
- * 只有剑修一路血战才可能在寿元耗尽前摸到 7 级。
+ * 用户 2026-12-14：「墙 1.65 直接去掉，调整了指数项的系数就已经达到效果了。」
  *
- * 1.65 是推演出来的，不是拍的：1.5 时炼气士满编 9 杀也能到 7 级，
- * 1.7 时剑修 6 杀就到不了。见 stats.ts 的「战斗历练」。
+ * 理由站得住：那道墙的可见表现就是**曲线在 5→6 之间突然跳 5 倍**
+ * （本级要付 139 → 685），一眼看得出是两段拼起来的。
+ * 而 `0.1·4^r` 这个指数项本身在 r=6 之后就已经足够陡
+ * （4⁹ = 262144 → 6→9 级自然拉开四倍以上的间距），不需要再乘一刀。
+ *
+ * 删掉之后曲线是**一条式子**，没有分段、没有特殊级：
+ *
+ *   expForRank(r) = floor(10 + 10·r·(r+1) + 0.1·4^r)
+ *
+ * 相邻两级"本级要付"的比值：
+ *   2.05 1.59 1.52 1.79 2.41 3.21 3.71 3.91
+ * ——单调变陡，没有断崖。这就是"优雅"该有的样子。
+ *
+ * 完整对比见 `docs/CALC-CULTIVATION-EXP-Q01-2026-12-14.md`。
  */
-export const HIGH_RANK_EXP_FROM = 6;
-export const HIGH_RANK_EXP_MUL = 1.65;
 
 // 读取当前经验，如果没有初始化就返回 0
 export function getExp(u: Unit): number {
@@ -101,14 +108,24 @@ export function getExp(u: Unit): number {
  * `exp >= expForRank(r)`，所以它天然是"从 r 升到 r+1 的门槛"：
  *   expForRank(0) = 10  → 0 级升 1 级
  *   expForRank(1) = 30  → 1 级升 2 级（累计）
- *   expForRank(2) = 70  → 2 级升 3 级（累计）
+ *   expForRank(2) = 71  → 2 级升 3 级（累计）
  *
- * 6 级以上额外乘 HIGH_RANK_EXP_MUL（见那里的说明）：那是一道刻意的墙，
- * 不是曲线的一部分。
+ * **一条式子，没有分段**（2026-12-14 去掉了 6 级以上的 1.65 墙，
+ * 见上面那段说明）。
+ *
+ * ── 2026-12-14：0.05 → 0.1 ──────────────────────────────────────
+ *
+ * 用户："把 0.05·4^r 中的 0.05 改成 0.1，看看对节奏有什么变化。"
+ *
+ * 这个系数**只影响高阶**（4 的多少次方在低阶很小），实测：
+ *   0~3 级    +0% ~ +3%   一分钱没动
+ *   4~5 级    +11% / +27% 基本感觉不到
+ *   6~9 级    +42% ~ +98% 这才是这一刀真正切到的地方
+ *
+ * 完整的推演表和取舍在 `docs/CALC-CULTIVATION-EXP-Q01-2026-12-14.md`。
  */
 export function expForRank(rank: number): number {
-  const base = Math.floor(10 + 10 * rank * (rank + 1) + 0.05 * 4 ** rank);
-  return rank >= HIGH_RANK_EXP_FROM ? Math.round(base * HIGH_RANK_EXP_MUL) : base;
+  return Math.floor(10 + 10 * rank * (rank + 1) + 0.1 * 4 ** rank);
 }
 
 /**
@@ -208,6 +225,67 @@ export function setCultivationExp(u: Unit, exp: number): void {
   getRank(u);   // 触发反推并写回
 }
 
+/**
+ * 直接把一个单位设到指定境界（**不改天花板，也不会被经验反推回去**）。
+ *
+ * 和 `setCultivationExp` 的区别，就是"等级"和"经验"到底谁说了算：
+ *   · `setCultivationExp(n)` 删掉 rank 缓存、让经验反推等级——**等级跟着经验走**；
+ *   · 这里两个值都写明：rank = 你要的等级，exp = 该等级的门槛——
+ *     **等级独立存在**，之后加经验只会往上加，不会把它拉回去。
+ *
+ * 为什么后者才是"解耦"的本意（用户 2026-12-12 纠正）：
+ * 当初把 `custom.rank` 从"每次反推"改成"显式字段"，目的之一就是
+ * **可以随意改一个单位的境界而不牵动经验**。用 `setCultivationExp`
+ * 去"扮演高境界"等于把等级重新绑回经验上——等级一改，经验一变，
+ * 下次 `getRank` 就从 exp 重新算，看着就像"掉级"。
+ *
+ * 谁在用：上帝模式的「修士境界」（验收美术/数值时要逐个改）。
+ *
+ * 血量：上限跟着等级重算（`totalHpBonusForRank`），并且**补满**——
+ * 这是调试入口，不该留个残血让人误以为是等级没生效。
+ */
+export function setCultivationRank(u: Unit, s: GameState, rank: number): void {
+  const r = Math.max(0, Math.min(MAX_RANK, Math.floor(rank)));
+  // 先记旧等级：要在改 custom 之前读（下面直接覆盖了 rank）
+  const old = getRank(u);
+  u.custom = { ...(u.custom ?? {}) };
+  // 等级显式写死（getRank 优先读它，addExp 也从它往上走）
+  u.custom.rank = r;
+  /*
+   * 经验跟着给到"刚好这一级"的门槛：这样以后再加经验会自然往上走，
+   * 而且面板上"到下一级还差多少"是对得上的。
+   * r = 0 时给 0；r > 0 时给 expForRank(r-1)（判定是 >= 才升，所以正好停在 r）。
+   */
+  u.custom.exp = r === 0 ? 0 : expForRank(r - 1);
+  // 上限和血量一起对齐
+  u.maxHpBonus = totalHpBonusForRank(r);
+  u.hp = getMaxHp(s, u);
+
+  /*
+   * ── 该发生的副作用，一件都不能少 ──────────────────────────────────
+   *
+   * 2026-12-12 用户报：「上帝模式直接设置等级后，那些因为升级而获得的技能
+   * 不会加到单位上」——原因就是这里原来只写了数值，**没有派发突破事件**。
+   *
+   * 现在分两种情况：
+   *   升（r > old）→ fireRankUp：通知所有监听器。
+   *       自动领悟御空、发异象、写「突破至 X 期」的战报，全都会跟着发生。
+   *       只派发**一次**（用最终等级），不逐级补——中间那些等级的战报
+   *       没有意义，调试时看着还乱。
+   *   降（r < old）→ cleanupAfterRankDrop：掉到门槛以下的能力要收回
+   *       （目前是灵体道果：rank < 4 就没有了）。
+   *
+   * 换句话说：**这个函数不只是「改个数字」，它是另一个「产生突破」的入口**，
+   * 和 addExp 同等待遇。以后升级时该发生什么，加在 fireRankUp 的监听器里，
+   * 这里会自动跟上。
+   */
+  if (r > old) {
+    fireRankUp(u, s, r);
+  } else if (r < old) {
+    cleanupAfterRankDrop(u, r);
+  }
+}
+
 /** 导出给测试用 */
 export function cultivationRank(u: Unit): number {
   return getRank(u);
@@ -299,16 +377,33 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
      * 那一刻 extraAbilities 还没有它，所以战报不公开——和"异象从下一次
      * 突破才点亮"的口径一致（见 anomaly.ts 文件头）。
      */
-    const hasAnomaly = (u.extraAbilities ?? []).includes(ANOMALY_ABILITY_ID);
-    s.log.push({
-      turn: s.turn,
-      player: u.owner,
-      text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
-      ...(hasAnomaly ? { open: true } : {}),
-    });
-    for (const fn of rankUpListeners) {
-      fn(u, s);
-    }
+    fireRankUp(u, s, newRank);
+  }
+}
+
+/**
+ * 派发一次「突破」：写战报 + 通知所有监听器。
+ *
+ * 抽出来是因为**有两个入口会产生突破**：
+ *   ① `addExp` —— 正常升级（打怪、打坐、吃丹）；
+ *   ② `setCultivationRank` —— 上帝模式直接把等级设上去。
+ *
+ * 2026-12-12 用户报的「上帝模式直接设置等级后，那些因为升级而获得的技能
+ * 不会加到单位上」就是 ② 没走这里：境界数字改了，但
+ * `onRankUp` 的监听器（自动领悟御空、发异象）一个都没被通知。
+ *
+ * 所以凡是要产生突破的地方都必须经过这个函数——别再各自抄一遍。
+ */
+function fireRankUp(u: Unit, s: GameState, newRank: number): void {
+  const hasAnomaly = (u.extraAbilities ?? []).includes(ANOMALY_ABILITY_ID);
+  s.log.push({
+    turn: s.turn,
+    player: u.owner,
+    text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
+    ...(hasAnomaly ? { open: true } : {}),
+  });
+  for (const fn of rankUpListeners) {
+    fn(u, s);
   }
 }
 

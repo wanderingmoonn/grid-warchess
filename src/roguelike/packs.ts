@@ -143,6 +143,12 @@ export const PACK_PLANS: Record<string, PackPlan> = {
   },
 
   /* ---------------- 纯规则包（可勾） ---------------- */
+  tactics: {
+    kind: 'rule',
+    choosable: true,
+    defaultOn: false,
+    reason: '一包 12 条战术小规则（赏金、老兵、堑壕、闪电战、血战、行动点……）；各子条目另有定性',
+  },
   'war-economy': {
     kind: 'rule',
     choosable: true,
@@ -217,20 +223,16 @@ export const PACK_PLANS: Record<string, PackPlan> = {
   },
   'space-age': {
     kind: 'system',
-    reason: '需要月球图与发射井；肉鸽是地面战场',
-  },
-  'space-war': {
-    kind: 'system',
-    reason: '需要星图/空间站；依赖太空时代',
+    reason: '需要月球图与星图；肉鸽是地面战场',
   },
   'city-works': {
     kind: 'system',
     reason: '城市经济、施工与多资源；肉鸽前三层玩家没有城',
   },
-  'height-terrain': {
-    kind: 'system',
-    reason: '需要等高线地图；肉鸽地图是平原创成，没有高度',
-  },
+  /*
+   * 2026-12-03：「地形高差」并进本体，这个 id 已不存在。
+   * 条目留着是给老存档用的——里面写着这个 id 的肉鸽档读进来会走这一步判断。
+   */
   'action-points': {
     kind: 'system',
     reason: '行动点会重写移动/攻击的回合结构，战斗屏与 AI 预算未适配',
@@ -252,6 +254,10 @@ export const PACK_PLANS: Record<string, PackPlan> = {
   'dark-turmoil': {
     kind: 'locked',
     reason: '27 个单位全部 summonedOnly（只能由事件召唤），不进常规兵池；留给 L4',
+  },
+  'containment': {
+    kind: 'locked',
+    reason: '收容物只在关卡里出现、全部 summonedOnly，不进常规兵池',
   },
   'armor-era7': {
     kind: 'system',

@@ -28,8 +28,11 @@
  *     否则每回合凭空多出十几个垃圾候选，把 softmax 的分母摊薄；
  *   · 指挥官模式的 SET_ORDERS / 选卡的 DRAFT_*：它们不是"一步棋"，是另一套入口。
  */
+import { earthW, tileAtOn } from '../core/query.ts';
+import { EARTH } from '../core/board.ts';
+import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
+import { canStandAt } from '../core/rules.ts';
 import {
-  SKILL_EFFECTS,
   attackableTargets,
   blockedFor,
   buildSiteError,
@@ -39,22 +42,22 @@ import {
   disbandRefundOf,
   eggSpots,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   reachableTiles,
+  rebuildActionFor,
   rebuildCost,
   produceAt,
   recruitPriceOf,
   recruitResCost,
   recruitSpawnCells,
   siegeTargets,
-  tileAt,
   underConstruction,
-  unitAt,
   unitById,
   upgradeCostOf,
   utype,
 } from '../../src/core/rules.ts';
 import { CONFIG } from '../../src/core/config.ts';
+import { neutralFacilities } from '../../src/core/city.ts';
 import { canHold, holdOf, holdRoom } from '../../src/core/carry.ts';
 import { canUseType } from '../../src/core/draft.ts';
 import { canPay } from '../../src/core/resources.ts';
@@ -102,14 +105,13 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
     // ── 移动 ──────────────────────────────────────────────────────────
     if (!u.moved) {
       for (const i of reachableTiles(s, u).keys()) {
-        const y = Math.floor(i / s.w);
-        const x = i - y * s.w;
+        const y = Math.floor(i / earthW(s));
+        const x = i - y * earthW(s);
         if (x === u.x && y === u.y) continue;
-        // 走进废墟 = 接管，得先掏重建费（doMove 的第一道钱关）。
-        // 这条是 verify 用例逼出来的：不判的话每局都会枚举出一堆
-        // "走进去但付不起"的动作。
-        const destCity = tileAt(s, x, y)?.cityId ? cityById(s, tileAt(s, x, y)!.cityId!) : null;
-        if (destCity?.ruined && s.players[seat].gold < rebuildCost(destCity)) continue;
+        // 旧回放保留入驻时扣费的规则。
+        const destCity = tileAtOn(s, EARTH, x, y)?.cityId ? cityById(s, tileAtOn(s, EARTH, x, y)!.cityId!) : null;
+        if (!neutralFacilities(s.config) && destCity?.ruined &&
+            s.players[seat].gold < rebuildCost(destCity, s.config.freeRebuild === true)) continue;
         out.push({ type: 'MOVE', unitId: u.id, x, y });
       }
     }
@@ -132,6 +134,10 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
         out.push({ type: 'SIEGE', unitId: u.id, cityId: city.id });
       }
     }
+  }
+  for (const city of s.cities) {
+    const action = rebuildActionFor(s, city);
+    if (action) out.push(action);
   }
   // ── 产兵 ────────────────────────────────────────────────────────────
   //
@@ -271,7 +277,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
           if (dx === 0 && dy === 0) continue;
           const x = u.x + dx;
           const y = u.y + dy;
-          if (!tileAt(s, x, y)) continue;
+          if (!tileAtOn(s, EARTH, x, y)) continue;
           if (buildSiteError(s, bdef, u, x, y)) continue;
           // 续建：目标格上是自家的同型工地时 doBuild 不收费（两个工兵叠进度）。
           // 其余情况才要过钱关——漏了这一步会枚举出一堆"点下去说资源不足"。
@@ -313,9 +319,9 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
         for (let dx = -spread; dx <= spread; dx++) {
           const x = ferry.x + dx;
           const y = ferry.y + dy;
-          if (!tileAt(s, x, y)) continue;
+          if (!tileAtOn(s, EARTH, x, y)) continue;
           if (distance(ferry, { x, y }) !== 1) continue;
-          if (unitAt(s, x, y)) continue;
+          if (!canStandAt(s, x, y, cargo.type, { moving: cargo }, EARTH)) continue;
           if (blockedFor(s, x, y, cargo)) continue;
           out.push({ type: 'UNLOAD', unitId: ferry.id, cargoId: cargo.id, x, y });
         }
@@ -328,17 +334,17 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
   // 只列**不需要选点**的（`targeting` 缺省或 'none'）：一个点地技能乘上全图格子，
   // 动作空间会炸开。这条限制写在文件头，评估要跟着说明。
   //
-  // 就绪判据走 `heroSkillsOf`：它已经把冷却、充能、以及扩展注册的
-  // `SKILL_READY_CHECKS` 都算进去了——界面上的按钮亮不亮也是它决定的，
+  // 就绪判据走 `activeSkillsOf`：它已经把冷却、充能、以及扩展注册的
+  // 技能声明里的 `ready` 都算进去了——界面上的按钮亮不亮也是它决定的，
   // 三处读同一份，才不会出现"点了说没准备好"。
   for (const u of mine) {
-    for (const info of heroSkillsOf(s, u)) {
+    for (const info of activeSkillsOf(s, u)) {
       if (!info.ready) continue;
       const skill = info.def;
       if (skill.targeting === 'point' || skill.targeting === 'direction') continue;
       if (!skill.multiCast && u.skillTurn === s.turn) continue;
-      // doHeroSkill 最后一道关：效果没注册就直接拒
-      if (!SKILL_EFFECTS[skill.effect]) continue;
+      // castSkill 最后一道关：效果没注册就直接拒（C-5 起按 implOf 三级回退查）
+      if (!effectHandlerOf(implOf(skill))) continue;
       out.push({ type: 'HERO_SKILL', unitId: u.id, skillId: skill.id });
     }
   }

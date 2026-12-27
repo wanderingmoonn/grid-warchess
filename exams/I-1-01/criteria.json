@@ -1,0 +1,27 @@
+{
+  "me": "A",
+  "window": 20,
+  "must": [
+    {
+      "in": 20,
+      "kind": "reachedWithin",
+      "x": 13,
+      "y": 10,
+      "r": 3,
+      "by": 7
+    },
+    {
+      "in": 20,
+      "kind": "unitCount",
+      "side": "me",
+      "min": 3
+    }
+  ],
+  "mustNot": [
+    {
+      "in": 20,
+      "kind": "neverLostCity"
+    }
+  ],
+  "soft": []
+}

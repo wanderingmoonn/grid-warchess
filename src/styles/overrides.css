@@ -1,0 +1,4700 @@
+/* ---------------------------------------------------------------------------
+ * 复盘条
+ *
+ * 和指挥官栏同一个槽、同一套排版语言：它俩都是"顶栏下面那一条说明现状 + 下手"
+ * 的东西，长成两个样子只会让人以为它们是两种模式。
+ *
+ * 唯一的形态差别是多了一整行进度条：复盘的主操作是"往回拖"，那个控件必须够宽。
+ * ------------------------------------------------------------------------- */
+.replay-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px 18px 10px;
+  border-bottom: 1px solid var(--line);
+  /* 和普通对局区分开：复盘条用统一磨砂层，浅深色主题都保持柔和对比 */
+  background: var(--hud-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.replay-bar[hidden] {
+  display: none;
+}
+
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rp-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--a-fill);
+  color: #fff;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.5px;
+}
+
+.rp-name {
+  font-weight: 600;
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-meta {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+.rp-pos {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  font-size: var(--fs-body);
+}
+
+.rp-pos b {
+  color: var(--text);
+  font-size: var(--fs-h2);
+}
+
+.rp-pos i {
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.rp-spacer {
+  flex: 1 1 auto;
+}
+
+.rp-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rp-chip {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.rp-chip.active {
+  border-color: var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+  font-weight: 600;
+}
+
+.rp-seek input[type='range'] {
+  width: 100%;
+  /* 滑块要粗一点：复盘是按步挪的，一年也点不到准位置，手指得能压住 */
+  height: 22px;
+  accent-color: var(--a);
+}
+
+.rp-warn {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface-warm);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.rp-warn b {
+  flex: 0 0 auto;
+  color: var(--price);
+}
+
+/*
+ * 拖文件进来时的整页提示。
+ *
+ * 盖在棋盘上而不是只提示"拖到这儿"：玩家不知道哪块能接，所以能接的就是整页。
+ * 虚线框 + 半透明底，既不挡住局面也能一眼看出"现在松手就会接"。
+ */
+#app.dropping::after {
+  content: '松手就用这份对局数据复盘';
+  position: fixed;
+  inset: 12px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px dashed var(--a);
+  border-radius: 14px;
+  background: rgba(47, 110, 168, 0.08);
+  color: var(--a);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .replay-bar {
+    padding: 6px 12px 8px;
+  }
+
+  .rp-meta, .rp-spacer { display: none; }
+  .rp-row { gap: 6px; }
+  .rp-name { max-width: 14ch; }
+  .rp-controls .btn, .rp-controls .rp-chip { min-width: 32px; min-height: 34px; padding: 4px 6px; }
+  .rp-row [data-act='rp-exit'] { margin-left: auto; }
+  .rp-pos { margin-left: auto; }
+}
+@media (max-width: 430px) {
+  .rp-name { display: none; }
+  .rp-controls { gap: 2px; }
+  .rp-row [data-act='rp-exit'] { padding: 5px; min-height: 34px; }
+}
+
+/* ── 新手教程：教练层 ──
+ *
+ * 卡片挂在 body 上、固定在底部居中：它的位置唯一要满足的条件是"不挡棋盘中间"，
+ * 因为所有要点的东西都在棋盘和右侧面板上。层级取 75——高于棋盘上的小浮件和
+ * toast（60），低于模态框（100），和首页那套层级约定一致。
+ */
+.tut-card {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 75;
+  width: min(560px, calc(100vw - 20px));
+  box-sizing: border-box;
+  padding: 14px 16px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(43, 40, 35, 0.18);
+  color: var(--text);
+}
+
+.tut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.tut-step {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+.tut-skip {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.tut-skip:hover { color: var(--text); }
+
+.tut-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-h1);
+  line-height: 1.3;
+}
+
+.tut-body {
+  margin: 0 0 12px;
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  color: var(--text-2);
+  /* 正文里用 \n 分段：新手读两行就够，写成一坨没人看 */
+  white-space: pre-line;
+}
+
+.tut-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* 高亮圈：画在格子内侧，不动布局；闪烁是为了"这一格可以被点"这件事能被余光看见 */
+.tut-ring {
+  outline: 3px solid var(--warn-deep);
+  outline-offset: -3px;
+  animation: tut-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes tut-pulse {
+  0%, 100% { outline-color: rgba(216, 137, 43, 0.95); }
+  50% { outline-color: rgba(216, 137, 43, 0.35); }
+}
+
+/* ── 新手教程：整座敌城的红框 ──
+ *
+ * 挂在城市自己的 `.city-block` 上（那块本来就是一座城的整框），而不是给四个格子
+ * 各描一圈——逐格描边的边框会落在格子交界处，中央还会拉出一个十字，看着像把城
+ * 切成了四块。这里只换颜色、加粗、加一点外发光。
+ */
+.city-block.tut-city-ring {
+  border-color: var(--danger-ring);
+  border-width: 3px;
+  box-shadow: 0 0 0 3px rgba(217, 72, 63, 0.16);
+  animation: tut-city-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tut-city-pulse {
+  0%, 100% { border-color: var(--danger-ring); box-shadow: 0 0 0 3px rgba(217, 72, 63, 0.16); }
+  50% { border-color: rgba(217, 72, 63, 0.55); box-shadow: 0 0 0 6px rgba(217, 72, 63, 0.06); }
+}
+
+/* 自家城的教程框用琥珀色：和"敌城红框"分开，也和红方自身的红色边不撞色 */
+.city-block.tut-city-ring-own {
+  border-color: var(--warn-deep);
+  border-width: 3px;
+  box-shadow: 0 0 0 3px rgba(216, 137, 43, 0.18);
+  animation: tut-city-pulse-own 1.2s ease-in-out infinite;
+}
+
+@keyframes tut-city-pulse-own {
+  0%, 100% { border-color: var(--warn-deep); box-shadow: 0 0 0 3px rgba(216, 137, 43, 0.18); }
+  50% { border-color: rgba(216, 137, 43, 0.55); box-shadow: 0 0 0 6px rgba(216, 137, 43, 0.08); }
+}
+
+html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-block.tut-city-ring-own) {
+  animation: none;
+}
+
+/* ── 战报卡 ──
+ * 层级 96：盖住棋盘和教程卡片（75），低于通用模态框（100）——它是"看结果"，
+ * 任何时候都不该挡住真正需要交互的对话框。
+ */
+.bc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(30, 28, 24, 0.45);
+}
+
+.bc-box {
+  width: min(760px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 14px 16px 12px;
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(30, 28, 24, 0.28);
+}
+
+.bc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bc-close {
+  border: 0;
+  background: none;
+  padding: 2px 6px;
+  font-size: var(--fs-xl);
+  line-height: 1;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.bc-close:hover { color: var(--text); }
+
+.bc-img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* 画不出图的环境（jsdom / 老浏览器）退回纯文字，也要能读 */
+.bc-fallback {
+  margin: 0;
+  padding: 12px;
+  background: var(--panel-2);
+  border-radius: 10px;
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: pre-line;
+}
+
+.bc-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+/* 提示放在按钮**上面**：按钮是这张卡的最后一件东西，贴着底边才像"操作区" */
+.bc-tip { margin: 10px 0 0; }
+
+/* 顶部信息卡里的「撤回一步」。
+   它原来紧贴在「结束回合」下面：两颗按钮一个整行、一个半行，上下相邻，
+   而"走完了"和"退回上一步"点错的代价完全不对等。挪到顶栏之后靠这条留白
+   和下面那排玩家信息分开，别让人再把它当成回合按钮的一部分。 */
+.undo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.undo-row .hint {
+  flex: 1 1 auto;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+
+/* ---------- 手机适配 ---------- */
+/*
+ * 这一批只有一条判据：**窄屏下把"并排"改成"竖排"**。
+ *
+ * 桌面侧栏固定 340px，两列属性表按容器宽度算就行；手机上侧栏变成
+ * 棋盘下面的一条整宽面板，视口宽度直接就是它的宽度，所以断点用视口就够。
+ */
+
+/* 设置弹窗：一行一件事（左标签 + 右控件）在 340px 以下会互相挤。
+   「减少动态效果」那条解释会折成四行、chip 被压到贴边——改成上下两段。 */
+@media (max-width: 560px) {
+  .modal-mask {
+    /* 24px 的留白在手机上等于白扔 48px 宽度，面板会显得比屏幕还窄一截 */
+    padding: 10px;
+  }
+
+  .modal-head {
+    padding: 16px 16px 0;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+  }
+
+  .modal-foot {
+    padding: 12px 16px;
+  }
+
+  .set-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .set-control {
+    /* 滑块吃掉多余宽度，数值和「试听」贴右边，一行正好 */
+    justify-content: flex-start;
+  }
+
+  .set-range {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 88px;
+  }
+
+  .set-value {
+    min-width: 56px;
+  }
+}
+
+/* 极窄屏（iPhone SE 一代那种 320px）：两列属性会窄到"基础 1 / 1"自己折行，
+   折出来的第二行看着像另一条属性的值。退回一列。 */
+@media (max-width: 360px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * 开局面板的字段标题：`起始时代` + 一句解释，桌面是同一行的两段。
+ *
+ * 窄屏上它会被挤成**一列一个字**（"起/始/时/代"竖着排）。原因在 flex 的
+ * 最小尺寸：两段都是中文，中文的 min-content 就是一个字，于是两边都能
+ * 合法地缩到 1 个字宽，浏览器就这么分了——不是"字号太大"，是"允许它缩"。
+ *
+ * 所以这里不调字号，改成上下两段：标题独占一行，解释另起一行。
+ * 这也顺带解决了"解释太长时标题被压到只剩半行"的老问题。
+ */
+@media (max-width: 560px) {
+  .field-label {
+    display: block;
+  }
+
+  .field-label > .field-hint {
+    display: block;
+    margin-top: 3px;
+  }
+}
+
+/* 升级解锁预览（折叠）。
+   一条一句"解锁 N 种兵"，点开才是名单——它是"以后才用得上"的信息，
+   常驻展开会在侧栏底部糊两百多字，把结束回合顶出屏幕。 */
+.unlock-fold {
+  margin-top: 6px;
+}
+
+.unlock-fold > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  /* 虚下划线：看得出"这是能点的"，又不像链接那样抢眼 */
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 3px;
+}
+
+.unlock-fold > summary:hover {
+  color: var(--text);
+}
+
+.unlock-list {
+  margin-top: 5px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/*
+ * 手机上把「详情卡」提到最前面。
+ *
+ * 桌面是"棋盘在左、侧栏在右"，席位栏在最上面是对的：它和棋盘一起看，
+ * 一眼知道现在轮到谁、双方还剩几座城。
+ *
+ * 手机是"棋盘在上、侧栏在下一整条"，顺序就变成了"棋盘 → 席位 → 你点的那个东西"。
+ * 点完一座城要先划过一张席位卡才看得见能造什么，而那张卡上的数字这一秒并不需要。
+ * 详情卡用 order 提上去，桌面的顺序一点不变（同一条规则只在窄屏生效）。
+ *
+ * 只对**真的选中了东西**的那张生效（`card-detail-live`）。什么都不选时，
+ * 详情卡里只有「操作」折叠行和英雄技能，把它提到席位栏前面反而更怪：
+ * 一眼看到的是一行"操作"，而不是"轮到谁、双方还有多少钱"。
+ */
+@media (max-width: 920px) {
+  .card-detail-live {
+    order: -1;
+  }
+}
+
+/*
+ * ── 手机：把「结束行动」钉在屏幕底部 ──────────────────────────────────────
+ *
+ * 手机上侧栏是棋盘下面的一整条，会长到两三屏（席位 + 详情 + 产兵表 + 战报）。
+ * 而「结束行动」是**每回合必点一次**的按钮，它排在最后——于是每回合都要
+ * 往回滑两屏。滑两次还能忍，一局几十回合就是几十次。
+ *
+ * 只固定主按钮那一层（.footer-main）：认输和底部那句提示仍随内容滚，
+ * 它们不该常驻遮挡棋盘。z-index 取 45——高于棋盘浮件（缩放条 60 反而在它上面，
+ * 靠位置错开），低于交接遮罩（50）和所有弹窗（70+），免得盖住必须读的东西。
+ */
+@media (max-width: 920px) {
+  /*
+   * 窄屏：贴底一整条。磨砂同样交给 `::before`，本体不挂——
+   * 理由和宽屏那条一样（Safari 会把带 `backdrop-filter` 的元素变成包含块）。
+   * 这里本体没有 fixed 的子元素，挂上去也不会立刻出事，但保持一个规矩
+   * 总比"这块挂、那块不挂"好记：**`.footer-main` 本体永远不挂磨砂**。
+   */
+  .footer-main {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px)) 206px;
+    background: var(--hud-glass);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 18px rgba(40, 35, 25, 0.08);
+  }
+
+  /* 窄屏的磨砂底：只铺一层，不吃点击 */
+  .footer-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    pointer-events: none;
+  }
+
+  .footer-main .btn-primary {
+    font-size: var(--fs-sm);
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+
+  .side {
+    padding-bottom: 12px;
+  }
+
+  /* 缩放与视角控件贴左并入磨砂底栏，与右侧「结束行动」互不遮挡 */
+  .zoom-bar {
+    position: fixed;
+    left: 6px;
+    right: auto;
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 0;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .zoom-bar .zoom-btn {
+    height: 34px;
+    min-width: 28px;
+    padding: 0 5px;
+    gap: 3px;
+    font-size: var(--fs-sm);
+  }
+
+  .zoom-bar .zoom-btn-icon {
+    width: 28px;
+    padding: 0;
+  }
+
+  .zoom-bar .angle-reset-btn [data-label],
+  .zoom-bar [data-act='zoom-fit'] .ui-ico {
+    display: none;
+  }
+
+  .zoom-bar .zoom-sep {
+    margin: 0 1px;
+  }
+
+  .chat-dock {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+ * 手机：「撤回一步」后面那句解释让位。
+ *
+ * "同一回合内可退，结束回合后就不能了"是**看懂一次就够**的说明，
+ * 却常驻占掉撤回按钮右边一大半行宽。手机上这张卡（席位栏）每屏都在，
+ * 而那一秒玩家要看的是双方金币和城数。按钮本身有 title，长按能看。
+ */
+@media (max-width: 560px) {
+  .undo-row .hint {
+    display: none;
+  }
+}
+
+/*
+ * 手机：「设置」钉在顶栏右缘。
+ *
+ * 360px 上顶栏放不下整套按钮（回合胶囊 + 交给 AI + 联机 + 迷雾 + 设置），
+ * 靠横滚才够得着——而它是**唯一**必须永远够得着的那个：主题、铃声、导出、
+ * 规则书、反馈全在里面。实测 360px 下它被裁得只剩半个"设"字。
+ *
+ * sticky 而不是把它移出滚动容器：顶栏的骨架只插一次 DOM（AI 每走一步都在
+ * render，重建按钮会让 mousedown/mouseup 之间换掉节点、点击丢失），
+ * 所以不能为了这件事改结构。sticky 只改定位，不动节点。
+ */
+@media (max-width: 640px) {
+  .topbar [data-act='settings'] {
+    position: sticky;
+    right: 0;
+    /* 别的按钮滚到它下面时不许透出来 */
+    background: var(--panel);
+    /* 左侧一道渐隐：看得出"从这儿开始是固定的" */
+    box-shadow: -10px 0 10px -8px rgba(40, 35, 25, 0.35);
+  }
+}
+
+/*
+ * 手机：顶栏只留「回合胶囊 · 交给 AI · 设置」。
+ *
+ * 「联机」一局里点不到一次（它是开局前的事），
+ * 却每回合都占着横向空间——360px 上正是它们把「设置」挤出了屏幕。
+ * 现在这两颗搬进设置弹窗（settingsHtml 的 compact 组），顶栏一条都不用滚。
+ */
+@media (max-width: 640px) {
+  .topbar-actions [data-act='online'] {
+    display: none;
+  }
+}
+
+/*
+ * 手机上的选卡卡片：数值行允许折行。
+ *
+ * `.dc-meta` 是 nowrap + ellipsis——桌面上池子是多列窄卡，截断是对的
+ * （一屏 20 张，靠悬停看详情）。手机上单列，一张卡有 300px 宽，
+ * 截断反而切在最要命的地方："攻 15 · 血 85 · 射程 2 · 视…" 永远看不到视野。
+ *
+ * 折成两行只多 14px 高，但"能不能打到它"这件事不用再悬停问了。
+ */
+@media (max-width: 640px) {
+  .dc-meta {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+  }
+
+  /* 折行之后卡片会变高，把内边距和图标收一点，一屏仍然能看到十来张 */
+  .draft-card {
+    padding: 7px 9px;
+  }
+
+  .dc-icon {
+    flex: 0 0 auto;
+  }
+}
+
+/*
+ * 手机上「地图列表」也要抬到固定底栏上方。
+ *
+ * 它和缩放条都钉在左下角（这是 2026-11-11 上游加的功能，`left:14 / bottom:14`），
+ * 而底栏占了屏幕最下面一条——三样东西落在同一个角上，实测在 360px 上
+ * 叠成一团，"地"字、地图名和「+」挤在十几像素里互相盖。
+ *
+ * 现在：底栏左侧只留给缩放条（三颗），地图列表浮在底栏正上方。
+ * 它的菜单本来就是向上展开（column-reverse），抬高之后不会撞到底栏。
+ */
+@media (max-width: 920px) {
+  .board-list {
+    left: 10px;
+    top: calc(54px + 8px);
+    /*
+     * 触屏上没有 hover，那条 `opacity: .8` 会**一直**生效：
+     * 按钮本身 92% 白底，再乘 0.8 就只剩七成多，底下滚过去的文字直接透上来，
+     * 看着像两个图层叠在一起。桌面上能靠 hover 恢复，手机上恢复不了。
+     */
+    opacity: 1;
+  }
+}
+
+/*
+ * ── 任务简报（关卡模式的「战役」页）──
+ *
+ * 这一页替代了原来的配置器：不再有"点不动的开关"，只有"这一关是什么"。
+ * 唯一能点的是扩展抽屉——换一套规则重打同一张图，是这一关的重玩价值。
+ */
+.level-brief {
+  gap: 6px;
+}
+
+/*
+ * 战役页（自由对局）顶部的"在哪张图上打"。
+ *
+ * 以前地图只能在「地图」页看，选完图回到战役页就只剩底部摘要里一行小字。
+ * 这一条把"这张图长什么样"钉在规则页最上面，配一个「换图」直达按钮。
+ */
+/*
+ * 「选地图」小窗口（2026-11-17）。
+ *
+ * 地图原来是独立一页，现在只有自由对局会用到它，于是降成战役页里的一层弹窗。
+ * 样式上跟 `.pool-layer` 不同：那个是整面覆盖（兵种池内容极多），
+ * 这个是居中一张卡（挑一张图就走）。
+ */
+.picker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(20, 18, 14, 0.42);
+  border-radius: inherit;
+}
+
+.picker-card {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-head b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.picker-head .field-hint {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+}
+
+/* 弹层自己的按钮条：不能再借用外面那一条（那个属于整块面板） */
+.picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.start-map-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.start-map-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 42px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+  flex: none;
+}
+
+.start-map-thumb svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.start-map-thumb .is-random {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.start-map-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.start-map-body b {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.start-map-body span {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.level-brief-name {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+/* 目标逐条列开：谁的目标、要做什么，比挤成一句好读 */
+.level-goal-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.level-goal-lines > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.level-goal-lines > div.is-mine {
+  border-color: var(--a);
+  color: var(--text);
+}
+
+.level-goal-lines b {
+  color: var(--text-3);
+  font-weight: 500;
+  flex: none;
+}
+
+.level-goal-lines > div.is-mine b {
+  color: var(--accent, var(--a));
+}
+
+/* 双方开局：一眼看清"我几个兵、对面几个兵" */
+.level-balance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.level-balance > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.level-balance > div.is-mine {
+  border-color: var(--a);
+}
+
+.level-balance b {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.level-balance > div.is-mine b {
+  color: var(--a);
+}
+
+.level-balance span {
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+/* 抽屉入口：一行，写得下"开了几个包"，不用点开也知道状态 */
+.exp-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.exp-entry:hover {
+  border-color: var(--a);
+}
+
+.exp-entry-main {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.exp-entry-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.exp-entry-arrow {
+  color: var(--text-3);
+}
+
+/* 扩展配置页沿用战役的扩展卡片与远征营地的兵种包。 */
+.pack-scopes {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.pack-scopes button {
+  padding: 10px 20px;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+  cursor: pointer;
+}
+.pack-scopes button:hover { background: var(--surface-hover); }
+.pack-scopes button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--a-soft);
+  border-bottom-color: var(--a);
+}
+.pack-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pack-feedback { font-size: var(--fs-sm); color: var(--text-2); }
+.pack-feedback.is-bad { color: var(--danger-strong); }
+.pack-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--a);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.setup-packs .exp-groups { margin-top: 12px; }
+.setup-packs [data-expedition-packs] { width: 100%; }
+.setup-packs .expansion-item:focus-within { outline: 2px solid var(--a); }
+@media (max-width: 640px) {
+  .pack-scopes button { flex: 1; padding: 8px 4px; }
+  .setup-packs + .start-foot { flex-wrap: nowrap; }
+  .setup-packs + .start-foot .btn { flex: none; }
+}
+
+/*
+ * 扩展包的第三档：警告。
+ *
+ * 「必须开」和「禁用」是关卡对规则的硬要求，玩家没得选；这一档是作者的建议——
+ * 能开，但开了这一关就不再是设计过的那个难度。所以用琥珀而不是红/蓝：
+ * 红色读起来像"被禁了"，蓝色像"要你开"。
+ */
+.expansion-body .expansion-req.is-warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn-deep);
+}
+
+.field-hint.is-warn {
+  color: var(--warn-deep);
+}
+
+.field-hint.is-warn::before {
+  content: '⚠ ';
+}
+
+/* ── 审核台（`&admin=1`）─────────────────────────────────────────────────
+ *
+ * 只在需要放行/下架时打开，所以样式不跟主题走太深：浅底深字，和设置弹窗同一套
+ * 尺寸感。列表用「行 + 右侧按钮」而不是表格——手机上表格会横向溢出，
+ * 而这几栏（关卡/地图/快照）每行只有四五项，不值得上表格。
+ */
+.admin-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(20 22 26 / 55%);
+  backdrop-filter: blur(2px);
+}
+
+.admin-card {
+  width: min(760px, 100%);
+  max-height: min(84vh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 14px;
+  background: #fbfaf7;
+  color: #23201b;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
+  font-size: 13px;
+}
+
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-head h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: .02em;
+}
+
+.admin-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #efece5;
+  color: #554f45;
+  font-size: 12px;
+}
+
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-msg {
+  min-height: 18px;
+  color: #8a6a3a;
+  font-size: 12px;
+}
+
+.admin-list {
+  flex: 1;
+  min-height: 90px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.admin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e6e1d6;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.admin-row-main {
+  min-width: 0;
+}
+
+.admin-row-main b {
+  font-weight: 600;
+}
+
+.admin-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.admin-badge.ok { background: #e6f2e6; color: #2f6b34; }
+.admin-badge.wait { background: #fdeedd; color: #94550f; }
+
+.admin-meta {
+  margin-top: 2px;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+.admin-row-act {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.admin-empty {
+  margin: 12px 0;
+  color: #8b8579;
+  text-align: center;
+}
+
+.admin-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #ece7dc;
+}
+
+.admin-note { color: #8b8579; font-size: 12px; }
+
+.admin-token {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #ddd7c9;
+  border-radius: 8px;
+  font: inherit;
+}
+
+/* 审核台：详情与操作留痕（`&admin=1`） */
+.admin-detail {
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2b2925;
+  color: #e8e2d4;
+  font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.admin-log {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+.admin-log b { color: #554f45; font-weight: 600; }
+
+/*
+ * 审核台的这两块底色是**写死的浅色**（审核台不跟主题走，它就是一张值班表）。
+ * 所以文字也必须钉成 `--on-light`——不写的话会继承 `--text`，
+ * modern 主题下那是近白色，浅底白字直接看不见（对比度 1.05:1）。
+ */
+.admin-log-item {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f1eee6;
+  color: var(--on-light);
+}
+
+/* 审核台：查看面板里的地图缩略图与折叠 JSON */
+.admin-thumb {
+  padding: 6px;
+  border-radius: 8px;
+  background: #efece5;
+  color: var(--on-light);
+}
+
+.admin-thumb svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 220px;
+}
+
+.admin-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-raw summary {
+  cursor: pointer;
+  color: #7c766a;
+  font-size: 12px;
+}
+
+/* 审核台：查看面板里的「试玩」一行 */
+.admin-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 关卡编辑器：胜负条件的分组芯片 */
+.level-goal-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.level-goal-group input {
+  width: 44px;
+}
+
+/* ── 关卡栏：可折叠分组（2026-11-18） ─────────────────────────────
+ *
+ * 主线会一直长，支线还要按卷分组，平铺下去一屏放不完。
+ * 做成"整行可点的标题条"而不是小三角：手机上更好点。
+ */
+.lvl-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 6px;
+  margin-bottom: 8px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line, #e3e0da);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lvl-fold:hover { background: rgba(0, 0, 0, 0.03); }
+.lvl-fold-arrow {
+  width: 14px;
+  color: var(--muted, #8a8578);
+  font-size: 12px;
+}
+.lvl-fold b {
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.lvl-fold .field-hint {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+  text-align: right;
+}
+.lvl-fold-progress { white-space: nowrap; }
+
+/* 支线里的一卷：标题 + 这一卷的关卡 */
+.side-chapter { margin: 10px 0 14px; }
+.side-chapter .field-label { margin-bottom: 6px; }
+
+/* 肉鸽面板（切片） */
+.rogue-panel {
+  width: min(560px, 100%);
+}
+
+.rogue-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rogue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.rogue-chip b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 肉鸽三选一 */
+.rogue-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.rogue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.rogue-card:hover {
+  border-color: var(--a);
+  background: var(--surface-hover);
+  color: var(--text);
+  transform: translateY(-1px);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+.rogue-card.is-upgrade-ready {
+  border-color: var(--a);
+}
+
+.rogue-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rogue-card-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.rogue-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rogue-card-note,
+.rogue-card-owned {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* 远征及旧九关的状态栏入口 */
+.rogue-hud {
+  box-shadow: var(--hud-shadow-sm);
+  background: #e8c96a;
+  border: 1px solid #c9a83f;
+  color: #2f2b26;
+  font-weight: 600;
+}
+
+.rogue-hud:hover {
+  background: #efd580;
+  border-color: #b7942e;
+  color: #2f2b26;
+}
+
+/* 旧九关重开入口 */
+.rogue-restart {
+  background: var(--hud-glass);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-weight: 600;
+  box-shadow: var(--hud-shadow-sm);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.rogue-restart:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* 遗物页：未获得的置灰 */
+.rogue-card.is-locked {
+  opacity: 0.5;
+  filter: grayscale(0.5);
+  cursor: default;
+}
+
+.rogue-card.is-locked:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  transform: none;
+  box-shadow: none;
+}
+
+/* 联机面板：提示"要上传的是哪一局" */
+.online-current {
+  margin: 8px 0 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--a);
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.online-current b {
+  color: var(--text);
+}
+
+@media (max-width: 920px) {
+  .main {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .board-wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+  }
+
+  .board-scroll.zoomed {
+    padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+  }
+
+  /* 手机端 Canvas-First：地图铺满全屏，抽屉以磨砂浮层覆在地图底部（不挤压画布高度）。
+     注意：.side-drawer 自身绝不挂 backdrop-filter/transform，确保内部的 fixed .footer-main 仍锚定视口底边。 */
+  .side-drawer {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+    z-index: 44;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .side-drawer[data-expanded='true'] {
+    height: auto;
+  }
+
+  .mobile-drawer-head {
+    display: block;
+    flex: 0 0 auto;
+    pointer-events: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--hud-glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--hud-shadow-sm);
+    overflow: hidden;
+  }
+
+  .side-drawer[data-expanded='true'] .mobile-drawer-head {
+    border-radius: 14px 14px 0 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+  }
+
+  .mobile-drawer-head::before {
+    content: '';
+    display: block;
+    width: 30px;
+    height: 3px;
+    margin: 5px auto 0;
+    border-radius: 3px;
+    background: var(--line-strong);
+  }
+
+  .drawer-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .drawer-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .drawer-copy b {
+    font-size: var(--fs-md);
+  }
+
+  .drawer-copy small {
+    overflow: hidden;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .drawer-state {
+    flex: 0 0 auto;
+    color: var(--brand-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  .side-drawer[data-expanded='false'] > .side {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .side-drawer[data-expanded='false'] > .side > :not(.side-footer),
+  .side-drawer[data-expanded='false'] .side-footer > :not(.footer-main) {
+    display: none;
+  }
+
+  .side-drawer[data-expanded='false'] .side-footer {
+    padding: 0;
+    margin: 0;
+    pointer-events: auto;
+  }
+
+  .side-drawer[data-expanded='true'] > .side {
+    pointer-events: auto;
+    min-height: 0;
+    max-height: min(50dvh, 420px);
+    gap: 8px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 4px 0 12px;
+    border: 1px solid var(--line);
+    border-top: 0;
+    border-radius: 0 0 14px 14px;
+    background: var(--panel);
+    box-shadow: var(--hud-shadow);
+  }
+
+  .side-drawer .side > .card {
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .side-drawer .side > .side-footer {
+    padding: 0 12px 8px;
+  }
+
+  .board-list {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: auto;
+    bottom: auto;
+    z-index: 30;
+  }
+
+  .board-list .bl-menu {
+    top: calc(100% + 6px);
+    bottom: auto;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 920px) and (max-height: 560px) {
+  .side-drawer {
+    left: auto;
+    right: 8px;
+    width: 290px;
+  }
+
+  .side-drawer[data-expanded='true'] > .side {
+    max-height: min(64dvh, 320px);
+  }
+}
+
+@media (max-width: 639px), (max-width: 920px) and (min-height: 561px) {
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] {
+    height: auto;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] > .side {
+    padding: 0;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] > .side > :not(.side-footer),
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] .side-footer > :not(.footer-main) {
+    display: none;
+  }
+
+  html[data-ui-layout='refined'] .side-drawer[data-compact-unit='true'][data-expanded='false'] .side-footer {
+    padding: 0;
+    margin: 0;
+  }
+
+  .desktop-panel-bar,
+  .dock-quick-row {
+    display: none;
+  }
+}
+
+/* 2026-12-21 用户：右上角「叉」收起右侧面板——移动端（侧栏 = 底抽屉）同样整块隐藏 */
+.side-drawer[data-context='closed'] {
+  display: none;
+}
+
+/* ==========================================================================
+   Canvas-First 桌面战场布局（≥ 921px）
+   ==========================================================================
+   · 棋盘占满整个可视画布，不再被右侧常驻 340px 灰柱挤窄；
+   · 右上角：空闲（idle）态仅浮停紧凑快捷条（阵营 / 战报 / 说明）；
+     选中（unit / city / tile / dock / star / winner / god）态在右上角向下
+     平滑展开磨砂战术浮层卡片，不引起棋盘重排，且与右下角留出安全间距；
+   · 右下角：「结束行动」主按钮始终稳固锚定在视口右下角独立磨砂坞内。
+   ========================================================================== */
+
+.desktop-panel-bar {
+  display: none;
+}
+
+.dock-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 920px) {
+  .desktop-panel-bar,
+  .dock-quick-row {
+    display: none;
+  }
+}
+
+.dock-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.dock-pill:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.panel-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.panel-close-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+@media (min-width: 921px) {
+  .main {
+    display: block;
+    position: relative;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .board-wrap {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* 注意：.side-drawer 自身不挂 backdrop-filter/transform（改由 ::before 承载磨砂），
+     确保内部的 fixed .footer-main（结束行动）始终锚定在视口右下角，与右上角浮层分离。 */
+  .side-drawer {
+    position: fixed;
+    top: calc(var(--chrome, 50px) + 12px);
+    right: 16px;
+    bottom: auto;
+    z-index: 48;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--hud-glass);
+    box-shadow: var(--hud-shadow);
+    overflow: visible;
+    transition: width 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .side-drawer::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    pointer-events: none;
+  }
+
+  /* 2026-12-21 用户：右上角「叉」= 把右侧面板整个收起来（不再只是取消选中） */
+  .side-drawer[data-context='closed'] {
+    display: none;
+  }
+
+  .side-drawer[data-context='idle'] {
+    top: calc(var(--chrome, 50px) + 12px);
+    bottom: auto;
+    width: 244px;
+    max-height: 120px;
+  }
+
+  .side-drawer[data-context='idle'] > .side {
+    padding: 8px;
+    gap: 0;
+    overflow: visible;
+  }
+
+  .side-drawer[data-context='idle'] .card-seats,
+  .side-drawer[data-context='idle'] .card-detail,
+  .side-drawer[data-context='idle'] .card-log,
+  .side-drawer[data-context='idle'] .side-footer > .panel-fold,
+  .side-drawer[data-context='idle'] .side-footer > .hint {
+    display: none;
+  }
+
+  .side-drawer[data-context='idle'] .side-footer {
+    position: static;
+    gap: 0;
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /*
+   * 结束回合按钮常驻视口右下角。
+   *
+   * ── 2026-12-05（第二次修）：它现在挂在 `#app` 下，**不在 `.side-drawer` 里**──
+   *
+   * 用户报"看不见但点得到"，并且说**只有他一个人的电脑有**——他用 Safari。
+   *
+   * Safari 的规矩：**`backdrop-filter` 会给元素建立包含块**，里面的
+   * `position: fixed` 不再相对视口，而是相对那层毛玻璃容器。侧栏只占屏幕上
+   * 方一截，按钮就被推到屏幕外：外观"不见了"，点击判定却还在原处，所以点得到。
+   * 之前把磨砂挪到 `.side-drawer::before` 以为能避开，**那个假设在 Safari 上不成立**。
+   * Chrome 没这条规矩，所以别人都正常。
+   *
+   * 所以这个选择器**不能带 `.side-drawer`**：它是独立容器。谁要是把它挪回
+   * 侧栏里，Safari 上立刻又会出现那个毛病。
+   */
+  .footer-main {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 49;
+    width: 256px;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--hud-glass);
+    box-shadow: var(--hud-shadow);
+    /*
+     * 竖着码：「阵营/战报/说明」在上，「结束回合」在下。
+     * 这两样 2026-12-05 起在同一个盒子里（原来分居两处，那一排跑到了屏幕外）。
+     */
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  /* 磨砂底：撑满本体，盖在下面。不吃点击，不影响按钮 */
+  .footer-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    pointer-events: none;
+  }
+
+  /*
+   * 侧栏的尺寸（非 idle 的浮层态）。
+   *
+   * ── max-height 的 152（2026-12-14 修）──
+   * 以前是 `100dvh - chrome - 96`：底边落在 `100dvh - 84`，而右下角那块
+   * 「结束回合」浮卡（`#footer-main` 实测 112 高 + bottom 16，顶边在
+   * `100dvh - 128`）—— 侧栏内容一长就**钻到那张卡后面**（用户报的"太长了顶到
+   * 右下角 结束回合 那里"）。
+   * 实测（1440×900，Edge headless）：chrome=108 → 侧栏顶 120、footer 顶 772。
+   * 要让底边 ≤ footer 顶 − 12 的间隙：`100dvh - 108 - 152` = 640 → 底边 760。
+   * **改 footer 的高度时这里也要跟着改。**
+   *
+   * ── 上帝模式的 `data-god` ──
+   * 宽度原来按 `data-context` 分：god 368 / dock 348 / unit·star 336 /
+   * city 376 / tile 300。上帝模式（G4 起）里点兵 → context=unit、点城 →
+   * city、点 dock → dock……**每点一样宽就跳一次**（用户："宽度时而宽时而窄，
+   * 和点了什么按钮有关"）。上帝模式的标签页（战场概览 / 兵种货架）是同一块
+   * 面板，宽度不该跟着选中物变 → `[data-god='true']` 把全部 context 钉成
+   * 368px（选择器带 `:not([data-context='idle'])` 比 context 规则多一格，
+   * 优先级压得住）。
+   */
+  .side-drawer:not([data-context='idle']) {
+    top: calc(var(--chrome, 50px) + 12px);
+    bottom: auto;
+    max-height: calc(100dvh - var(--chrome, 50px) - 152px);
+    width: 336px;
+  }
+
+  .side-drawer[data-context='tile'] {
+    width: 300px;
+  }
+
+  .side-drawer[data-context='city'] {
+    width: 376px;
+  }
+
+  .side-drawer[data-context='god'] {
+    width: 368px;
+  }
+
+  .side-drawer[data-context='dock'] {
+    width: 348px;
+  }
+
+  /* 上帝模式：不管 context 是什么（god/unit/city/tile/dock/star），宽度同一个 */
+  .side-drawer[data-god='true']:not([data-context='idle']) {
+    width: 368px;
+  }
+
+  .main.board-docked {
+    --tool-rail: min(404px, 42vw);
+    --tool-head: 62px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--tool-rail);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .main.board-docked > .side-drawer {
+    position: relative;
+    inset: auto;
+    align-self: start;
+    justify-self: end;
+    max-width: calc(100% - 28px);
+    margin: var(--tool-head) 16px 0 12px;
+  }
+
+  #replay:not([hidden]) + .main:not(.board-docked) > .side-drawer {
+    position: absolute;
+    top: 12px;
+  }
+
+  #replay:not([hidden]) + .main > .side-drawer:not([data-context='idle']) {
+    max-height: calc(100% - 24px);
+  }
+
+  .toast {
+    top: calc(var(--chrome, 48px) + 12px);
+    bottom: auto;
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: var(--fs-sm);
+  }
+
+  .side-drawer:not([data-context='idle']) > .desktop-panel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 9px 14px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 13px 13px 0 0;
+    flex: 0 0 auto;
+  }
+
+  .desktop-panel-title {
+    font-size: var(--fs-md);
+    font-weight: 650;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .side-drawer:not([data-context='idle']) > .side {
+    padding: 10px 12px 12px;
+    gap: 10px;
+    border-radius: 0 0 13px 13px;
+  }
+
+  .side-drawer[data-context='unit'] .card-seats,
+  .side-drawer[data-context='unit'] .card-log,
+  .side-drawer[data-context='unit'] .dock-quick-row,
+  .side-drawer[data-context='unit'] .side-footer > .panel-fold,
+  .side-drawer[data-context='unit'] .side-footer > .hint,
+  .side-drawer[data-context='city'] .card-seats,
+  .side-drawer[data-context='city'] .card-log,
+  .side-drawer[data-context='city'] .dock-quick-row,
+  .side-drawer[data-context='city'] .side-footer > .panel-fold,
+  .side-drawer[data-context='city'] .side-footer > .hint,
+  .side-drawer[data-context='tile'] .card-seats,
+  .side-drawer[data-context='tile'] .card-log,
+  .side-drawer[data-context='tile'] .dock-quick-row,
+  .side-drawer[data-context='tile'] .side-footer > .panel-fold,
+  .side-drawer[data-context='tile'] .side-footer > .hint {
+    display: none;
+  }
+
+  .side-drawer[data-context='unit'] .side-footer,
+  .side-drawer[data-context='city'] .side-footer,
+  .side-drawer[data-context='tile'] .side-footer {
+    position: static;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .side-drawer[data-context='dock'] .side-footer,
+  .side-drawer[data-context='star'] .side-footer,
+  .side-drawer[data-context='winner'] .side-footer,
+  .side-drawer[data-context='god'] .side-footer {
+    position: static;
+    margin: 2px -12px -12px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 13px 13px;
+    background: var(--panel);
+    box-shadow: none;
+  }
+
+  .side-drawer:not([data-context='idle']) .side-footer > .panel-fold {
+    padding: 0 4px;
+  }
+
+  .topbar .btn.btn-ghost-hud,
+  .battle-status .btn.btn-ghost-hud {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-2);
+  }
+
+  .topbar .btn.btn-ghost-hud:hover:not(:disabled),
+  .battle-status .btn.btn-ghost-hud:hover:not(:disabled) {
+    background: var(--panel-2);
+    border-color: var(--line);
+    color: var(--text);
+  }
+
+  .side-drawer:not([data-context='idle']) .side > .card {
+    background: var(--panel);
+    box-shadow: 0 1px 2px rgba(24, 21, 16, 0.04);
+  }
+
+  .side-drawer:not([data-context='idle']) > .combat-preview {
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 13px 13px;
+    background: var(--panel);
+  }
+
+  .footer-main > .btn-primary {
+    height: 40px;
+    border-radius: 10px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+  }
+
+  /* 与右下回合栏并排。上方增加快捷入口后，旧位置会被整条操作栏拦截。 */
+  .chat-dock {
+    right: calc(16px + 256px + 12px);
+    bottom: 16px;
+    z-index: 50;
+  }
+}
+
+/* Title Screen Live Isometric Diorama */
+.title-iso-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 50% 45%, var(--panel), var(--panel-2) 78%);
+}
+
+/* ==========================================================================
+   Phase 2：图标化属性卡、双列网格产兵、结束回合余兵徽标
+   ========================================================================== */
+
+.stat-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.stat-ico-hp {
+  color: var(--ok-deep);
+}
+
+.stat-ico-atk {
+  color: var(--b);
+}
+
+.stat-ico-armor {
+  color: var(--a);
+}
+
+.stat-ico-move {
+  color: var(--brand-ink);
+}
+
+.stat-ico-range {
+  color: var(--text-2);
+}
+
+.stat-grid {
+  gap: 7px;
+  margin: 8px 0 4px;
+}
+
+.stat-grid > .info-row,
+.stat-span > .info-row {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  gap: 3px;
+}
+
+.stat-grid > .info-row > b,
+.stat-span > .info-row > b {
+  font-variant-numeric: tabular-nums;
+}
+
+.combat-aim-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.city-head-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.city-head-copy .unit-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.era-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+/* 结束回合主按钮内的剩余可动兵力徽标 */
+.end-turn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.end-turn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-ui='modern'] .end-turn-badge {
+  background: rgba(18, 22, 28, 0.16);
+}
+
+@media (max-width: 920px) {
+  .end-turn-badge {
+    display: none;
+  }
+}
+
+/* 双列紧凑网格产兵卡（城市 / 军营） */
+.recruit-list.recruit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.recruit-list.recruit-grid > .fold-more {
+  grid-column: 1 / -1;
+}
+
+.recruit-grid > .recruit-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 0;
+  margin-right: 0;
+  flex: 1 1 auto;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.recruit-card-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.recruit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recruit-card-head > .price {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--price);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.recruit-micro > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.micro-ico {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta {
+  gap: 2px;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-btn.recruit-card > .meta > span {
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold > .fold-head {
+  position: static;
+  width: auto;
+  min-height: 0;
+  flex-direction: row;
+  justify-content: space-between;
+  border-left: 0;
+  padding: 4px 8px;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .recruit-spec {
+  padding: 6px 8px;
+  font-size: var(--fs-micro);
+}
+
+.recruit-grid > .recruit-wrap > .recruit-fold[open] > .hint {
+  padding: 0 8px 6px;
+  font-size: var(--fs-micro);
+}
+
+@media (max-width: 360px) {
+  .recruit-list.recruit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.title-iso-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.title-iso-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--hud-glass);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+/* ==========================================================================
+   Phase 3：首页 3D 实景卡、开局 4 预设 & 分类双列扩展、设置弹窗图标化
+   ========================================================================== */
+
+.title-resume .title-iso-wrap {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.title-resume:hover .title-iso-wrap {
+  border-color: var(--a);
+  box-shadow: 0 4px 14px rgba(47, 110, 168, 0.14);
+}
+
+.title-era li {
+  cursor: default;
+}
+
+.setup-preset-grid,
+.start-panel-compact .setup-preset-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .setup-preset-grid,
+  .start-panel-compact .setup-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
+.start-nav-item > b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.exp-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.exp-group-count {
+  font-style: normal;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.expansion-list.expansion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .expansion-list.expansion-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.modal-title-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-mask {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+/* ==========================================================================
+   Phase 4：衍生模式进度步进、房间码卡片、克制微交互与无障碍动效兜底
+   ========================================================================== */
+
+.rogue-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.rogue-step {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rogue-step b {
+  font-weight: 700;
+}
+
+.rogue-step.is-done {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok-deep);
+}
+
+.rogue-step.is-current {
+  border-color: var(--a-fill);
+  background: var(--a-fill);
+  color: #fff;
+  box-shadow: 0 0 0 3px var(--a-soft);
+}
+
+.rogue-step-line {
+  flex: 1 1 auto;
+  height: 2px;
+  margin: 0 6px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.rogue-step-line.is-done {
+  background: var(--ok);
+}
+
+.room-code-card {
+  margin-bottom: 14px;
+  padding: 14px 16px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.room-code-card .room-code {
+  padding: 2px 0 12px;
+}
+
+.room-code-card .room-actions {
+  margin-bottom: 0;
+}
+
+/* 克制微交互：弹窗与浮层微入场，桌面交互卡轻悬浮 */
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-mask > .modal,
+.handoff-card {
+  animation: ui-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/*
+ * 会反复重绘的弹窗（设置 / 新对局）用一次性入场标记：重绘出来的 .modal 带 no-enter，
+ * 入场动画只在真正打开的那一次播。否则点一个选项就整块 innerHTML 换掉，
+ * 新节点又把 ui-pop-in 播一遍——看着像弹窗自己刷新重开了。
+ */
+.modal-mask > .modal.no-enter {
+  animation: none;
+}
+
+/* 浏览器不让写剪贴板时的手动复制框：必须可选中、整行显示。 */
+.manual-copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  user-select: text;
+}
+
+.setup-preset,
+.recruit-grid > .recruit-wrap {
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.setup-preset:hover,
+.recruit-grid > .recruit-wrap:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--hud-shadow-sm);
+}
+
+html[data-motion='reduced'] .modal-mask > .modal,
+html[data-motion='reduced'] .handoff-card {
+  animation: none;
+}
+
+html[data-motion='reduced'] :is(.rogue-card, .setup-preset, .recruit-grid > .recruit-wrap, .title-resume .title-iso-wrap, .side-drawer) {
+  transition: none;
+}
+
+/*
+ * 「撤离」（2026-11-30）：肉鸽战斗里最常看的一颗按钮。
+ * 绿色 = 明确的收益动作；`.is-off` 是"条件没满足"，仍然可点（点了会说原因）。
+ */
+.rogue-evac {
+  background: #2f7d5b;
+  border: 1px solid #256349;
+  color: #f2f7f4;
+  font-weight: 600;
+  box-shadow: var(--hud-shadow-sm);
+}
+
+.rogue-evac:hover {
+  background: #308260;
+  border-color: #1d523c;
+  color: #ffffff;
+}
+
+.rogue-evac.is-off {
+  background: var(--hud-glass);
+  border-color: var(--line);
+  color: var(--text-3);
+}
+
+.rogue-evac.is-off:hover {
+  background: var(--surface-hover);
+  color: var(--text-2);
+}
+
+/* 编制面板：每个兵 + 3 格装备（2026-11-30） */
+.rogue-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.rogue-unit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2, transparent);
+}
+
+.rogue-unit-name {
+  min-width: 130px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.rogue-slots {
+  display: flex;
+  gap: 5px;
+}
+
+.rogue-slot {
+  min-width: 56px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--hud-glass);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rogue-slot:hover {
+  border-color: #2f7d5b;
+  color: #2f7d5b;
+}
+
+.rogue-slot.is-empty {
+  border-style: dashed;
+  border-color: var(--line);
+  background: transparent;
+  cursor: default;
+}
+
+/* ── 关卡路线图（2026-12-05） ──────────────────────────────────────
+ *
+ * 一章里画一条横向的节点链。节点三种状态：
+ *   已通关  绿框 + 打勾 + 当时的成绩
+ *   能点    主色框（和选中的卡片同一个视觉语言）
+ *   锁着    虚线灰框 + "先通关 xx"，用 div 不给点
+ *
+ * **状态不只靠颜色区分**：色弱玩家看不出绿/琥珀，所以"已通关"额外打勾、
+ * "锁着"额外虚线 + 一行小字。这条和 `map-card` 那边一样。
+ */
+.chapter-field { margin-top: 6px; }
+
+/* ── 一章的路线图（2026-12-06 第三版：网格坐标系）──────────────────
+ *
+ * 结构：
+ *   .chapter-map                 grid 容器（--cols 由渲染层给）
+ *     .chapter-wires             连线层，铺满整格
+ *       .chapter-wire            一条折线（SVG polyline）
+ *         .chapter-wire-line     折线本体
+ *     .chapter-slot              一个格位
+ *       .chapter-node            卡片
+ *
+ * 为什么是 grid：数据里本来就有 `{col, row}`。前两版用流式布局（平铺 / flex-wrap）
+ * 去凑一棵树，永远对不齐——流式布局没有"第几列"的概念。
+ *
+ * 三条来自用户的要求，全部由这一版满足：
+ *   · 同列的关必须对齐      → grid-column 由数据决定
+ *   · 关卡多了要能横向滚    → 外层 overflow-x，宽度按最大 col 撑开
+ *   · 有几层分支就高几倍    → grid-auto-rows，行数自动等于最大 row+1
+ */
+/*
+ * ── 滚动容器（2026-12-07 拆出来的）─────────────────────────────────
+ *
+ * 用户报：「没法直接在路线图上看到 3-1，我怀疑是超出视野外没有滑动条导致的。」
+ *
+ * 原来 `.chapter-map` 一层干两件事：摆内容 + 滚动。**一个盒子干不了。**
+ * `overflow-x: auto` 生效的前提是盒子被父容器限制住，而它的宽度是 inline
+ * 写死的 892px——它永远"装得下自己"，滚动条永远不出现，整个盒子撑出去被
+ * 父面板的 `overflow: hidden` 裁掉。第 3 章那几列就这么没了。
+ *
+ * 现在外层负责滚、内层负责摆：
+ *   · `.chapter-scroll`：宽 100%、`overflow-x: auto`、固定高度（内层给了高度）；
+ *   · `.chapter-map`：只用 inline 的 width/height 摆格位，不再自己滚。
+ *
+ * `overflow-y: hidden` 是有意的：内层高度就是内容高度，不需要竖向滚。
+ */
+.chapter-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  /* 滚动时的回弹/惯性在触屏上更像原生列表 */
+  -webkit-overflow-scrolling: touch;
+  /*
+   * 空白处可以按住拖动（2026-12-07，用户提的："玩家习惯直接鼠标拖动空白处"）。
+   * `grab` 手型是唯一能让人自己发现这个操作的提示——没有它，
+   * 玩家只会去够那根细滚动条。
+   *
+   * ⚠️ 卡片上不能是 `grab`：那里是"点选关卡"，`default` 更符合直觉。
+   * 见下面 `.chapter-node` 的免责声明。
+   */
+  cursor: grab;
+  /* 拖动时不要选中文字 */
+  user-select: none;
+}
+
+.chapter-scroll.is-dragging {
+  cursor: grabbing;
+}
+
+/*
+ * 卡片仍然用普通指针：按住卡片是"选关"，不是拖动。
+ * `touch-action` 保持默认，让触屏的滚动和点按都照常工作。
+ */
+.chapter-scroll .chapter-node {
+  cursor: pointer;
+}
+
+.chapter-map {
+  /* 高度由渲染层算好写进 inline style（行数可能带小数，算不准就让内容撑） */
+  --node-w: 100px;
+  /* 2026-12-06 翻倍：16 → 32。原来折线和卡片挤在一起（用户说线和关卡重合了） */
+  --col-gap: 32px;
+  --row-h: 124px;
+  --gap-y: 20px;
+  /* 列步长：一格卡片的宽度 + 列间隙。连线端点全按它算 */
+  --step: calc(var(--node-w) + var(--col-gap));
+
+  /*
+   * 改成**绝对定位的舞台**（2026-12-06）：每个格位由渲染层给 left/top。
+   *
+   * 为什么不再用 grid：每列均匀分布之后，行号会出现 0.5 这种值
+   * （该列只有 1 个节点时它居中在两行之间），grid 的行是整数格，
+   * 表达不了半行。绝对定位可以。
+   */
+  position: relative;
+  display: block;
+  /*
+   * **这里不再负责滚动**（2026-12-07 交给外面的 `.chapter-scroll`）。
+   *
+   * 留着它反而是 bug：inline 写死的宽度让它"永远装得下自己"，
+   * 滚动条永远不出现，整个盒子撑破面板。见 `.chapter-scroll` 那段注释。
+   *
+   * 不折行仍然是要求：折行会把同一层拆散，回到"对不齐"的老问题。
+   */
+  flex: none;
+  padding: 4px 2px 6px;
+}
+
+/* ── 连线层 ──────────────────────────────────────────────────────── */
+
+/*
+ * 铺满整个网格，**在卡片下面**（z-index 0 vs 卡片 1）。
+ *
+ * 为什么不把线挂在卡片上：挂卡片上就只能用 `left: 50%` 从卡片中心往下，
+ * 方向被写死成"朝右下方"。而 `2b → 上面那层的 4` 是**往上连**，
+ * 卡片挂不住这种线。
+ */
+.chapter-wires {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/*
+ * 一条折线（2026-12-06 第四版：从父卡片**右边中点** 到子卡片**左边中点**）。
+ *
+ * 为什么用 SVG `polyline` 而不是三块 `<span>`：
+ *   · 三块拼接容易出现 1px 缝隙——前两版"线断了"就是这么露的；
+ *   · 一条 polyline 天然连续，拐角用 `stroke-linejoin: round` 也圆润；
+ *   · 坐标只算一次（渲染层算好写进 `left/top/width/height` + points），
+ *     不用管三处对齐。
+ *
+ * 用户定的规则（原话）：「从前一个关卡的右边中点连折线到下 n 个关卡的左边中点」。
+ */
+.chapter-wire {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+  /*
+   * 不能加 `z-index: -1`：那会让线跑到卡片**后面**，被卡片背景盖住。
+   * 也不需要设正数——`.chapter-wires` 整层是 z-index 0，卡片是 1，
+   * 线在卡片下面、但格位之间的空白里看得见，正好。
+   */
+}
+
+.chapter-wire-line {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+
+
+/* ── 格位 ────────────────────────────────────────────────────────── */
+.chapter-slot {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  /* 宽高固定：连线端点是按这两个值算的，不能让它被内容撑变 */
+  width: var(--node-w);
+  height: var(--row-h);
+}
+
+
+
+.chapter-node {
+  flex: 0 0 auto;
+  /*
+   * 124px：名字最长的"攻下第一座城"是 6 个汉字，12px 字号大约 72px，
+   * 加上左右 padding 12px 和缩略图边框，112 太挤（截图上看名字贴到了边）。
+   */
+  flex: 1 1 auto;
+  /* 宽度由格位决定（`--node-w`），卡片自己不再定宽——它必须和网格对齐 */
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.chapter-node-thumb {
+  display: block;
+  width: 100%;
+  /*
+   * 从 1:1 改成 4:3（2026-12-06 用户："每个关卡卡片再方一些，现在过于长方形了"）。
+   *
+   * 缩略图是卡片里最高的一块。它要是正方形，卡片就是"一个方形 + 两行字"，
+   * 整体偏长；压扁一点之后卡片更接近方形，一行里也还能横着放下更多。
+   */
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: var(--panel-2);
+  background-image: repeating-linear-gradient(45deg, var(--panel-2) 0 6px, var(--panel) 6px 12px);
+  border: 1px solid var(--line);
+  /* 角标要贴在缩略图上，所以这里是定位的参照物 */
+  position: relative;
+}
+
+/*
+ * 缩略图右下角的角标（"无城 · 固定开局"之类的）。
+ *
+ * 为什么不写进缩略图本体：那要改 `mapThumbSvg`，而它别处也在用
+ * （地图库、上传预览）。这里只加一层文字，不影响那张图。
+ */
+.chapter-node-badge {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  max-width: calc(100% - 4px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.chapter-node > b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  /*
+   * 名字最多两行，超了省略——不然一关名字特别长会把整条链的节点撑得不齐。
+   * 完整名字在 `title` 里悬停可看。
+   */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chapter-node > i {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.3;
+  /*
+   * 强制一行，超了省略。放开折行的话"12 回合 · 损 0"会断成两行，
+   * 卡片高度跟着变，一条链上的节点就高低不齐。
+   */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 能点：和 `.map-card.active` 同一套（主色框 + 浅底） */
+button.chapter-node.is-open {
+  cursor: pointer;
+  border-color: var(--a);
+  background: var(--a-soft);
+}
+button.chapter-node.is-open:hover { transform: translateY(-1px); }
+button.chapter-node.is-open.active { box-shadow: inset 0 0 0 1px var(--a); }
+
+/* 已通关：绿框。仍是可点的——玩家可能想重打，或者换个打法 */
+button.chapter-node.is-done {
+  cursor: pointer;
+  border-color: var(--ok);
+}
+button.chapter-node.is-done:hover { transform: translateY(-1px); }
+button.chapter-node.is-done > i { color: var(--ok); }
+
+/* 锁着：虚线 + 灰。不做成 disabled 按钮，因为它上面要写字说明为什么锁 */
+.chapter-node.is-locked {
+  border-style: dashed;
+  opacity: 0.72;
+  cursor: default;
+}
+.chapter-node.is-locked > i { color: var(--text-3); }
+
+/* 关卡数据找不到：红色虚线，比"锁着"更显眼，因为这通常是数据写错了 */
+.chapter-node.is-broken {
+  border: 1px dashed var(--bad, #b8433a);
+  opacity: 0.8;
+  cursor: default;
+}
+.chapter-node.is-broken > i { color: var(--bad, #b8433a); }
+
+/*
+ * 节点之间不再画连线（2026-12-06 第二版）。
+ *
+ * 第一版在相邻 DOM 之间插一段带箭头的横线。改成网格换行之后，
+ * "相邻"只对一行里的前几个成立，换行处会断——而且那时候箭头指向的
+ * 未必是真正的前置关（`flex-wrap` 是按宽度断的，不是按依赖断的）。
+ *
+ * 现在靠**位置和缩进**表达关系：同一行从左到右就是"往右推进"，
+ * 缩进的那一行就是"从上面分出来的"。不再有画错的连线。
+ */
+
+/* 空章（主线）：一句话说明，别留一大片空白 */
+.chapter-empty {
+  padding: 10px 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/*
+ * 「把教程卡片叫回来」那颗小按钮（2026-12-05）。
+ *
+ * ── 取代了什么 ──────────────────────────────────────────────────
+ *
+ * 这里原来是剧情卡那一套样式（`.story-card-mask` 整屏遮罩 + `.story-card-box`
+ * 居中大卡）。2026-12-05 用户定：**遮罩直接去掉、不要挡死**，
+ * 剧情卡改走引导那套浮动卡片（`.tut-card`），于是这几十行全没用了。
+ *
+ * ── 这颗按钮为什么需要 ──────────────────────────────────────────
+ *
+ * 用户："如果只能打开不能关掉就出问题了。"反过来也一样：能关却找不回来，
+ * 玩家会以为教程丢了——而它其实还在后台跑（蓝方还靠它推着走）。
+ */
+.guide-restore-chip {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 48;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--hud-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  box-shadow: var(--hud-shadow);
+}
+
+.guide-restore-chip:hover { color: var(--text); }
+
+
+/* ── 「重打这一章」（2026-12-05 步 6）─────────────────────────────
+ *
+ * 放在路线图下面、靠右。刻意做得不起眼：它是"偶尔用一次"的动作，
+ * 而路线图的主角是关卡本身。真正危险的时刻是**第二次点击**——
+ * 那时候按钮变成红色 + "再点一次确认"，不会看不清。
+ */
+.chapter-reset {
+  display: flex;
+  align-items: center;
+  /* 靠右、两个元素贴在一起：`flex-end` + 说明文字不撑开，
+     否则中间会空一大片，看着像两行不相干的东西 */
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.chapter-reset .field-hint {
+  /* 说明文字不抢宽度：它能缩就缩，缩不下就换行在按钮左边 */
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
+}
+
+@media (max-width: 560px) {
+  .chapter-reset {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .chapter-reset .field-hint { text-align: right; }
+}
+
+/* ── 卡片可以拖到旁边（2026-12-05 步 8）─────────────────────────
+ *
+ * 拖动的逻辑在 `ui/draggable.ts`；这里只管"看起来能拖"和"拖起来的手感"。
+ *
+ * `touch-action: none` 在 JS 里设了（必须设，不然手机上拖动会变成滚动页面），
+ * 这里补一条视觉提示：拖动中稍微提起来一点，让人知道抓住了。
+ */
+.tut-card.is-dragging {
+  cursor: grabbing;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+  /* 拖动时不要有过渡/动画，否则卡片会追着指针慢半拍 */
+  transition: none;
+}
+
+.tut-card {
+  /* 头部是拖动的抓手：整张卡都能拖，但头部最顺手 */
+  cursor: grab;
+}
+
+/* ── 关卡困难模式 & 三星挑战 UI（路线图角标 + 任务简报三选卡）──────── */
+.map-card-thumb {
+  position: relative;
+}
+
+button.chapter-node.is-done.active {
+  box-shadow: inset 0 0 0 1px var(--ok);
+  background: var(--ok-bg);
+}
+
+.chapter-node-stars {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.chapter-node-stars .star {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+/* 星级材质（2026-12-16）：一次通关达成 1 项 = 铜、2 项 = 银、3 项 = 金；未点亮的是暗灰 */
+.chapter-node-stars .star.on {
+  color: #f3c44f;
+}
+
+.chapter-node-stars .star.on.is-bronze {
+  color: #c47a44;
+}
+
+.chapter-node-stars .star.on.is-silver {
+  color: #c9d1d9;
+}
+
+.chapter-node-stars .star.on.is-gold {
+  color: #f3c44f;
+}
+
+.chapter-node-stars.is-full {
+  box-shadow: inset 0 0 0 1px rgba(243, 196, 79, 0.55);
+}
+
+.level-hard-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.level-hard-box.is-locked {
+  border-style: dashed;
+  opacity: 0.9;
+}
+
+.level-hard-box.is-open {
+  border-color: var(--warn);
+  background: var(--surface-warm);
+}
+
+.level-hard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.level-hard-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.level-hard-title b {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.level-hard-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: var(--fs-md);
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.level-hard-stars .star.on {
+  color: var(--warn-deep);
+}
+
+.level-hard-stars .star.on.is-bronze {
+  color: #c47a44;
+}
+
+.level-hard-stars .star.on.is-silver {
+  color: #c9d1d9;
+}
+
+.level-hard-stars .star.on.is-gold {
+  color: var(--warn-deep);
+}
+
+.level-hard-stars .star.picking {
+  color: var(--a);
+}
+
+.level-hard-pill,
+.level-hard-count,
+.level-hard-pick,
+.level-hard-grade {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.level-hard-pill {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+}
+
+.level-hard-count {
+  border: 1px solid var(--warn);
+  background: var(--panel);
+  color: var(--price);
+  font-weight: 600;
+}
+
+.level-hard-pick {
+  border: 1px solid var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+  font-weight: 600;
+}
+
+.level-hard-grade {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.challenge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.challenge-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.challenge-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.challenge-card:focus-visible {
+  outline: 2px solid var(--a);
+  outline-offset: 1px;
+}
+
+.challenge-card.is-earned {
+  border-color: var(--ok);
+}
+
+.challenge-card.is-selected {
+  border-color: var(--warn-deep);
+  background: var(--surface-warm-2);
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.challenge-check {
+  width: 26px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding-top: 1px;
+}
+
+.challenge-star {
+  font-size: var(--fs-h1);
+  line-height: 1;
+  color: var(--line-strong);
+}
+
+.challenge-star.is-pick {
+  color: var(--warn-deep);
+}
+
+.challenge-star.is-earned {
+  color: var(--ok);
+}
+
+.challenge-star.is-earned.is-bronze {
+  color: #c47a44;
+}
+
+.challenge-star.is-earned.is-silver {
+  color: #c9d1d9;
+}
+
+.challenge-star.is-earned.is-gold {
+  color: #f3c44f;
+}
+
+.challenge-tick {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.challenge-card.is-selected .challenge-tick {
+  border-color: var(--a-fill);
+  background: var(--a-fill);
+  color: #fff;
+}
+
+.challenge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.challenge-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.challenge-top b {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.challenge-badge {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.challenge-badge.is-earned {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.challenge-badge.is-pick {
+  border-color: var(--warn-deep);
+  background: var(--surface-warm);
+  color: var(--price);
+  font-weight: 600;
+}
+
+.challenge-desc {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.challenge-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.challenge-tag {
+  font-style: normal;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--b);
+  background: var(--b-soft);
+  color: var(--b);
+}
+
+@media (max-width: 640px) {
+  .picker-layer {
+    padding: 10px;
+  }
+  .picker-head {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 10px 12px;
+  }
+  .picker-body {
+    padding: 12px;
+  }
+  .picker-foot {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+  }
+  .picker-foot .btn-primary {
+    flex: 1 1 auto;
+  }
+  .level-hard-box {
+    padding: 10px 11px;
+  }
+  .challenge-card {
+    padding: 9px 10px;
+    gap: 8px;
+    min-height: 48px;
+  }
+  .challenge-top {
+    gap: 4px;
+  }
+}
+
+
+/* 搜打撤基地与战后账单 */
+.modal.rogue-base {
+  width: min(1080px, 100%);
+  height: min(820px, 92dvh);
+  max-height: 92dvh;
+}
+.modal.rogue-bill { width: min(720px, 100%); }
+.rogue-base, .rogue-bill, .rb-pack {
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+:is(.rogue-base, .rogue-bill) .modal-body {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.rogue-base .modal-head { border-bottom: 1px solid var(--line); }
+.rb-tabs, .rb-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.rb-row { flex-wrap: wrap; justify-content: space-between; }
+.rb-row-start { justify-content: flex-start; }
+.rb-tabs { overflow-x: auto; margin-top: 8px; }
+.rb-tabs button, .rb-zones button {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  text-align: left;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.rb-tabs button {
+  border: 0;
+  border-bottom: 3px solid var(--panel);
+  border-radius: 0;
+}
+.rogue-base button[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--a);
+  background: var(--a-soft);
+}
+.rogue-base .rb-tabs button[aria-pressed="true"] {
+  font-weight: 750;
+  border-bottom-color: var(--a);
+  box-shadow: inset 0 -1px var(--a);
+}
+.rogue-base .rb-zones button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--a);
+}
+.rogue-base button:focus-visible { outline: 2px solid var(--a); outline-offset: -3px; }
+.rb-zones button:hover, .rb-tabs button:hover { background: var(--surface-hover); }
+.rb-zones, .rb-grid, .rb-slots {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rb-grid, .rb-zones { margin: 12px 0 18px; }
+.rb-zones { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.rb-squad { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rb-source-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface-2, var(--panel-2));
+  border: 1px solid var(--line);
+}
+.rb-pack-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.rb-pack-summary {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.rb-lock-note {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-warm-2);
+  color: var(--bad, #b8433a);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.rb-card.is-locked {
+  opacity: 0.72;
+  border-style: dashed;
+}
+.rb-unsupported {
+  margin-top: 12px;
+}
+.rb-unsupported > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 6px 0;
+}
+.rb-zones button, .rb-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  background: var(--panel-2);
+}
+.rb-zones b, .rb-card b { color: var(--text); }
+.rb-zones small { font-size: var(--fs-sm); font-weight: 400; }
+.rb-card {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--hud-shadow-sm);
+}
+.rb-card[data-selected="true"] { border-color: var(--a); background: var(--surface-hl); }
+.rb-card label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.rb-card input { width: 18px; height: 18px; accent-color: var(--a); }
+.rb-card progress { width: 100%; min-width: 0; height: 10px; accent-color: var(--a); }
+.rb-meter { display: grid; grid-template-columns: 42% 1fr; align-items: center; }
+.rb-meter:first-of-type progress, .rb-row + .rb-meter progress { accent-color: var(--ok); }
+.rb-slots { gap: 6px; }
+.rb-slots > * {
+  min-width: 0;
+  padding: 6px;
+  text-align: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: var(--fs-sm);
+}
+.rb-effect {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.rb-card > strong.rb-effect {
+  align-self: flex-start;
+  padding: 3px 8px;
+  background: var(--a-soft);
+  border-radius: 6px;
+}
+.rb-slots .btn {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  height: auto;
+  gap: 2px;
+}
+.rb-slots > *, .rb-card .btn, .rogue-bill, #rogue-strip .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  height: auto;
+}
+.rb-pack .rb-slots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+.rogue-panel .modal-foot, .rogue-unit, .rogue-slots { flex-wrap: wrap; }
+.rogue-panel .rb-reset, #rogue-strip .rb-reset { border-color: var(--danger-ring); }
+.rogue-panel .rb-reset.is-armed, #rogue-strip .rb-reset.is-armed {
+  background: var(--panel);
+  color: var(--text);
+  border: 2px solid var(--danger-strong);
+  font-weight: 700;
+}
+.rb-pack { margin-block: 8px; }
+.rb-pack .rb-slots { margin-top: 4px; }
+.rb-feedback:not(:empty) { padding: 8px 16px; background: var(--a-soft); }
+.rogue-base textarea, .rogue-base select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 10px;
+  color: var(--text);
+  background: var(--panel);
+  font-size: var(--fs-md);
+}
+.rogue-base textarea { margin: 10px 0; resize: vertical; }
+:is(.rogue-base, .rogue-bill) h3 { font-size: var(--fs-h2); margin: 12px 0; }
+.rogue-bill .rb-card { margin-bottom: 8px; }
+.rogue-bill strong { display: block; color: var(--ok-deep); }
+.rogue-bill mark { color: var(--text); background: var(--surface-warm-2); padding: 4px 8px; }
+#rogue-strip {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+}
+#rogue-strip .rogue-hud {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 6px;
+}
+#rogue-strip .rogue-info { min-width: 0; text-align: left; }
+#rogue-strip .rogue-alert { flex: none; white-space: nowrap; }
+#rogue-strip .rogue-chip { padding: 2px 6px; font-size: inherit; }
+@media (max-width: 1050px) {
+  #rogue-strip .rogue-hud { flex-wrap: wrap; gap: 2px 5px; justify-content: space-between; }
+  #rogue-strip .rogue-info { order: 1; flex-basis: 100%; }
+  #rogue-strip .rogue-chip { flex: 1 1 0; min-width: 0; }
+}
+@media (max-width: 760px) {
+  #rogue-strip { flex-wrap: wrap; padding: 3px 6px; gap: 4px; }
+  #rogue-strip .rogue-hud { flex-basis: 100%; }
+  #rogue-strip .rogue-evac { flex: 1 1 0; }
+}
+#rogue-strip .btn {
+  position: static;
+  pointer-events: auto;
+  height: auto;
+  white-space: normal;
+  font-size: var(--fs-sm);
+  background: var(--hud-glass);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+#rogue-strip .rogue-evac:not(.is-off) { background: var(--ok-bg); border-color: var(--ok); }
+#rogue-strip .rogue-evac.is-off { color: var(--text-2); background: var(--panel-2); opacity: 1; }
+@media (max-width: 900px) {
+  .rb-zones, .rb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .rogue-mask { padding: 8px; }
+  .modal.rogue-base { height: 96dvh; max-height: 96dvh; }
+  :is(.rogue-base, .rogue-bill) :is(.modal-head, .modal-foot, .modal-body) { padding: 12px; }
+  .rogue-base .modal-head { padding-bottom: 0; }
+  .rb-tabs { gap: 2px; }
+  .rb-tabs button { padding: 8px; }
+  .rb-grid, .rb-zones { grid-template-columns: minmax(0, 1fr); }
+  .rb-zones button { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 10px; }
+  .rb-zones small { grid-column: 1 / -1; }
+  .rb-card { padding: 10px; }
+  .rb-meter { grid-template-columns: 52% 1fr; }
+  .rogue-panel .modal-foot { flex-wrap: wrap; align-items: center; }
+  :is(.modal.rogue-base, .rogue-bill) .modal-foot .btn { width: 100%; }
+  .rogue-panel button, #rogue-strip .btn, .rb-card label, .rb-card select {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .rogue-base .rogue-chip { padding: 3px 7px; font-size: var(--fs-sm); }
+  .rogue-base .rb-slots .btn { padding-inline: 3px; }
+}
+
+[data-rarity="1"] { --rar: var(--rar-1); --rar-bg: var(--rar-1-bg); --rar-bd: var(--rar-1-bd); }
+[data-rarity="2"] { --rar: var(--rar-2); --rar-bg: var(--rar-2-bg); --rar-bd: var(--rar-2-bd); }
+[data-rarity="3"] { --rar: var(--rar-3); --rar-bg: var(--rar-3-bg); --rar-bd: var(--rar-3-bd); }
+[data-rarity="4"] { --rar: var(--rar-4); --rar-bg: var(--rar-4-bg); --rar-bd: var(--rar-4-bd); }
+[data-rarity="5"] { --rar: var(--rar-5); --rar-bg: var(--rar-5-bg); --rar-bd: var(--rar-5-bd); }
+.rb-rarity, .rb-loot-tag[data-rarity] {
+  display: inline-block;
+  background: var(--rar-bg);
+  color: var(--rar);
+  border: 1px solid var(--rar-bd);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.rb-rarity { font-size: var(--fs-xs); font-weight: 700; }
+.rb-loot-tag .rb-rarity { border: 0; padding: 0; }
+.rb-slots > [data-rarity] {
+  border-color: var(--rar-bd);
+  border-left: 3px solid var(--rar);
+  background: var(--rar-bg);
+  color: var(--rar);
+}
+.rb-card[data-rarity] {
+  border-color: var(--rar-bd);
+  border-left: 4px solid var(--rar);
+}
+.rb-card[data-rarity] strong.rb-effect {
+  background: var(--rar-bg);
+  color: var(--rar);
+}
+
+/* 无双与远征共用的玩法引导 */
+.modal-mask.mode-guide-mask { z-index: 130; }
+.modal.mode-guide-modal { width: min(460px, 100%); color: var(--text); }
+.mg-steps, .mg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mg-steps { margin-top: 14px; }
+.mg-step-pill.btn {
+  flex: 1;
+  border-radius: 24px;
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+}
+.mg-step-pill.btn[aria-current="step"], .mg-checklist .is-active {
+  background: var(--a-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.mg-step-pill.btn[aria-current="step"] { border-color: var(--a); }
+.modal-body.mg-body { display: block; min-height: 0; }
+.mg-body h3 { margin: 0 0 8px; font-size: var(--fs-h1); }
+.mg-body p { margin: 0; line-height: 1.8; font-size: var(--fs-md); color: var(--text-2); }
+.mode-guide-banner, .mode-guide-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.mode-guide-banner { margin: 12px 0; padding: 10px 12px; }
+.mode-guide-banner ol, .mg-checklist {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.mode-guide-banner ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.mode-guide-banner li, .mg-checklist li {
+  padding: 4px 8px;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+.mode-guide-banner li { background: var(--panel-2); }
+.mode-guide-banner b { margin-right: 4px; }
+.mode-guide-card, #musou-guide-btn {
+  position: fixed;
+  z-index: 60;
+  box-shadow: var(--hud-shadow);
+}
+#musou-guide-btn {
+  top: calc(var(--chrome, 50px) + 8px);
+  left: 12px;
+  background: var(--hud-glass);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.mode-guide-card {
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+}
+.mode-guide-card .mg-actions { flex-wrap: wrap; }
+.mode-guide-card strong { margin-right: auto; }
+.mode-guide-card.is-collapsed { width: fit-content; padding: 4px; }
+.mode-guide-card.is-collapsed :is(strong, .mg-detail, .mg-dismiss) { display: none; }
+.mg-checklist li { color: var(--text-2); }
+.mg-checklist .is-done { color: var(--ok-deep); }
+.mg-checklist .is-ready { background: var(--ok-bg); border-left: 3px solid var(--ok); }
+
+@media (max-width: 640px) {
+  .modal-mask.mode-guide-mask { padding: 12px; }
+  .mode-guide-modal :is(.modal-head, .modal-body, .modal-foot) { padding: 12px 16px; }
+  .mode-guide-modal .modal-head { padding-bottom: 0; }
+  :is(.mode-guide-modal, .mode-guide-card, .mode-guide-banner) .btn,
+  #musou-guide-btn, [data-act="musou-guide"], #rogue-guide {
+    min-height: 44px;
+    min-width: 44px;
+    height: auto;
+  }
+  .mode-guide-banner ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mode-guide-banner li, .mg-checklist li { padding: 3px 5px; }
+  .mode-guide-card .btn, .rogue-base .mg-actions .btn { padding-inline: 8px; }
+  .mode-guide-card { padding: 6px; }
+  .mg-actions { gap: 4px; }
+}
+/* ── 单位侧栏「背包 / 装备」页的列表行（2026-12-21 用户）──────────────────
+ * 照「装甲装配」那组 recruit-btn 的观感：一行一件，左角标 + 名字/效果小字，
+ * 右侧一列放品质徽标 + 操作按钮。以前是「装备格」的格子排法，玩家看不出物品用处。
+ */
+.pack-group { display: flex; flex-direction: column; gap: 6px; }
+.pack-group + .pack-group { margin-top: 10px; }
+.pack-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pack-group-head b { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.pack-list { display: flex; flex-direction: column; gap: 6px; }
+.pack-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.pack-item[data-rarity] { border-left-color: var(--rar); }
+.pack-item.is-active { border-color: var(--a); background: var(--a-soft); }
+.pack-item-chip { width: 24px; height: 24px; font-size: var(--fs-sm); flex: 0 0 auto; }
+.pack-item .meta {
+  flex: 1 1 8em;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pack-item .meta b { font-weight: 500; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.pack-item .meta b small { font-weight: 400; font-size: var(--fs-xs); color: var(--text-3); }
+.pack-item .meta span { font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
+.pack-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+.pack-item-side .rb-rarity { flex: 0 0 auto; }
+.pack-item-acts { display: flex; gap: 5px; }
+.pack-item-acts .btn { padding: 4px 9px; min-height: 28px; font-size: var(--fs-sm); }
+.pack-item-destroy { color: var(--price); font-weight: 600; white-space: nowrap; }
+
+.rb-codex, .rb-floor { display: grid; gap: 10px; min-width: 0; }
+.rb-codex progress { width: 100%; accent-color: var(--a); }
+.rb-codex .rb-card.is-locked { color: var(--text-2); background: var(--panel); border-color: var(--line); }
+.rb-codex .rb-card.is-locked b { color: var(--text-2); }
+.rb-order .btn, .rb-pack .btn-xs { padding: 4px 10px; min-height: 32px; font-size: var(--fs-sm); }
+.rb-floor { margin-top: 8px; padding: 8px; background: var(--surface-hl); border-radius: var(--radius); }
+.rb-floor-item { display: flex; align-items: center; gap: 6px; justify-content: space-between; overflow-wrap: anywhere; }
+.rb-floor-item .btn { flex: none; }
+#rogue-strip .rogue-alert { display: inline-block; padding-inline: 6px; border-radius: var(--radius); }
+#rogue-strip .rogue-alert.is-warn { color: var(--danger-strong); background: var(--panel); font-weight: 700; }
+@media (max-width: 480px) {
+  .rb-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rb-tabs button, .rb-codex .btn { padding-inline: 5px; font-size: var(--fs-sm); text-align: center; }
+  .rb-codex .rb-row { gap: 4px; }
+  .rb-order .btn, .rb-pack .btn-xs { min-height: 44px; min-width: 44px; }
+  #rogue-strip { gap: 3px; }
+  #rogue-strip .btn { min-width: 0; padding: 4px 6px; }
+}
+
+/* ── 远征营地嵌进开局面板右栏（2026-12-17）────────────────────────────
+ * 左栏「远征搜掠」不再是"关面板再弹整页营地"，而是和「关卡」「战役」一样：
+ * 右边直接显示营地这一页。`openBase({ host })` 建的 `.rogue-embed` 就是那一页的根，
+ * 把它撑满 `.start-col` 剩下的高度，里面自己滚；不要遮罩、不要弹窗外框。
+ */
+.start-col .modal-body.exp-embed-host {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rogue-embed,
+.rogue-embed-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.rogue-embed-inner > .modal-head {
+  flex: none;
+  padding: 8px 20px 0;
+}
+.rogue-embed-inner .rb-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.rogue-embed-inner .rb-tabs button {
+  text-align: center;
+  padding: 10px 4px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.rogue-embed-inner > .modal-body {
+  overflow-y: auto;
+  padding: 14px 20px;
+}
+/*
+ * 嵌入营地的底部按钮条 —— 和「关卡 / 战役」的 .start-foot 一个排法：
+ *   左下角「玩法引导」… 右下角钉死两个按钮「取消」「出发出勤」（主按钮在最右）。
+ * 作者 2026-12-17：以前这页底部只有一颗「出发出勤」、顶部还有一行「玩法引导 / 返回」，
+ * 和关卡/战役的排版不一样；现在顶部那行抽掉，引导挪到左下，「返回」变「取消」。
+ */
+.rogue-embed-inner > .modal-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.rogue-embed-inner > .modal-foot .rb-foot-spacer { flex: 1 1 auto; min-width: 0; }
+.rogue-embed-inner > .modal-foot .rb-foot-hint { font-size: var(--fs-sm); color: var(--text-2); }
+.rogue-embed-inner > .modal-foot .rb-guide-btn { margin-right: auto; }
+/* 底栏左起第二个按钮起都跟「玩法引导」贴着；「取消/出发出勤」被 spacer 推到右下角 */
+.rogue-embed-inner > .modal-foot > .btn:not(.rb-guide-btn) { margin-left: 0; }
+@media (max-width: 920px) {
+  .rogue-embed-inner .rb-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rogue-embed-inner > .modal-head { padding: 4px 10px 0; }
+  .rogue-embed-inner .rb-tabs button { padding: 8px 2px; }
+  .rogue-embed-inner > .modal-body { padding: 10px; }
+  .rogue-embed-inner > .modal-foot { padding: 8px 10px; gap: 6px; }
+}
+@media (max-width: 640px) {
+  .rogue-embed-inner > .modal-foot .btn { padding-inline: 8px; }
+  .rogue-embed-inner > .modal-foot .rb-foot-spacer { display: none; }
+}
+
+/* ── 属性卡：只显示当前数值，基础值/明细收进悬停浮层（2026-12-18）──────────
+ * .stat-chip 就是原来 .stat-grid > .info-row 那一格（外形不变），多挂了一个
+ * `data-hover-tip` 宿主：鼠标挪上去由 main.ts 的通用浮层把 .hover-tip 搬到 body 显示。
+ * 格子里不再有「（基础 X）」和那列 `stat-mods`，所以这里给悬停形态加一点"可悬停"的提示。
+ */
+.stat-grid > .info-row.stat-chip {
+  cursor: help;
+}
+.stat-grid > .info-row.stat-chip:hover {
+  border-color: var(--line-strong);
+}
+/* 浮层里的明细行沿用旧那套颜色：加成绿、削弱红（.tip-row 太素，加一条） */
+#hover-tip .tip-row b { font-weight: 600; }
+
+/* ── 属性卡头像：有美术贴图时直接贴贴图，不要兜底汉字卡片那一套外框（2026-12-18）─
+ * `.unit-chip.has-art` 里是一张 `paintAngledUnit` 画出来的透明底贴图（data URL，只画主体，
+ * 无阵营环/血条）。作者：外框和浅色底本来是配汉字卡片的，"直接把美术贴图画在这里就行了"，
+ * 框着外框会让贴图小一圈、偏下 → 所以 has-art 时把边框/底色/阴影全去掉，贴图铺满。
+ */
+/* 两个类（`.unit-chip` + 阵营色）的选择器优先级要压过 `drawer.css` 的 `.unit-chip.a` 等 */
+.unit-head .unit-chip.has-art,
+.unit-head .unit-chip.has-art.a,
+.unit-head .unit-chip.has-art.b,
+.unit-head .unit-chip.has-art.c,
+.unit-head .unit-chip.has-art.d,
+.unit-head .unit-chip.has-art.e,
+.unit-head .unit-chip.has-art.f {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+.unit-chip .unit-chip-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── P1 开局入口层级收敛、新手路线条、扩展快捷组合与品质标签 ─────────────── */
+.start-nav-pill {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-style: normal;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.start-nav-pill.is-accent {
+  background: var(--a-soft);
+  border-color: color-mix(in srgb, var(--a) 35%, transparent);
+  color: var(--a);
+}
+@media (min-width: 641px) {
+  .start-nav-item.start-nav-sep {
+    margin-top: 8px;
+    position: relative;
+  }
+  .start-nav-item.start-nav-sep::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: -5px;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+}
+@media (max-width: 640px) {
+  .start-nav-pill {
+    display: none;
+  }
+}
+
+.onboard-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-hl);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.onboard-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  border: 1px solid color-mix(in srgb, var(--a) 35%, transparent);
+  color: var(--a);
+  font-size: var(--fs-micro);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.onboard-steps {
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.onboard-steps b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.exp-preset-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.exp-preset-label {
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  color: var(--text-2);
+}
+.exp-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.exp-preset-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.exp-preset-btn b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.exp-preset-btn span {
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+.exp-preset-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hl);
+}
+.exp-preset-btn[aria-pressed="true"] {
+  border-color: var(--a);
+  background: var(--a-soft);
+}
+.exp-preset-btn[aria-pressed="true"] b {
+  color: var(--a);
+}
+
+.expansion-title-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text);
+}
+.expansion-body .exp-tier {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.expansion-body .exp-tier.is-core {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok-deep);
+}
+.expansion-body .exp-tier.is-theme {
+  background: var(--a-soft);
+  color: var(--a);
+}
+.expansion-body .exp-tier.is-hard {
+  background: color-mix(in srgb, var(--danger-strong) 12%, transparent);
+  color: var(--danger-strong);
+}
+.expansion-body .exp-tier.is-art {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+/* ── 测试服（beta 渠道）视觉标识 ───────────────────────────────────────── */
+.title-beta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger-strong) 14%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 42%, transparent);
+  color: var(--danger-strong);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.topbar-badge.is-beta {
+  background: color-mix(in srgb, var(--danger-strong) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger-strong) 42%, transparent);
+  color: var(--danger-strong);
+  font-weight: 650;
+}
+
+/* 教学说明跟棋盘共享可用空间。退出或收起后立即恢复完整棋盘。 */
+.main > .tut-card:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 9px 13px;
+}
+.main > .tut-card .tut-head { grid-column: 1 / -1; margin: 0; min-height: 26px; }
+.main > .tut-card .tut-title { margin: 0; font-size: 15px; }
+.main > .tut-card .tut-body {
+  grid-column: 1;
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow-y: auto;
+}
+.main > .tut-card .tut-foot { grid-column: 2; grid-row: 2 / 4; flex-direction: column; }
+.main > .tut-card .tut-foot:not(:has(button:not([hidden]))) { display: none; }
+.main > .tut-card .tut-skip { padding: 5px; color: var(--text-2); }
+
+@media (max-width: 920px) {
+  .main:has(> .tut-card:not([hidden])) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--lesson-footer, 50px) + 74px);
+  }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap { flex: 1 1 0; height: auto; }
+  .main > .tut-card {
+    position: relative;
+    order: -1;
+    flex: 0 0 auto;
+    inset: auto !important;
+    transform: none !important;
+    width: auto;
+    max-height: 32dvh;
+    overflow: auto;
+    margin: 5px 8px;
+    touch-action: pan-y !important;
+    cursor: auto !important;
+    box-shadow: 0 3px 10px rgba(43, 40, 35, .09);
+    z-index: 25;
+  }
+  .main > .tut-card .tut-body { font-size: 13px; }
+  .main > .tut-card .tut-foot button { white-space: normal; max-width: 8em; }
+  .app:has(.tut-card) .topbar { gap: 6px; padding-inline: 7px; }
+  .app:has(.tut-card) .topbar .brand,
+  .app:has(.tut-card) .topbar-spacer,
+  .app:has(.tut-card) .topbar-actions [data-act='toggle-show-all'] { display: none; }
+  .app:has(.tut-card) .topbar > .level-goal { flex: 1 1 0; min-width: 0; padding-inline: 5px; }
+  .app:has(.tut-card) .topbar-actions { margin-left: auto; }
+  .app:has(.tut-card) .topbar-actions .btn { padding-inline: 6px; min-height: 34px; }
+  .app:has(.tut-card) .topbar-actions .btn svg { display: none; }
+  .app:has(.tut-card) .topbar > :empty:not(button) { display: none; }
+}
+@media (min-width: 641px) and (max-width: 920px) and (orientation: landscape) {
+  .app:has(.level-goal:not([hidden])) .main:not(.board-docked):not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(50px + env(safe-area-inset-bottom, 0px));
+  }
+  .main:has(> .tut-card:not([hidden])) {
+    flex-direction: row;
+    padding-bottom: var(--lesson-footer, 50px);
+  }
+  .main > .tut-card {
+    width: 26vw;
+    align-self: flex-start;
+    max-height: calc(100% - 12px);
+    padding: 8px 10px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; }
+  .main > .tut-card .tut-body { max-height: 30dvh; }
+  .main:has(> .tut-card:not([hidden])) > .board-wrap {
+    height: 100%;
+    width: 0;
+    margin-right: 27vw;
+  }
+}
+@media (min-width: 921px) {
+  .main > .tut-card {
+    width: clamp(224px, 22vw, 330px);
+    left: 16px;
+    transform: none;
+    bottom: 86px;
+  }
+  .main > .tut-card .tut-foot { grid-column: 1 / -1; grid-row: auto; flex-direction: row; }
+}
+
+/* 手机关卡在 AI 操作键展开时，给任务说明留出单独一行。 */
+@media (max-width: 640px) {
+  .topbar:has(> .level-goal:not([hidden])):has([data-ref='pause']:not([hidden])) {
+    flex-wrap: wrap;
+    column-gap: 5px;
+    row-gap: 4px;
+    padding: 5px 7px;
+    height: auto;
+  }
+  .topbar:has([data-ref='pause']:not([hidden])) > .level-goal:not([hidden]) {
+    order: 5;
+    flex: 1 0 100% !important;
+    max-width: 100%;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) [data-act='settings'] { position: static; box-shadow: none; }
+}
+
+/* 同时显示视角、旋转、缩放和结束回合时，两组按钮不能互相覆盖。 */
+@media (max-width: 920px) {
+  .app:has(.angle-rot-btn:not([hidden])) { --angled-zoom-width: min(311px, calc(100vw - 116px)); }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main { padding-left: calc(var(--angled-zoom-width) + 12px); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-bar { max-width: var(--angled-zoom-width); }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn {
+    flex: 1 1 auto;
+    min-width: 24px;
+    padding-inline: 2px;
+    justify-content: center;
+  }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: 46px; }
+  .app:has(.angle-rot-btn:not([hidden])) [data-act='zoom-fit'] { min-width: 30px; }
+}
+@media (max-width: 420px) {
+  .zoom-bar .angle-view-toggle:has(~ .angle-rot-btn:not([hidden])) [data-label],
+  .zoom-bar:has(.angle-rot-btn:not([hidden])) .idle-unit-dot { display: none; }
+  .app:has(.angle-rot-btn:not([hidden])) .footer-main .end-turn-btn {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+}
+
+@media (max-width: 920px) {
+  .topbar:has(> .level-goal:not([hidden])) {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .topbar:has(> .level-goal:not([hidden])) :is(.brand, .topbar-spacer),
+  .topbar:has(> .level-goal:not([hidden])) > :empty:not(button) { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .turn-chip { padding-inline: 6px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions { gap: 3px; margin-left: auto; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions .btn { padding-inline: 5px; min-height: 33px; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] { gap: 0; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions [data-act='settings'] svg { display: none; }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) {
+    width: 33px;
+    padding: 6px;
+    justify-content: center;
+  }
+  .app .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) svg {
+    display: inline-block;
+  }
+  .topbar:has(> .level-goal:not([hidden])) .topbar-actions :is([data-act='toggle-ai'], [data-act='toggle-show-all'], [data-act='online']) [data-label] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 761px) and (max-width: 920px) {
+  .battle-header:has(.level-goal:not([hidden])) .battle-status { gap: 6px; padding-inline: 7px; }
+  .battle-header:has(.level-goal:not([hidden])) .battle-status-stat > span { display: none; }
+  .battle-header:has(.level-goal:not([hidden])) .turn-chip { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .topbar-actions .btn { font-size: var(--fs-sm); }
+  .battle-header:has(.level-goal:not([hidden])) .level-goal { min-width: 6em; flex: 1 1 auto; padding-inline: 4px; }
+}
+
+.objective-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.objective-links .btn { flex: 1 1 auto; min-height: 36px; }
+.main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+@media (max-width: 920px) {
+  .main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot .btn {
+    padding: 7px 8px;
+    min-height: 34px;
+    font-size: 13px;
+  }
+}
+
+.level-goal-info:has(.recovery-options) { font-size: var(--fs-sm); color: var(--text-2); }
+.recovery-options {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  white-space: normal;
+}
+.recovery-options header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--danger-strong);
+}
+.recovery-options p, .recovery-options h4 { margin: 8px 0 5px; }
+.recovery-options p { font-size: var(--fs-md); line-height: 1.55; }
+.recovery-options strong { display: block; color: var(--gold-strong, var(--text)); }
+.recovery-options .objective-links { margin-top: 6px; }
+.recovery-options small { display: block; font-size: var(--fs-xs); margin-block: 12px; color: var(--text-2); }
+.recovery-options .btn-primary { width: 100%; min-height: 38px; }
+.battle-rules .chip-row { gap: 7px; }
+.battle-rules .field-hint { margin-top: 5px; line-height: 1.55; }
+.start-panel .rule-paused { margin: 0; color: var(--danger-strong); }
+
+
+.bc-moments {
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.bc-moments-head, .bc-event {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.bc-moments-head { padding: 2px 0 8px; }
+.bc-entries { max-height: min(31dvh, 285px); overflow: auto; scrollbar-gutter: stable; }
+.bc-event {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  padding: 8px 2px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.bc-event b { font-weight: 700; }
+.bc-event.event-loss b { color: var(--danger-strong); }
+.bc-event.event-capture b, .bc-event.event-breach b { color: var(--text); }
+.bc-moments small, .bc-visibility { display: block; color: var(--text-2); font-size: var(--fs-xs); }
+.bc-visibility { margin: 6px 0; }
+.bc-event-turn { font-variant-numeric: tabular-nums; }
+.bc-event .btn { min-height: 34px; }
+.bc-actions {
+  flex-wrap: wrap;
+  position: sticky;
+  bottom: -12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding-block: 9px;
+}
+@media (max-width: 640px) {
+  .bc-mask { padding: 8px; }
+  .bc-box { padding: 12px; max-height: calc(100dvh - 16px); }
+  .bc-moments { padding: 8px; }
+  .bc-event { grid-template-columns: 4.8em minmax(0, 1fr) auto; gap: 6px; }
+  .bc-actions { gap: 6px; }
+  .bc-actions .btn { flex: 1 1 auto; min-height: 36px; }
+}
+
+/* 无双简报与场上的选人面板共享进化树。 */
+.musou-opening article { padding-top: 8px; }
+.musou-opening h4 { margin: 0 0 6px; font-size: var(--fs-md); }
+.musou-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(222px, 100%), 1fr));
+  gap: 8px;
+}
+.musou-branch {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--soft, var(--panel));
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.musou-branch b { display: flex; justify-content: space-between; gap: 6px; font-size: var(--fs-md); }
+.musou-branch strong { display: inline-block; color: var(--text-2); margin-right: 6px; }
+.musou-branch small { display: block; margin-top: 3px; font-size: var(--fs-xs); color: var(--text-2); }
+.musou-opening article p { margin: 6px 0; font-size: var(--fs-sm); line-height: 1.55; }
+.musou-opening .evolve-tree summary { padding: 7px 0; }
+.musou-opening .evolve-tree { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .musou-opening .evolve-tree ul { padding-left: 12px; }
+}
+
+.rb-practice-link { justify-content: flex-end; margin: 7px 0; }
+.rb-field-loadout, .evac-practice {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+}
+.rb-field-loadout { display: grid; gap: 7px; margin: 10px 0; padding: 12px; }
+.rb-field-loadout .rb-row { flex-wrap: wrap; }
+.rb-field-loadout select { max-width: 100%; min-height: 36px; font: inherit; }
+.rb-field-loadout small, .evac-practice small { color: var(--text-2); font-size: var(--fs-sm); }
+.evac-practice {
+  box-sizing: border-box;
+  width: min(490px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 22px);
+  padding: clamp(12px, 3.5vw, 22px);
+  margin: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 66px #17141147;
+}
+.evac-practice::backdrop { background: #211e1a77; }
+.evac-practice header, .evac-practice footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.evac-practice h2 { font-size: 20px; margin: 3px 0; }
+.evac-copy p { margin-block: 12px; }
+.evac-route {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+  margin: 12px 0;
+  text-align: center;
+}
+.evac-route > div, .evac-inventory {
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+}
+.evac-route > div[data-here="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.evac-route > span { font-size: 22px; }
+.evac-inventory { margin-top: 10px; }
+.evac-bag, .evac-inventory strong { font-weight: 650; }
+.evac-practice .btn, .rb-field-loadout .btn { min-height: 40px; }
+.evac-practice footer .btn { flex: 1 1 auto; }
+.evac-practice .evac-note { display: block; margin-top: 12px; }
+@media (max-width: 520px) {
+  .evac-practice footer .btn-primary { flex-basis: 100%; }
+  .evac-practice footer .btn { white-space: normal; }
+  .mode-guide-banner .mg-actions { flex-wrap: wrap; }
+}
+
+/* 常驻操作留在棋盘外。侧栏和底栏独占空间，拖到尽头时无需再给地图额外补空白。 */
+.mm-body[hidden] { display: none; }
+@media (min-width: 921px) {
+  .main.board-docked:has(.tactical-minimap:not([hidden]), .bl-current) { --tool-head: 108px; }
+  .main.board-docked > .side-drawer:not([data-context='idle']),
+  #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
+    max-height: max(94px, calc(100% - var(--tool-head) - 140px));
+  }
+  .main.board-docked .action-feedback:not([data-inline]) {
+    left: calc(100% + 12px);
+    bottom: 114px;
+    width: max-content;
+    max-width: calc(var(--tool-rail) - 28px);
+    padding: 3px 8px;
+    font-size: var(--fs-sm);
+    z-index: 53;
+  }
+  .main.board-docked .zoom-bar {
+    position: absolute;
+    left: calc(100% + 12px);
+    right: calc(16px - var(--tool-rail));
+    top: 10px;
+    bottom: auto;
+    justify-content: space-evenly;
+    gap: 2px;
+    min-height: 44px;
+    padding: 3px 5px;
+  }
+  .main.board-docked .zoom-bar .zoom-btn { min-width: 0; padding-inline: 6px; justify-content: center; }
+  .main.board-docked .zoom-bar .zoom-btn-icon { width: 32px; padding-inline: 0; flex-shrink: 0; }
+  .main.board-docked .zoom-bar .angle-reset-btn [data-label],
+  .main.board-docked .zoom-bar:has(.angle-rot-btn:not([hidden])) :is(.idle-unit-dot, [data-act='zoom-fit'] .ui-ico) { display: none; }
+  .main.board-docked .board-list {
+    position: absolute;
+    top: 62px;
+    left: calc(100% + 12px);
+    opacity: 1;
+  }
+  .main.board-docked .bl-current { max-width: 188px; }
+  .main.board-docked .bl-current .bl-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .main.board-docked .tactical-minimap {
+    left: auto;
+    right: calc(16px - var(--tool-rail));
+    top: 62px;
+    bottom: auto;
+    z-index: 52;
+  }
+  .main.board-docked .mm-toggle { min-height: 24px; }
+  .main.board-docked .side-drawer[data-context='idle']:not(:has(.card:not(.card-log, .card-detail, .card-seats))) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 920px) {
+  #app[data-combat-confirm] .side-drawer {
+    visibility: hidden;
+  }
+
+  #app[data-combat-confirm] .side-drawer > .combat-preview {
+    visibility: visible;
+    /* 抽屉外壳允许点击穿过。落在确认面板上的触摸要留给攻击和取消按钮。 */
+    pointer-events: auto;
+  }
+
+  #app[data-combat-confirm] :is(.tactical-minimap, .board-list),
+  #app[data-combat-confirm] ~ .chat-dock { visibility: hidden; }
+  /* 正俯视同样要给「待命」三位数、倍率与加减号留宽。 */
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) { --flat-tool-w: min(262px, calc(100vw - 112px)); }
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) .footer-main { padding-left: calc(var(--flat-tool-w) + 12px); }
+  .zoom-bar:has(.angle-rot-btn[hidden]) { width: var(--flat-tool-w); }
+  .zoom-bar:has(.angle-rot-btn[hidden]) .zoom-btn {
+    flex: 1 1 auto;
+    min-width: 28px;
+    justify-content: center;
+    padding-inline: 3px;
+  }
+  .main.board-docked:not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(125px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .board-scroll.zoomed { padding-bottom: 0; }
+  .main.board-docked { --map-btn: 0px; --board-btn: 0px; --chat-btn: 0px; }
+  body:has(> .chat-dock > .chat-fab:not([hidden])) .main.board-docked { --chat-btn: 62px; }
+  #app:has(.board-docked) ~ .chat-dock {
+    bottom: calc(65px + env(safe-area-inset-bottom, 0px));
+    right: 8px;
+    z-index: 51;
+  }
+  #app:has(.board-docked) ~ .chat-dock .chat-fab {
+    max-width: 58px;
+    height: 36px;
+    padding-inline: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app:has(.board-docked .side-drawer[data-expanded='true']) ~ .chat-dock .chat-fab { visibility: hidden; }
+  .main.board-docked:has(.tactical-minimap:not([hidden])) { --map-btn: 70px; }
+  .main.board-docked:has(.bl-current) { --board-btn: 76px; }
+  .main.board-docked .tactical-minimap,
+  .main.board-docked .board-list {
+    position: fixed;
+    top: auto;
+    bottom: calc(61px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: 46;
+  }
+  .main.board-docked .tactical-minimap { padding: 4px; }
+  .main.board-docked .mm-title { display: none; }
+  .main.board-docked .mm-toggle { width: 52px; height: 34px; font-size: 12px; padding: 0; }
+  .main.board-docked .mm-body {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    box-shadow: var(--hud-shadow);
+  }
+  .main.board-docked .board-list { left: calc(8px + var(--map-btn)); bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .main.board-docked .board-list .bl-current { width: 68px; min-height: 38px; padding: 0 5px; gap: 2px; }
+  .main.board-docked .bl-current :is(.bl-kind, .bl-ready, .bl-ruin) { display: none; }
+  .main.board-docked .bl-current .bl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .main.board-docked .board-list .bl-menu { position: absolute; top: auto; bottom: calc(100% + 6px); width: min(210px, 64vw); }
+  .main.board-docked:has(.side-drawer[data-expanded='true']) :is(.tactical-minimap, .board-list) { visibility: hidden; }
+}
+@media (max-width: 639px), (max-width: 920px) and (min-height: 561px) {
+  .main.board-docked .side-drawer[data-expanded='false'] {
+    left: calc(8px + var(--map-btn) + var(--board-btn));
+    right: calc(8px + var(--chat-btn));
+  }
+}
+@media (max-width: 405px) {
+  .zoom-bar:has(.angle-rot-btn[hidden]) .idle-unit-dot { display: none; }
+  .app:has(.zoom-bar .angle-rot-btn[hidden]) .footer-main .end-turn-btn { padding-inline: 4px; }
+}
+@media (max-width: 360px) {
+  .zoom-bar:has(.angle-rot-btn[hidden]) .angle-view-toggle [data-label] { display: none; }
+}
+
+/* 矮横屏将四组操作排在同一行，留足纵向拖动空间。 */
+@media (min-width: 640px) and (max-width: 920px) and (max-height: 560px) {
+  body:has(.board-docked) {
+    --land-turn: clamp(98px, 16vw, 138px);
+    --land-tools: min(260px, 37vw);
+  }
+  .app:has(.board-docked .angle-rot-btn:not([hidden])) { --land-tools: min(304px, 42vw); }
+  .app .main.board-docked:not(:has(> .tut-card:not([hidden]))) {
+    padding-bottom: calc(54px + env(safe-area-inset-bottom, 0px));
+  }
+  #app .main.board-docked .footer-main { padding-left: calc(100vw - var(--land-turn)); }
+  .app .main.board-docked .zoom-bar {
+    width: var(--land-tools);
+    max-width: var(--land-tools);
+  }
+  .main.board-docked .tactical-minimap {
+    left: calc(var(--land-tools) + 12px);
+    bottom: calc(3px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .board-list {
+    left: calc(var(--land-tools) + 12px + var(--map-btn));
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .main.board-docked .side-drawer[data-expanded='false'] {
+    left: calc(var(--land-tools) + 12px + var(--map-btn) + var(--board-btn));
+    right: calc(var(--land-turn) + var(--chat-btn) + 8px);
+    bottom: calc(5px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    z-index: 46;
+  }
+  #app:has(.board-docked) ~ .chat-dock {
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    right: calc(var(--land-turn) + 6px);
+  }
+  .main.board-docked .side-drawer[data-expanded='false'] .mobile-drawer-head::before { display: none; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-toggle { min-height: 38px; gap: 5px; padding: 2px 6px; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-copy b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-copy small { display: none; }
+}
+@media (max-width: 410px), (min-width: 640px) and (max-width: 760px) and (max-height: 560px) {
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-state { display: none; }
+  .main.board-docked .side-drawer[data-expanded='false'] .drawer-toggle::after { content: '⌃'; }
+}

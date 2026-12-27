@@ -2,12 +2,13 @@
  * 一次性工具：把"开始界面"截成一张静态 HTML，方便直接看版式。
  *
  * 走的是真实代码路径（jsdom 里点开「新对局」→ 切到「地图」页），
- * CSS 用 src/style.css 原文，所以看到的就是线上那一版。
+ * CSS 与线上构建共用样式入口。
  */
 
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { readAppCss } from './lib/read-app-css.ts';
 
 const result = await build({
   entryPoints: ['src/main.ts'],
@@ -55,7 +56,7 @@ doc.querySelector<HTMLElement>('[data-tab="maps"]')?.click();
 await sleep(80);
 const maps = doc.querySelector('.modal-mask')?.innerHTML ?? '';
 
-const css = readFileSync('src/style.css', 'utf8');
+const css = await readAppCss();
 const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>开始界面</title>
 <style>${css}</style>

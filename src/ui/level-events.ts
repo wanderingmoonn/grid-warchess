@@ -15,8 +15,9 @@
  *   2. **区域和落点在地图上点**，不让人手写 x0/y0/x1/y1。
  */
 
-import { CONFIG, UNIT_TYPES, isPseudoUnit } from '../core/config.ts';
-import { standState } from '../core/level-lint.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
+import { deploymentAt } from '../core/level-deployment.ts';
+import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import {
   LEVEL_TERRAINS,
   type LevelDo,
@@ -27,12 +28,14 @@ import {
   type LevelWhenLeaf,
   type LevelZone,
 } from '../core/level.ts';
-import type { PlayerId } from '../core/types.ts';
-import { bindZoneDrag, cellFromEvent, cityLookup, gridFromRows, renderLevelGrid, terrainAt } from './level-grid.ts';
+import { PLAYER_ORDER, type PlayerId } from '../core/types.ts';
+import {
+  bindGridCoords, bindZoneDrag, cellFromEvent, centerZone, levelGrid, renderLevelGrid, terrainAt,
+  zoneBounds, zoneCellCount, zoneText,
+} from './level-grid.ts';
+import { esc, levelOptions } from './level-html.ts';
 import { toast } from './toast.ts';
 
-const SEAT_ORDER: PlayerId[] = ['A', 'B', 'C', 'D'];
-const SEAT_NAME: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
 const STRATEGY_NAME: Record<string, string> = {
   auto: '自动（按局势自己判断）',
   rush: '速攻（压上去打）',
@@ -40,22 +43,31 @@ const STRATEGY_NAME: Record<string, string> = {
   hold: '固守（守住不出）',
 };
 const DO_KIND_NAME: Record<string, string> = {
-  say: '播报一句话',
+  /*
+   * `say` 已删（2026-12-06）。两个替代品：
+   *   · `card`——剧情，**挡住画面**，玩家必须点继续；
+   *   · `log` ——播报，只进战报，不挡屏。
+   * 名字直接说清了挡不挡，作者不用猜。
+   */
+  card: '弹一张卡（剧情）',
+  log: '只写进战报（不挡屏）',
   spawn: '刷一批兵',
   doctrine: '换这一家的打法',
-  deploy: '让某一家登场',
+  addSeat: '让某一家中途加入',
   terrain: '改一片地形',
   reveal: '点亮一片区域',
   gold: '给某一家金币',
   win: '直接判某一家胜利',
   branch: '如果…就…（分支）',
-  damage: '对区域内的单位造成伤害',
+  damage: '区域伤害',
 };
 const WHEN_KIND_NAME: Record<string, string> = {
   turn: '第 N 次行动',
   unitDied: '某一家的兵死了',
   enter: '有单位走进区域',
   fired: '另一件事已发生',
+  musouPeak: '无双守军首次满级',
+  challenge: '本局已选困难挑战',
 };
 
 /** 组合节点的名字。下拉里和叶子并列，选它就是"把这个条件换成一个组" */
@@ -71,9 +83,6 @@ export interface LevelEventsOptions {
   onClose?: () => void;
 }
 
-const esc = (t: string) =>
-  t.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : c));
-
 /** 选点/选区时"正在给谁选" */
 type PickTarget =
   | {
@@ -88,25 +97,13 @@ type PickTarget =
 
 export function openLevelEvents(opts: LevelEventsOptions): void {
   const level = opts.level;
-  const w = level.map.w;
-  const h = level.map.h;
-  const seatCount = level.seats?.count ?? 2;
-  const seats = SEAT_ORDER.slice(0, seatCount);
-  const hiddenSeats = new Set(level.seats?.hidden ?? []);
-  const grid = gridFromRows(level.map.rows, w, h);
-  const cityAt = cityLookup(
-    {
-      A: level.map.citiesA,
-      B: level.map.citiesB,
-      ...(level.seats?.cities?.C ? { C: level.seats.cities.C } : {}),
-      ...(level.seats?.cities?.D ? { D: level.seats.cities.D } : {}),
-    },
-    2,
-  );
+  const board = levelGrid(level);
+  const { w, h, grid } = board;
+  const { seats, catalog, unitOptions, seatOptions, unitOptionsHtml } = levelOptions(level);
+  const seatCount = seats.length;
+  /* 第 4 步：`seats.hidden` 删了——「还没坐的席位」= A~F 里不在 seats 里的（给 addSeat 事件选） */
+  const unseated: PlayerId[] = PLAYER_ORDER.filter((s) => !seats.includes(s));
 
-  /** 这一关可能出现的兵种：全部内置 + 自定义 + 关卡自带。**不按时代过滤** */
-  const catalog = { ...UNIT_TYPES, ...(level.units ?? {}) };
-  const unitOptions = Object.values(catalog).filter((d) => !isPseudoUnit(d.id));
   const firstCombat = unitOptions.find((d) => d.category === 'combat')?.id ?? unitOptions[0]?.id ?? 'militia';
 
   let events: LevelEvent[] = structuredClone(level.events ?? []);
@@ -175,7 +172,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <ul class="level-help-list">
             <li><b>播报</b> —— 战报里写一句；带它的事件会把战报自动展开</li>
             <li><b>刷兵</b> —— 不看钱、不看产线，只看格子站不站得住</li>
-            <li><b>改 AI 打法 / 让席位登场 / 改地形 / 点亮 / 加扣金币</b></li>
+            <li><b>改 AI 打法 / 让某一家中途加入 / 改地形 / 点亮 / 加扣金币</b></li>
             <li><b>直接判胜</b> —— 不用等胜利条件，一局只认第一次</li>
             <li><b>如果…就…（分支）</b> —— 按当下局势二选一，可再嵌分支</li>
             <li><b>对区域内的单位造成伤害</b> —— 可无视护甲、可分多段、可只打一家</li>
@@ -206,22 +203,6 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
 
   /* ---------- 默认值与小工具 ---------- */
 
-  const centerZone = (size = 1): LevelZone => ({
-    x0: Math.max(0, Math.floor(w / 2) - Math.floor(size / 2)),
-    y0: Math.max(0, Math.floor(h / 2) - Math.floor(size / 2)),
-    x1: Math.max(0, Math.floor(w / 2) + Math.floor(size / 2)),
-    y1: Math.max(0, Math.floor(h / 2) + Math.floor(size / 2)),
-  });
-
-  const zoneText = (z: LevelZone): string => {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
-    const cells = (x1 - x0 + 1) * (y1 - y0 + 1);
-    return `${x0},${y0} → ${x1},${y1}（${cells} 格）`;
-  };
-
   /** 下一个没被占用的 id。**改 id 等于换一件事**，所以只在新事件上生成 */
   const nextId = (): string => {
     const used = new Set(events.map((e) => e.id));
@@ -233,38 +214,34 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   };
 
   const defaultWhen = (kind: LevelWhenLeaf['kind']): LevelWhenLeaf => {
+    if (kind === 'musouPeak') return { kind };
     if (kind === 'unitDied') return { kind: 'unitDied' };
-    if (kind === 'enter') return { kind: 'enter', zone: centerZone(2) };
+    if (kind === 'enter') return { kind: 'enter', zone: centerZone(w, h, 1) };
     return { kind: 'turn', at: 5 };
   };
 
   const defaultDo = (kind: LevelDo['kind']): LevelDo => {
     if (kind === 'spawn') return { kind: 'spawn', owner: seats[1] ?? 'B', units: [] };
     if (kind === 'doctrine') return { kind: 'doctrine', seat: seats[1] ?? 'B', strategy: 'rush' };
-    if (kind === 'deploy') {
-      const seat = seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C';
-      return { kind: 'deploy', seat };
+    if (kind === 'addSeat') {
+      const seat = unseated[0] ?? 'C';
+      return { kind: 'addSeat', seat, controller: 'ai' };
     }
-    if (kind === 'terrain') return { kind: 'terrain', zone: centerZone(2), to: 'deep' };
-    if (kind === 'reveal') return { kind: 'reveal', zone: centerZone(2) };
+    if (kind === 'terrain') return { kind: 'terrain', zone: centerZone(w, h, 1), to: 'deep' };
+    if (kind === 'reveal') return { kind: 'reveal', zone: centerZone(w, h, 1) };
     if (kind === 'gold') return { kind: 'gold', seat: seats[0] ?? 'A', amount: 100 };
     if (kind === 'win') return { kind: 'win', seat: seats[0] ?? 'A' };
     if (kind === 'branch') {
-      return { kind: 'branch', when: { kind: 'turn', at: 5 }, then: [{ kind: 'say', text: '满足时' }] };
+      return { kind: 'branch', when: { kind: 'turn', at: 5 }, then: [{ kind: 'log', text: '满足时' }] };
     }
-    if (kind === 'damage') return { kind: 'damage', zone: centerZone(2), amount: 5 };
-    return { kind: 'say', text: '这一关发生了点事。' };
+    if (kind === 'damage') return { kind: 'damage', zone: centerZone(w, h, 1), amount: 5 };
+    /*
+     * 默认给 `card` 而不是 `log`：作者新建一个动作时，多数是想说**剧情**。
+     * 想知道"选错了会怎样"的人，看到它挡屏就会立刻换成 log——
+     * 反过来（默认 log、玩家漏掉剧情）是不会被发现的。
+     */
+    return { kind: 'card', text: '这一关发生了点事。' };
   };
-
-  const seatOptions = (cur: PlayerId | undefined, allowAny = false): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何一家</option>` : ''}${seats
-      .map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`)
-      .join('')}`;
-
-  const unitOptionsHtml = (cur: string | undefined, allowAny = false): string =>
-    `${allowAny ? `<option value="" ${!cur ? 'selected' : ''}>任何兵种</option>` : ''}${unitOptions
-      .map((d) => `<option value="${esc(d.id)}" ${cur === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
-      .join('')}`;
 
   /* ---------- 渲染：卡片 ---------- */
 
@@ -356,6 +333,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   const whenKindSelect = (key: string, current: string): string =>
     `<select class="level-mini-select" data-when-kind="${key}">
        <optgroup label="单个条件">${Object.entries(WHEN_KIND_NAME)
+         .filter(([k]) => (k !== 'musouPeak' || level.musou || k === current) && (k !== 'challenge' || k === current))
          .map(([k, n]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${esc(n)}</option>`)
          .join('')}</optgroup>
        <optgroup label="改成组合">${Object.entries(WHEN_GROUP_NAME)
@@ -370,6 +348,10 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       canDelete ? '' : 'disabled title="条件至少要有一条"'
     }>×</button>`;
 
+    if (node.kind === 'challenge') {
+      const title = level.challenges?.find((c) => c.id === node.id)?.title ?? node.id;
+      return `<div class="when-row" style="--d:${depth}">${kindSel} ${esc(title)}${del}</div>`;
+    }
     if (node.kind === 'turn') {
       // 轮次换算是这块最容易被算错的地方：直接写出来，不让人自己除
       const rounds = seatCount > 0 ? Math.ceil(node.at / seatCount) : node.at;
@@ -490,8 +472,14 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       .map(([k, n]) => `<option value="${k}" ${act.kind === k ? 'selected' : ''}>${esc(n)}</option>`)
       .join('')}</select>`;
 
-    if (act.kind === 'say') {
-      return `${kindSel}<input class="level-say-input" data-say="${key}" value="${esc(act.text)}" placeholder="战报里会写这一句（双方都看得到）">`;
+    if (act.kind === 'log') {
+      return `${kindSel}<input class="level-say-input" data-do-text="${key}" value="${esc(act.text)}" placeholder="只进战报，玩家很可能看不到——剧情请用「弹一张卡」">`;
+    }
+    if (act.kind === 'card') {
+      return (
+        `${kindSel}<input class="level-say-input" data-do-title="${key}" value="${esc(act.title ?? '')}" placeholder="卡上的标题（可以不填）">` +
+        `<input class="level-say-input" data-do-text="${key}" value="${esc(act.text)}" placeholder="剧情正文（block 里可以换行）">`
+      );
     }
     if (act.kind === 'spawn') {
       const chips =
@@ -524,19 +512,21 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
             .join('')}</select>
         </span>`;
     }
-    if (act.kind === 'deploy') {
-      const opts = seats.filter((s) => hiddenSeats.has(s));
-      if (opts.length === 0) {
-        return `${kindSel}<span class="level-spawn-empty">这一关没有「中途登场」的席位（在「席位」面板里设）。</span>`;
-      }
+    if (act.kind === 'addSeat') {
+      const opts = unseated.includes(act.seat) ? unseated : [act.seat, ...unseated];
       return `${kindSel}<span class="level-when-arg">
-          <select class="level-mini-select" data-deploy-seat="${key}">${opts
+          <select class="level-mini-select" data-addseat-seat="${key}">${opts
             .map((s) => `<option value="${s}" ${act.seat === s ? 'selected' : ''}>${SEAT_NAME[s] ?? s}</option>`)
             .join('')}</select>
-          上场（用这一关「摆兵」里给它写好的兵力）
+          中途加入这一局（城/时代/兵写在事件里）
         </span>`;
     }
     if (act.kind === 'reveal') {
+      /*
+       * `turns` 写负数 = 一直亮（引擎语义不变）。编辑器保留「一直亮」勾选框，
+       * 但给一句提示：一直亮的格子后期容易让人误解成那里还看得见，关卡里
+       * 尽量填有限的手数（2026-12-15 用户：关卡里别写负数，写有限数字）。
+       */
       const forever = (act.turns ?? 1) < 0;
       return `${kindSel}<span class="level-when-arg">
           点亮 <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
@@ -547,7 +537,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <label class="editor-check"><input type="checkbox" data-reveal-forever="${key}" ${
             forever ? 'checked' : ''
           }> 一直亮</label>
-          <span class="field-hint">（到期重新没入迷雾；1 次 ≈ 亮到下一手）</span>
+          <span class="field-hint">（到期重新没入迷雾；1 次 ≈ 亮到下一手；一直亮的格子后期容易让人误解）</span>
         </span>`;
     }
     if (act.kind === 'gold') {
@@ -571,7 +561,13 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (act.kind === 'damage') {
       return `${kindSel}<span class="level-when-arg">
         <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
-        内每个单位扣
+        内的
+        <select class="level-mini-select" data-dmg-targets="${key}" aria-label="伤害目标">
+          <option value="units" ${!act.targets || act.targets === 'units' ? 'selected' : ''}>单位</option>
+          <option value="cities" ${act.targets === 'cities' ? 'selected' : ''}>城墙</option>
+          <option value="both" ${act.targets === 'both' ? 'selected' : ''}>单位和城墙</option>
+        </select>
+        每个受到
         <input type="number" min="1" max="9999" class="level-mini-num" data-dmg-amount="${key}" value="${act.amount}">
         点 ×
         <input type="number" min="1" max="20" class="level-mini-num" data-dmg-times="${key}" value="${act.times ?? 1}">
@@ -588,7 +584,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         把 <button class="btn btn-sm" data-pick-do-zone="${key}">${esc(zoneText(act.zone))}</button>
         改成
         <select class="level-mini-select" data-terr-to="${key}">${LEVEL_TERRAINS.map(
-          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(CONFIG.terrainName[t] ?? t)}</option>`,
+          (t) => `<option value="${t}" ${act.to === t ? 'selected' : ''}>${esc(terrainNameOf(t))}</option>`,
         ).join('')}</select>
         <span class="field-hint">（城和桥改不了；改成<b>深水</b>会把桥冲垮）</span>
       </span>`;
@@ -632,25 +628,22 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     const chips: string[] = [];
     const details: string[] = [];
     for (const act of ev.do) {
-      if (act.kind === 'say') chips.push('播报');
+      if (act.kind === 'log') chips.push('战报');
+      if (act.kind === 'card') chips.push('卡片');
       else if (act.kind === 'spawn') {
         chips.push(`刷兵 ${act.units.length}`);
         const where = act.units.slice(0, 3).map((u) => `(${u.x},${u.y})`).join(' ');
         details.push(`落点 ${where}${act.units.length > 3 ? ' …' : ''}`);
       } else if (act.kind === 'reveal') {
-        const z = act.zone;
-        const n = (Math.abs(z.x1 - z.x0) + 1) * (Math.abs(z.y1 - z.y0) + 1);
+        const n = zoneCellCount(act.zone);
         const span = (act.turns ?? 1) < 0 ? '一直亮' : act.turns && act.turns > 1 ? `${act.turns} 次` : '1 次';
         chips.push(`点亮 ${n} 格 · ${span}`);
       } else if (act.kind === 'doctrine') chips.push('换打法');
-      else if (act.kind === 'deploy') chips.push(`第 ${act.seat} 家登场`);
+      else if (act.kind === 'addSeat') chips.push(`第 ${act.seat} 家加入`);
       else if (act.kind === 'terrain') {
         // 真数一遍会被改到的格子：只按 `only` 过滤，不猜引擎的兜底（城格/占位）
         let cells = 0;
-        const x0 = Math.min(act.zone.x0, act.zone.x1);
-        const x1 = Math.max(act.zone.x0, act.zone.x1);
-        const y0 = Math.min(act.zone.y0, act.zone.y1);
-        const y1 = Math.max(act.zone.y0, act.zone.y1);
+        const { x0, y0, x1, y1 } = zoneBounds(act.zone);
         for (let y = y0; y <= y1; y += 1) {
           for (let x = x0; x <= x1; x += 1) {
             if (x < 0 || y < 0 || x >= w || y >= h) continue;
@@ -674,7 +667,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           }
         }
         chips.push(`改地形 ${cells} 格`);
-        details.push(`改成${CONFIG.terrainName[act.to] ?? act.to}`);
+        details.push(`改成${terrainNameOf(act.to)}`);
       }
     }
     return { chips, detail: details.join(' · ') };
@@ -803,7 +796,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       // 动作分支的选区只认 key，`pick.ev` 在那一支里是 -1
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        return act && (act.kind === 'terrain' || act.kind === 'reveal') ? act.zone : null;
+        return act && 'zone' in act ? act.zone : null;
       }
       const ev = events[pick.ev];
       if (!ev) return null;
@@ -814,17 +807,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   };
 
   function renderMap(): void {
-    const zone = activeZone();
-    const inZone = (x: number, y: number): boolean =>
-      !!zone && x >= Math.min(zone.x0, zone.x1) && x <= Math.max(zone.x0, zone.x1) && y >= Math.min(zone.y0, zone.y1) && y <= Math.max(zone.y0, zone.y1);
-
     renderLevelGrid(canvasEl, {
-      w,
-      h,
-      grid,
-      cityAt,
-      cityLabel: (hit) => hit.seat,
-      extraClass: (x, y) => (inZone(x, y) ? 'is-selected' : ''),
+      ...board,
+      selectedZone: activeZone(),
       overlay: (x, y) => {
         // 刷兵落点标出来，作者一眼能看到"兵会落在哪"
         const marks: string[] = [];
@@ -887,7 +872,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (ev.do.length === 0) out.push(`${tag}：一个动作都没有`);
       for (const [j, act] of ev.do.entries()) {
         const at = `${tag} 第 ${j + 1} 个动作`;
-        if (act.kind === 'say' && act.text.trim().length === 0) {
+        if ((act.kind === 'log' || act.kind === 'card') && act.text.trim().length === 0) {
           out.push(`${at}：播报是空的（玩家会看到一行空白）`);
         }
         if (act.kind === 'terrain') {
@@ -897,23 +882,21 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         if (act.kind === 'reveal' && outOfBounds(act.zone)) {
           out.push(`${at}：点亮区域整块在地图外，点了也没有效果`);
         }
+        if (act.kind === 'damage' && outOfBounds(act.zone)) {
+          out.push(`${at}：伤害区域整块在地图外`);
+        }
         if (act.kind === 'spawn') {
           if (act.units.length === 0) out.push(`${at}：刷兵没有落点（至少在地图上点一个位置）`);
           for (const u of act.units) {
             if (!catalog[u.type]) out.push(`${at}：兵种「${u.type}」在这一局不存在`);
             if (outOfBounds({ x0: u.x, y0: u.y, x1: u.x, y1: u.y })) {
               out.push(`${at}：落点 (${u.x},${u.y}) 在棋盘外`);
-            } else {
-              // 站不住会"就近找位"（引擎的规定），所以只提醒，不当成不能存
-              const st = standState(catalog[u.type], terrainAt(grid, u.x, u.y));
-              if (st === 'bad') {
-                out.push(`${at}：(${u.x},${u.y}) 是${CONFIG.terrainName[terrainAt(grid, u.x, u.y)]}，这个兵种站不住，会被挤到旁边`);
-              }
             }
+            // 能在两格内另找位置，地形和城市冲突交给主面板的 lintLevel 提醒。
           }
         }
-        if (act.kind === 'deploy' && !hiddenSeats.has(act.seat)) {
-          out.push(`${at}：「${SEAT_NAME[act.seat] ?? act.seat}」不是中途登场的席位，这个动作不会有效果`);
+        if (act.kind === 'addSeat' && seats.includes(act.seat)) {
+          out.push(`${at}：「${SEAT_NAME[act.seat] ?? act.seat}」开局就已经坐了这一家，这个动作会失败`);
         }
       }
     }
@@ -921,10 +904,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
   }
 
   function outOfBounds(z: LevelZone): boolean {
-    const x0 = Math.min(z.x0, z.x1);
-    const x1 = Math.max(z.x0, z.x1);
-    const y0 = Math.min(z.y0, z.y1);
-    const y1 = Math.max(z.y0, z.y1);
+    const { x0, y0, x1, y1 } = zoneBounds(z);
     return x1 < 0 || y1 < 0 || x0 >= w || y0 >= h;
   }
 
@@ -951,15 +931,12 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (!act || act.kind !== 'spawn') return;
     const def = catalog[(act as { lastType?: string }).lastType ?? firstCombat];
     if (!def) return;
-    act.units = [...act.units, { type: def.id, x: cell.x, y: cell.y }];
+    act.units = [...act.units, deploymentAt(def, cell.x, cell.y)];
     renderAll();
     footEl.textContent = `落点 (${cell.x}, ${cell.y}) 已加。继续点，或者再点一次「在地图上点位置」结束。`;
   });
 
-  canvasEl.addEventListener('pointermove', (ev) => {
-    const cell = cellFromEvent(ev, canvasEl);
-    if (cell) coordEl.textContent = `第 ${cell.x}, ${cell.y} 格`;
-  });
+  bindGridCoords(canvasEl, coordEl);
 
   bindZoneDrag(canvasEl, {
     enabled: () => pick?.kind === 'zone',
@@ -971,7 +948,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (!pick || pick.kind !== 'zone') return;
       if (pick.slot === 'do') {
         const act = pick.actKey ? doNode(pick.actKey) : undefined;
-        if (act && (act.kind === 'terrain' || act.kind === 'reveal')) act.zone = zone;
+        if (act && 'zone' in act) act.zone = zone;
       } else {
         const ev0 = events[pick.ev];
         const node = ev0 ? whenAt(ev0.when, pick.path ?? '') : null;
@@ -1007,10 +984,16 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       }
       return;
     }
-    const say = el.getAttribute('data-say');
-    if (say) {
-      const act = doNode(say.split(':')[0]!);
-      if (act && act.kind === 'say') act.text = (el as HTMLInputElement).value;
+    const doText = el.getAttribute('data-do-text');
+    if (doText) {
+      const act = doNode(doText.split(':')[0]!);
+      if (act && (act.kind === 'log' || act.kind === 'card')) act.text = (el as HTMLInputElement).value;
+      return;
+    }
+    const doTitle = el.getAttribute('data-do-title');
+    if (doTitle) {
+      const act = doNode(doTitle.split(':')[0]!);
+      if (act && act.kind === 'card') act.title = (el as HTMLInputElement).value;
       return;
     }
     const rvTurns = el.getAttribute('data-reveal-turns');
@@ -1152,6 +1135,15 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       }
       return;
     }
+    const dmgTargets = el.getAttribute('data-dmg-targets');
+    if (dmgTargets !== null) {
+      const act = doNode(dmgTargets);
+      if (act && act.kind === 'damage') {
+        if (val === 'cities' || val === 'both') act.targets = val;
+        else delete act.targets;
+      }
+      return;
+    }
     const dmgOwner = el.getAttribute('data-dmg-owner');
     if (dmgOwner !== null) {
       const act = doNode(dmgOwner);
@@ -1215,10 +1207,10 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (act && act.kind === 'doctrine') act.strategy = val as 'auto' | 'rush' | 'boom' | 'hold';
       return;
     }
-    const deploySeat = el.getAttribute('data-deploy-seat');
-    if (deploySeat) {
-      const act = doNode(deploySeat.split(':')[0]!);
-      if (act && act.kind === 'deploy') act.seat = val as PlayerId;
+    const addseatSeat = el.getAttribute('data-addseat-seat');
+    if (addseatSeat) {
+      const act = doNode(addseatSeat.split(':')[0]!);
+      if (act && act.kind === 'addSeat') act.seat = val as PlayerId;
       return;
     }
     const terrTo = el.getAttribute('data-terr-to');
@@ -1332,7 +1324,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       const node = slot ? slot.list[slot.idx] : undefined;
       if (node && node.kind === 'branch') {
         const list = raw.slice(cut + 1) === 'else' ? (node.else ??= []) : node.then;
-        list.push({ kind: 'say', text: '' });
+        list.push({ kind: 'card', text: '' });
       }
       renderAll();
       return;
@@ -1341,7 +1333,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (doAddElse) {
       const slot = doIndex.get(doAddElse.dataset.doAddElse ?? '');
       const node = slot ? slot.list[slot.idx] : undefined;
-      if (node && node.kind === 'branch' && !node.else) node.else = [{ kind: 'say', text: '' }];
+      if (node && node.kind === 'branch' && !node.else) node.else = [{ kind: 'card', text: '' }];
       renderAll();
       return;
     }
@@ -1390,7 +1382,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     }
 
     if (act === 'add-event') {
-      events = [...events, { id: nextId(), when: defaultWhen('turn'), do: [defaultDo('say')] }];
+      events = [...events, { id: nextId(), when: defaultWhen('turn'), do: [defaultDo('card')] }];
       renderAll();
       return;
     }
@@ -1434,8 +1426,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 10 },
         do: [
-          { kind: 'say', text: '桥被炸断了。' },
-          { kind: 'terrain', zone: centerZone(2), to: 'deep' },
+          { kind: 'log', text: '桥被炸断了。' },
+          { kind: 'terrain', zone: centerZone(w, h, 1), to: 'deep' },
         ],
       }),
     },
@@ -1447,7 +1439,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         when: { kind: 'turn', at: 8 },
         // 落点默认给地图**边缘**：直接刷在玩家腹地，玩家的第一反应是"AI 在耍赖"
         do: [
-          { kind: 'say', text: '远处来了援军。' },
+          { kind: 'log', text: '远处来了援军。' },
           { kind: 'spawn', owner: seats[1] ?? 'B', units: [{ type: firstCombat, x: 0, y: 0 }] },
         ],
       }),
@@ -1459,8 +1451,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 8 },
         do: [
-          { kind: 'say', text: '第三方进场了。' },
-          { kind: 'deploy', seat: seats.find((s) => hiddenSeats.has(s)) ?? seats[seats.length - 1] ?? 'C' },
+          { kind: 'log', text: '第三方进场了。' },
+          { kind: 'addSeat', seat: unseated[0] ?? 'C', controller: 'ai' },
         ],
       }),
     },
@@ -1480,8 +1472,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         id: '',
         when: { kind: 'turn', at: 12 },
         do: [
-          { kind: 'say', text: '地面塌了一片。' },
-          { kind: 'terrain', zone: centerZone(2), to: 'water', only: ['plain'] },
+          { kind: 'log', text: '地面塌了一片。' },
+          { kind: 'terrain', zone: centerZone(w, h, 1), to: 'water', only: ['plain'] },
         ],
       }),
     },

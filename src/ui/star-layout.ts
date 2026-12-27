@@ -13,7 +13,7 @@
  */
 
 import type { GameState, PlayerId, StarNodeId } from '../core/types.ts';
-import { peekStarmap, EARTH_NODE } from '../core/space/starmap.ts';
+import { peekStarmap, lanesOf, EARTH_NODE } from '../core/space/starmap.ts';
 import { laneTurnsFor } from '../core/space/transit.ts';
 
 export interface StarStationCell {
@@ -169,7 +169,7 @@ export function starLayout(s: GameState): StarLayout | null {
 
   const byId = new Map(cells.map((c) => [c.id, c]));
   const lanes: StarLaneCell[] = [];
-  for (const l of map.lanes) {
+  for (const l of lanesOf(s)) {
     const a = byId.get(l.a);
     const b = byId.get(l.b);
     if (!a || !b) continue;

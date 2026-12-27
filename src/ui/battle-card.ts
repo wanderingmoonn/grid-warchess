@@ -9,6 +9,7 @@
  * jsdom 里没有 canvas（getContext 返回 null），所以"存成图片"那颗按钮在那种环境
  * 下会被收起来——界面用例只验结构和文案，不去碰像素。
  */
+import { cycleDialogTab } from './dialog-keys.ts';
 import { battleCardText, type BattleCardData } from '../core/battle-card.ts';
 
 const W = 720;
@@ -50,14 +51,16 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   const canvas = doc.createElement('canvas');
   const g = canvas.getContext?.('2d');
   if (!g) return null;
+  const hasChallenges = (d.challenges?.length ?? 0) > 0;
+  const cardH = hasChallenges ? 636 : H;
   canvas.width = W;
-  canvas.height = H;
+  canvas.height = cardH;
 
   // 底：和游戏同一个米色，圆角 + 细边
   g.fillStyle = '#f2efe8';
-  g.fillRect(0, 0, W, H);
+  g.fillRect(0, 0, W, cardH);
   g.fillStyle = '#ffffff';
-  roundRect(g, 24, 24, W - 48, H - 48, 18);
+  roundRect(g, 24, 24, W - 48, cardH - 48, 18);
   g.fill();
   g.strokeStyle = '#ded8cc';
   g.lineWidth = 2;
@@ -106,7 +109,7 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   } else {
     g.fillStyle = '#6b6459';
     g.font = '600 22px system-ui, "Microsoft YaHei", sans-serif';
-    g.fillText(d.winner ? `撑到第 ${d.turns} 回合` : `打了 ${d.turns} 回合，没分出胜负`, pad, 160);
+    g.fillText(d.winner ? `第 ${d.turns} 回合${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 回合，没分出胜负`, pad, 160);
   }
 
   // MVP
@@ -151,6 +154,36 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
     g.fillText(`${prefix}${rest}`, pad, y);
   });
 
+  // 困难模式星级结算（仅本局勾选了困难挑战时出现）
+  if (hasChallenges && d.challenges) {
+    const chals = d.challenges.slice(0, 3);
+    const passed = chals.filter((c) => c.status === 'pass').length;
+    const boxY = 456;
+    const boxH = 74;
+    g.fillStyle = '#fbf7ea';
+    roundRect(g, pad, boxY, innerW, boxH, 12);
+    g.fill();
+    g.strokeStyle = '#e0c78d';
+    g.lineWidth = 1.5;
+    g.stroke();
+
+    g.fillStyle = '#a8761a';
+    g.font = '700 14px system-ui, "Microsoft YaHei", sans-serif';
+    g.fillText(`★ 困难挑战结算 · 达成 ${passed}/${chals.length} ★`, pad + 16, boxY + 13);
+
+    const colW = (innerW - 32) / chals.length;
+    g.font = '600 15px system-ui, "Microsoft YaHei", sans-serif';
+    /* 这次通关达成的挑战数决定这次星是什么材质（2026-12-16）：1 铜 / 2 银 / 3 金 */
+    const passedNow = chals.filter((c) => c.status === 'pass').length;
+    const gradeColor = passedNow >= 3 ? '#f3c44f' : passedNow === 2 ? '#c9d1d9' : '#c47a44';
+    chals.forEach((c, idx) => {
+      const ok = c.status === 'pass';
+      g.fillStyle = ok ? gradeColor : '#8b8378';
+      const label = `${ok ? '★' : '☆'} ${c.title}`;
+      g.fillText(fitText(g, label, colW - 8), pad + 16 + idx * colW, boxY + 41);
+    });
+  }
+
   // 页脚：双方比分 + 种子
   g.fillStyle = '#9a9287';
   g.font = '500 14px system-ui, "Microsoft YaHei", sans-serif';
@@ -164,20 +197,66 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   g.fillText(
     fitText(
       g,
-      d.sides.map((x) => `${x.name} ${x.units} 兵 / ${x.cities} 城 / 时代 ${x.era}`).join('　|　'),
+      d.sides.map((x, i) => `${x.name}${i && d.limitedView ? '（可见）' : ''} ${x.units} 兵 / ${x.cities} 城` +
+        (x.era ? ' / 时代 ' + x.era : '')).join('　|　'),
       innerW,
     ),
     pad,
-    H - 90,
+    cardH - 90,
   );
-  g.fillText(fitText(g, `${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, H - 66);
+  g.fillText(fitText(g, `${d.campaignRule ? d.campaignRule + ' · ' : ''}${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
 
   return canvas;
 }
 
+export interface BattleCardCampaignMeta {
+  chapterTitle: string;
+  levelNum?: string;
+  levelName: string;
+  victory: boolean;
+  newlyCleared?: boolean;
+  /** 本关累计星数（0~3）；教学或无星级关卡可为 null */
+  stars: number | null;
+  commander: string;
+  portraitSvg: string;
+  epilogue: string;
+}
+
 export interface BattleCardHooks {
+  onRetry?: () => void;
+  onReview?: (step: number) => void;
   /** 复制到剪贴板；返回 false = 这个环境复制不了（由调用方兜底提示） */
   onCopied?: () => void;
+  /**
+   * 「回路线图」的标签（2026-12-05 步 4）。
+   *
+   * **不传就是没有这个按钮**。什么时候传由调用方决定：
+   * 只有"赢了 + 这一局是路线图上的关"才该出现——自由对局没有路线图可回。
+   *
+   * 为什么不在这里判断：这张卡只管画，它不知道"这一局算不算通关"。
+   * 那个判断要读章数据，属于调用方。
+   */
+  backLabel?: string;
+  /** 点「回路线图」。调用方负责关面板、开关卡页 */
+  onBack?: () => void;
+  /**
+   * 「下一关」的标签（2026-12-06）。
+   *
+   * **只有"这一关打完、下游唯一确定"时才传。**
+   *
+   * 用户的原话：「弹出战报卡下面除了'回到选关'按钮之外加一个'下一关'按钮，
+   * 如果有分支的话就没有这个按钮。」
+   *
+   * 为什么分叉就不给：「下一关」这个词默认了**只有一条路**。
+   * 有二选一的时候该回路线图让玩家自己挑，塞一个"下一关"等于替他做决定。
+   *
+   * 和 `backLabel` 一样，判不算得由调用方决定——这张卡只负责画。
+   */
+  nextLabel?: string;
+  /** 点「下一关」。调用方负责关面板、直接开下一关 */
+  onNext?: () => void;
+  /** 战役结算荣誉演出信息（星级勋章 + 指挥官凯旋/复盘评语）。 */
+  campaign?: BattleCardCampaignMeta;
 }
 
 /**
@@ -196,23 +275,79 @@ export function openBattleCard(
     | (Navigator & { share?: (d: ShareData) => Promise<void>; canShare?: (d: ShareData) => boolean })
     | undefined;
   const canShare = typeof nav?.share === 'function';
+  /*
+   * 「主色只给一个」：三个按钮（存图 / 回路线图 / 下一关）里，
+   * 优先级 下一关 > 回路线图 > 存图。并排三个主色玩家看不出该点哪个。
+   */
+  const hasPrimary = !!hooks.onRetry || !!(hooks.nextLabel && hooks.onNext) || !!(hooks.backLabel && hooks.onBack);
+  /** 按钮文字要转义：`backLabel` / `nextLabel` 是调用方传进来的字符串 */
+  const esc = (t: string): string =>
+    t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]!);
+  const previous = doc.activeElement as HTMLElement | null;
   const layer = doc.createElement('div');
   layer.className = 'bc-mask';
   const canvas = drawBattleCard(data, doc);
   const imgUrl = canvas ? canvas.toDataURL('image/png') : '';
 
+  const celeb = hooks.campaign;
+  const celebHtml = celeb
+    ? `<div class="bc-celebration ${celeb.victory ? 'is-win' : 'is-loss'}">
+        <div class="bc-celeb-portrait">${celeb.portraitSvg}</div>
+        <div class="bc-celeb-body">
+          <div class="bc-celeb-top">
+            <span class="bc-ribbon">${celeb.victory ? (celeb.newlyCleared ? '首通告捷' : '凯旋告捷') : '重整旗鼓'}</span>
+            <span class="bc-stage">${esc(celeb.chapterTitle)}${celeb.levelNum ? ` · ${esc(celeb.levelNum)}` : ''} ${esc(celeb.levelName)}</span>
+            ${
+              celeb.stars !== null
+                ? `<span class="bc-stars" aria-label="战绩评级 ${celeb.stars} 星">${[0, 1, 2]
+                    .map(
+                      (i) =>
+                        `<i class="bc-star${i < celeb.stars! ? ' is-lit' : ''}" style="--i:${i}">★</i>`,
+                    )
+                    .join('')}</span>`
+                : celeb.victory
+                  ? `<span class="bc-laurel">✦ 课目通过</span>`
+                  : ''
+            }
+          </div>
+          <p class="bc-epilogue"><b>${esc(celeb.commander)}：</b>“${esc(celeb.epilogue)}”</p>
+        </div>
+      </div>`
+    : '';
+
   layer.innerHTML = `
-    <div class="bc-box" role="dialog" aria-label="战报卡">
+    <div class="bc-box" role="dialog" aria-modal="true" aria-label="战报卡">
       <div class="bc-head">
         <b>战报卡</b>
-        <button class="bc-close" data-bc="close" type="button" title="关闭">×</button>
+        <button class="bc-close" data-bc="close" type="button" title="关闭" aria-label="关闭战报卡">×</button>
       </div>
-      ${imgUrl ? `<img class="bc-img" alt="战报卡" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
-      <p class="hint bc-tip">${imgUrl ? '图片只在你这台机器上生成，不会上传到任何地方。' : '这个环境画不出图片，可以先复制文字。'}</p>
+      ${celebHtml}
+      ${data.limitedView ? '<p class="bc-visibility">战场记录仅显示当时可见的敌情。</p>' : ''}
+      ${data.moments?.length ? `<section class="bc-moments" aria-label="关键一手">
+        <div class="bc-moments-head"><b>关键一手</b><small>第几轮 · 双方累计回合</small></div>
+        <div class="bc-entries">${data.moments.map(e => `
+          <div class="bc-event event-${e.kind}">
+            <span class="bc-event-turn">第 ${e.round} 轮<small>总回合 ${e.turn}</small></span>
+            <span><b>${esc(e.title)}</b><small>${esc(e.detail)}</small></span>
+            ${hooks.onReview ? `<button type="button" class="btn btn-sm" data-bc="review" data-step="${e.step}" aria-label="回看第 ${e.round} 轮${esc(e.title)}">回看</button>` : ''}
+          </div>`).join('')}</div>
+      </section>` : ''}
+      ${imgUrl ? `<img class="bc-img" alt="${esc(battleCardText(data))}" src="${imgUrl}" />` : '<p class="bc-fallback"></p>'}
       <div class="bc-actions">
-        ${imgUrl ? '<button class="btn btn-sm btn-primary" data-bc="save" type="button">存成图片</button>' : ''}
+        ${
+          /*
+           * 有「回路线图」时，**主色留给它**（2026-12-05 步 4）。
+           *
+           * 两个主色按钮并排，玩家看不出该点哪个。而打完一局的下一步
+           * 是回路线图看下一关亮没亮，存图是次要动作。
+           */
+          imgUrl ? `<button class="btn btn-sm ${hasPrimary ? '' : 'btn-primary'}" data-bc="save" type="button">存成图片</button>` : ''
+        }
         ${canShare ? '<button class="btn btn-sm" data-bc="share" type="button">分享</button>' : ''}
         <button class="btn btn-sm" data-bc="copy" type="button">复制文字</button>
+        ${hooks.onRetry ? '<button class="btn btn-sm btn-primary" data-bc="retry" type="button">同图重试</button>' : ''}
+        ${hooks.backLabel && hooks.onBack ? `<button class="btn btn-sm ${hooks.onRetry || (hooks.nextLabel && hooks.onNext) ? '' : 'btn-primary'}" data-bc="back" type="button">${esc(hooks.backLabel)}</button>` : ''}
+        ${hooks.nextLabel && hooks.onNext ? `<button class="btn btn-sm btn-primary" data-bc="next" type="button">${esc(hooks.nextLabel)}</button>` : ''}
         <button class="btn btn-sm" data-bc="close" type="button">关闭</button>
       </div>
     </div>
@@ -223,11 +358,19 @@ export function openBattleCard(
   if (fallback) fallback.textContent = battleCardText(data);
 
   const close = (): void => {
+    const restore = layer.contains(doc.activeElement);
     layer.remove();
     doc.removeEventListener('keydown', onKey);
+    if (restore) {
+      const back = previous?.isConnected && previous !== doc.body ? previous : doc.getElementById('board');
+      back?.focus({ preventScroll: true });
+    }
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else cycleDialogTab(layer, e);
   };
   doc.addEventListener('keydown', onKey);
 
@@ -238,6 +381,18 @@ export function openBattleCard(
     if (!btn) return;
     const act = btn.dataset.bc;
     if (act === 'close') { close(); return; }
+    /*
+     * 回路线图（2026-12-05 步 4）：先关卡再跳，顺序不能反——
+     * 反过来的话新开的面板会被这张卡的遮罩压在下面，看着像"点了没反应"。
+     */
+    if (act === 'retry' && hooks.onRetry) { close(); hooks.onRetry(); return; }
+    if (act === 'review' && hooks.onReview) {
+      const step = Number((e.target as HTMLElement).closest<HTMLElement>('[data-step]')?.dataset.step);
+      if (data.moments?.some(item => item.step === step)) { close(); hooks.onReview(step); }
+      return;
+    }
+    if (act === 'back' && hooks.onBack) { close(); hooks.onBack(); return; }
+    if (act === 'next' && hooks.onNext) { close(); hooks.onNext(); return; }
     if (act === 'save' && imgUrl) {
       const a = doc.createElement('a');
       a.href = imgUrl;
@@ -291,6 +446,6 @@ export function openBattleCard(
   });
 
   host.appendChild(layer);
-  layer.querySelector<HTMLButtonElement>('[data-bc="save"]')?.focus();
+  layer.querySelector<HTMLButtonElement>('.bc-close')?.focus({ preventScroll: true });
   return close;
 }

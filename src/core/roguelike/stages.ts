@@ -74,7 +74,7 @@ function stage(
     // 有城的 Boss 不再是无城席位：城没了它还能出兵，规则照旧
     seats: opts.enemyCity
       ? { count: 2, ai: ['B'] }
-      : { count: 2, ai: ['B'], cityless: ['B'] },
+      : { count: 2, ai: ['B'] },
     deploy: { B: opts.deploy },
     setup: {},
     /*

@@ -31,7 +31,7 @@ function test(name: string, run: () => void): void {
   console.log(`✓ ${name}`);
 }
 
-const WEIGHTS_FILE = path.join('scripts', 'rl', 'weights', 'init.json');
+const WEIGHTS_FILE = path.join('public', 'ai', 'net-v2.json');
 const weights = weightsFromJson(JSON.parse(fs.readFileSync(WEIGHTS_FILE, 'utf8')));
 
 /** 录一局小一点的（8×8 更快），带检查点 */
@@ -87,7 +87,7 @@ test('跨进程：另起一个 node 跑同一颗种子，终局指纹一样', ()
   const run = (out: string) =>
     execFileSync(
       process.execPath,
-      ['--experimental-strip-types', self, 'record', '--games', '1', '--seed0', '7050', '--size', '8', '--out', out],
+      ['--experimental-strip-types', self, 'record', '--games', '1', '--seed0', '7050', '--size', '8', '--out', out, '--weights', WEIGHTS_FILE],
       { encoding: 'utf8' },
     );
   run(path.join(dir, 'a'));

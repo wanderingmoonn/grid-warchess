@@ -17,7 +17,7 @@
  */
 
 import { seatsOf } from './types.ts';
-import type { AiLevel, GameState, PlayerId } from './types.ts';
+import type { Action, AiLevel, GameState, PlayerId } from './types.ts';
 
 export interface AiBudget {
   maxRecruit: number;
@@ -47,6 +47,10 @@ export const DEFAULT_BUDGET: AiBudget = {
   recruited: 0,
   upgraded: 0,
 };
+
+export function aiActionKey(action: Action): string {
+  return JSON.stringify(action);
+}
 
 /**
  * 这一回合 AI 大致走几步——**历史值，不要再用它当新代码的上限**。
@@ -112,7 +116,7 @@ export function aiProgressFingerprint(s: GameState): string {
   }
   mix(s.cities.length);
   for (const c of s.cities) {
-    mix(c.x * 31 + c.y * 7 + (c.ruined ? 1 : 0) + c.owner.charCodeAt(0));
+    mix(c.x * 31 + c.y * 7 + (c.ruined ? 1 : 0) + (c.owner?.charCodeAt(0) ?? 0));
   }
   for (const p of Object.values(s.players)) mix(p.gold);
   mix(s.marks?.length ?? 0);
@@ -214,25 +218,98 @@ export function aiNameOf(s: GameState): string {
 /**
  * 这一席现在是电脑在走吗？
  *
- * 三层，**顺序不能换**：
+ * 四层，**顺序不能换**：
  *   1. 对局中途手动托管的（`aiControl`）——优先，因为玩家刚点过，
  *      下一回合就该听他的，而不是被开局配置顶回去；
- *   2. `config.aiSeats`——开局时定下的。注意 `[]` 是"全是真人"，不是"没设置"，
- *      所以判的是 `!== undefined`；
- *   3. 老存档：config 里没有 `aiSeats`，回落到 `aiOpponent` / `aiAlly`。
+ *   2. `s.seats` 里这一席的 `controller`（2026-12-18 · 席位与回合流转重构 第 1 步）——
+ *      席位表是权威：`controller.kind === 'ai'` 就是电脑在走，`'human'` 就是人在走。
+ *      这一层同时接住了「某个版本 AI」的写法（`engine`/`level`）；
+ *   3. `config.aiSeats`——老对局 / 老存档没有 `seats` 时用。注意 `[]` 是"全是真人"，
+ *      不是"没设置"，所以判的是 `!== undefined`；
+ *   4. 老存档：config 里没有 `aiSeats`，回落到 `aiOpponent` / `aiAlly`。
  *      那两个是两家局的语义（B 看前者、其余看后者），老存档、老房间、
  *      老复盘全靠这一条才对得上。
  */
 export function isAiSide(s: GameState, p: PlayerId): boolean {
   const override = s.aiControl?.[p];
   if (override !== undefined) return override;
+  // 2. 席位表的 controller 优先
+  const seat = s.seats?.find((x) => x.id === p);
+  if (seat) {
+    const c = seat.controller;
+    if (typeof c === 'string') return c === 'ai';
+    return c?.kind === 'ai';
+  }
   const seats = s.config.aiSeats;
   if (seats !== undefined) return seats.includes(p);
   return p === 'B' ? s.config.aiOpponent : s.config.aiAlly;
+}
+
+/**
+ * 这一席交给**哪个版本的 AI**（`s.seats` 里 `controller.kind === 'ai'` 时读它）。
+ *
+ * 2026-12-18：以前「哪档 AI / 哪个内核」是**整局一个**（`config.aiLevel` /
+ * `config.aiBrain`），没法表达「A 席初级、B 席高级」这种混编。
+ * 现在席位表里能逐席写：`controller = { kind:'ai', engine, level }`。
+ * 席位没写就回落到全局默认，保证老对局行为不变。
+ */
+export function aiControllerOf(s: GameState, p: PlayerId): { engine?: 'v1' | 'v3'; level?: AiLevel } | null {
+  const seat = s.seats?.find((x) => x.id === p);
+  const c = seat?.controller;
+  if (c && typeof c === 'object' && c.kind === 'ai') return { engine: c.engine, level: c.level };
+  return null;
 }
 
 /** 有电脑在场上就不需要"把设备交给下一位"的遮罩了 */
 export function anyAiSide(s: GameState): boolean {
   // 按席位全查一遍，而不是只问 A/B：三家四家局里丙丁也可以交给电脑。
   return seatsOf(s).some((p) => isAiSide(s, p));
+}
+
+/**
+ * **本机玩家的视角席位**——"这块屏幕上我坐哪一席"（2026-12-14）。
+ *
+ * ── 为什么需要这个函数 ────────────────────────────────────────────
+ *
+ * 用户 2026-12-14 报：「这一关轮到 ai 的回合时，战争迷雾会先消失再出现，
+ * 导致玩家可以看到 ai 的视野。」
+ *
+ * 帝骸渡是 **A / B 同盟 对 C（AI）**。界面那边原来的判据是
+ * "场上只有一个真人时用他，否则跟着 `state.current` 走"：
+ * A、B 都是真人 → 走第二条 → C 的回合里视角变成 **C**，
+ * 于是 `playerView(state, C)` 把黑暗方的可见格直接算给玩家看了。
+ *
+ * 规则层本身是干净的（`playerView(s,'A')` 在 C 回合里返回的可见格和 A 回合一致），
+ * 错的只是"我是谁"。而"我是谁"**不该由"现在轮到谁"决定**——
+ * 轮到 AI 更不该把视角交给 AI。
+ *
+ * ── 判据 ──────────────────────────────────────────────────────────
+ *
+ *   1. 只有一个真人席位 → 就是他（两人局的三种情形和以前完全等价）；
+ *   2. 轮到真人 → 就是他（热座里两个人轮流下，各看各的）；
+ *   3. 轮到 AI → **回到自己这一队里的真人**（读 `level.seats.teams`）：
+ *      帝骸渡里 A 回合看 A、B 回合看 B、C 回合回到 A；
+ *   4. 找不到队（没写 `teams` 的普通对局）→ 停在第一个真人席位。
+ *      宁可视角不动，也不要让玩家偷看 AI 的视野。
+ *
+ * **为什么不直接"永远取第一个真人"**：热座里两个真人是**对手**，
+ * 把视角钉死在 A 会让 B 的回合看不到自己的兵。同盟和热座的区别只有
+ * `teams` 能表达，所以判据只能是它。
+ *
+ * 这个函数放在 core 而不是 `main.ts`：它是纯判据，`test:rules` 要能直接钉住它。
+ * （`main.ts` 的 `me()` 在前面还要处理教程 / 上帝模式 / 观战 / 联机四层，
+ * 那四层都需要界面状态，留在这边。）
+ */
+export function viewerSeatOf(s: GameState): PlayerId {
+  const humans = seatsOf(s).filter((p) => !isAiSide(s, p));
+  if (humans.length === 1) return humans[0]!;
+  const current = s.current;
+  if (!isAiSide(s, current)) return current;
+  const teams = s.config.level?.seats?.teams;
+  const myTeam = teams?.find((t) => t.includes(current));
+  if (myTeam) {
+    const mate = myTeam.find((p) => !isAiSide(s, p));
+    if (mate) return mate;
+  }
+  return humans[0] ?? 'A';
 }

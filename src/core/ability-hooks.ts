@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
@@ -33,9 +33,6 @@ export const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
   [0, -1],
 ];
-
-/** 燃烧最多叠几层。命中类能力与回合结算共用同一个上限 */
-export const BURN_MAX_LAYERS = 3;
 
 /** 面板上一条算式："指挥光环 +2" */
 export interface StatItem {
@@ -48,14 +45,35 @@ export interface StatItem {
  *
  * 由 rules.ts 注入，而不是让扩展文件去 `import { canStandAt } from './rules.ts'`——
  * rules 引扩展、扩展引 rules，就成了运行时循环依赖。
+ *
+ * ── 2026-12-02：吃坐标的方法多了一个 `board` ──────────────────────────
+ *
+ * 以前签名是 `tileAt(s: GameState, x, y)`——只有 `s`，于是"哪张图"这件事
+ * 要么默认地球（月球上静默错），要么靠调用方塞一个 `c.view`（那张图的替身）。
+ * 两种写法并存，就一定有人选错那个，而且**地球上永远看不出错**。
+ *
+ * 现在 `board` 是**必填**的第二个参数：
+ *
+ *   · 手里有单位 `u` → `api.tileAt(s, boardIdOf(u), x, y)`
+ *   · 在能力/技能里 → `api.tileAt(c.state, c.board, x, y)`
+ *
+ * `boardIdOf` 从 `core/board.ts` 引，单位自己知道自己在哪张图，
+ * 所以这个写法**自己能证明对**，不依赖"是不是碰巧指到了那张图"。
+ *
+ * 为什么 `s` 还留着：这张接口是**单个对象**（`abilityApi`），方法里拿不到
+ * "当前是哪一局"。多传一个 `board` 就够清楚了，为此引入可变全局反而更糟。
+ *
+ * 吃 `Unit` 的那些方法（`tileOf` / `spawnNear` / `isAirborne` …）不用改：
+ * 单位自带 board，它们本来就对。
  */
 export interface AbilityApi {
   utype(s: GameState, id: string): UnitTypeDef;
-  tileAt(s: GameState, x: number, y: number): { terrain: Terrain } | null;
+  /** 某一格的格信息。`board` 必填——见上面接口注释。 */
+  tileAt(s: GameState, board: BoardId, x: number, y: number): { terrain: Terrain } | null;
   distance(a: { x: number; y: number }, b: { x: number; y: number }): number;
   strikeDistance(s: GameState, a: Unit, b: Unit): number;
   /**
-   * 这一格能不能站。
+   * 这一格能不能站（在 `board` 那张图上）。
    *
    * `ignoreUnits: true` 只判地形与层，不管这一格有没有人——
    * 传送这类"一群人同时换位置"的效果必须在**所有人都还没挪过去**的时候校验，
@@ -63,22 +81,25 @@ export interface AbilityApi {
    */
   canStandAt(
     s: GameState,
+    board: BoardId,
     x: number,
     y: number,
     type: string,
     opts?: { ignoreUnits?: boolean },
   ): boolean;
-  freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
+  /** 批量查询同类单位的落点，一旦单位位置改变就要重新创建。 */
+  standTest?(s: GameState, board: BoardId, type: string): (x: number, y: number) => boolean;
   /**
-   * `u` 所在那张图的只读视角。手边没有 ctx（比如就绪检查回调）时用它：
-   * `const view = api.viewOf(s, u)`，之后 `api.tileAt(view, x, y)` 就是对的。
+   * 这个单位在 (x, y) 落点上能不能砸到这座城（蜡像 AI“没单位时打城”用，2026-12-17）。
+   * 规则层实现（`canSiegeAt` 逐格问）——扩展不 import rules.ts（会成环），走这里。
    */
-  viewOf(s: GameState, u: Unit): GameState;
+  canSiegeAt(s: GameState, attacker: Unit, city: City, x: number, y: number): boolean;
+  freeNeighbor(s: GameState, u: Unit, type: string): { x: number; y: number } | null;
   /**
    * `u` 脚下那一格的地形（**按它所在的那张图**取）。
    *
-   * 比 `tileAt(s, u.x, u.y)` 多知道一件事：u 在哪张图。地球之外的图上，
-   * 后者拿到的是"地球上同一坐标"的地形，而且不会报错。
+   * 吃 `Unit` 而不是 `(board, x, y)`：这两种写法里，前者的 board 是
+   * 单位自己带的，扩展开不可能传错。
    */
   tileOf(s: GameState, u: Unit): { terrain: Terrain } | null;
   /**
@@ -104,8 +125,14 @@ export interface AbilityApi {
    * **扩展不该自己往 `extraAbilities` 里塞**：那个字段是永久的，塞进去就再也拿不出来了。
    */
   grantTempAbility(s: GameState, u: Unit, ids: string[], turns: number): void;
-  /** 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格 */
-  patchTerrain(s: GameState, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number): number;
+  /**
+   * 把一片格子临时改成某种地形，`turns` 回合后自动还原；返回实际改了几格。
+   *
+   * `board` 是必填的（2026-12-02 改）：以前只有 `s`，扩展传 `c.view`（可能是
+   * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
+   * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
+   */
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId): number;
   /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
   spawn(
     s: GameState,
@@ -126,18 +153,33 @@ export interface AbilityApi {
   /** 能不能被治疗（机械单位不行） */
   canBeHealed(s: GameState, u: Unit): boolean;
   /**
-   * 贴一层持续状态。
+   * 贴一层持续状态。**扩展贴状态只走这一条路。**
    *
-   * `key` 是**任意已注册的状态 id**：内置的（中毒/灼烧/减速/诅咒/咒缚）和扩展用
-   * `registerStatus` 注册的都算。以前这里写死了 5 个字面量，导致扩展能注册状态
-   * 却贴不上去——注册表对外开着，入口却是关的。
+   * `key` 是**任意已注册的状态 id**：核心的（减速）和各扩展用 `registerStatus`
+   * 注册的都算，例如奇想包的中毒/灼烧/诅咒，修真包的麻痹/定身/迟缓/熔甲，
+   * 黑暗动乱的虚弱。以前这里写死了 5 个字面量，导致扩展能注册状态却贴不上去——
+   * 注册表对外开着，入口却是关的。
    *
-   * 没注册过的 id 会当场抛错，而不是静默什么都不发生：贴错一个名字查起来
-   * 比崩一次难得多。
+   * `s` 是**2026-12-04 补的**（见 `docs/PLAN-T3-PUTSTATUS-STATE.md`）。
+   * 不带它的时候查不了兵种的能力等级免疫（`immuneDebuffTier`），于是
+   * "能不能贴状态"有两个答案：核心贴会判免疫，扩展贴不判。
+   * 现在两边都过 `putStatusOn` 同一道门。
+   *
+   * 判三件事，任一不过就返回 false、什么都不写：
+   *   ① 这条状态注册过没有（没注册**当场抛错**，不静默）；
+   *   ② 目标兵种有没有「免疫 N 级负面」；
+   *   ③ 目标身上有没有「诸邪辟易」这类挡负面的状态。
    *
    * 返回是否真的贴上了（已有同等或更多的回合数时返回 false，战报就不要报了）。
    */
-  putStatus(target: Unit, key: string, turns: number): boolean;
+  putStatus(
+    s: GameState,
+    target: Unit,
+    key: string,
+    turns: number,
+    source?: Unit,
+    sourceAbility?: string,
+  ): boolean;
   /** 点燃一层；返回当前层数，到顶就返回 0 */
   addBurnLayer(target: Unit): number;
   /**
@@ -200,10 +242,12 @@ export interface AbilityApi {
    */
   convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
-  computeDamage(s: GameState, attacker: Unit, defender: any, isCounter?: boolean): number;
+  computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
   splashRadiusOf(s: GameState, u: Unit): number;
   attacksPerTurn(s: GameState, u: Unit): number;
+  /** 单位当前的有效数值（含地形/光环/状态/扩展改甲；2026-12-18 给收容孽蜥第 3 条看目标护甲用） */
+  effectiveStats(s: GameState, u: Unit): { armor: number; atk: number };
   /**
    * 走完整的死亡流程：从棋盘删除、写战报、沉船、触发 onDeath 和 onUnitKilled。
    *
@@ -216,6 +260,9 @@ export interface AbilityApi {
   killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?: string): void;
   /** 摧毁一座城市：变废墟、挤出守军、写战报。幂等（已废墟的再打不生效）。 */
   destroyCity(s: GameState, city: City, attackerOwner: PlayerId): void;
+  sameTeam(s: GameState, a: PlayerId, b: PlayerId): boolean;
+  /** 对城墙造成直伤并在耐久耗尽时结算破城。 */
+  hurtCity(s: GameState, city: City, amount: number, source: Unit, kind?: string): number;
   /** 把这一格记进战斗烈度（供被攻击方下回合闪红） */
   /**
    * 给"战况烈度"记一格。
@@ -225,10 +272,62 @@ export interface AbilityApi {
    * 传了 board 才能保证"在月面放技能不会在地球上画出炸点"。
    */
   noteHeat(s: GameState, x: number, y: number, board?: BoardId): void;
+  unitLayer(s: GameState, u: Unit): UnitLayer;
   isAirborne(s: GameState, u: Unit): boolean;
-  unitsAt(s: GameState, x: number, y: number): Unit[];
+  /**
+   * 这一格上有哪些单位（**只看 `board` 那张图**）。
+   *
+   * 2026-12-02 加了 `board`：原来签名只有 `(s, x, y)`，于是月面上同一个
+   * 坐标站着一个地球单位时，扩展会以为"这格已经有人"——`sky-step`
+   * 就在这上面栽过（上下层的判断被另一个图上的人挡住了）。
+   *
+   * 扩展一律传 `c.board`；手里有单位时传 `boardIdOf(u)`。
+   */
+  unitsAt(s: GameState, board: BoardId, x: number, y: number): Unit[];
   /** 算上扩展规则后的剩余移动力（已扣除 moveSpent） */
   movePower(s: GameState, u: Unit): number;
+  /**
+   * 中途加入一个新席位（2026-12-18 · 席位与回合流转 第 2 步 `addSeat`）。
+   *
+   * **扩展/能力/其他东西统一走这里**——不要各自往 `s.seats` 里 push。
+   * 关卡事件 `{ kind: 'addSeat' }` 也调同一个规则层函数（`rules.ts` 的 `addSeat`）。
+   * 签名和那个一致：`init` 可带 `id/controller/priority/team/color/city`。
+   * 返回 `{ seat, state }`（state 就是传入的 s，只是类型上给回）。
+   */
+  addSeat(s: GameState, init: import('./types.ts').SeatInit): { seat: PlayerId; state: GameState };
+  /**
+   * 收容物认领自己的独立席位（2026-12-18 · 第 3.3 步）。
+   *
+   * 一只收容物生成时调它：找 `@<兵种>` 这个席位，没有就 `addSeat` 开一个，
+   * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
+   * 幂等；已有结果记在 `custom['containment:seat']`。
+   */
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
+  /**
+   * 把一个席位从这一局**拿掉**（2026-12-20，给海鳗记忆修改光环清理空的新阵营用）。
+   *
+   * 和 rules 的 `removeSeat` 同一条规则：只从 `s.seats` 里删 + 刷新记忆，
+   * 不动单位/城（调用方要先确认它们都没了）。开局的 A/B… 和收容物席位不该被清。
+   */
+  removeSeat(s: GameState, id: PlayerId): void;
+  /**
+   * 对局中途开关一条世界规则（2026-12-20 R2 / D 步）。
+   *
+   * `ruleId` 可以是**扩展包 id**（整包开/关）也可以是**包的子条目 id**（只开/关那一条）。
+   * 和 `applyAction` 的 `TOGGLE_RULE` 走**同一套规则**（`planToggleRule`）：
+   *   · 关：该规则的钩子退出，已落地的数值不回滚、`unitTypes` 不动；
+   *   · 开：补 `unitTypes` / 资源、把前置一起打开；**不补跑 `onMatchStart`**；
+   *   · 写一条战报。
+   *
+   * 「权限位」——**只有能力/收容物/规则自己的钩子能调**（它们拿到的是 `c.api`）：
+   *   · 普通单位没有拿到 `AbilityApi` 的路径，所以玩家**不能**靠点单位开关规则；
+   *   · 玩家/事件/测试要开关，走 `TOGGLE_RULE` 动作（也是 `applyAction` 的正规入口）；
+   *   · 这里再要求调用方显式传 `by`：给「这是谁在开关」一个可查的落点——
+   *     基本就是当前行动方 `s.current`，也写进战报。
+   *
+   * 不占回合、不改 `current`；返回是否真的改了（幂等 no-op 返回 false）。
+   */
+  setRuleOn(s: GameState, ruleId: string, on: boolean, by: PlayerId): boolean;
 }
 
 /**
@@ -252,18 +351,23 @@ export type Side = 'attacker' | 'defender';
 export interface HookCtx {
   state: GameState;
   /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
+   * 能力的主人在哪张图。
    *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
+   * ── 2026-12-02：原来是 `view: GameState`（那张图的替身），已删 ────────
    *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
+   * 删它的理由不是"不好用"，是**它和 `state` 长得一模一样**：都有 `.tiles` /
+   * `.w` / `.units`，没有任何东西能拦住"顺手用 state 查格子"。而
+   * `api.tileAt(c.state, x, y)` 在地球上永远是对的，只在月球/空间站上错，
+   * 不报错、不崩，只是结果不对——这类错查起来最贵。
    *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
+   * 现在只有一种写法：
+   *
+   *   api.tileAt(c.board, x, y)
+   *   api.canStandAt(c.board, x, y, type)
+   *
+   * `c.board` 就在手边，不需要再"想起要去拿 view"。
    */
-  view: GameState;
+  board: BoardId;
   /** 能力的主人 */
   self: Unit;
   /** 对面那个；没有对手的场合（面板数值）为 undefined */
@@ -279,18 +383,16 @@ export interface HookCtx {
   /** 面板要显示的算式 */
   items: StatItem[];
   isCounter: boolean;
-  /**
-   * 攻方的**友军真元百分比**加成（0.1 = +10%），由规则层注入。
+  /*
+   * ── 这里原来是 `trueDamagePct`，2026-12-14 删掉了 ──────────────
    *
-   * 为什么不在这层查：`HookCtx` 的消费者里有 `qi-true-damage`，它属于
-   * cultivation 的初始化链上游（packs → hooks → abilities），往上 import
-   * `auras.ts` 会把 ability-registry 一并拉起，而它顶层要遍历 EXPANSIONS——
-   * 结果是启动即炸 "Cannot access 'EXPENSIONS' before initialization"。
-   * 所以规则层算好、注入进来，和 `terrainBonus` 同一个待遇。
+   * 那是核心为**修真真元**单开的一个字段：每一击都要在 `rules.ts` 里查一次
+   * `allyTrueDamagePctOf` 填进来，只为了让"赤炎珠光环能加到真元上"。
    *
-   * 以后再有"丹药临时涨真元"之类，也加在这里，别让能力自己去查。
+   * 真元改回属性之后，修真自己走 `ExpansionHooks.extraTrueDamage`，
+   * 光环从 `TrueDamageAddCtx.allyAuraPct('allyTrueDamagePct')` 拿——
+   * 那个口子对**所有**属性通用，核心不再需要认识"真元加成"这个概念。
    */
-  trueDamagePct?: number;
   /** 对手脚下地形带来的护甲加成，供「穿隙」扣掉 */
   terrainBonus: number;
   /** 已被标记"无视地形掩护"（穿隙），林地之主据此不强加护甲 */
@@ -307,6 +409,28 @@ export interface HookCtx {
  * 这一条让面板预览和 AI 试算可以随便调用它们。
  */
 export interface Staged<C> {
+  /**
+   * **只对城市生效**（野战单位之间不生效）。
+   *
+   * ── 语义（2026-12-14 修正，用户定）──────────────────────────
+   *
+   * 「城市也是一坨血，所有伤害都该照常打上去。」所以这里的默认是
+   * **全部生效**，这个字段是那个方向的**反向特例**：某项加成只符合
+   * "砸城墙"这一种场景时才写它。
+   *
+   * ── 它原来是反的 ────────────────────────────────────────────
+   *
+   * 老字段叫 `againstCity`，判据是 `!cityTarget || h.againstCity`——
+   * 也就是说**攻城时默认全被跳过**，谁想让自己的钩子打城，得逐个加标记。
+   *
+   * 2026-11-30（`3fc32ba4` 统一城墙结算）引入它时只给 `破甲` / `长短皆可`
+   * 两个能力补了标记，其余全漏了：实测 **18 个 damage 钩子里 17 个
+   * 攻城时静默失效**（冲锋 +5、狂暴 ×1.5、追猎 +6、群势 +6、对地 +14 …）。
+   * 那不是设计，是"忘了写"。
+   *
+   * 现在反过来：**默认生效**，只有真要限定在城墙上才写 `onlyVsCity`。
+   */
+  onlyVsCity?: boolean;
   stage: number;
   apply: (c: C) => void;
 }
@@ -359,13 +483,17 @@ export const DAMAGE_STAGE = {
   /** 游骑：拉开 +3，被贴 −3 */
   rangeFlat: 600,
   
-  // 把 600~700 之间切成几段，给未来留空槽 ──
-  postRange: 610,     // 游骑之后、魔法之前
-  postMagic: 650,     // 魔法之后、属性之前
-  postElement: 680,   // 属性之后、同源护壁之前
-
-  /** 同源护壁：同一属性的伤害减半（在属性弱点之后） */
-  elementMul: 700,
+  /*
+   * 游骑之后、魔法之前。
+   *
+   * **防空 / 对空**（`anti-air` / `anti-air-2`）挂在这里：
+   * "先翻倍再减护甲"，所以要排在扣甲之前。
+   *
+   * 2026-12-05 删掉了 `postMagic: 650` / `postElement: 680` / `elementMul: 700`
+   * ——魔法、元素倍率、同源护壁都搬进奇想包了，这三个阶段**一个能力都没挂**，
+   * 留着只会让人以为这里还算魔法。
+   */
+  postRange: 610,
 
   /**
    * 最终伤害倍率：这里改的是"落到自己身上的这一下"（减伤、易伤）。
@@ -467,19 +595,8 @@ export interface SplashHitCtx {
 
 export interface DeathCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 倒下的那个 */
   victim: Unit;
   killer: Unit | undefined;
@@ -516,28 +633,59 @@ export interface DamagedCtx {
  */
 export interface TurnEndCtx {
   state: GameState;
-  /** 自己那张图的只读视角 */
-  view: GameState;
+  /** 自己那张图（2026-12-02：原来是 `view: GameState`，已删） */
+  board: BoardId;
   self: Unit;
   owner: PlayerId;
   api: AbilityApi;
+  /**
+   * 把单位自己的血扣掉（不吃护甲、不触发受伤钩子）。
+   *
+   * 由规则层注入（`runStaged` 那条路会带上它），和扩展层的 `TurnEndCtx.hurt`
+   * 是同一件事——但**能力比扩展早写两年**，那条 ctx 上没有它，所以补在这里。
+   * 归零之后照旧由 `sweepDead` 清场：能力不自己删单位。
+   */
+  hurt: (u: Unit, amount: number) => void;
+}
+
+/**
+ * 「这一回合开过火」的标记：写在单位的 `custom` 口袋里，不占 `Unit` 字段。
+ *
+ * 谁需要它：太空包的「导弹类」——它要区分"我自己打完收的场"（不殉爆）
+ * 和"别人把我打下来的"（要炸），判据就是这一个回合号。
+ *
+ * 为什么放在这个文件、又为什么要核心来记：**"这一回合开过火"是引擎的事实**，
+ * 任何扩展都可能想问；而核心写它的时候不能认识"导弹"这个词。
+ * 所以核心只负责"记一个号"（`markFiredTurn`）和"换回合时抹掉"
+ * （`clearFiredTurn`），至于这个号怎么解释，由扩展自己判。
+ *
+ * 键名带 `firedTurn`：`custom` 是所有扩展共用的一个口袋，名字撞了会互相覆盖。
+ */
+export const FIRED_TURN_KEY = 'firedTurn';
+
+/** 记下"这一回合开过火"（由规则层在攻击结算里调） */
+export function markFiredTurn(u: Unit, turn: number): void {
+  u.custom = { ...(u.custom ?? {}), [FIRED_TURN_KEY]: turn };
+}
+
+/** 读"最后一次开火是哪回合"（没开过火返回 undefined） */
+export function firedTurnOf(u: Unit): number | undefined {
+  const v = u.custom?.[FIRED_TURN_KEY];
+  return typeof v === 'number' ? v : undefined;
+}
+
+/** 换回合时抹掉（由规则层的 `resetUnitsFor` 调） */
+export function clearFiredTurn(u: Unit): void {
+  if (!u.custom || !(FIRED_TURN_KEY in u.custom)) return;
+  const rest = { ...u.custom };
+  delete rest[FIRED_TURN_KEY];
+  u.custom = rest;
 }
 
 export interface KillCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   /** 击杀者（攻方） */
   self: Unit;
   victim: Unit;
@@ -547,19 +695,8 @@ export interface KillCtx {
 
 export interface StrikeCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   target: Unit;
   /** 这一下真打出来的伤害 */
@@ -604,19 +741,8 @@ export interface MagicCtx {
 
 export interface TurnStartCtx {
   state: GameState;
-  /**
-   * **这张图**的只读视角：宽高、格子、单位、城市都只剩 `self` 所在的那一张。
-   *
-   * 契约一句话：**改状态用 `state`，查格子用 `view`**。
-   *
-   * `state.tiles` 永远是地球的（多图之后地球没有并进 `s.boards`，见 board.ts），
-   * 所以 `api.tileAt(c.state, u.x, u.y)` 在地球上恰好对、在任何别的图上都是错的，
-   * 而且不报错。写成 `api.tileAt(c.view, ...)` 就一定对。
-   *
-   * 为什么是"视角"而不是"参数"：绝大多数调用手里都有单位，单位自己知道
-   * 自己在哪张图，调用方不该有机会传错。
-   */
-  view: GameState;
+  /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
+  board: BoardId;
   self: Unit;
   /** 自己的那一方 */
   owner: PlayerId;
@@ -659,6 +785,122 @@ export interface DetectCtx {
   target: Unit;
   api: AbilityApi;
 }
+
+/**
+ * 「状态要不要施加上」的判定上下文（2026-12-19 用户定）。
+ *
+ * 给「信息深度」这类跨规则裁决用的：核心在 `putStatusOn` 里、真正写状态之前，
+ * 问一遍挂了这个钩子的能力（一般是目标身上的「状态抗性」）：
+ * 「这次状态施加，你让不让它生效？」
+ *
+ * 钩子返回：
+ *   · `null`（或 undefined）→ 不表态，核心按它原来的规则（兵种等级免疫 / 诸邪辟邪）走；
+ *   · `true`  → **否决**这次施加（状态不贴上去）；
+ *   · `false` → 放行（硬放行：把目标身上的一般免疫也压掉，这是「更深的能力」要的效果）。
+ *
+ * 为什么是「钩子返回结论、核心照办」：深度比较属于收容物扩展的规则（每条能力各自
+ * 填自己的深度），核心只负责「在施加前问一句、按答案执行」，不认识「信息深度」
+ * 这个字段。没开收容物包时不会挂这个钩子，核心行为和以前完全一样。
+ *
+ * `source` 是「谁在施加」：能拿到就传（比如攻击者、施法者）；拿不到（状态自己
+ * 回合叠的、来源不明的）时为 `undefined`，比较时按信息深度 0 兜底。
+ */
+export interface StatusApplyGateCtx {
+  state: GameState;
+  /** 要被贴状态的那个单位 */
+  target: Unit;
+  /** 哪条状态（已注册的状态 id） */
+  status: string;
+  /** 要贴的回合数（层数） */
+  turns: number;
+  /** 谁在施加（没有来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态施加前」的裁决钩子（2026-12-19 新增，用户定）。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffStatusEffect`），不是挂在 `ExpansionHooks`
+ * 上——这样「哪条能力说了算」才带得上它自己的信息深度。核心在状态真正写进
+ * `unit.status` 之前按顺序问一遍目标身上挂着这个钩子的能力，任何一个返回
+ * `true` 就否决、返回 `false` 就硬放行（见 `StatusApplyGateCtx` 的说明）。
+ *
+ * 目前只有收容物扩展用它（信息深度比较）。本体和别的扩展都不挂，所以它们
+ * 的行为不受影响。
+ */
+export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
+
+/**
+ * 「强制位移前」的裁决上下文（2026-12-19 新增，给孽蜥「空间抗性」这类对策用）。
+ *
+ * 核心要把一个单位**强行搬走**之前（不是它自己走：捕猎把人拖进口袋、口袋脉冲把人
+ * 甩回地球、回归被挤走之类），会先问目标身上挂着 `diffDisplace` 钩子的能力。
+ * 和「状态施加前」是同一套形状：核心只给时机，**该不该被挡由能力自己按信息深度算**。
+ */
+export interface DisplaceGateCtx {
+  state: GameState;
+  /** 要被搬走的那个单位 */
+  target: Unit;
+  /** 谁在搬（没有明确来源时为 undefined → 深度按 0） */
+  source?: Unit;
+  /** 来源那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+  /** 往哪去（目标图 / 坐标；可能还没定，给个大概） */
+  to?: { board?: BoardId; x?: number; y?: number };
+}
+
+/**
+ * 「强制位移前」的裁决钩子。
+ *
+ * 挂在**能力**上（`AbilityHooks.diffDisplace`）。核心在把单位挪走之前问一遍目标
+ * 身上挂着这个钩子的能力：
+ *   · `true`  → **否决**这次位移（单位留在原地）；
+ *   · `false` → 放行（硬放行）；
+ *   · `undefined/null` → 不表态（平手 / 没有这类能力），交回核心自己的逻辑。
+ *
+ * 返回值语义与 `DiffStatusEffectFn` 一致。
+ */
+export type DiffDisplaceFn = (c: DisplaceGateCtx) => boolean | null | undefined;
+
+/**
+ * 「状态成功贴上之后」的钩子上下文（2026-12-19，给孽蜥「负面状态抗性」翻倍用）。
+ *
+ * 和 `StatusApplyGateCtx` 是同一个时机的前后两步：那个在「贴之前」裁决能不能贴，
+ * 这个在「真的贴上去了」之后通知一声。所以它**只会**在状态真的写进 `target.status`
+ * 时被调；被挡下、被免疫掉的不来。
+ */
+export interface StatusAppliedCtx {
+  state: GameState;
+  /** 状态贴到谁身上了 */
+  target: Unit;
+  /** 哪条状态 */
+  status: string;
+  /** 谁在施加（没有来源时为 undefined） */
+  source?: Unit;
+  /** 施加方那条能力的 id（没有来源时为 undefined） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「状态成功贴上之后」的能力钩子。挂在能力上（`AbilityHooks.onStatusApplied`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type StatusAppliedFn = (c: StatusAppliedCtx) => void;
+
+/**
+ * 「强制位移真的发生了」之后的钩子上下文（2026-12-19，给孽蜥「空间抗性」翻倍用）。
+ * 和 `DisplaceGateCtx` 同一形状：那个在搬之前裁决、这个在搬完之后通知（只会
+ * 在被真的搬走时来；被挡下的不会来）。
+ */
+export type DisplacedCtx = DisplaceGateCtx;
+
+/**
+ * 「强制位移之后」的能力钩子（挂在能力上，`AbilityHooks.onDisplaced`）。
+ * 允许写副作用（比如把一条对策的深度翻倍）。
+ */
+export type DisplacedFn = (c: DisplacedCtx) => void;
 
 /**
  * 光环：只写数据，不写代码。
@@ -754,8 +996,28 @@ export interface AuraSpec {
   maxLayers?: number;
 }
 
+/**
+ * 能力可以改的三个基础属性。
+ *
+ * ⚠️ **这里不许出现具体玩法概念的名字**（`magicResistance` 曾经就是，2026-12-05 改掉）。
+ * 这三个键的含义：
+ *   · `ownArmor`     —— 自己身上的护甲（不含地形/光环）
+ *   · `extraResist`  —— **第二道抗性**。核心只知道"有些伤害不吃护甲、只被一个数平减"，
+ *                       至于那个数叫魔抗还是别的，核心不管。现在用它的是奇想包的魔抗。
+ *   · `finalMove`    —— 最终移动力
+ */
+export type BaseStatKey = 'ownArmor' | 'extraResist' | 'finalMove';
+
+export interface BaseStatModifier {
+  label: string;
+  /** 返回 undefined 时能力未生效，也不会产生面板明细。 */
+  modify: (def: UnitTypeDef, unit: Unit, value: number) => number | undefined;
+}
+
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
 export interface AbilityHooks {
+  /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
+  baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
   /**
    * 面板显示用的名字。不写就按属性派生一个兜底名。
    * 数据里写了就用数据的——"将军光环"和"指挥光环"可以各自显示。
@@ -870,6 +1132,14 @@ export interface AbilityHooks {
   moveCostMul?: (c: MoveCostCtx) => number;
   /** 能不能穿过敌军 */
   passThrough?: boolean;
+  /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
+  terrainPhase?: boolean;
+  /**
+   * 两栖：水陆都能待（2026-12-20 巨型海鳗）。
+   * `terrainWalkable` 放行**全部地形**（水/深水/浅水/陆地/桥/城）：海鳗全身水→水下层、
+   * 沾到浅水或陆地→普通层，两种地形都站得住；步耗按规则层口径（每步进入的 n² 格平均）。
+   */
+  amphibious?: boolean;
   /** 能不能掠水（飞行、跳跃） */
   crossesWater?: boolean;
   /** 在不在空中层（能和地面单位同格）。目前只有「飞行」 */
@@ -886,6 +1156,23 @@ export interface AbilityHooks {
   detect?: (c: DetectCtx) => number;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
+   * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
+   * null = 不表态。核心只负责问，不比深度。
+   */
+  diffStatusEffect?: DiffStatusEffectFn;
+  /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
+  diffDisplace?: DiffDisplaceFn;
+  /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
+  onStatusApplied?: StatusAppliedFn;
+  /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */
+  onDisplaced?: DisplacedFn;
+  /**
+   * 免疫不超过此等级的负面状态（1 = 免疫一级 debuff：中毒 / 灼烧 / 减速 / 诅咒；
+   * 咒缚 / 迟缓 / 熔甲等二级及以上负面状态照常生效）。
+   */
+  immuneDebuffTier?: number;
   /** false = 不能被治疗（机械） */
   healable?: boolean;
   /** 不引发反击（先手） */

@@ -1,6 +1,9 @@
+import { earthW, earthH, earthTiles, idxOn, inBoundsOn } from '../query.ts';
+import { EARTH } from '../board.ts';
+import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
-import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isBloodCultivatorType, UNIT_IDS } from './identity.ts';
+import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isSpirit, UNIT_IDS } from './identity.ts';
 import {
   SECT_ID,
   SECT_MASTER_MIN_RANK,
@@ -9,11 +12,20 @@ import {
   sectRecruitStone,
 } from './sect.ts';
 import { regenMana } from './mana.ts';
-import { isStunned, spellBuffsOf } from './spell-statuses.ts';
+import {
+  isStunned,
+  spellStateOf,
+  TI_SHU_STATUS,
+  YU_FENG_STATUS,
+  WAN_ZU_STATUS,
+  PO_SUI_STATUS,
+  TIAN_WAI_STATUS,
+  applySpellState,
+} from './spell-statuses.ts';
 import { marksOf, marksAt } from '../marks.ts';
-import { shieldOf, breakShield } from './skills/shield.ts';
+import { dropItemAction, parseItemActionId, pickUpUnitFormById, releaseItemAction, useItemAction } from '../item-actions.ts';
+import { shieldOf, breakShield, SHIELD_STATUS } from './skills/shield.ts';
 import { reviveMarkOf } from './skills/revive.ts';
-import { applySpellBuffs } from './spell-statuses.ts';
 import { TI_JIE_LING_SHEN_BIND_RADIUS, HUN_DENG_RATIO } from './skills/summon.ts';
 import { DAO_HUA_MO_RAN_LAYERS } from './skills/convert.ts';
 import { knifeMarkOf } from './skills/record.ts';
@@ -23,7 +35,7 @@ import { restoreFromTianyan } from './skills/tianyan.ts';
 import { SILENCE_STATUS } from './legacy-status.ts';
 import { daiTargetOf } from './transfer.ts';
 import { BEETLE_STATUS } from './skills/sequence.ts';
-import { SHADOW_BOARD, SHADOW_DAMAGE, BANISH_KEY, type BanishMark } from './shadow-world.ts';
+import { BANISH_KEY, type BanishMark } from './shadow-world.ts';
 import {
 	giantStuckOf,
 	refreshGiantStuck,
@@ -35,7 +47,7 @@ import {
 import { exchangeMana, qiAt, qiOverlayCells, qiSourceLabel, QI_MAX, stepQiField } from './qi-field.ts';
 import {
   PILLS,
-  addPill,
+  addPillIn,
   furnaceNextTo,
   payForPill,
   pillBrewProblem,
@@ -49,20 +61,26 @@ import {
   SPELLS,
   type SpellDef,
   abandonProblem,
+  activeLibrariesOf,
+  bookItemDef,
+  bookItemId,
   forgetProblem,
   forgetSpell,
   isResearched,
   knownSpells,
+  libraryBookShelf,
+  libraryHoldingBook,
   libraryNextTo,
   researchCostOf,
   researchProblem,
-  researchedOf,
   silentPavilionNextTo,
+  spellIdOfBook,
   spellLearnProblem,
   spellOf,
   spellSlotsOf,
   teachSpell,
 } from './spells.ts';
+import { addItem, canAddItem, itemsOf, removeItem } from '../items.ts';
 import {
   ARTIFACT_MOVE_MUL,
   artifactArmorBonus,
@@ -80,9 +98,12 @@ import {
   moveModifier,
   swordMul,
   SWORD_BASE_MUL,
-  calcKillExp
+  addDrill,
+  digestDrill,
+  trueDamageTotalOf,
+  trueDamageWithMods,
 } from './stats.ts';
-import { getCultivationPanelLines } from './panel.ts';
+import { getCultivationPanelLines, cultivationStatCells } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
 import { MINE_MOUNTAIN_STONE_BONUS } from './units.ts';
 import { anomalyCellsFor, clearAnomaliesOfOthers } from './abilities/anomaly.ts';
@@ -90,7 +111,7 @@ import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
 // query.ts 只 import type，不会和 rules.ts 形成环。
-import { distBetweenUnits, idx, inBounds, underConstruction, coversTile } from '../query.ts';
+import { distBetweenUnits, underConstruction, coversTile } from '../query.ts';
 
 /**
  * 写一条**公开**战报。
@@ -149,6 +170,19 @@ function spellSearchOf(sp: SpellDef): string {
 }
 
 export const CULTIVATION_HOOKS: ExpansionHooks = {
+  /**
+   * 属性网格里加一格「真元」（2026-12-14）。
+   *
+   * 真元是属性，就该和生命、移动力、攻击/护甲排在一起；
+   * 原来它只是说明区的一行字（"每次攻击附带 26 点…"），
+   * 玩家扫面板时根本抓不到。
+   *
+   * ⚠️ 和上面 `getUnitPanelLines` 里那段"真元不再写在这里"是**一对**：
+   * 挪进格子之后，说明区那行字已经删了。别两头都写。
+   */
+  getUnitStatCells: ({ state, unit, auraPct }) =>
+    cultivationStatCells(state, unit, auraPct('allyTrueDamagePct')),
+
 	// 1. 击杀敌人获得历练（规则在 stats.ts，这里只管读写额度）
 	//
 	// 额度记在击杀者身上（custom.killExpThisTurn），随存档走。
@@ -321,43 +355,128 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (ownerRec?.snap[c.victim.id]) delete ownerRec.snap[c.victim.id];
 		}
 
-		const killer = c.killer;
 		/*
-		 * 化身分神：分身杀的人，修为归本体。
+		 * ── 击杀不再直接给修为（2026-12-14）────────────────────────
 		 *
-		 * 分身本身不是修士（它是另一类兵种），所以下面那条"杀敌加修为"不会给它。
-		 * 这里把功劳转回本体——否则"造个分身去砍人"等于把经验扔了，
+		 * 旧版在这里发"击杀历练"：三张表（境界系数 / atk 门槛 / 每回合封顶）
+		 * 一起决定给多少，6 级起归零、7 级之后彻底不给。
+		 *
+		 * 现在修为只从「消化历练」来（见 `onDealDamage` 和回合开始那一段），
+		 * **打死人这件事本身不产生任何数值**——伤害已经在打的过程中记过了，
+		 * 再给一份就是双通道。
+		 *
+		 * 分身（`cloneOf`）的功劳转移也一并删掉：它当初存在只是为了把
+		 * "击杀经验"转回本体，现在伤害发生在分身出手的那一刻，
+		 * `onDealDamage` 的 `attacker` 就是分身，转给谁需要在那边处理。
+		 */
+	},
+
+	/**
+	 * 战斗历练：**打出伤害就攒**（2026-12-14 重写）。
+	 *
+	 * ── 为什么挂在伤害上，不挂在击杀上 ────────────────────────────
+	 *
+	 * 用户要的机制是"战斗造成伤害会获得历练值"。挂在击杀上有两个毛病：
+	 *   · 打残一个高血量单位（最费劲的事）却一点不给；
+	 *   · AOE 一次打死五个拿一笔，而一刀一刀磨死一个拿零笔。
+	 * 挂在伤害上，付出的劳动和收获就成正比了。
+	 *
+	 * ── 这里只管往仓库里放，不管升级 ────────────────────────────
+	 *
+	 * 攒进来只是"原料到货"。修为要等自己回合开始"消化"那一步
+	 * （见下面 `turnStart` 里的 `digestDrill`）——这样升级速度由
+	 * "每回合能消化多少"决定，不由"这一回合杀了多少"决定。
+	 */
+	onDealDamage: (c) => {
+		/*
+		 * 化身分神：分身打出来的伤害，历练归本体。
+		 *
+		 * 分身不是修士（另一类兵种），下面那条"是修士才攒"会把它挡掉。
+		 * 但它的伤害是真打出去的——不转给本体就等于"造个分身去砍人"白砍，
 		 * 玩家会本能地觉得亏。
 		 */
-		const cloneOf = killer?.custom?.['cloneOf'] as string | undefined;
-		if (killer && cloneOf) {
-			const owner = c.state.units.find((u) => u.id === cloneOf);
-			if (owner && isCultivatorUnit(c.state, owner)) {
-				const victimAtk = c.state.unitTypes[c.victim.type]?.atk ?? 0;
-				const gain = calcKillExp(owner, 0, victimAtk);
-				if (gain > 0) addExp(owner, c.state, gain);
-			}
-			return;
-		}
-
-		if (!killer || !isCultivatorUnit(c.state, killer)) return;
-		// 魔修不吃击杀历练：它的修为全部来自「血祭」，那条路已经绕过了每回合上限。
-		// 再叠一份击杀经验就是双通道，升级节奏会直接翻倍（见 skills/blood-rite.ts）。
-		if (isBloodCultivatorType(killer.type)) return;
-
-		// 目标基础攻击力：不看造价、不看等级（召唤物没造价，英雄没等级）
-		const victimAtk = c.state.unitTypes[c.victim.type]?.atk ?? 0;
-
-		const prev = killer.custom ?? {};
-		const used = prev['killExpTurn'] === c.state.turn ? ((prev['killExpThisTurn'] as number) ?? 0) : 0;
-		const gain = calcKillExp(killer, used, victimAtk);
-
-		// 不值得一战 / 额度用光：不写任何东西，免得 custom 天天被无意义地重写
-		if (gain <= 0) return;
-
-		killer.custom = { ...prev, killExpTurn: c.state.turn, killExpThisTurn: used + gain };
-		addExp(killer, c.state, gain);
+		const cloneOf = c.attacker.custom?.['cloneOf'] as string | undefined;
+		const earner = cloneOf
+			? c.state.units.find((u) => u.id === cloneOf)
+			: c.attacker;
+		if (!earner || !isCultivatorUnit(c.state, earner)) return;
+		/*
+		 * 灵体不攒历练：它是死后逃出来的魂光，本来就没有"肉体去历练"这回事，
+		 * 而且它的所有数值都是打折的（见 `isSpirit` 那一套）。
+		 * 但**已经存在的仓库不清空**——灵体重生回肉身之后接着消化，
+		 * 这是"宿慧犹在"该有的样子。
+		 */
+		if (isSpirit(earner)) return;
+		addDrill(earner, c.damage);
 	},
+
+	/**
+	 * 真元：**在真实伤害层追加一段**（2026-12-14 从能力改成属性）。
+	 *
+	 * ── 为什么走这个钩子，不走能力 ──────────────────────────────
+	 *
+	 * 真元本来是"每个兵天生带的一项属性"（用户：境界提升都是加属性，
+	 * 真元也是属性之一，只是当年没沙盒才做成能力）。做成能力有三个副作用：
+	 * 规则书数值印一列、能力又印一条；自定义兵种时多看到一个"要不要带真元"；
+	 * 核心为了把光环传进去专门开了个 `HookCtx.trueDamagePct` 字段。
+	 *
+	 * `extraTrueDamage` 这个口子当初就是**为了真元**加的——它的注释原文：
+	 * 「像修真真元、黑暗动乱暗蚀这种『某个兵天生带的、非技能性质的』额外伤害，
+	 * 只能被迫做成一条能力……这个钩子给它们一条不走能力的路」。
+	 *
+	 * ── 算的是什么 ──────────────────────────────────────────────
+	 *
+	 *   真元 = (兵种基础值 + 境界修正) × 光环倍率
+	 *
+	 * 三项分别对应属性那三段：
+	 *   ① `trueDamageBaseOf`  —— 兵种 `traits['cultivation:trueDamage']`（修士写 0）
+	 *   ② `trueDamageOf`      —— 境界给的（`trueDamageForRank`，体修再 × 系数）
+	 *   ③ `allyTrueDamagePctOf` —— 赤炎珠那类光环，取最强一条不叠乘
+	 *
+	 * ── 光环为什么在这里查，而不是核心注入 ────────────────────
+	 *
+	 * 以前核心在 `computeDamage` 里每一击都填一次 `trueDamagePct`，
+	 * 就为了让这个光环能生效——那是一条只服务修真的通道。
+	 * 现在修真自己查：核心不再需要认识"真元加成"这个概念。
+	 */
+	extraTrueDamage: (c) => {
+		if (!isCultivatorUnit(c.state, c.attacker)) return c.damage;
+		/*
+		 * 攻城**照常吃真元**（2026-12-14 用户定的语义修正）。
+		 *
+		 * ── 之前为什么没有 ────────────────────────────────────────
+		 *
+		 * 它走的是能力钩子，而 `bindHooks` 的老判据是
+		 * `!cityTarget || h.againstCity`——**攻城时默认跳过所有钩子**，
+		 * 那条能力没写 `againstCity`，于是攻城不加真元。
+		 * 搬过来时我把它当"既有行为"原样保留了，尺子也证实了（差 7 点）。
+		 *
+		 * 但用户指出这是读错了字段的意思：城市也是一坨血，所有伤害都该照常
+		 * 打上去；`againstCity` 的原意是"**只能**作用于城市"。
+		 * 现在 core 那边已经改成默认全生效（`onlyVsCity` 才是特例），
+		 * 所以这里不再需要任何"是不是城"的判断——**什么都加**。
+		 */
+		const base = trueDamageTotalOf(c.state, c.attacker);
+		if (base <= 0) return c.damage;
+		/*
+		 * 光环：赤炎珠那类「友军真元 +N%」，取最强的一条不叠乘。
+		 *
+		 * ⚠️ **不能静态 import `auras.ts`**（实测炸
+		 * `Cannot access 'EXPANSIONS' before initialization`）：
+		 * `auras.ts` → `ability-registry` → 顶层遍历 `EXPANSIONS`，
+		 * 那一刻注册表还没建好。
+		 *
+		 * 所以走核心递进来的 `allyAuraPct`：**和 `hasAbility` 是同一个模式**
+		 * （`rules.ts` → `expansions.ts` 这条链没法反向 import，就把要问的
+		 * 那件事当函数递进来）。核心不知道"真元"是什么，只知道
+		 * "有一条叫 allyTrueDamagePct 的光环值"——这比原来那个
+		 * 专用的 `trueDamagePct` 字段通用得多：以后别的属性要加光环，
+		 * 用的是同一个口子。
+		 */
+		const pct = c.allyAuraPct?.('allyTrueDamagePct') ?? 0;
+		return c.damage + trueDamageWithMods(base, pct);
+	},
+
 	/*
 	 * 族 7（攻击附加）的结算点：血真的掉了之后，看施法者身上有没有"待结算"。
 	 *
@@ -459,16 +578,21 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
      *     按 ×3 去算攻城和反击，而那两条走的是别的钩子。
      *   · 御风术加的是"本回合移动格数"，只有伤害结算这一拍才知道要不要加。
      */
-    const buff = spellBuffsOf(attacker);
-    if (buff.atkMul) out = Math.floor(out * buff.atkMul);
-    if (buff.wind) out += attacker.moveSpent ?? 0;
+    /*
+     * 2026-12-04 第 6 步：法术加成改成"每门法术一条状态"。
+     * 倍率类和依赖场况的加成表达不成 `StatusDef` 的通用钩子，
+     * 就继续在这里读——**核心不认识这些法术**。
+     */
+    const tiShu = spellStateOf(attacker, TI_SHU_STATUS);
+    if (tiShu?.atkMul) out = Math.floor(out * tiShu.atkMul);
+    if (spellStateOf(attacker, YU_FENG_STATUS)) out += attacker.moveSpent ?? 0;
     /*
      * 万族之劫：麾下有几种兵，就多几分攻击。
      *
      * 数的是**兵种种类**而不是个数：按个数给会让"爆兵"变成唯一解，
      * 而这条法术的意象是"万族来朝"——凑齐各族比堆同一族更契合。
      */
-    if (buff.legion) {
+    if (spellStateOf(attacker, WAN_ZU_STATUS)) {
       const kinds = new Set<string>();
       for (const u of state.units) {
         if (u.owner === attacker.owner && u.hp > 0) kinds.add(u.type);
@@ -519,8 +643,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			breakShield(victim);
 			return amount;
 		}
-		// 没碎：改 shield.hp 本身（同一个对象，写回 custom 保持一致）
-		victim.custom = { ...(victim.custom ?? {}), shield: { ...sh, hp: sh.hp - amount } };
+		/*
+		 * 没碎：把新盾值写回**同一条状态的数据**。
+		 *
+		 * 2026-12-04 第 6 步：原来是写回 `custom.shield`，现在写 `statusData`。
+		 * 键就是状态 id `spell-shield`——数据跟着状态走，盾碎了状态没了，
+		 * 数据自然读不到，不需要额外清理。
+		 */
+		victim.statusData = { ...(victim.statusData ?? {}), [SHIELD_STATUS]: { ...sh, hp: sh.hp - amount } };
 		return amount;
 	},
 	// 射程修正
@@ -553,8 +683,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 
 	modifyRange: ({ state, unit, range }) => {
 		if (!isCultivatorUnit(state, unit)) return range;
-		// 灵目术的 +N 格（走 buff，不走兵种表）
-		return range + RangeModifier(unit) + (spellBuffsOf(unit).range ?? 0);
+		/*
+		 * 灵目术 / 破碎虚空的射程加成**不在这里**：它们是状态
+		 * `spell-ling-mu` / `spell-po-sui`，由 `StatusDef.modifyRange` 算，
+		 * 引擎会在扩展钩子**之前**调一次。这里只管境界带的 `RangeModifier`。
+		 *
+		 * 两边都写就会算两次——2026-12-04 第 6 步踩过（体术 ×3 被乘两次）。
+		 */
+		return range + RangeModifier(unit);
 	},
 	// ── 额外视野：异象点亮的那一格 ──────────────────
 	// 这是**纯函数**，会被寻路、威胁圈、记忆刷新反复调用，所以
@@ -593,7 +729,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	// 视野修正
 	modifyVision: ({ state, unit, base }) => {
 		if (!unit || !isCultivatorUnit(state, unit)) return base;
-		return Math.max(1, base + VisionModifier(unit) + (spellBuffsOf(unit).vision ?? 0));
+		// 灵目术的视野加成走 `StatusDef.modifyVision`（状态自己做），这里只管境界
+		return Math.max(1, base + VisionModifier(unit));
 	},
 	// 攻击次数
 	modifyAttacks: ({ state, unit, attacks }) => {
@@ -601,10 +738,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       return (unit.custom?.burstCharges as number) ?? 0;
     }
 		if (isCultivatorUnit(state, unit)) {
-		  const buff = spellBuffsOf(unit);
-		  let out = attacks + attTimesModifier(unit) + (buff.attacks ?? 0);
-		  // 破碎虚空：这一回合的攻击次数翻倍（先加后乘，"多打一次"也会被翻）
-		  if (buff.attacksMul) out = Math.floor(out * buff.attacksMul);
+		  /*
+		   * 天魔解体的「攻击次数 +1」**不在这里**，由 `StatusDef.modifyAttacks`
+		   * 算（引擎在扩展钩子之后调）。这里只剩破碎虚空的 ×2：
+		   * 倍率不是加减法，`StatusDef.modifyAttacks` 只做加减，所以留在这。
+		   */
+		  let out = attacks + attTimesModifier(unit);
+		  if (spellStateOf(unit, PO_SUI_STATUS)) out = Math.floor(out * 2);
 		  return out;
     }
     return attacks;
@@ -612,7 +752,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	// 溅射半径
 	modifySplash: ({ state, attacker, splash }) => {
 		if (!isCultivatorUnit(state, attacker)) return splash;
-		return splash + SplashModifier(attacker) + (spellBuffsOf(attacker).splash ?? 0);
+		// 天魔解体的溅射加成走 `StatusDef.modifySplash`（状态自己做），这里只管境界
+		return splash + SplashModifier(attacker);
 	},
 	// 移动修正
 	modifyMove: ({ state, unit, move, visionOf }) => {
@@ -634,8 +775,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 那是另一种法术（封印）的语义。
 		 */
 		if (giantStuckOf(unit)) return 0;
-		// 天魔解体的移动力加成也走 buff（「大幅提升移动速度」）
-		return move + moveModifier(unit) + (spellBuffsOf(unit).move ?? 0);
+		// 天魔解体 / 天外飞仙的移动加成走 `StatusDef.modifyMove`（状态自己做）
+		return move + moveModifier(unit);
 	},
   modifyYield: ({ state, unit, yields }) => {
     if (unit.type !== UNIT_IDS.SPIRIT_MINE) return yields;
@@ -647,8 +788,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 必须显式判边界：直接写 (y+dy)*w+(x+dx) 的话，x 越界会绕到相邻行的
       // 另一头——灵矿站在最左列时，会把**上一行最右格**的山当成自己旁边，
       // 白拿 2 灵石（实测过）。
-      if (!inBounds(state, nx, ny)) continue;
-      const tile = state.tiles[idx(state, nx, ny)];
+      if (!inBoundsOn(state, EARTH, nx, ny)) continue;
+      const tile = earthTiles(state)[idxOn(state, EARTH, nx, ny)];
       if (tile && tile.terrain === 'mountain') {
         mountainCount++;
       }
@@ -766,6 +907,11 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		const slots = spellSlotsOf(unit);
 		const known = knownSpells(unit);
 
+		/*
+		 * 研读要站在**贴着藏经阁的宗门大殿**旁边（用户口径：
+		 * 到藏经阁相邻的宗门大殿的相邻格子上学习）。原来只看"贴藏经阁"，现在多了一道
+		 * 位置闸；`spellLearnProblem` 里也判同一份（按钮灰不灰 / 放不放行一个口径）。
+		 */
 		if (libraryNextTo(state, unit)) {
 			for (const sp of SPELLS) {
 				if (known.some((sk) => sk.id === sp.skill.id)) continue;
@@ -782,7 +928,39 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				});
 			}
 		}
+		/* 书在藏经阁里但修士只贴阁不贴殿：也要能让玩家看到「研读」按钮（灰着写原因 "要站在宗门大殿旁边研读"）。
+		 * 现在只在对的站位列出去——先按原来的列（贴着阁），上面那条已经做了。 */
 
+		/* 藏书取放：贴藏经阁可以取书进背包，背包有书时可以放回书架 */
+		const libNear = libraryNextTo(state, unit);
+		if (libNear) {
+			for (const it of itemsOf(libNear)) {
+				if (it.slot !== 'book') continue;
+				const sp = spellOf(spellIdOfBook(it.id) ?? '');
+				if (!sp) continue;
+				if (known.some((sk) => sk.id === sp.skill.id)) continue;
+				out.push({
+					id: `take-book:${sp.skill.id}`,
+					group: '藏书',
+					label: `取阅《${sp.skill.name}》`,
+					detail: '把这本书从藏经阁带进自己背包（占一个藏书位，离开藏经阁也带着）',
+					note: `法术位 ${known.length} / ${slots}`,
+				});
+			}
+		}
+		for (const it of itemsOf(unit)) {
+			if (it.slot !== 'book') continue;
+			const sp = spellOf(spellIdOfBook(it.id) ?? '');
+			if (!sp) continue;
+			out.push({
+				id: `put-book:${sp.skill.id}`,
+				group: '藏书',
+				label: `归还《${sp.skill.name}》`,
+				detail: '把这本书放回贴着的藏经阁书架',
+				disabled: !libNear,
+				note: libNear ? `法术位 ${known.length} / ${slots}` : '要站在藏经阁旁边',
+			});
+		}
 		if (silentPavilionNextTo(state, unit)) {
 			for (const sk of known) {
 				const sp = spellOf(sk.id);
@@ -811,20 +989,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * 也正因为这样，敌方看不到这一组按钮——`unitActions` 只对本人调用，
 		 * 而数量在视图层已经被 `redactUnit` 抹掉了。
 		 */
-		const bag = pillsOf(unit);
-		for (const pill of PILLS) {
-			const n = bag[pill.id] ?? 0;
-			if (n <= 0) continue;
-			const problem = pillUseProblem(state, unit, pill);
-			out.push({
-				id: `use:${pill.id}`,
-				group: '服用',
-				label: `服下「${pill.name}」`,
-				detail: pill.summary,
-				disabled: !!problem,
-				note: problem ?? `还有 ${n} 颗`,
-			});
-		}
+		/*
+		 * **「服用」不再在这里列**——
+		 * 「两个专用面板（修真丹药列表、装甲块）也收进背包页」（用户拍板）：丹药已经住在
+		 * `Unit.items` 里，由侧栏「背包 / 装备」页的 `use:i<uid>` 按钮吃（`useItemAction`
+		 * → `ItemDef.onUse` → `apply`），可用性原因由 `ItemDef.useProblem` 给。
+		 * 这里只留「炼丹」等非物品动作。
+		 * （老的 `use:<丹药id>` 动作仍由 `onUnitAction` 认——老存档 / 回放兼容。）
+		 */
 
 		// 炼丹：站在炉子旁边才列。三颗都列出来（钱不够就灰着写原因），
 		// 和炼器炉"看得见目标"同一口径。
@@ -844,14 +1016,58 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return out;
 	},
 	onUnitAction: ({ state, unit, actionId }) => {
-		const m = /^(learn|research|abandon|forget|use|brew):(.+)$/.exec(actionId);
+		/*
+		 * `use:i<数字>` / `drop:i<数字>` 是**核心的通用物品动作**，
+		 * 修文的 `UNIT_ACTION` 由核心在扩展之前分流到这里；这里再接一次是为了
+		 * 走 `CULTIVATION_HOOKS.onUnitAction` 直接调用的测试（单元测试不过规则层）。
+		 */
+		const coreItem = parseItemActionId(actionId);
+		if (coreItem) {
+			if (coreItem.kind === 'use') return useItemAction(state, unit, coreItem.uid);
+			if (coreItem.kind === 'release') return releaseItemAction(state, unit, coreItem.uid);
+			if (coreItem.kind === 'pickup-unit') return pickUpUnitFormById(state, unit, coreItem.unitId);
+			return dropItemAction(state, unit, coreItem.uid);
+		}
+		const m = /^(learn|research|abandon|forget|take-book|put-book|use|brew):(.+)$/.exec(actionId);
 		if (!m) return `认不出这个操作：${actionId}`;
 		const kind = m[1]!;
 
 		/*
 		 * 丹药先分流：`use:` / `brew:` 后面是 **PillDef 的 id**，不是法术 id。
 		 * 混在下面那句 `spellOf` 里会被当成"没有这门法术"全拦掉。
+		 *
+		 * `use:<丹药id>` 已不在 `unitActions` 里列按钮了
+		 * （服用按钮收进背包页的 `use:i<uid>`）；但老存档 / 回放 / 老测试还发这个动作，
+		 * 下面 `onUnitAction` 仍认它，保持兼容。
 		 */
+		if (kind === 'take-book' || kind === 'put-book') {
+			const sp = spellOf(m[2]!);
+			if (!sp) return '没有这门法术';
+			if (kind === 'take-book') {
+				const lib = libraryNextTo(state, unit);
+				if (!lib) return '要站在藏经阁旁边才能取书';
+				const inst = itemsOf(lib).find((it) => it.id === bookItemId(sp.skill.id));
+				if (!inst) return `藏经阁里没有《${sp.skill.name}》`;
+				const room = canAddItem(state, unit, bookItemDef(sp));
+				if (room) return room;
+				removeItem(lib, inst.uid);
+				const r = addItem(state, unit, bookItemId(sp.skill.id), { slot: 'book' });
+				if (typeof r === 'string') return r;
+				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}从藏经阁取走《${sp.skill.name}》`);
+				return null;
+			}
+			const inst = itemsOf(unit).find((it) => it.id === bookItemId(sp.skill.id));
+			if (!inst) return `背包里没有《${sp.skill.name}》`;
+			const lib = libraryNextTo(state, unit);
+			if (!lib) return '要站在藏经阁旁边才能放回书架（可以用「放下」丢在脚下）';
+			const room = canAddItem(state, lib, bookItemDef(sp));
+			if (room) return room;
+			removeItem(unit, inst.uid);
+			const r = addItem(state, lib, bookItemId(sp.skill.id), { slot: 'book' });
+			if (typeof r === 'string') return r;
+			push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}把《${sp.skill.name}》放回藏经阁`);
+			return null;
+		}
 		if (kind === 'use' || kind === 'brew') {
 			const pill = pillOf(m[2]!);
 			if (!pill) return '没有这种丹药';
@@ -873,7 +1089,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			const problem = pillBrewProblem(state, unit.owner, unit, pill);
 			if (problem) return problem;
 			payForPill(state, unit.owner, pill);
-			addPill(unit, pill.id);
+			addPillIn(state, unit, pill.id);
 			push(
 				state,
 				unit.owner,
@@ -910,34 +1126,42 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (problem) return problem;
 			const cost = researchCostOf(spell);
 			addRes(state.players[unit.owner], SPIRIT_STONE, -cost);
-			const list = ((state.researched ??= {})[unit.owner] ??= []);
-			list.push(spell.skill.id);
-			push(state, unit.owner, `宗门大殿研发出法术「${spell.skill.name}」（耗 ${cost} 灵石）`);
+			/* 研发成功 = 产出一件「藏书」放进贴宗门的藏经阁书架（`book` 槽） */
+			const shelves = activeLibrariesOf(state, unit.owner);
+			const lib = shelves.find((b) => libraryBookShelf(state, b).used < libraryBookShelf(state, b).cap);
+			if (!lib) {
+				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
+				return '藏经阁的书架满了';
+			}
+			const item = addItem(state, lib, bookItemId(spell.skill.id), { slot: 'book' });
+			if (typeof item === 'string') {
+				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
+				return item;
+			}
+			push(state, unit.owner, `宗门大殿研发出法术「${spell.skill.name}」，藏书已放入藏经阁（耗 ${cost} 灵石）`);
 			return null;
 		}
 
 		const problem = abandonProblem(state, unit.owner, spell);
 		if (problem) return problem;
-		const list = researchedOf(state, unit.owner).filter((id) => id !== spell.skill.id);
-		(state.researched ??= {})[unit.owner] = list;
-		push(state, unit.owner, `宗门大殿遗弃了法术「${spell.skill.name}」，研发额度已腾出`);
+		const lib = libraryHoldingBook(state, unit.owner, spell.skill.id);
+		const inst = lib ? itemsOf(lib).find((it) => it.id === bookItemId(spell.skill.id)) : undefined;
+		if (!lib || !inst) return `「${spell.skill.name}」的藏书不在藏经阁里`;
+		removeItem(lib, inst.uid);
+		push(state, unit.owner, `宗门大殿遗弃了法术「${spell.skill.name}」，藏书已下架，研发额度已腾出`);
 		return null;
 	},
 	/*
 	 * 隐藏信息：丹药是"藏起来的实力"，敌方数不出你兜里还有几颗。
 	 *
-	 * **只抹 `custom.pills`**，别的一概不动：境界、灵力这些本来就该看得见
-	 * （面板要显示"3 期剑修"，不然连该怕谁都不知道）。buff 也不抹——
+	 * 起丹药住在 `Unit.items`（`visible:'never'`），对手视图的
+	 * `fog.ts → redactItems` 已经逐件按 `visible` 整件抹掉——这里不再碰 `custom`。
+	 * 境界、灵力本来就该看得见（面板要显示"3 期剑修"）；buff 也不抹——
 	 * 药力是**结果**，藏不住，这正是"看得见吃了药、看不见还有几颗"的分界。
 	 *
-	 * 只对非本人调用（fog.ts 保证），所以这里不用再判 viewer。
+	 * 留这条注释而不是删字段：老存档读进来时 `custom.pills` 会被迁移搬走（v16），
+	 * 万一还有漏网的，这条钩子（不在了）也不会把别的东西动掉。
 	 */
-	redactUnit: ({ unit }) => {
-		if (!unit.custom || !('pills' in unit.custom)) return;
-		const next = { ...unit.custom };
-		delete next.pills;
-		unit.custom = next;
-	},
 	// ── 回合开始：寿元判定 + 打坐 ──────────────────
 	onTurnStart: ({ state, player, api }) => {
 		/*
@@ -1000,7 +1224,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				u.custom = { ...(u.custom ?? {}), rankOverride: best };
 				const vision = Math.max(
 					1,
-					(state.unitTypes[u.type]?.vision ?? 0) + VisionModifier(u) + (spellBuffsOf(u).vision ?? 0),
+					(state.unitTypes[u.type]?.vision ?? 0) + VisionModifier(u),
 				);
 				let maxEnemy = 0;
 				for (const e of state.units) {
@@ -1064,7 +1288,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				const taken = state.units.some(
 					(o) => o.id !== u.id && o.hp > 0 && coversTile(state, o, step.x, step.y),
 				);
-				if (!taken && api.canStandAt(state, step.x, step.y, u.type, { ignoreUnits: true })) {
+				if (!taken && api.canStandAt(state, boardIdOf(u), step.x, step.y, u.type, { ignoreUnits: true })) {
 					u.x = step.x;
 					u.y = step.y;
 					api.pushLog(state, player, `缩地成寸：${unitNameOf(state, u)} 一步踏到 (${step.x},${step.y})`);
@@ -1077,7 +1301,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				const rest = { ...(u.custom ?? {}) };
 				delete rest['feiXianCharge'];
 				u.custom = rest;
-				applySpellBuffs(u, 1, { move: 99 });
+				applySpellState(state, u, TIAN_WAI_STATUS, 1, { move: 99 });
 				api.pushLog(state, player, `天外飞仙：${unitNameOf(state, u)} 这一回合可一步千里`);
 			}
 
@@ -1087,9 +1311,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			 * 取模会被"hook 在加一之前还是之后跑"这种细节坑到：只要有一次
 			 * 跳过了 5 的倍数，那一个周期的检定就永远丢了。记下已检定的批次，
 			 * 跨过新的批次就检定一次，早晚都不漏。
+			 *
+			 * 2026-12-18 第 8 节：批次按**轮**（`state.round`，走完一圈才 +1）算，
+			 * 不再用行动序号 `state.turn`——3 人局下「5 回合」会变成 1.6 轮。
 			 */
 			if (((u.status?.[BEETLE_STATUS] ?? 0) as number) > 0) {
-				const bucket = Math.floor(state.turn / 5);
+				const bucket = Math.floor((state.round ?? 0) / 5);
 				const last = Number(u.custom?.['beetleBucket'] ?? 0);
 				if (bucket > last) {
 					const gain = Number(u.custom?.['beetleExp'] ?? 15);
@@ -1109,13 +1336,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		for (const u of [...state.units]) {
 			if (u.hp <= 0 || u.owner !== player) continue;
 
-			if ((u.board ?? 'earth') === SHADOW_BOARD) {
-				api.hurt(state, u, SHADOW_DAMAGE, {
-					attrition: true,
-					logText: `阴影乱流撕扯：${unitNameOf(state, u)} 受到 ${SHADOW_DAMAGE} 点伤害`,
-				});
-				if (u.hp <= 0) continue;
-			}
+			/*
+			 * 2026-12-20 R1 / E 步：阴影乱流的「每回合掉血」从这段手扫挪到了
+			 * `shadow` 地形自己的 `hooks.onTurnStart`（见 cultivation-packs.ts）——
+			 * 地形效果归地形定义管，这里不再点名 SHADOW_BOARD。
+			 * 「放逐到期自己爬回来」仍在这里（那是放逐状态的事、不是地形的事）。
+			 */
 
 			const ban = u.custom?.[BANISH_KEY] as BanishMark | undefined;
 			if (ban) {
@@ -1243,6 +1469,41 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 看不见棋盘上有没有宗门，改进它就得把 GameState 塞进去（或做缓存），
       // 而缓存会过期——师父一走加成还挂着，玩家根本没法验证规则。
       addExp(u, state, getExpGrowth(u) * sectLegacyMul(state, u));
+
+      /*
+       * ── 消化历练（2026-12-14）───────────────────────────────────
+       *
+       * 把仓库里攒的历练转成修为。**这一步才是战斗真正换来升级的地方**——
+       * 打的时候只是往仓库里放原料（见 `onDealDamage`），
+       * 每到自己的回合才把原料变成修为。
+       *
+       * ── 为什么挨着打坐放 ──────────────────────────────────────
+       *
+       * 两者都是"这个单位每回合自动获得的成长"，同一个性质、同一个时机，
+       * 放在一起玩家算账最清楚：本回合 = 打坐 + 消化。
+       * 而且它必须在 `addExp(打坐)` **之后**——否则一次 `addExp` 里
+       * 同时进两笔，跨级判定会只看最后一次，容易少升一级。
+       *
+       * ── 魔修也吃这一条 ────────────────────────────────────────
+       *
+       * 旧版魔修"不吃击杀历练"，因为那会和血祭的每回合上限打架。
+       * 现在不会了：魔修的转化效率是 0.5（`drillConvOf`），
+       * 而消化上限对所有人都一样，血祭照旧是另一条独立的路。
+       * 这两个数相乘就是他的上限，天然咬合，不需要"整个跳过"这种特例。
+       */
+      const digested = digestDrill(u);
+      if (digested.gain > 0) {
+        addExp(u, state, digested.gain);
+        /*
+         * 战报：只在**消化得比较多**的时候说一句。
+         *
+         * 每回合都写一条"消化了 13 点历练"会把战报刷满——那是面板该说的，
+         * 不是战报该说的（面板上有一行常驻的「战斗历练：x/y」）。
+         * 这里只在"这一下真的推动了什么"的时候出声：跨级。
+         * 跨级由 `addExp` 自己写"突破至 X 期"，所以这里其实不用补——
+         * 留这个分支是为了以后想加"消化爆满"提示时有地方挂。
+         */
+      }
 		}
 	},
 
@@ -1337,16 +1598,16 @@ function unitNameOf(s: GameState, u: Unit): string {
 function freeSpotOnEarth(s: GameState, ox: number, oy: number): { x: number; y: number } {
 	const taken = (x: number, y: number) =>
 		s.units.some((o) => o.hp > 0 && (o.board ?? 'earth') === 'earth' && coversTile(s, o, x, y));
-	if (ox >= 0 && oy >= 0 && ox < s.w && oy < s.h && !taken(ox, oy)) return { x: ox, y: oy };
-	for (let r = 1; r < Math.max(s.w, s.h); r++) {
+	if (ox >= 0 && oy >= 0 && ox < earthW(s) && oy < earthH(s) && !taken(ox, oy)) return { x: ox, y: oy };
+	for (let r = 1; r < Math.max(earthW(s), earthH(s)); r++) {
 		for (let dy = -r; dy <= r; dy++) {
 			for (let dx = -r; dx <= r; dx++) {
 				const x = ox + dx;
 				const y = oy + dy;
-				if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
+				if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) continue;
 				if (!taken(x, y)) return { x, y };
 			}
 		}
 	}
-	return { x: Math.max(0, Math.min(s.w - 1, ox)), y: Math.max(0, Math.min(s.h - 1, oy)) };
+	return { x: Math.max(0, Math.min(earthW(s) - 1, ox)), y: Math.max(0, Math.min(earthH(s) - 1, oy)) };
 }

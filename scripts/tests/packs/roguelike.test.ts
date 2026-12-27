@@ -23,7 +23,7 @@ import { WALL_STEPS, cityCapacity, citySizeFor, isInsideCity, settleRoster } fro
 import { SLICE_STAGES, stageAt } from '../../../src/core/roguelike/stages.ts';
 import { BRANCHES, BRANCH_MAIN_MUL, branchMul, branchOf, poolOfBranch, unitPack } from '../../../src/core/roguelike/branches.ts';
 import { EXPANSIONS } from '../../../src/core/expansions.ts';
-import { initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage } from '../../../src/core/roguelike/runner.ts';
+import { evacReadiness, initRunner, keepPlaying, observe, onPlayerEndTurn, settleStage } from '../../../src/core/roguelike/runner.ts';
 import { ENEMY_POOLS, WEAK_RATIO, pickEnemies, poolForStage, poolUnits } from '../../../src/core/roguelike/enemy-pools.ts';
 import { UNIT_TYPES } from '../../../src/core/config.ts';
 import { validateLevel } from '../../../src/core/level.ts';
@@ -244,41 +244,28 @@ export function run() {
     assert.ok(tagged.includes('longbow'), '带偏好标签的兵应该更容易出现');
   });
 
-  test('肉鸽：清空敌人进入撤离，按换手倒计时，到点结束', () => {
+  test('肉鸽：撤离按钮——城里有兵、过了门槛、城里无敌人才放行', () => {
     const st = SLICE_STAGES[0]!;
-    const ctx = {
-      run: newRun(1, { allowRestart: true }),
-      stageIndex: 0,
-      evacTurns: st.meta.evacTurns,
-      expectedTurns: st.meta.expectedTurns,
-      playerSeat: 'A',
-    };
     const r = validateLevel(st.level);
     assert.ok(r.ok);
     let state = createMatch({ ...DEFAULT_CONFIG, level: r.level }, 11);
-    let snap = initRunner();
-    assert.equal(snap.phase, 'battle');
 
-    // 敌人清空（直接把 B 的兵拿掉，相当于全灭）
-    const prev = state;
-    state = { ...state, units: state.units.filter((u) => u.owner !== 'B') };
-    snap = observe(prev, state, snap, ctx);
-    assert.equal(snap.phase, 'evac');
-    assert.equal(snap.evacLeft, st.meta.evacTurns);
-    assert.equal(snap.clearedTurn, state.turn);
+    // 2026-11-30：撤离改成按钮，判定由 evacReadiness 给
+    const city = state.cities.find((c) => c.owner === 'A')!;
+    const me = state.units.find((u) => u.owner === 'A')!;
+    me.x = city.x;
+    me.y = city.y;
 
-    // 同一手里再走一步（回合没换手）不该扣倒计时
-    const same = observe(state, { ...state }, snap, ctx);
-    assert.equal(same.evacLeft, snap.evacLeft);
+    state = { ...state, turn: 1 };
+    assert.equal(evacReadiness(state, 'A').ok, false, '第一回合不给撤');
 
-    // 倒计时只认"玩家结束回合"，不猜状态变化
-    const same2 = onPlayerEndTurn(snap, ctx);
-    assert.equal(same2.evacLeft, st.meta.evacTurns - 1, '结束一回合扣一手');
-    const doneSnap = onPlayerEndTurn(same2, ctx);
-    assert.equal(doneSnap.phase, 'done', '第二回合结束就该结算');
+    state = { ...state, turn: 6 };
+    const ready = evacReadiness(state, 'A');
+    assert.equal(ready.ok, true, '进了城、过了门槛就该能撤');
+    assert.ok(ready.carried >= 1);
 
     // 胜负被按下不表（撤离期间必须还能动）
-    const withWinner = { ...state, winner: 'A' };
+    const withWinner = { ...state, winner: 'A' as const };
     keepPlaying(withWinner);
     assert.equal(withWinner.winner, null);
   });
@@ -685,10 +672,9 @@ export function run() {
       const foeCities = s.cities.filter((c) => c.owner === 'B').length;
       if (st.meta.slot === 3) {
         assert.equal(foeCities, 1, `${st.level.name} 是 Boss，应当有城`);
-        assert.ok(!(st.level.seats.cityless ?? []).includes('B'), 'Boss 不该是无城席位');
       } else {
+        // 第 3 步：cityless 字段删了——「精英关无城」直接用「城数为 0」表达
         assert.equal(foeCities, 0, `${st.level.name} 是精英关，不该有城`);
-        assert.ok((st.level.seats.cityless ?? []).includes('B'), '精英关的敌人是无城席位');
       }
       assert.equal(s.cities.filter((c) => c.owner === 'A').length, 1, '玩家必须有一座城');
       assert.ok(st.meta.evacTurns >= 1);

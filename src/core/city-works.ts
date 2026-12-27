@@ -19,7 +19,11 @@
  *      产出平庸、耐久 +35%，于是最划算的用法是把它修在隘口上堵路。
  */
 
-import { navigable } from './config.ts';
+import { terrainNavigable } from './terrain-defs.ts';
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
+import { earthW, earthTiles } from './query.ts';
+
+import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from './types.ts';
@@ -130,7 +134,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     armor: 4,
     maxHp: 40,
     range: 0,
-    vision: 2,
+    vision: 3,
     // 产粮：收上来的谷子在这里变成能吃的军粮
     // 8 → 10：产出必须够狠，玩家才愿意在"不会动的东西"上押钱
     yield: { food: 10 },
@@ -148,7 +152,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     armor: 5,
     maxHp: 46,
     range: 0,
-    vision: 2,
+    vision: 3,
     yield: { material: 13 },
   },
 
@@ -178,7 +182,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     armor: 4,
     maxHp: 38,
     range: 0,
-    vision: 2,
+    vision: 3,
     buildCost: 24,
     yield: { material: 24 },
   },
@@ -195,7 +199,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     armor: 5,
     maxHp: 44,
     range: 0,
-    vision: 2,
+    vision: 3,
     buildCost: 40,
     yield: { material: 40 },
   },
@@ -212,7 +216,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     armor: 6,
     maxHp: 52,
     range: 0,
-    vision: 2,
+    vision: 3,
     buildCost: 56,
     yield: { material: 58 },
   },
@@ -267,7 +271,7 @@ function econResAt(def: UnitTypeDef, terrain: Terrain): 'gold' | 'food' | 'mater
   if (def.id === 'herder') return 'mixed';
   if (terrain === 'city') return 'gold';
   // 水域与平原：种的就是粮。桥面也算水域（桥下还是河）
-  if (terrain === 'plain' || navigable(terrain)) return 'food';
+  if (terrain === 'plain' || terrainNavigable(terrain)) return 'food';
   // 森林、丘陵、高山、沼泽……剩下的都算材料
   return 'material';
 }
@@ -278,7 +282,7 @@ function econResAt(def: UnitTypeDef, terrain: Terrain): 'gold' | 'food' | 'mater
  * 为什么不直接调 `rules.unitYield` 累加：那会让 `city-works → rules → expansions
  * → city-works` 成环，模块初始化顺序一旦变了就是 TDZ 崩。这里的口径写死成
  * "兵种表 × 脚下地形"，和 `modifyYield` 用的是同一个 `econResAt`，
- * 差一样东西：**临水贸易加成**（那 3 金是"靠水吃水"的补贴，不算进税基）。
+ * 差一样东西：**临水贸易加成**（经典的额外金币和战役2.0的翻倍部分均不算进税基）。
  *
  * 税官自己不算进税基——否则"N 个税官互相收税"会越叠越高。
  */
@@ -288,7 +292,7 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
     if (u.owner !== p || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
     if (!def || def.id === TAX_UNIT) continue;
-    const tile = s.tiles[u.y * s.w + u.x];
+    const tile = earthTiles(s)[u.y * earthW(s) + u.x];
     const terrain = tile?.terrain ?? 'plain';
 
     // 能直接产粮/材的（扩展自己写的 yieldByTerrain）：原样计入
@@ -300,7 +304,9 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
 
     if (def.category === 'economy') {
       // 'gold' = 站在城里收钱，那份钱不变成粮材，也就不该计税
-      if (econResAt(def, terrain) !== 'gold') total += gold;
+      if (econResAt(def, terrain) !== 'gold') {
+        total += riverEconomy(s.config) ? campaignEconomyGold(s.config, def, gold) : gold;
+      }
     } else if (isEcoBuilding(def)) {
       // 经济建筑：磨坊磨粮、工厂出材，折的是八成（见 ECO_OUTPUT_SHARE）
       total += Math.max(1, Math.round(gold * ECO_OUTPUT_SHARE));
@@ -405,17 +411,20 @@ const EXTRA_BUILDS: Record<string, string[]> = {
   crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase'],
 };
 
+export function cityWorksRecruitBonus(s: GameState, player: PlayerId, earners: number, targetEarners: number): number {
+  if (!s.config.expansionIds.includes('city-works') || !(earners < targetEarners)) return 0;
+  const res = s.players[player].res;
+  return (res?.food ?? 0) < 120 || (res?.material ?? 0) < 100 ? 30 : 0;
+}
+
 export const CITY_WORKS: Expansion = {
   id: 'city-works',
   name: '城郭与物料',
-  blurb: '更大的主城，多出粮食与建材。',
+  blurb: '3×3 大主城与粮食、建材三资源经济体系。',
   summary:
-    '主城扩成 3×3；兵要吃粮、楼要耗材（金币只占零头）。经济单位按**脚下地形**定产什么：' +
-    '平原与水域全出粮、城市里全出金、森林丘陵等全出材；牧民粮食与材料各一半。' +
-    '**税官**（1 时代可造，最多与当前时代同数）把全场粮材的一成折成金币，' +
-    '专门解决"粮材堆成山、金币见底造不出兵"。' +
-    '建材产线一路排到现代（采石工→矿队→建材公司，砖窑→水泥厂→建材基地）；' +
-    '箭塔改成两回合施工、可驻军、视野更远但打不疼；高山画得更扎眼。',
+    '主城扩大为 3×3，招募部队消耗粮食、修建工事消耗建材，金币退居辅助。' +
+    '经济单位按脚下地形产出对应资源（平原/水域产粮、城内产金、林丘产材），并可训练「税官」将富余粮材按比例折算为金币。' +
+    '同步引入全时代建材产线与可驻军的施工箭塔。',
   scale: 'large',
   /*
    * 和修真互斥。
@@ -492,7 +501,7 @@ export const CITY_WORKS: Expansion = {
       const ecoBuilding = isEcoBuilding(def);
       if (!ecoUnit && !ecoBuilding) return yields;
 
-      const tile = state.tiles[unit.y * state.w + unit.x];
+      const tile = earthTiles(state)[unit.y * earthW(state) + unit.x];
       const terrain = tile?.terrain ?? 'plain';
 
       /*
@@ -539,7 +548,9 @@ export const CITY_WORKS: Expansion = {
     produceBlocked: ({ state, source, target }) => {
       if (target.id !== TAX_UNIT) return null;
       const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      const era = playerEraOf(state, owner);
+      if (!owner) return null;
+  if (!owner) return null;
+  const era = playerEraOf(state, owner);
       const cap = Math.max(1, era);
       const have = state.units.filter(
         (u) => u.owner === owner && u.type === TAX_UNIT && u.hp > 0,
@@ -622,8 +633,7 @@ export const CITY_WORKS: Expansion = {
 
       // 4) 主城：血更厚（城市是这一局的核心，3×3 的城不该比 2×2 的还脆）
       for (const city of state.cities) {
-        city.maxHp = Math.round(city.maxHp * 1.5);
-        city.hp = city.maxHp;
+        increaseCityMaxHp(city, Math.round(city.maxHp * 1.5) - city.maxHp);
       }
 
       // 5) 场上已有的建筑按新上限补血（开局就有城郊设施的场景、读档后的沙盒）

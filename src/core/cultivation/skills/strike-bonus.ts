@@ -25,7 +25,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import {
   defineSpellSkill,
   paySpellCost,
@@ -103,25 +103,28 @@ registerManaReady(STRIKE_BONUS_ROWS);
 registerPreview(STRIKE_BONUS_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('strikeBonus', (c: SkillCtx) => {
-  const p = spellCustom<StrikeBonusParams>(c);
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(c.state, self.type).name;
+registerSkill({
+  id: 'strikeBonus',
+  run: (c: SkillCtx) => {
+    const p = spellCustom<StrikeBonusParams>(c);
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(c.state, self.type).name;
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  // 覆盖而不是叠加：两条待结算同时挂着，命中时该按哪个算？
-  // 玩家看到的是"身上只有一层光"，叠着只会产生解释不清的 combo。
-  self.custom = {
-    ...(self.custom ?? {}),
-    pendingStrike: { mode: p.mode, ratio: p.ratio } satisfies PendingStrike,
-  };
+    // 覆盖而不是叠加：两条待结算同时挂着，命中时该按哪个算？
+    // 玩家看到的是"身上只有一层光"，叠着只会产生解释不清的 combo。
+    self.custom = {
+      ...(self.custom ?? {}),
+      pendingStrike: { mode: p.mode, ratio: p.ratio } satisfies PendingStrike,
+    };
 
-  c.result.log = `${name}施放${skillName}，下一次造成伤害时生效（耗 ${cost} 灵力）`;
+    c.result.log = `${name}施放${skillName}，下一次造成伤害时生效（耗 ${cost} 灵力）`;
+  },
 });

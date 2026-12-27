@@ -1,3 +1,6 @@
+import { terrainPassable } from './terrain-defs.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
+import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
  *
@@ -6,22 +9,50 @@
  * 同一个 (config, seed) 永远得到完全一样的一局，回放和联机才有意义。
  */
 
-import { CITY, CONFIG, UNIT_TYPES, eraDef, isPseudoUnit, passable } from './config.ts';
+import {CITY, CONFIG, UNIT_TYPES, isPseudoUnit, supportsFortifiedRebuild} from './config.ts';
+import { placeCityUnit } from './city.ts';
 import {
   EXPANSIONS,
   activeExpansions,
   enabledExpansionIds,
+  enabledSubRuleIds,
   eraCeilingFor,
   expansionById,
-  normalizeExpansionIds,
+  expansionUnitsFor,
+  aliasExpansionIds,
+  resolveExpansionSelection,
 } from './expansions.ts';
 import { createDraft } from './draft.ts';
+import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
-import { validateFixedMap } from './fixed-maps.ts';
+import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
-import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents } from './rules.ts';
+import { openingObjective } from './level-objective.ts';
+import { earthTiles } from './query.ts';
+import { supportsCampaignV2 } from './campaign-economy.ts';
+import { placeCampaignMines } from './campaign-mines.ts';
+import { evolutionsFrom } from './musou/rules.ts';
+import { addGeneralSpecialists } from './musou/general.ts';
+import {
+  activeChallengesOf,
+  applyChallengeUnitBuff,
+  challengeEnemyBuffs,
+  challengeUnitRemovals,
+  challengePlayerLimits,
+  challengeOpeningGold,
+  isBridgeToShallowActive,
+  isPlayerSeatInChallenge,
+  primaryPlayerSeatOfLevel,
+  supportsLevelChallenges,
+} from './level-challenges.ts';
+import { canStandAt, refreshMemory, grantOpeningIncome, runLevelEvents, fireUnitSpawnedForNew, outcomeOfConfig } from './rules.ts';
+import { applyVariantToSeat } from './unit-variant.ts';
+import { CURRENT_VERSION } from './save-migrate.ts';
+import { itemTableFor } from './items.ts';
+import { BUILD_VERSION } from './build-info.ts';
 import { PLAYER_ORDER } from './types.ts';
-import type { City, GameState, MatchConfig, PlayerId, Terrain, Tile, Unit, UnitTypeDef } from './types.ts';
+import { engineForAi } from './ai-meta.ts';
+import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
 import { nextRandom } from './rng.ts';
@@ -62,7 +93,26 @@ export function clampBoardSize(n: unknown): number {
  * 青铜兵走得慢、打得近，图大了两边要磨十个回合才照面；
  * 现代图小了又摆不开坦克和火炮。开局面板选时代时会自动换成对应尺寸。
  */
+/**
+ * 上帝模式能力的默认组（2026-12-14，G2）。
+ *
+ * 就是上帝模式**一直以来的样子**：能摆兵摆城、装拆免费、关雾看全图、
+ * 有测试旋钮。`godMode: true` 建局时若 `config.god` 没写，
+ * 就用这一组——老行为 100% 等价。
+ *
+ * 想单开一项（比如"不关雾"）就把对应字段改成别的值。
+ *
+ * **不判胜负**不在这里：上帝模式本来就不判（读 `godMode`）。
+ */
+export const DEFAULT_GOD_ABILITIES: GodAbilities = {
+  place: true,
+  freeMount: true,
+  fogView: 'off',
+  knob: true,
+};
+
 export const DEFAULT_CONFIG: MatchConfig = {
+  facilityRules: 'neutral',
   size: 12,
   startEra: 1,
   aiOpponent: false,
@@ -80,12 +130,18 @@ export const DEFAULT_CONFIG: MatchConfig = {
   // 补完之后落到 60.0% / 50.9%。这是目前唯一一个真正把先手优势压下来的规则
   // （+5%/+20% 起始金、削首回合收入那几条都试过，只有它稳）。
   /*
-   * 2026-11-24：地形高差并进本体 —— 新对局默认就带它。
+   * 2026-11-24：地形高差并进本体。
    *
-   * 不放进 `enabledExpansionIds` 里硬塞（那样会连带改掉血战/奇想/海军的
-   * 判定），只在默认配置里写一份；老存档由 save 的迁移补上。
+   * 2026-12-03 彻底删掉了那个包（`height-terrain` 现在只是老存档里的一个别名，
+   * 读到就丢），所以这里**不再列它**——高度、爬坡、俯射、六种等高线地貌
+   * 全部无条件生效。
    */
-  expansionIds: ['bloodbath', 'turn-order-comp', 'height-terrain'],
+  /*
+   * 2026-12-20 R2 / C 步（用户定 (b)）：默认 = 「战术与规则机制」整包 + 只勾血战、先后手补偿两条。
+   * 这是「包 id + 同包部分子条目 id」的写法，`resolveExpansionSelection` 认：
+   * = 整包里只开这几条（同包其余 10 条不算），开局实际生效的仍是这两条。
+   */
+  expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 
@@ -113,14 +169,18 @@ export function startGoldFor(startEra: number): number {
  */
 // C/D 从来没有过"我方/敌方"这种旧默认名，所以它们的旧值就等于新值——
 // 这条迁移只对 A/B 生效，写成同一份只是为了满足 Record 的四个键。
-const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = { A: '我方', B: '敌方', C: '绿方', D: '黄方' };
+const LEGACY_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '我方', B: '敌方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 /**
  * 默认名字跟着席位走：红 / 蓝 / 绿 / 黄。
  *
  * 三家四家局里光看"我方/敌方"是分不清的，所以默认名直接用颜色——
  * 棋盘上的配色、血条、战报名字用的也是同一套（见 style.css 的 own-*）。
  */
-export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+export const DEFAULT_PLAYER_NAMES: Record<PlayerId, string> = {
+  A: '红方', B: '蓝方', C: '绿方', D: '黄方', E: '紫方', F: '青方',
+};
 
 /** 就地把旧默认名换成新默认名；返回是否动过（调用方据此决定要不要回存） */
 export function normalizePlayerNames(s: GameState): boolean {
@@ -139,29 +199,7 @@ export function normalizePlayerNames(s: GameState): boolean {
   return touched;
 }
 
-/**
- * 这组扩展一共带来哪些兵种。
- *
- * 抽成独立函数是因为现在有**两处**要问这个问题，而它们必须给出同一个答案：
- *   · createMatch——决定这一局的 `state.unitTypes` 里有什么；
- *   · 开局面板的兵种池弹层——决定列表里该出现哪些格子。
- * 两边各写一遍的话，面板上勾着的船在进局后"造不出来"只是时间问题。
- *
- * 前置两条都要查：包级 `enabledExpansionIds`（前置包没开就不算），
- * 以及单位级 `requiresPack`（圣剑勇者要「信息化」那套才成立）。
- */
-export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
-  const live = enabledExpansionIds(expansionIds);
-  const out: Record<string, UnitTypeDef> = {};
-  for (const id of expansionIds) {
-    if (!live.has(id)) continue;
-    for (const u of expansionById(id)?.units ?? []) {
-      if (u.requiresPack && !live.has(u.requiresPack)) continue;
-      out[u.id] = { ...u };
-    }
-  }
-  return out;
-}
+export { expansionUnitsFor };
 
 export function createMatch(
   config: MatchConfig,
@@ -181,6 +219,11 @@ export function createMatch(
    */
   const checkedLevel = config.level ? validateLevel(config.level) : null;
   const level = checkedLevel && checkedLevel.ok ? checkedLevel.level : null;
+  // 只给新开局的关卡副本确定路线，读档不会经过建局，也不改编辑器里的原稿。
+  if (level?.musou) {
+    level.musou.evolution ??= 'general-v1';
+    level.musou.revive ??= !level.musou.allowProduce;
+  }
   /*
    * 关卡校验没过 → 这一局会**静默**按随机地图开。
    *
@@ -227,7 +270,13 @@ export function createMatch(
     }
     return kept;
   })();
-  const expansionIds = normalizeExpansionIds(wantExpansions);
+  /*
+   * 2026-12-20 R2 / C 步：`wantExpansions` 是玩家/关卡勾的**原文写法**（可能带子条目 id）；
+   * `expansionIds` 是 `resolveExpansionSelection` 解出的「这一局实际要开的 id」——
+   * 后面兵种表、城边、资源、地图都吃这份「实际要开的 id」；
+   * 但写进 state.config 的要保留 `wantExpansions` 的语义（见下面那段）。
+   */
+  const expansionIds = resolveExpansionSelection(wantExpansions);
 
   const extraUnits: Record<string, UnitTypeDef> = {
     ...customUnits,
@@ -242,6 +291,8 @@ export function createMatch(
   };
   // 城市边长那边还要按包查一次，所以这份集合留着
   const liveExpansions = enabledExpansionIds(expansionIds);
+  /* 2026-12-20 R2 / C 步：子条目（部分勾选时）也算「启用的规则」——查资源/城边时要带上 */
+  const liveSubRules = enabledSubRuleIds(expansionIds);
   const catalog: Record<string, UnitTypeDef> = { ...UNIT_TYPES, ...extraUnits };
 
   // 城市边长：扩展可以要求更大的主城（「城郭与物料」要 3×3）。
@@ -251,6 +302,11 @@ export function createMatch(
     ...expansionIds
       .filter((id) => liveExpansions.has(id))
       .map((id) => expansionById(id)?.citySize ?? 0),
+    ...EXPANSIONS.flatMap((e) =>
+      (e.subRules ?? [])
+        .filter((r) => liveSubRules.has(r.id))
+        .map((r) => (r as { citySize?: number }).citySize ?? 0),
+    ),
   );
   const citySize = Math.max(CITY.size, Math.round(config.citySize ?? declaredCitySize));
 
@@ -262,6 +318,12 @@ export function createMatch(
     if (!liveExpansions.has(id)) continue;
     for (const r of expansionById(id)?.resources ?? []) registerResource(r);
   }
+  /* 子条目也可能带资源：包 + 只勾部分子条目时，包里没被勾的条目的资源不该注册 */
+  for (const e of EXPANSIONS) {
+    for (const r of e.subRules ?? []) {
+      if (liveSubRules.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+    }
+  }
 
   /**
    * 这一局几家。
@@ -272,7 +334,7 @@ export function createMatch(
    * （`citiesA/B`），所以不提供第三四家的城。**关卡不受这条限制**——它自己带
    * `seats.cities` 给第三四席，见 `LevelSeats`。
    */
-  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as 2 | 3 | 4;
+  const playerCount = (level?.seats?.count ?? config.playerCount ?? 2) as SeatCount;
   /**
    * 三人四人局：托管整方的 AI 开关以前按两席关掉，现在不关了。
    *
@@ -357,9 +419,13 @@ export function createMatch(
 
   // 开局部队只给时代 1 的**陆军**战斗单位：
   // 高级兵靠城市升级，水军要临水城市自己造，经济单位和建筑同理。
+  //
+  // 2026-12-18（第 3.3 步顺带修）：**`summonedOnly` 的兵不进开局编制**——
+  // 它们只能由关卡摆 / 召唤 / 孵化出来（收容物的雕像、蜡像、恐怖老人、不灭孽蜥都是
+  // `summonedOnly`）。以前没过滤：开「收容」包建一局普通对局，A/B 开局各白送一只雕像。
   const startingPool = pool.filter((id) => {
     const d = catalog[id];
-    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water';
+    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water' && d?.summonedOnly !== true;
   });
   // 出生点只能用陆军：把水军从候选里剔掉，否则船会被摆在陆地上
   const spawnPool = (startingPool.length > 0 ? startingPool : pool).filter(
@@ -383,14 +449,15 @@ export function createMatch(
   const levelMap = level?.map ?? null;
   const fixedSource = levelMap ?? config.fixedMap ?? null;
   /*
-   * 第二道校验**必须带上 allowEmpty**。
+   * 第二道校验**必须带上 allowEmpty**（2026-12-18 第 3 步：删了 cityless）。
    *
    * 不带的话，无城关卡的地图在这里被判无效 → `fixedMap` 变 null →
    * 静默退回生成器，棋盘尺寸也跟着变（作者会看到"我做的 10×10 图变成了 12×12"）。
-   * 这正是"关卡校验失败会静默回落成随机地图"那一类坑，只是藏在更深一层。
+   * 现在**关卡里**没城是常态，所以关卡的图一律放行空城；非关卡的自定义图
+   * （`config.fixedMap`）照旧要求双方有城（`validateFixedMap` 不给 allowEmpty）。
    */
   const fixed = fixedSource
-    ? validateFixedMap(fixedSource, { allowEmpty: level?.seats?.cityless ?? [] })
+    ? validateFixedMap(fixedSource, level ? { allowEmpty: ['A', 'B', 'C', 'D', 'E', 'F'] } : {})
     : null;
   /*
    * 城位可能"贴边"，而本局的城可能是 3×3（「城郭」扩展）。
@@ -401,10 +468,7 @@ export function createMatch(
    * 拒绝整张图：图本身没毛病，是这一局的城更大。
    */
   const fixedMap = fixed && fixed.ok ? fixed.map : null;
-  const clampCityInto = (c: { x: number; y: number }): { x: number; y: number } => ({
-    x: Math.max(0, Math.min(Math.max(0, (fixedMap?.w ?? 0) - citySize), c.x)),
-    y: Math.max(0, Math.min(Math.max(0, (fixedMap?.h ?? 0) - citySize), c.y)),
-  });
+  const fitCity = (point: MapPoint) => fixedMap ? clampCityInto(point, fixedMap, citySize) : point;
   /*
    * 多席位能不能用这张固定地图。
    *
@@ -413,40 +477,51 @@ export function createMatch(
    * 缺一个就不走固定布局，退回生成器——宁可换一张随机图，也不要造出
    * "有一家没城、第一回合就出局"的局面（那看起来像 bug，其实是配置错）。
    */
-  const extraCities = level?.seats?.cities ?? {};
   /*
-   * "没有城"的席位不算缺城。
+   * 第 3~6 席的城位：关卡与手绘地图都可以给，关卡优先（同一席位两处都写时以关卡为准）。
    *
-   * 以前这里一刀切要求第三四席都有城，于是三家局里只要有一家是 cityless
-   * （合作关的邪龙军团），条件就不成立 → 关卡地图被丢掉、**静默退回随机图**
-   * （玩家看到 28×18 变成了 12×12，而日志里一个字都没有）。
+   * 手绘图以前只有 A/B 两个城位，所以三家局也必须靠关卡补 C；
+   * 现在地图文件里可以直接写 `cities: { C: [...], E: [...] }`。
    */
-  const citylessSeats = level?.seats?.cityless ?? [];
-  const multiOk =
-    playerCount === 2 ||
-    seatList
-      .slice(2)
-      .every(
-        (p) => citylessSeats.includes(p) || (extraCities[p as 'C' | 'D']?.length ?? 0) > 0,
-      );
-  /* 第三四席的城也要夹一次：理由和 A/B 完全相同（开城郭之后 3×3 会伸出棋盘） */
-  const clampExtraCities = (): Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> => {
-    const out: Partial<Record<'C' | 'D', Array<{ x: number; y: number }>>> = {};
-    if (extraCities.C) out.C = extraCities.C.map(clampCityInto);
-    if (extraCities.D) out.D = extraCities.D.map(clampCityInto);
+  const extraCities: Partial<Record<ExtraSeat, MapPoint[]>> = {
+    ...(fixedMap?.cities ?? {}),
+    ...(level?.seats?.cities ?? {}),
+  };
+  /*
+   * 2026-12-18 第 3 步：删掉了 `multiOk`（"每个多出来的席位都要有城才用固定图"）。
+   * 以前没城是「第一回合就出局」的配置错；现在**没城是常态**（删了 cityless），
+   * 第三四席没有城位就只是「没有城」——照常走固定图，不退回随机图。
+   */
+  const clampExtraCities = (): Partial<Record<ExtraSeat, MapPoint[]>> => {
+    const out: Partial<Record<ExtraSeat, MapPoint[]>> = {};
+    for (const seat of ['C', 'D', 'E', 'F'] as const) {
+      const list = extraCities[seat];
+      if (list) out[seat] = list.map(fitCity);
+    }
     return out;
   };
+  const mapGenerationVersion = config.mapGenerationVersion === 1 ? 1 : 2;
   const layout =
-    fixedMap && multiOk
+    fixedMap
       ? layoutFromRows(
           fixedMap.rows,
-          fixedMap.citiesA.map(clampCityInto),
-          fixedMap.citiesB.map(clampCityInto),
+          fixedMap.citiesA.map(fitCity),
+          fixedMap.citiesB.map(fitCity),
           spawnPool,
           citySize,
           clampExtraCities(),
         )
-      : playerCount > 2
+      : playerCount > 4
+        ? (() => {
+            /*
+             * 5/6 席只走"作者指定城位"（关卡或手绘地图）。
+             *
+             * 随机生成器的锚点是四角/三等分，六家挤在同一张随机图上没有意义；
+             * 与其生成一张每席贴脸的图，不如把问题说清楚——少一个城位就是少一个家。
+             */
+            throw new Error(`这一局有 ${playerCount} 家，但地图没有给第 5/6 席留城位：请用关卡或手绘地图`);
+          })()
+        : playerCount > 2
         ? generateMultiLayout(
             /*
              * 双城市开局：棋盘**不许小于约束要求**。
@@ -462,6 +537,7 @@ export function createMatch(
               players: playerCount === 3 ? 3 : 4,
               citySize,
               style: config.mapStyle,
+              mapGenerationVersion,
               twoCities: config.twoCities === true,
               // 和双人同一个口径：只有本局真正启用的扩展才能贡献地貌
               // （高原/峡谷/沼泽/群岛/大川）。扩展关掉，这几种就不该出现。
@@ -476,6 +552,7 @@ export function createMatch(
               style: config.mapStyle ?? 'random',
               symmetry: config.mapSymmetry ?? 'fair',
               citySize,
+              mapGenerationVersion,
               // 只能画本局真正启用的扩展带来的地形。关掉「地形高差」的局里
               // 一格台地/熔岩都不会出现——老规则、老存档不受影响。
               expansions: expansionIds.filter((id) => liveExpansions.has(id)),
@@ -525,6 +602,7 @@ export function createMatch(
     if (unitTypes[id]) continue;
     unitTypes[id] = { ...def, builds: def.builds ? [...def.builds] : undefined };
   }
+  if (level?.musou?.evolution === 'general-v1') addGeneralSpecialists(unitTypes);
 
   // ---- 城市 ----
   const cities: City[] = [];
@@ -539,44 +617,18 @@ export function createMatch(
    * 一句改过的 config 就能把"1 个兵守住 20 次行动"变成"开着坦克守"。
    * 所以规则层必须再认一次，和固定地图、扩展规则同一个口径。
    */
-  const startEra = Math.max(
-    1,
-    Math.min(eraCeilingFor(expansionIds), level?.setup?.startEra ?? config.startEra),
-  );
+  const eraCeiling = eraCeilingFor(expansionIds);
+  const startEra = Math.max(1, Math.min(eraCeiling, level?.setup?.startEra ?? config.startEra));
 
-  const placeCity = (owner: PlayerId, left: number, top: number) => {
-    const id = `c${citySeq++}`;
-    /*
-     * 这一座城自己的时代。
-     *
-     * 城的 `era` 本来就是逐城独立（收入、可造兵种、升级都读它），建局时统一写
-     * `startEra` 只是"没人给它别的值"。关卡可以让某一席晚点上班、带着高一级的城进城
-     * （`seats.cityEra`）——它进来那一刻就是铁器的城，不用先攒钱升。
-     */
-    const cityEra = Math.max(
-      1,
-      Math.min(eraCeilingFor(expansionIds), level?.seats?.cityEra?.[owner] ?? startEra),
-    );
-    const info = eraDef(cityEra);
-    cities.push({
-      id,
-      x: left,
-      y: top,
+  const placeCity = (owner: PlayerId, point: MapPoint) => {
+    cities.push(placeCityUnit({ w, tiles }, {
+      id: `c${citySeq++}`,
+      x: point.x,
+      y: point.y,
       size: citySize,
       owner,
-      era: cityEra,
-      hp: info.cityMaxHp,
-      maxHp: info.cityMaxHp,
-      armor: info.cityArmor,
-    });
-    for (let dy = 0; dy < citySize; dy++) {
-      for (let dx = 0; dx < citySize; dx++) {
-        const tile = tiles[(top + dy) * w + (left + dx)];
-        if (!tile) continue;
-        tile.terrain = 'city';
-        tile.cityId = id;
-      }
-    }
+      era: deployedCityEra(point, level?.seats?.cityEra?.[owner], startEra, eraCeiling),
+    }));
   };
 
   /** 这一局实际坐人的席位，按行动顺序（= 前面算 aiSeatList 用的那份） */
@@ -623,61 +675,37 @@ export function createMatch(
     return 'A';
   })();
   /** 布局里某一家分到的城位（两家局只有 A/B，三家四家才多出来） */
-  const layoutCities: Record<PlayerId, Array<{ x: number; y: number }>> = {
+  const layoutCities: Record<PlayerId, MapPoint[]> = {
     A: layout.citiesA,
     B: layout.citiesB,
     C: layout.citiesC ?? [],
     D: layout.citiesD ?? [],
+    E: layout.citiesE ?? [],
+    F: layout.citiesF ?? [],
   };
   const layoutSpawns: Record<PlayerId, SpawnDef[]> = {
     A: layout.spawnsA,
     B: layout.spawnsB,
     C: layout.spawnsC ?? [],
     D: layout.spawnsD ?? [],
+    E: layout.spawnsE ?? [],
+    F: layout.spawnsF ?? [],
   };
 
-  /**
-   * 开局**不在场上**的席位（关卡 `seats.hidden`）。
-   *
-   * 不给城、不给兵、不占回合，但要留在 `seatsOf` 里——"这一局有几个席位"
-   * 是配置决定的事实。它靠事件里的 `deploy` 上场。
-   */
-  const hiddenSeatList = (level?.seats?.hidden ?? []).filter((p) => seatList.includes(p));
-  /**
-   * **没有城的席位**（关卡 `seats.cityless`）。
-   *
-   * 和"未登场"不同：它在场、占回合、要打仗，只是没有城。所以这里只是不摆城，
-   * 出兵照旧走 `deploy`。出局条件在 rules.ts 里单独判（兵打光即出局）。
-   */
-  const citylessList = (level?.seats?.cityless ?? []).filter((p) => seatList.includes(p));
-
   for (const p of seats) {
-    // 未登场的席位：地图上不给它城（要靠事件里的 deploy 放）
-    if (hiddenSeatList.includes(p)) continue;
-    // 无城席位：本来就不该有城，直接跳过
-    if (citylessList.includes(p)) continue;
-    for (const c of layoutCities[p]) placeCity(p, c.x, c.y);
+    /* 没城的席位 layoutCities 就是空数组（2026-12-18 第 3 步：删了 cityless 字段） */
+    for (const c of layoutCities[p]) placeCity(p, c);
   }
 
   // ---- 单位 ----
   const units: Unit[] = [];
-  let unitSeq = 1;
+  const initialUnitIds = { nextUnitSeq: 1 };
   const pushUnit = (owner: PlayerId, type: string, x: number, y: number) => {
     const def = unitTypes[type] ?? Object.values(unitTypes)[0];
     if (!def) throw new Error('没有可用兵种');
     // 兜底：万一候选池里只剩水军（玩家把陆军全禁了），也不能把船摆上岸
     if (def.domain === 'water') return;
-    units.push({
-      id: `u${unitSeq++}`,
-      type: def.id,
-      owner,
-      x,
-      y,
-      hp: def.maxHp,
-      kills: 0,
-      moved: false,
-      acted: false,
-    });
+    units.push(makeDeployedUnit(initialUnitIds, owner, def, { x, y }));
   };
 
   /*
@@ -686,7 +714,6 @@ export function createMatch(
    */
   const levelDeploy = level?.deploy ?? {};
   for (const p of seats) {
-    if (hiddenSeatList.includes(p)) continue;
     /*
      * **看"有没有这个键"，不看"里面几个兵"**（2026-11-18）。
      *
@@ -709,8 +736,6 @@ export function createMatch(
       // 关卡写了部署的席位也不送经济单位：那会把它写死的兵力再加两个，
       // 而作者要的正是"就这几个人"。
       if (levelDeploy[owner] !== undefined) continue;
-      // 还没登场的席位也不发经济单位：它连城都没有，发了也站在虚空里
-      if (hiddenSeatList.includes(owner)) continue;
       const ownCity = cities.find((c) => c.owner === owner);
       if (!ownCity) continue;
       for (let k = 0; k < 2; k++) {
@@ -721,13 +746,70 @@ export function createMatch(
     }
   }
 
+  /*
+   * 上帝模式能力（G2，2026-12-14）：只在 godMode:true 时存在；
+   * 缺省用默认组，显式 config.god 以它为准（缺项补默认）。
+   */
+  const godAbilities: GodAbilities | undefined =
+    config.godMode === true ? { ...DEFAULT_GOD_ABILITIES, ...(config.god ?? {}) } : undefined;
+
+  /*
+   * 席位表（2026-12-18 · 席位与回合流转重构 第 1 步）。
+   *
+   * 把「这一局坐哪几家、谁先动、谁是电脑、归哪队」变成一张真正的数据表，
+   * 而不是只存在 `config.playerCount` 一个数字里。行为与老对局完全一致：
+   *   · 人数 = `seatList`（A、B、C、D…）
+   *   · 先手 = `firstSeat`（priority 最高）
+   *   · controller = `aiSeatList` 里有的就是 'ai'
+   *   · team = 自己一席（各自为战，不做组队）
+   *
+   * priority 用「人数 - 第几个」表达老顺序：第一个 action 位的 priority 最高。
+   * 第 2 步 `nextSeat` 改成按 priority 排序时，老对局走同一条路。
+   */
+  /*
+   * 队伍的归属：关卡写了 `seats.teams`（如 `[['A','B'],['C']]`）就按它——同一组用同一个
+   * team 名（`team:<组号>`），否则各队为战（`team = id`）。席位表是 `sameTeam` 的唯一真相。
+   */
+  const levelTeams = level?.seats?.teams;
+  const teamOf = (id: PlayerId): string => {
+    if (levelTeams && levelTeams.length > 0) {
+      const gi = levelTeams.findIndex((g) => g.includes(id));
+      if (gi >= 0) return `team:${gi}`;
+    }
+    return id;
+  };
+  /**
+   * 席位状态（2026-12-19 预留，用户定）：关卡 `seats.state` 写了就照抄，不写 = active。
+   * `passive` 不占回合（肉鸽中立）、`dormant` 平时 passive、被打转 active（预留）。
+   */
+  const seatStates = level?.seats?.state ?? {};
+  const seatTable: Seat[] = seatList.map((id, i) => ({
+    id,
+    controller: aiSeatList.includes(id)
+      ? ({ kind: 'ai', engine: engineForAi({ level: config.aiLevel ?? 'advanced', brain: config.aiBrain ?? null }) } as SeatController)
+      : ({ kind: 'human', playerId: 'local' } as SeatController),
+    priority: id === firstSeat ? seatList.length + 1 : seatList.length - i,
+    team: teamOf(id),
+    first: id === firstSeat,
+    ...(seatStates[id] && seatStates[id] !== 'active' ? { state: seatStates[id] as SeatState } : {}),
+  }));
+
   const state: GameState = {
-    version: 4,
+    version: CURRENT_VERSION,
+    // 记下"是哪一版程序开的局"，读档出问题时用来区分是迁移器 bug 还是老程序写的
+    writtenBy: BUILD_VERSION,
     seed,
     config: {
+      ...(config.extractZoneId ? { extractZoneId: config.extractZoneId } : {}),
+      facilityRules: config.facilityRules ?? 'neutral',
+      ...(config.campaignV2 && supportsCampaignV2(config)
+        ? { campaignV2: true, campaignEconomy: config.campaignEconomy ?? 'river' } :
+        config.mineContest && supportsCampaignV2(config) ? { mineContest: true } :
+        config.fortifiedRebuild && supportsFortifiedRebuild(config) ? { fortifiedRebuild: true } : {}),
       size: clampBoardSize(config.size),
       startEra,
       mapStyle: config.mapStyle ?? 'random',
+      mapGenerationVersion,
       mapSymmetry: config.mapSymmetry ?? 'fair',
       // 城市边长要存进存档：读档之后建城、上帝模式摆城、界面画城都读它
       citySize,
@@ -807,7 +889,51 @@ export function createMatch(
       // 统一按注册顺序排好：钩子叠加是有顺序的，顺序漂移会破坏可复现性。
       // 前置没满足的整条剔掉——配置里留着它也没用，反而会让"这局开了什么"
       // 在存档里显示成一句谎话。
-      expansionIds: EXPANSIONS.filter((e) => liveExpansions.has(e.id)).map((e) => e.id),
+      /*
+       * 2026-12-20 R2 / A 步 + C 步：state.config.expansionIds 要留住**写法本身**——
+       * 默认配置是「tactics + 只勾血战、先后手补偿」：包 id 和那两条子条目都在，
+       * 读回来走 resolveExpansionSelection 才知道是「整包只勾这两条」而不是整包全开。
+       * 规则：按注册顺序排（钩子顺序要稳定）；前置没满足的剔掉；
+       *   包整开且同包没有要留的子条目 → 写包 id；
+       *   包 + 同包只勾了几条 → 写包 id + 那几条（子条目在前置里被剔掉了就只留包 → 整包）。
+       */
+      expansionIds: (() => {
+        /*
+         * 2026-12-20 R2 / A 步 + C 步：子条目 id（`Expansion.subRules` 里的）要留下来，
+         * 默认配置那种「包 + 同包只勾了几条」的写法也要原样保留（不能压成 `['tactics']`）。
+         * 三种写法：
+         *   · 整包（包 id 在原文、同包没写子条目；或同包子条目写全了）→ `[包 id]`；
+         *   · 包 + 同包部分子条目 → `[包 id, ...活着的那几条]`；
+         *   · 只写子条目 → 活着的那几条。
+         * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
+         */
+        const picked = enabledExpansionIds(wantExpansions);
+        /* 旧别名（fantasy-heroes → fantasy）要先过表；不能用 normalizeExpansionIds——
+         * 它会把「tactics + 子条目」压成 `['tactics']`，这里要的正是原文写法 */
+        const listed = new Set(aliasExpansionIds(wantExpansions));
+        const out: string[] = [];
+        for (const e of EXPANSIONS) {
+          const subs = e.subRules ?? [];
+          const subIds = subs.map((r) => r.id);
+          const rawSubs = subIds.filter((id) => listed.has(id));
+          const partialRaw = listed.has(e.id) && rawSubs.length > 0 && rawSubs.length < subs.length;
+          if (picked.has(e.id)) {
+            // 整包生效（含「包 + 写全子条目」被归一成包）
+            if (partialRaw) out.push(e.id, ...subs.filter((r) => picked.has(r.id)).map((r) => r.id));
+            else out.push(e.id);
+            continue;
+          }
+          const liveSubs = subIds.filter((id) => rawSubs.includes(id) && picked.has(id));
+          if (partialRaw) {
+            // 包 + 同包只勾几条：picked 里只有子条目、包本身不在；包活着（至少一条子条目活着）就原样保留写法
+            if (liveSubs.length > 0) out.push(e.id, ...liveSubs);
+            continue;
+          }
+          // 只写子条目：活着的那几条
+          out.push(...liveSubs);
+        }
+        return out;
+      })(),
       enabledUnits: [...pool],
       // 肉鸽：完全无收入。默认不写 = undefined = 老行为（白名单必须逐个抄）
       ...(config.noIncome === true ? { noIncome: true } : {}),
@@ -841,6 +967,8 @@ export function createMatch(
       firstSeat,
       commanderMode,
       godMode: config.godMode === true,
+      // 上帝模式的能力开关（见 godAbilities；非上帝模式不写，别给普通对局多一个空对象）
+      ...(godAbilities ? { god: godAbilities } : {}),
       // 选卡模式要活进 config：读档/联机之后界面才知道"这一局有 BP"
       draftMode,
       // 两档选卡时限同样要活进 config：规则写 deadline 和界面倒计时都读这里。
@@ -872,42 +1000,22 @@ export function createMatch(
        * 普通对局**，玩家只会觉得"这关怎么什么都没有"。
        */
       ...(checkedLevel && checkedLevel.ok ? { level: checkedLevel.level } : {}),
+      ...(level && supportsLevelChallenges(level) && config.levelChallenges?.length
+        ? { levelChallenges: [...new Set(config.levelChallenges)] }
+        : {}),
     },
     unitTypes,
+    seats: seatTable,
     turn: 1,
+    round: 1,
+    // 开局第一手是 firstSeat 自己的第 1 个回合（其余席位等轮到它们时从 1 开始）
+    seatTurn: { [firstSeat]: 1 },
     current: firstSeat,
     w,
     h,
     tiles,
     cities,
     units,
-    /*
-     * 地图自带的桥面：开局时地形就是桥的那些格。
-     *
-     * 必须在**建城之后**扫（建城会把格子改成 city，但城不会压在桥上；
-     * 顺序其实无所谓，写在这里只是因为这是 tiles 定稿的地方）。
-     */
-    mapBridges: (() => {
-      const out: number[] = [];
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out.push(i);
-      }
-      return out;
-    })(),
-    /*
-     * 地图桥的"河床"：一律按水域记。
-     *
-     * 地图字符只有一个 `=`，它不表达桥下是水还是沼泽，而现有三张内置关的桥
-     * 都是跨水的。记下来是为了让"事件把这一片水位改浅之后，拆桥能还原成浅水"
-     * 这条路对地图桥也成立（以前只有工兵桥才有原地形记录）。
-     */
-    bridgeDeck: (() => {
-      const out: Record<string, Terrain> = {};
-      for (let i = 0; i < tiles.length; i += 1) {
-        if (tiles[i]?.terrain === 'bridge') out[String(i)] = 'water';
-      }
-      return out;
-    })(),
     // 四个席位都建出来（这一局没坐人的席位名字和金币留着也没人读：
     // 所有遍历都走 seatsOf，不会碰它们）。这样 `players[p]` 永远是定义好的。
     players: {
@@ -915,17 +1023,22 @@ export function createMatch(
       B: { id: 'B', name: DEFAULT_PLAYER_NAMES.B, gold: goldOf('B') },
       C: { id: 'C', name: DEFAULT_PLAYER_NAMES.C, gold: goldOf('C') },
       D: { id: 'D', name: DEFAULT_PLAYER_NAMES.D, gold: goldOf('D') },
+      E: { id: 'E', name: DEFAULT_PLAYER_NAMES.E, gold: goldOf('E') },
+      F: { id: 'F', name: DEFAULT_PLAYER_NAMES.F, gold: goldOf('F') },
     },
-    nextUnitSeq: unitSeq,
-    // 上帝模式一律关雾。
+    nextUnitSeq: initialUnitIds.nextUnitSeq,
+    // 雾的初始档（state.fog）。
     //
-    // 不只是"看着爽"：AI 找方向靠两样东西——敌方的城，和**自己视野里**的敌军
-    // （见 ai.ts 的 advanceDistance）。沙盒里常常一座城都不摆，这时候它唯一的
-    // 方向来源就是看得见的敌人。实测（12×12、两边各 6 个民兵、一块平地、
-    // 没有城）：雾开着，12 个兵两排站到第 80 回合谁都没动一下，aiNextAction
-    // 直接返回 null；雾一关，5 个回合就打完了一边。
-    // 所以这个模式下雾不是偏好，是必须关掉。
-    fog: config.godMode === true ? false : CONFIG.fogDefault,
+    // 上帝模式过去一律关雾（`godMode` → fog=false）。2026-12-14（G3）改成
+    // 读 `config.god.fogView`：默认组是 `'off'`（关雾，老行为）；显式给了
+    // `'A'`/`'B'` 就开雾（以那一方视野看，G7）。
+    //
+    // 为什么老上帝模式必须关雾：AI 找方向靠两样东西——敌方的城，和**自己视野里**
+    // 的敌军（见 ai.ts 的 advanceDistance）。沙盒里常常一座城都不摆，这时候它
+    // 唯一的方向来源就是看得见的敌人。实测（12×12、两边各 6 个民兵、一块平地、
+    // 没有城）：雾开着，12 个兵两排站到第 80 回合谁都没动一下；雾一关，
+    // 5 个回合就打完了一边。所以默认关雾。
+    fog: godAbilities ? (godAbilities.fogView ?? 'off') !== 'off' : CONFIG.fogDefault,
     winner: null,
     log: [],
     memory: {
@@ -933,10 +1046,49 @@ export function createMatch(
       B: { known: [] },
       C: { known: [] },
       D: { known: [] },
+      E: { known: [] },
+      F: { known: [] },
     },
-    // 有未登场的席位才写这个字段：普通对局和以前一字不差
-    ...(hiddenSeatList.length > 0 ? { levelState: { fired: [], hidden: [...hiddenSeatList] } } : {}),
+    // 由 `config` 推导的结算规则（2026-12-18 胜负条件重构 第 1 步）：写进 state，
+    // `checkWinner` 只读它、不再自己读 godMode / holdWinner / examId / level
+    outcome: outcomeOfConfig(config),
   };
+
+  migrateBridges(state);
+  // ：本局能查到的物品定义表，按启用的扩展现拼（TOGGLE_RULE 时重建）
+  state.itemTable = itemTableFor(state.config.expansionIds);
+  /*
+   * ── 关卡目标"盯住哪座城"在建局时定死（2026-12-09）────────────────
+   *
+   * `which: 'strongest'` 指的是**开局时**最强的那座。如果每帧重算，
+   * 玩家占领它之后一升级，它就又成了"最强"——目标换成自己刚占的城，
+   * 直接判赢（3-3「两张嘴」占领森岭后升级就踩了这个）。
+   *
+   * 只处理 `takeCity` 且写了 `which` 的；其余目标跟"某座城"无关。
+   */
+  {
+    const goals = state.config.level?.goals ?? [];
+    const pinned: Record<string, string> = {};
+    goals.forEach((g, i) => {
+      if (g.kind !== 'takeCity') return;
+      if (g.which !== 'strongest' && g.which !== 'weakest') return;
+      const targets = g.target ? [g.target] : seats.filter((p) => p !== g.seat);
+      const pool = state.cities.filter((c) => {
+        const who = c.originOwner ?? c.formerOwner ?? c.owner;
+        return who !== null && who !== undefined && targets.includes(who);
+      });
+      if (pool.length === 0) return;
+      const era = g.which === 'strongest'
+        ? Math.max(...pool.map((c) => c.era))
+        : Math.min(...pool.map((c) => c.era));
+      const pick = pool.filter((c) => c.era === era)[0];
+      if (pick) pinned[`goal:${i}`] = pick.id;
+    });
+    if (Object.keys(pinned).length > 0) {
+      state.levelState ??= { fired: [] };
+      state.levelState.watchedCities = { ...(state.levelState.watchedCities ?? {}), ...pinned };
+    }
+  }
 
   /*
    * 关卡点名的开局兵（`LevelDef.deploy`）。
@@ -949,9 +1101,8 @@ export function createMatch(
    *   · 这一格站不住（作者把兵写到水里、山里、或者跟城/别的兵叠上了）。
    * 静默跳过是最糟的选择——作者会以为"我明明写了"而查不出原因，所以战报里必须有一句。
    */
+  const deployedBridges: Unit[] = [];
   for (const p of seats) {
-    // 未登场：它的兵要等 `deploy` 事件那一刻才出现（见 rules.ts 的 deploySeat）
-    if (hiddenSeatList.includes(p)) continue;
     const list = levelDeploy[p];
     if (!list || list.length === 0) continue;
     for (const d of list) {
@@ -964,7 +1115,14 @@ export function createMatch(
         });
         continue;
       }
-      if (!canStandAt(state, d.x, d.y, d.type)) {
+      /*
+       * `bridging: !!d.built`（2026-12-07）：开关卡部署里的桥时放行水面。
+       *
+       * 桥是陆军，站不到水上；但"开局摆一座桥"要放的就是水上那一格。
+       * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
+       * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
+       */
+      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built })) {
         state.log.push({
           turn: 1,
           player: p,
@@ -972,19 +1130,21 @@ export function createMatch(
         });
         continue;
       }
-      state.units.push({
-        id: `u${state.nextUnitSeq++}`,
-        type: def.id,
-        owner: p,
-        x: d.x,
-        y: d.y,
-        hp: def.maxHp,
-        kills: 0,
-        moved: false,
-        acted: false,
-      });
+      const unit = makeDeployedUnit(state, p, def, d);
+      state.units.push(unit);
+      if (d.built && def.bridges) deployedBridges.push(unit);
     }
   }
+
+  if (level?.musou?.revive && !level.musou.allowProduce) {
+    const roster = state.units
+      .filter((u) => evolutionsFrom(state, u).length > 0)
+      .map((u) => ({ unitId: u.id, type: u.type }));
+    if (roster.length) (state.levelState ??= { fired: [] }).musouRoster = roster;
+  }
+
+  // 等所有开局兵落位后再铺桥面，避免部署顺序改变其他单位的落点判定。
+  for (const unit of deployedBridges) finishDeployedBridge(state, unit);
 
   /*
    * 无城席位：开局先说一句。
@@ -992,15 +1152,19 @@ export function createMatch(
    * 玩家看到对面"没有城"时第一反应是"这是 bug 吧"。一句话讲清三件事：
    * 它没有产线、没有收入、兵打光就输——这样后面看到它不造兵才不会以为是坏了。
    */
-  if (citylessList.length > 0) {
-    const names = citylessList.map((p) => state.players[p].name).join('、');
-    state.log.push({
-      turn: 1,
-      player: citylessList[0]!,
-      text: `${names}没有城：没有产线、没有收入，兵打光就输。`,
-      open: true,
-      system: true,
-    });
+  /* 没城的席位（2026-12-18 第 3 步删了 cityless 字段）：按"实际没城"现算，说一句 */
+  {
+    const citylessNow = seats.filter((p) => !cities.some((c) => c.owner === p));
+    if (citylessNow.length > 0) {
+      const names = citylessNow.map((p) => state.players[p].name).join('、');
+      state.log.push({
+        turn: 1,
+        player: citylessNow[0]!,
+        text: `${names}没有城：没有产线、没有收入。`,
+        open: true,
+        system: true,
+      });
+    }
   }
 
   /*
@@ -1015,7 +1179,22 @@ export function createMatch(
       player: 'A',
       open: true,
       system: true,
-      text: `这一关的目标：${level.goals.map(goalText).join('；')}`,
+      /*
+       * **必须传 `me`**（2026-12-06 修）。
+       *
+       * 不传的时候 `goalText` 按"目标所有者的口吻"念，而「别硬拼」那关的
+       * 目标是 `winner: 'B', loser: 'A', label: '我方弓手'`——所有者是 **B**，
+       * 于是念出来是"消灭对方全部**我方弓手**"，主语是乱的。
+       * 用户实机看到的正是这一句。
+       *
+       * 这条战报本来就挂在先手（玩家）名下（上面 `player: 'A'`），
+       * 所以按先手视角念才对：`goalText` 会把"我方/敌方"翻过来，
+       * 第二关就念成"**别让「对方弓手」被杀**"。
+       *
+       * 传箭头函数而不是直接 `map(goalText)`：后者会把**下标**当第二个参数
+       * 传进 `me`（`goalText(goal, me?)` 的第二个参数），tsc 当场红。
+       */
+      text: `这一关的目标：${openingObjective(level, state.current) ?? level.goals.map((g) => goalText(g, state.current)).join('；')}`,
     });
   }
 
@@ -1050,9 +1229,45 @@ export function createMatch(
     });
   }
 
+  /*
+   * 开局造星球（2026-12-03 步 8）：**由核心统一做，不交给扩展自己**。
+   *
+   * 以前是太空包在 `onMatchStart` 里手写"造月球"。那样有两个问题：
+   *   ① 扩展必须记得写这个钩子，忘了就不会造图；
+   *   ② 核心"造图"和扩展"改初始值"混在一个调用链里，顺序敏感。
+   *
+   * 现在核心只认 `Expansion.planets` 这份声明，谁的声明谁被造——扩展
+   * 不需要任何钩子，只要声明就行。
+   *
+   * 放在扩展钩子**之前**：扩展的 `onMatchStart` 可能想改刚造出来的图
+   * （比如在月球上放点东西），那时图得已经在了。
+   */
+  initDeclaredBoards(state);
+
   // 开局类扩展（改变初始金币、城市耐久等）
   for (const e of activeExpansions(state)) {
     e.hooks.onMatchStart?.({ state });
+  }
+  /*
+   * 「规则生效时」钩子（2026-12-20 R2 / E 步）：开局这里调一次，对局中途 `TOGGLE_RULE`
+   * 打开某条规则时也调一次（在 `doToggleRule` 里）——**关掉时不调**。紧跟 `onMatchStart`
+   * 之后、同一批扩展，顺序一致；中途开包**不补跑** `onMatchStart`，只调这个。
+   */
+  for (const e of activeExpansions(state)) {
+    e.hooks.onRuleEnabled?.({ state });
+  }
+
+  if (state.config.campaignEconomy === 'mines' || state.config.mineContest) {
+    const sites = placeCampaignMines(state);
+    if (sites.length >= 2) state.mineSites = sites;
+    else {
+      // 无法成对放矿时保留原主重建，经济回退到经典值，避免无矿可争却扣收入。
+      if (state.config.campaignV2) state.config.fortifiedRebuild = true;
+      delete state.config.campaignV2;
+      delete state.config.campaignEconomy;
+      delete state.config.mineContest;
+      state.log.push({ turn: 1, player: firstSeat, text: '本图缺少双方可达的两处中场矿区，本局采用经典收入。' });
+    }
   }
 
   // 后手补偿：按"实际拿到的开局本金"补一笔。
@@ -1114,7 +1329,166 @@ export function createMatch(
     }
   }
 
+  // 关卡困难模式修饰（仅当玩家勾选 1~3 项困难挑战时生效；未选则零改动）
+  const activeChallenges = activeChallengesOf(state);
+  if (activeChallenges.length > 0) {
+    const limits = challengePlayerLimits(state);
+    const enemyBuffs = challengeEnemyBuffs(state);
+    if (limits.forceFog) state.fog = true;
+    for (const p of seats) {
+      if (isPlayerSeatInChallenge(state, p)) {
+        state.players[p].gold = challengeOpeningGold(state.players[p].gold, limits.goldPct);
+      } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
+        state.players[p].gold += enemyBuffs.goldBonus;
+      }
+    }
+    /*
+     * 「兵微将寡」这类要求：**从玩家手里抽掉开局兵**（2026-12-09）。
+     *
+     * 只动玩家席位；从后往前抽，等于"部署列表里排在后面的先走"。
+     * 抽掉的写一句战报——玩家少了一个兵，得知道是困难要求拿走的，
+     * 而不是以为自己看错了。
+     */
+    for (const { type: goneType, count } of challengeUnitRemovals(state)) {
+      let left = count;
+      for (let i = state.units.length - 1; i >= 0 && left > 0; i -= 1) {
+        const u = state.units[i]!;
+        if (u.type !== goneType || !isPlayerSeatInChallenge(state, u.owner)) continue;
+        state.units.splice(i, 1);
+        left -= 1;
+      }
+      if (left < count) {
+        const name = state.unitTypes[goneType]?.name ?? goneType;
+        state.log.push({
+          turn: 1,
+          player: firstSeat,
+          text: `困难要求：开局少一名${name}`,
+        });
+      }
+    }
+    /*
+     * ── 困难要求：额外敌军 / 敌方兵种加成（2026-12-09）────────────────
+     *
+     * 顺序：**先摆额外的兵，再套变体**——额外那一个也要吃到射程/视野加成，
+     * 不然"多一个弓手"和"弓手更强"这两条在同一个挑战里就对不上。
+     */
+    {
+      const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
+      for (const c of activeChallenges) {
+        for (const e of c.modifier?.extraEnemyUnits ?? []) {
+          const def = state.unitTypes[e.type];
+          const owner = foeSeat;
+          if (!def || !owner) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：额外敌军「${e.type}」这一局放不上（兵种不存在或没有敌方席位）`,
+            });
+            continue;
+          }
+          if (!canStandAt(state, e.x, e.y, e.type)) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${def.name} 在 (${e.x}, ${e.y}) 站不住，已跳过`,
+            });
+            continue;
+          }
+          state.units.push(makeDeployedUnit(state, owner, def, e));
+        }
+      }
+    }
+    /*
+     * `shiftEnemyUnits`：把敌方某种兵整体挪一段（"敌方信使跑得更远"这类）。
+     *
+     * 放在额外敌军之后：先把护卫摆好，再整体推——顺序反了的话，
+     * 推过去的落点可能正好压上刚补的那个兵。
+     * 落点站不住就保留原位并写战报，宁可"没加成"也不要塞进水里。
+     */
+    for (const c of activeChallenges) {
+      for (const sh of c.modifier?.shiftEnemyUnits ?? []) {
+        for (const u of state.units) {
+          if (u.type !== sh.type || isPlayerSeatInChallenge(state, u.owner)) continue;
+          const nx = u.x + (sh.dx ?? 0);
+          const ny = u.y + (sh.dy ?? 0);
+          if (!canStandAt(state, nx, ny, u.type, { moving: u })) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${state.unitTypes[u.type]?.name ?? sh.type} 挪不到 (${nx}, ${ny})，保持原位`,
+            });
+            continue;
+          }
+          u.x = nx;
+          u.y = ny;
+        }
+      }
+    }
+    /*
+     * `enemyTypeStats` 走**逐单位变体**，不改 `unitTypes` 里那份原定义。
+     *
+     * 上一版是直接改本局兵种表：写法简单，但只要玩家和敌人用同一个兵种，
+     * 玩家也会被加射程/视野（"急行靴给敌人也加了"那类担心正是这个形状）。
+     * 现在只有**敌方席位**的兵被换成变体 id，原兵种一个字没动。
+     */
+    for (const c of activeChallenges) {
+      for (const st of c.modifier?.enemyTypeStats ?? []) {
+        const plus = {
+          ...(typeof st.range === 'number' ? { range: st.range } : {}),
+          ...(typeof st.vision === 'number' ? { vision: st.vision } : {}),
+        };
+        if (plus.range === undefined && plus.vision === undefined) continue;
+        applyVariantToSeat(state, (owner) => !isPlayerSeatInChallenge(state, owner as PlayerId), st.type, plus);
+      }
+    }
+    for (const u of state.units) applyChallengeUnitBuff(state, u);
+    /*
+     * 困难词条「涉水而过」：开局把所有**地形桥**都变成浅流。
+     *
+     * 放在建局最后（在摆完兵、套完加成之后）：桥是开局部署的一部分（单位桥
+     * 的桥面在 `finishDeployedBridge` 里铺上），这里统一把它们拆掉、底座改浅流。
+     * 桥上的兵如果因此站不住（陆军站在浅流上是能站的，只有桥本身没了），
+     * 由 `refreshMemory` 和规则层照常处理；这里只改地形与桥面记录。
+     */
+    if (isBridgeToShallowActive(state)) {
+      const earth = earthTiles(state);
+      for (let i = 0; i < earth.length; i += 1) {
+        const tile = earth[i];
+        if (!tile || (!bridgeAt(tile) && tile.terrain !== 'bridge')) continue;
+        const next: Tile = { ...tile, terrain: 'shallow' };
+        delete next.bridge;
+        earth[i] = next;
+      }
+      // 开局摆的桥是"桥单位 + 脚下桥面"（`def.bridges` 的兵）。桥面已经改浅流，
+      // 桥单位跟着撤掉——不然场上还飘着一个"桥"对着浅流。
+      const bridges = state.units.filter((u) => state.unitTypes[u.type]?.bridges && u.hp > 0);
+      if (bridges.length > 0) state.units = state.units.filter((u) => !bridges.includes(u));
+      state.log.push({
+        turn: 1,
+        player: firstSeat,
+        text: '困难要求：桥都被水淹成了浅流',
+        open: true,
+        system: true,
+      });
+    }
+    if (state.config.level && activeChallenges.some(c => c.check?.kind === 'holdHalfWall')) {
+      const owner = primaryPlayerSeatOfLevel(state.config.level);
+      const city = state.cities.find(c => c.owner === owner && !c.ruined);
+      if (city) {
+        const ls = state.levelState ??= { fired: [] };
+        ls.historic = { ...ls.historic, defendedCity: { id: city.id, owner, initial: city.hp, lowest: city.hp } };
+      }
+    }
+    state.log.push({
+      turn: 1,
+      player: firstSeat,
+      text: `困难模式已激活（★×${activeChallenges.length}）：${activeChallenges.map((c) => c.title).join('、')}`,
+    });
+  }
+
   refreshMemory(state);
+  // 出场通知收口（2026-12-18）：开局摆的兵（关卡 deploy / 开局编制 / 挑战额外敌军）也要被通知到
+  fireUnitSpawnedForNew(state);
   return state;
 }
 
@@ -1136,7 +1510,7 @@ function freeSpotNear(
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= w || y >= h) continue;
         const t = tiles[y * w + x];
-        if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+        if (!t || !terrainPassable(surfaceTerrain(t)) || t.terrain === 'city') continue;
         if (units.some((u) => u.x === x && u.y === y)) continue;
         return { x, y };
       }

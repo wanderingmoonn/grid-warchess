@@ -45,6 +45,7 @@ export function scopeBoardUi(ui: BoardUi, id: BoardId, units: readonly Unit[]): 
     // 染色是按当前图算好的，照用（见文件头）
     boardView: ui.boardView,
     boardGlyph: ui.boardGlyph,
+    boardArrow: ui.boardArrow,
     incomeHints: mine ? ui.incomeHints : undefined,
     tutorialTiles: [],
     tutorialCityId: null,

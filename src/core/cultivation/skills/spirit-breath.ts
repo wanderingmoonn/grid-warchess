@@ -21,7 +21,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillDef } from '../../types.ts';
-import { registerSkillEffect, registerSkillReadyCheck } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { addExp, getRank } from '../progression.ts';
 import { canSpendMana, manaOf, spendMana } from '../mana.ts';
 import { drainQiAt, qiAt } from '../qi-field.ts';
@@ -83,7 +83,7 @@ export const SPIRIT_BREATH_SKILL: SkillDef = {
    * 开连放，但不另外写"每回合一次"：抽一半的写法自带衰减
    * （100 → 50 → 25 → 12），连抽第三下已经换不到 2 点修为。
    *
-   * 另一个理由是 `skillTurn` 是**整个单位**共用的（见 rules 的 doHeroSkill）：
+   * 另一个理由是 `skillTurn` 是**整个单位**共用的（见 rules 的 castSkill）：
    * 写成 `multiCast: false`，这一回合吐纳过就再也放不了别的非连发法术了。
    */
   multiCast: true,
@@ -92,7 +92,45 @@ export const SPIRIT_BREATH_SKILL: SkillDef = {
 };
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillReadyCheck('spirit-breath', (s, u) => {
+
+registerSkill({
+  id: 'spirit-breath',
+  run: (c) => {
+    const s = c.state;
+    const self = c.self;
+    const rank = getRank(self);
+
+    const qi = qiAt(s, self.x, self.y);
+    const exp = spiritBreathExp(qi, rank);
+    if (exp <= 0) {
+      c.result.ok = false;
+      c.result.reason = `这里灵气太薄（脚下 ${Math.floor(qi)}，要 ${SPIRIT_BREATH_MIN_QI} 以上）`;
+      return;
+    }
+    if (!spendMana(self, SPIRIT_BREATH_COST)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${SPIRIT_BREATH_COST} 点）`;
+      return;
+    }
+
+    /*
+     * 先算出"这一口换多少修为"，再倒推要抽多少灵气。
+     *
+     * 反过来写（先抽一半、再折算）会有两个坑：上限截断时白抽了一截灵气；
+     * 而取整会让"抽掉的灵气"和"得到的修为"对不上账。倒推能保证
+     * 「抽掉的灵气 = 修为 × 每点修为的灵气」，玩家拿计算器一按就是平的。
+     */
+    const need = exp * SPIRIT_BREATH_QI_PER_EXP;
+    const drained = drainQiAt(s, self.x, self.y, need / qi);
+    addExp(self, s, exp);
+
+    const name = c.api.utype(s, self.type).name;
+    c.result.log =
+      `${name}吐纳，抽走脚下 ${drained} 点灵气，得修为 ${exp} 点` +
+      `（耗 ${SPIRIT_BREATH_COST} 灵力）`;
+    c.api.noteHeat(s, self.x, self.y);
+  },
+  ready: (s, u) => {
   if (!canSpendMana(u, SPIRIT_BREATH_COST)) {
     return `灵力不足（${manaOf(u)} / ${SPIRIT_BREATH_COST}）`;
   }
@@ -100,40 +138,5 @@ registerSkillReadyCheck('spirit-breath', (s, u) => {
     return `这里灵气太薄（脚下 ${Math.floor(qiAt(s, u.x, u.y))}，要 ${SPIRIT_BREATH_MIN_QI} 以上）`;
   }
   return true;
-});
-
-registerSkillEffect('spirit-breath', (c) => {
-  const s = c.state;
-  const self = c.self;
-  const rank = getRank(self);
-
-  const qi = qiAt(s, self.x, self.y);
-  const exp = spiritBreathExp(qi, rank);
-  if (exp <= 0) {
-    c.result.ok = false;
-    c.result.reason = `这里灵气太薄（脚下 ${Math.floor(qi)}，要 ${SPIRIT_BREATH_MIN_QI} 以上）`;
-    return;
-  }
-  if (!spendMana(self, SPIRIT_BREATH_COST)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${SPIRIT_BREATH_COST} 点）`;
-    return;
-  }
-
-  /*
-   * 先算出"这一口换多少修为"，再倒推要抽多少灵气。
-   *
-   * 反过来写（先抽一半、再折算）会有两个坑：上限截断时白抽了一截灵气；
-   * 而取整会让"抽掉的灵气"和"得到的修为"对不上账。倒推能保证
-   * 「抽掉的灵气 = 修为 × 每点修为的灵气」，玩家拿计算器一按就是平的。
-   */
-  const need = exp * SPIRIT_BREATH_QI_PER_EXP;
-  const drained = drainQiAt(s, self.x, self.y, need / qi);
-  addExp(self, s, exp);
-
-  const name = c.api.utype(s, self.type).name;
-  c.result.log =
-    `${name}吐纳，抽走脚下 ${drained} 点灵气，得修为 ${exp} 点` +
-    `（耗 ${SPIRIT_BREATH_COST} 灵力）`;
-  c.api.noteHeat(s, self.x, self.y);
+},
 });

@@ -24,6 +24,7 @@
  * rules → expansions → field → climate → field 会绕成一圈。
  */
 
+import { earthW, earthH, earthTiles } from '../query.ts';
 import type { GameState, Terrain } from '../types.ts';
 
 /* ------------------------------------------------------------------ */
@@ -50,9 +51,12 @@ export const SEASON_NAME: Record<Season, string> = {
  *
  * 从回合数派生而不是存进 state：存档不用多一个字段，旧档读进来也不会算错。
  * 第 1~10 回合是春，11~20 是夏，以此类推，40 回合一年。
+ *
+ * 2026-12-18 第 8 节：入参是**第几轮**（`state.round`，走完一圈才 +1），
+ * 不是行动序号 `state.turn`——3 人局下「每 10 回合换季」原来会变成 3.3 轮一季。
  */
-export function seasonOf(turn: number): Season {
-  const n = Math.max(1, Math.floor(turn));
+export function seasonOf(round: number): Season {
+  const n = Math.max(1, Math.floor(round));
   return SEASON_ORDER[Math.floor((n - 1) / SEASON_TURNS) % SEASON_ORDER.length]!;
 }
 
@@ -78,8 +82,8 @@ export const COAST_NAME: Record<Coast, string> = {
 };
 
 function terrainAt(s: GameState, x: number, y: number): Terrain | null {
-  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return null;
-  const t = s.tiles[y * s.w + x];
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return null;
+  const t = earthTiles(s)[y * earthW(s) + x];
   return t ? t.terrain : null;
 }
 

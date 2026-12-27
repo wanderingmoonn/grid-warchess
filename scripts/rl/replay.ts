@@ -52,6 +52,7 @@ export interface ReplayConfig {
   startEra: number;
   playerCount: 2 | 3 | 4;
   expansions: string[];
+  mapGenerationVersion?: MatchConfig['mapGenerationVersion'];
   aiLevel: string;
   /** 选卡：动作序列里会出现 DRAFT_*，重放时要按同一套流程重建 */
   draftMode: boolean;
@@ -202,11 +203,12 @@ export function recordMatch(o: RecordOptions): MatchRecord {
       startEra: o.startEra ?? TRAIN.startEra,
       playerCount: 2,
       expansions: o.expansions ?? TRAIN.expansions,
+      mapGenerationVersion: outcome.finalState.config.mapGenerationVersion,
       aiLevel: 'advanced',
       draftMode: false,
       godMode: false,
     },
-    drivers: { A: drivers[0], B: drivers[1], C: 'ai', D: 'ai' },
+    drivers: { A: drivers[0], B: drivers[1], C: 'ai', D: 'ai', E: 'ai', F: 'ai' },
     ...(o.weights && o.weightsFile
       ? {
           weights: {
@@ -229,12 +231,13 @@ export function recordMatch(o: RecordOptions): MatchRecord {
   };
 }
 
-function startState(cfg: { size: number; startEra: number; expansions: string[] }, seed: number): GameState {
+function startState(cfg: ReplayConfig, seed: number): GameState {
   const s = createMatch(
     {
       ...DEFAULT_CONFIG,
       size: cfg.size,
       startEra: cfg.startEra,
+      mapGenerationVersion: cfg.mapGenerationVersion ?? 1,
       playerCount: 2,
       draftMode: false,
       aiOpponent: false,
@@ -326,10 +329,7 @@ export function replayRecord(
   if (rec.v !== RECORD_VERSION) throw new Error(`记录版本 ${rec.v} 与本代码（${RECORD_VERSION}）不符`);
   const drivers = buildDrivers(rec, weights);
   const logpChecked = rec.drivers.A !== 'policy' && rec.drivers.B !== 'policy' ? false : !!weights;
-  let s = startState(
-    { size: rec.config.size, startEra: rec.config.startEra, expansions: rec.config.expansions },
-    rec.seed,
-  );
+  let s = startState(rec.config, rec.seed);
 
   let first: Divergence | null = null;
   let logpMaxDiff = 0;
@@ -462,6 +462,7 @@ export function replayReport(report: any): ReportReplay {
     ...DEFAULT_CONFIG,
     size: report.board.w,
     startEra: report.startEra,
+    mapGenerationVersion: report.config?.mapGenerationVersion ?? 1,
     playerCount: report.playerCount ?? 2,
     aiOpponent: report.ai?.opponent ?? true,
     aiAlly: report.ai?.ally ?? true,

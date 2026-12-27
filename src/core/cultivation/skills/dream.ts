@@ -20,7 +20,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
-import { registerSkillEffect } from '../../skill-hooks.ts';
+import { registerSkill } from '../../skill-decl.ts';
 import { distToUnit } from '../../query.ts';
 import { registerStatus } from '../../statuses.ts';
 import type { BoardId, PlayerId, Unit } from '../../types.ts';
@@ -34,7 +34,16 @@ import {
 } from '../spell-kernel.ts';
 
 export const DREAM_STATUS = 'spell-dream';
-registerStatus({ id: DREAM_STATUS, name: '冥天大梦', summary: '被困在梦里，走不出边界' });
+registerStatus({
+  id: DREAM_STATUS,
+  name: '冥天大梦',
+  summary: '被困在梦里，走不出边界',
+  /* 纯负面：走不出去。但和"定身"不重复——它会限制在一整片区域内 */
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  order: 260,
+});
 
 /** 入梦那一刻的快照。够用就好：多存的字段都是以后会忘的债 */
 export interface DreamSnap {
@@ -80,9 +89,9 @@ const MING_TIAN_DA_MENG: SpellRow = {
   id: 'ming-tian-da-meng',
   name: '冥天大梦',
   summary:
-    `把半径 ${MING_TIAN_DA_MENG_RADIUS} 格内所有单位拖进梦境：他们**走不出这个圈**（外面的人可以进来）；` +
-    '他们要脱身只能自己死（真死），或者打死你——后者会让梦里还活着的人和**刚死的你**，' +
-    `一起回到入梦那一刻的状态；耗 ${MING_TIAN_DA_MENG_COST} 灵力。`,
+    `将半径 ${MING_TIAN_DA_MENG_RADIUS} 格内所有单位拉入梦境，圈内单位不可离开（外界可入）；` +
+    '阵亡则真死，若施法者被击杀则梦中幸存者与施法者一同回溯至入梦状态。' +
+    `耗 ${MING_TIAN_DA_MENG_COST} 灵力。`,
   effect: 'dream',
   cost: MING_TIAN_DA_MENG_COST,
   range: 0,
@@ -98,63 +107,66 @@ registerManaReady(DREAM_ROWS);
 registerPreview(DREAM_ROWS);
 
 // ── 实现 ──────────────────────────────────────────
-registerSkillEffect('dream', (c) => {
-  const p = spellCustom<Record<string, unknown>>(c);
-  const s = c.state;
-  const self = c.self;
-  const cost = Number(p.spellCost);
-  const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
-  const name = c.api.utype(s, self.type).name;
-  const radius = MING_TIAN_DA_MENG_RADIUS;
+registerSkill({
+  id: 'dream',
+  run: (c) => {
+    const p = spellCustom<Record<string, unknown>>(c);
+    const s = c.state;
+    const self = c.self;
+    const cost = Number(p.spellCost);
+    const skillName = (c.skill as { name?: string } | undefined)?.name ?? '法术';
+    const name = c.api.utype(s, self.type).name;
+    const radius = MING_TIAN_DA_MENG_RADIUS;
 
-  const caught = s.units.filter(
-    (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.view, self, u) <= radius,
-  );
-  if (caught.length <= 1) {
-    c.result.ok = false;
-    c.result.reason = '半径内没有别人，困不住谁';
-    return;
-  }
+    const caught = s.units.filter(
+      (u) => u.hp > 0 && (u.board ?? 'earth') === (self.board ?? 'earth') && distToUnit(c.state, self, u) <= radius,
+    );
+    if (caught.length <= 1) {
+      c.result.ok = false;
+      c.result.reason = '半径内没有别人，困不住谁';
+      return;
+    }
 
-  if (!paySpellCost(c, cost)) {
-    c.result.ok = false;
-    c.result.reason = `灵力不足（需要 ${cost} 点）`;
-    return;
-  }
+    if (!paySpellCost(c, cost)) {
+      c.result.ok = false;
+      c.result.reason = `灵力不足（需要 ${cost} 点）`;
+      return;
+    }
 
-  /*
-   * 先全部拍快照，再统一挂状态。
-   *
-   * 快照要**拷贝**（`clone`）：存引用的话，梦里掉的血会把"入梦那一刻"也一起改掉——
-   * 醒来发现所有人都回到"只剩一滴血"的样子。这是个很容易写错又很难查的坑。
-   */
-  const snap: Record<string, DreamSnap> = {};
-  for (const u of caught) {
-    snap[u.id] = clone({
-      x: u.x,
-      y: u.y,
-      hp: u.hp,
-      board: u.board,
-      moved: u.moved,
-      acted: u.acted,
-      status: u.status ?? {},
-      custom: u.custom ?? {},
-    });
-  }
+    /*
+     * 先全部拍快照，再统一挂状态。
+     *
+     * 快照要**拷贝**（`clone`）：存引用的话，梦里掉的血会把"入梦那一刻"也一起改掉——
+     * 醒来发现所有人都回到"只剩一滴血"的样子。这是个很容易写错又很难查的坑。
+     */
+    const snap: Record<string, DreamSnap> = {};
+    for (const u of caught) {
+      snap[u.id] = clone({
+        x: u.x,
+        y: u.y,
+        hp: u.hp,
+        board: u.board,
+        moved: u.moved,
+        acted: u.acted,
+        status: u.status ?? {},
+        custom: u.custom ?? {},
+      });
+    }
 
-  for (const u of caught) {
-    u.status = { ...(u.status ?? {}), [DREAM_STATUS]: 99 };
-    u.custom = {
-      ...(u.custom ?? {}),
-      [DREAM_RING_KEY]: { cx: self.x, cy: self.y, radius, by: self.id } satisfies DreamRing,
+    for (const u of caught) {
+      u.status = { ...(u.status ?? {}), [DREAM_STATUS]: 99 };
+      u.custom = {
+        ...(u.custom ?? {}),
+        [DREAM_RING_KEY]: { cx: self.x, cy: self.y, radius, by: self.id } satisfies DreamRing,
+      };
+    }
+    self.custom = {
+      ...(self.custom ?? {}),
+      [DREAM_KEY]: { cx: self.x, cy: self.y, radius, owner: self.owner, snap } satisfies DreamRecord,
     };
-  }
-  self.custom = {
-    ...(self.custom ?? {}),
-    [DREAM_KEY]: { cx: self.x, cy: self.y, radius, owner: self.owner, snap } satisfies DreamRecord,
-  };
 
-  c.result.log = `${name}施放${skillName}：${caught.length} 人被拖进梦里，半径 ${radius} 格内走不出去`;
+    c.result.log = `${name}施放${skillName}：${caught.length} 人被拖进梦里，半径 ${radius} 格内走不出去`;
+  },
 });
 
 /** 这个单位身上的梦境边界（没被困就是 undefined） */

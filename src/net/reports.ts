@@ -12,6 +12,7 @@
  * 那会让玩家以为是自己的网。所以错误按 code 分类，并给出下一步能做什么。
  */
 
+import { balanceReport } from '../core/report.ts';
 import { REPORT_CONSENT_VERSION, reportSignature, type MatchReport } from '../core/report.ts';
 import { campaignCode } from './campaign.ts';
 import { clientId } from './client-id.ts';
@@ -107,7 +108,8 @@ function classify(err: DbFailure | undefined): UploadResult {
  * 永远不抛：调用方是界面上的一个按钮，它需要的是"成功 / 为什么没成功"，
  * 而不是一个没人 catch 的 promise。
  */
-export async function uploadReport(report: MatchReport): Promise<UploadResult> {
+export async function uploadReport(full: MatchReport): Promise<UploadResult> {
+  const report = balanceReport(full);
   try {
     const db = (await cloudDatabase()) as unknown as {
       from(name: string): {
@@ -115,8 +117,7 @@ export async function uploadReport(report: MatchReport): Promise<UploadResult> {
       };
     };
 
-    // 列出来的是给人看的几个，整份报告再整块塞进 payload：
-    // 以后加了字段，老表不用迁移也能把新数据存下来。
+    // 列与 payload 均来自脱敏统计，完整的回放文件只留在本机。
     const row: Record<string, unknown> = {
       // 只用于限流分组的随机代号（见 client-id.ts），不是身份
       client_id: clientId(),

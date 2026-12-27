@@ -13,6 +13,7 @@ import { applyAction } from '../src/core/rules.ts';
 import { aiNextAction, aiNoise, aiTraits } from '../src/core/ai.ts';
 import { recruitCost, unitsOf } from '../src/core/rules.ts';
 import { UNIT_TYPES } from '../src/core/config.ts';
+import { magicAtkOfDef } from '../src/core/magic-fields.ts';
 
 const F = ['fantasy-core','fantasy-knights','fantasy-beasts','fantasy-arcane','fantasy-heroes'];
 let s: any = createMatch({ size: 12, startEra: 3, aiOpponent: false, aiAlly: true, expansionIds: F, enabledUnits: Object.keys(UNIT_TYPES), aiLevel: 'advanced' } as any, 4242);
@@ -61,7 +62,7 @@ for (const d of Object.values(s.unitTypes) as any[]) {
   score -= price * 0.035;
   if (traits.favorites.includes(d.id)) score += 9;
   score += (aiNoise(s, d.id.length * 31 + d.id.charCodeAt(0)) - 0.5) * 4;
-  rows.push({ name: d.name, id: d.id, era: d.era, cost: price, atk: d.atk, magic: d.magicAtk ?? 0, rng: d.range, score });
+  rows.push({ name: d.name, id: d.id, era: d.era, cost: price, atk: d.atk, magic: magicAtkOfDef(d), rng: d.range, score });
 }
 rows.sort((a, b) => b.score - a.score);
 console.log(`局面：combat=${combat.length} land=${land.length} rangedShare=${(rangedShare*100).toFixed(0)}% gold=${gold}`);

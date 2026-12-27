@@ -43,6 +43,7 @@
  */
 
 import { hasAbility } from '../../src/core/abilities.ts';
+import { terrainDefOf } from '../../src/core/terrain-defs.ts';
 import { enterMemoScope, exitMemoScope, memoByState, memoTable } from '../../src/core/memo.ts';
 import { CONFIG, ERAS, ORDER_IDLE, ORDER_UPGRADE, navigable, passable } from '../../src/core/config.ts';
 import { hasHold, holdOf, holdRoom } from '../../src/core/carry.ts';
@@ -2195,7 +2196,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
 /**
  * 这块地**对这个兵**值多少护甲。
  *
- * 和以前那句 `CONFIG.terrainDef[terrain] * k` 的区别是主语：
+ * 和以前那句 `terrainDefOf(terrain) * k` 的区别是主语：
  * 老写法问的是"丘陵值多少"，新写法问的是"树人站丘陵值多少"。
  * 后者 = 地形本身的掩体 + 这个兵种自己的地形加成（林地之主 +3）。
  *
@@ -2204,7 +2205,7 @@ function blockadeCount(s: GameState, at: { x: number; y: number }, owner: Player
  */
 function tileDefenseValue(def: UnitTypeDef, terrain: Terrain): number {
   if (airLayer(def)) return 0;
-  return (CONFIG.terrainDef[terrain] ?? 0) + (terrainArmorOf(def).get(terrain) ?? 0);
+  return (terrainDefOf(terrain) ?? 0) + (terrainArmorOf(def).get(terrain) ?? 0);
 }
 
 /**

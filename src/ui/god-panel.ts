@@ -15,15 +15,19 @@
  * 不用每一步都重排 60 个按钮。
  */
 
-import { CONFIG, ERAS } from '../core/config.ts';
-import { eraCeilingOf } from '../core/expansions.ts';
+import { ERAS } from '../core/config.ts';
+import { terrainNameOf } from '../core/terrain-defs.ts';
+import { eraCeilingOf, expansionNameOf } from '../core/expansions.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
 
 import { paintTerrainsFor } from '../core/sandbox.ts';
+import { seatsOf } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
+// 「修士境界」那一排要用 0~9 级的名字
+import { REALMS } from '../core/cultivation/progression.ts';
 
 export type GodBrush =
   | { kind: 'none' }
@@ -88,15 +92,10 @@ export interface GodUi {
   myTurn: boolean;
   /** AI 正在替对面走**这一个回合**（不是两边都托管，那个走的是 running） */
   passing: boolean;
-  /**
-   * 侧栏顶上那块「选中了什么」的完整属性卡（已经渲染好的 HTML，空串＝没选中）。
-   *
-   * 为什么是"渲染好的字符串"而不是让这里自己画：属性卡里那套东西
-   * （光环、规则加成、真实数值、技能按钮、上下船）和正常对局是**同一份代码**。
-   * 沙盒里另画一份精简版的话，迟早会出现"沙盒说 12、实战打出来 15"。
-   * 所以由 main 那边调 `detailCardHtml()` 生成，这里只负责摆位置。
+  /*
+   * 属性卡（`detail`）不在这里了：2026-12-14 G4 收尾后，属性卡归「战场概览」
+   * 那一页（普通面板的 card-detail），货架页只放货架。
    */
-  detail: string;
   /**
    * 货架的按字搜索词（空串＝不过滤）。
    *
@@ -105,12 +104,49 @@ export interface GodUi {
    */
   query: string;
   /**
-   * 快捷模式：开着的时候键盘上有快捷键直接结束回合，不用去点那颗按钮。
-   *
-   * 摆一场歼灭战要按十几次「结束回合」，鼠标每次都得横跨半个屏幕；
-   * 而沙盒本来就是键盘党在用的东西（摆兵、刷地形都是连点）。
+   * 看谁的视野（2026-12-14 G7）：`'off'` = 全图（关雾），或某一方的席位 id（雾按它算）。
+   * 对应 `config.god.fogView`；工具栏「视野」那一组三选。
    */
-  quick: boolean;
+  fogView: 'off' | PlayerId;
+  /**
+   * 当前纬度（度，−60~+60），从 `state.seed` 派生。
+   *
+   * 2026-12-14 加的测试旋钮：天气那一整套（气温 / 年温差 / 地转偏向力）
+   * 全挂在纬度上，想观察"+18°C 的赤道图长什么样"就得能原地换纬度，
+   * 否则只能反复重开新局碰运气。
+   */
+  latitude: number;
+  /**
+   * 「修士境界」：**当前选中那个修士**的等级（`null` = 没选中，或者选中的不是修士）。
+   *
+   * 2026-12-12 用户纠正过一版：这里原来做成了"改场上所有修士"（2026-12-12 用户提的，
+   * 做境界差异的美术/数值验收时手动一个个升到化神太折磨），但那样看不到差异——**要逐个改
+   * 才能对比**。现在只在选中一个修士时出现。
+   *
+   * 为什么读这里而不是让面板自己查：面板拿到的 `GameState` 里单位是只读快照，
+   * 而"谁是修士、现在几级"的判断要用核心那两个函数（`isCultivatorDef` /
+   * `getRank`）。由 main 算好传进来，面板只负责画。
+   */
+  pickedRank: number | null;
+  /**
+   * 当前选中的**那一支部队**（`null` = 没选中）。
+   * 上帝模式「塞物品」那一行靠它：列出本局 `state.itemTable` 的物品，点一件塞给它。
+   */
+  pickedUnit?: { id: string; name: string } | null;
+  /**
+   * 当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
+   * 没有选中/没有物品 → 空数组。
+   */
+  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number }>;
+  /**
+   * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
+   */
+  /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
+  /**
+   * 「物品增删」页里被收起来的来源组（按物品来源分类、可展开可收起）。
+   * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
+   */
+  itemGroupsClosed?: ReadonlySet<string>;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -156,54 +192,45 @@ export function godBarHtml(ui: GodUi): string {
     `;
   }
 
-  const eraChips =
-    ui.brush.kind === 'city'
-      ? `<div class="god-group">
-           <span class="god-label">城的时代</span>
-           <div class="chip-row">${ERAS.filter((e) => e.level <= eraCeilingOf(ui.state))
-             .map((e) => chip(ui.cityEra === e.level, 'god-city-era', e.name, `data-era="${e.level}"`))
-             .join('')}</div>
-         </div>`
-      : '';
+  /*
+   * 看谁的视野（2026-12-14 G7）：全图（关雾）/ 以某一方的视野看（雾照常算）。
+   * 看的是**这一局的所有席位**——六席局里别只给红蓝。
+   */
+  const fogChips =
+    chip(ui.fogView === 'off', 'god-fog', '全图', 'data-fog="off" title="关掉雾，整张图都看得见（上帝模式一直以来的样子）"') +
+    seatsOf(s)
+      .map((p) =>
+        chip(ui.fogView === p, 'god-fog', s.players[p].name, `data-fog="${p}" title="只看得见${s.players[p].name}看得见的格子（雾照常算）"`),
+      )
+      .join('');
 
-  const sideChips = (['A', 'B'] as PlayerId[])
-    .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
-    .join('');
+  /*
+   * 地形笔刷（2026-12-14 22:54 用户）：从工具栏挪进侧栏「世界修改」页。
+   *
+   * 下面只留一颗**当前地形**的指示 chip（有地形笔刷时才有）——点它跳去「世界修改」。
+   * 地形列表本身在那边（`godWorldHtml`）。
+   */
+  const curTerrain = ui.brush.kind === 'terrain' ? ui.brush.terrain : null;
+  const terrainChip = curTerrain
+    ? chip(true, 'god-tab', `地形：${terrainNameOf(curTerrain)}`, 'data-tab="world" title="在「世界修改」页里换地形"')
+    : '';
 
-  // 操控档现在固定是"两边我都打"：沙盒的用途就是自己演一遍，
-  // 而"只摆放 / 我打一边"这两档和它抢的是同一个位置——想歇手的时候
-  // 下面那两颗「交给 AI」按钮才是正解（跑一回合 / 打到全灭）。
-  // 三颗 chip 留着只会让人以为"点了会换一种模式"，其实只是换谁来按鼠标。
-
-  // 轮次条：只在操控档出现。它要回答的是一句话——"现在该谁动"。
-  const turnRow =
-    ui.play === null
-      ? ''
-      : `<div class="god-group">
-           <span class="god-label">轮次</span>
-           <div class="chip-row">${turnLabel(ui, s)}<button class="btn btn-sm${ui.myTurn ? ' btn-primary' : ''}" data-act="god-end-turn"${
-             ui.myTurn ? '' : ' disabled'
-           } title="这一回合走完了，交给对面">结束回合</button>${chip(
-             ui.quick,
-             'god-quick',
-             '快捷模式',
-             'data-quick="1" title="开着的时候按空格直接结束回合，不用去点那颗按钮"',
-           )}<span class="hint">${ui.quick ? '空格 = 结束回合' : '打开后可用空格结束回合'}</span></div>
-         </div>`;
-
-  // 地形笔刷常驻显示，不折进"笔刷"那一组里。
-  //
-  // 折起来的话没人知道这个模式还能改地形——而"摆一场渡河战"恰恰是沙盒
-  // 最想要的东西。六个 chip 占不了多少地方，摆出来比藏起来划算。
-  // 画笔名单跟着扩展开关走：没开「地形高差」就没有台地/熔岩那几颗按钮
-  const terrainChips = paintTerrainsFor(s).map((t) =>
-    chip(
-      ui.brush.kind === 'terrain' && ui.brush.terrain === t,
-      'god-terrain',
-      CONFIG.terrainName[t],
-      `data-terrain="${t}"`,
-    ),
-  ).join('');
+  /*
+   * 「更多」折叠区撤掉（2026-12-14 23:20 用户）：里面只剩 速度 / 接管全灭 / 撤回 / 上传，
+   * 展开看也没几样 → 直接平铺在工具栏里，不再要点「展开」。
+   *
+   * 原来这四样各在一处：速度 =「更多」里的 speedRow；后三颗 =「更多」里的 god-run-dead /
+   * undo / god-map-upload。现在：交给 AI · 一回合 / 接管 · 打到全灭 / 撤回 / 上传这张图
+   * 并成一行（aiActionsRow），速度另起一行（speedRow）。
+   */
+  const aiActionsRow = `<div class="god-group">
+      <div class="chip-row">
+        <button class="btn btn-primary" data-act="god-run-round" title="AI 替当前这一方走完这一回合（顶栏那个「第 N 回合」只加 1），然后交还给你">交给 AI · 一回合</button>
+        <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
+        <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
+        <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
+      </div>
+    </div>`;
 
   /*
    * 选区那一条。
@@ -236,21 +263,47 @@ export function godBarHtml(ui: GodUi): string {
        </div>`
     : '';
 
+  /*
+   * 「修士境界」那一排：只在**这一局开了修真扩展**时出现。
+   *
+   * 为什么需要（2026-12-12 用户）：验收境界差异要把兵摆在不同等级看效果，
+   * 手动一个个升级太慢。点一下直接把场上所有修士拉到该等级。
+   *
+   * 为什么是"所有修士"而不是"选中的"：沙盒里最常见的用法是"摆一排五种修士，
+   * 一起调到化神看看"。按人调要连点十几次，而且点完就不记得哪些调过了。
+   * 想单独看某个，摆一个兵就行。
+   *
+   * 计数写在标签上（"修士 7"）：点之前就知道会动到几个，摆空了一看就知道
+   * 是没兵而不是按钮坏了。
+   */
+  /*
+   * 「修士境界」那一排：**只在选中了一个修士**时出现。
+   *
+   * 第一版做成了"改场上所有修士"（2026-12-12 用户纠正）：那样五个流派一起变，
+   * 根本看不出差别——验收要的就是"这一个现在是金丹，那个还是凡人"。
+   * 现在跟着选中走，点一次只改一个。
+   */
+  const rankRow =
+    ui.pickedRank === null
+      ? ''
+      : `<div class="god-group">
+           <span class="god-label">这个修士的境界<span class="hint">（现在 ${REALMS[ui.pickedRank]}）</span></span>
+           <div class="chip-row">
+             ${REALMS.map((name, i) =>
+               chip(ui.pickedRank === i, 'god-rank', `${i} ${name}`, `data-rank="${i}"`),
+             ).join('')}
+           </div>
+         </div>`;
+
   return `
     <div class="cmd-head">
       <b>上帝模式</b>
-      <span class="cmd-hint">${
-        ui.play === null
-          ? '全图无雾 · 摆兵摆城都不要钱 · 空手斜拖可框选'
-          : '全图无雾 · 点棋盘就是走子 · 空手斜拖可框选'
-      }</span>
     </div>
     ${selRow}
     <div class="god-group">
-      <span class="god-label">摆给</span>
-      <div class="chip-row">${sideChips}</div>
+      <span class="god-label">视野</span>
+      <div class="chip-row">${fogChips}</div>
     </div>
-    ${turnRow}
     <div class="god-group">
       <span class="god-label">笔刷</span>
       <div class="chip-row">
@@ -262,24 +315,12 @@ export function godBarHtml(ui: GodUi): string {
             ui.play === null ? '点一格看看那儿有什么' : '放下笔刷，点棋盘就是走子/开火'
           }"`,
         )}
-        ${chip(ui.brush.kind === 'city', 'god-brush', '城市', 'data-brush="city"')}
-        ${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}
+        ${terrainChip}
       </div>
     </div>
-    <div class="god-group">
-      <span class="god-label">刷地形</span>
-      <div class="chip-row">${terrainChips}</div>
-    </div>
-    ${eraChips}
+    ${rankRow}
+    ${aiActionsRow}
     ${speedRow(ui)}
-    <div class="god-group">
-      <div class="chip-row">
-        <button class="btn btn-primary" data-act="god-run-round" title="AI 替当前这一方走完这一回合（顶栏那个「第 N 回合」只加 1），然后交还给你">交给 AI · 一回合</button>
-        <button class="btn" data-act="god-run-dead" title="AI 一直打到一方没兵为止，随时可以按停止">接管 · 打到全灭</button>
-        <button class="btn btn-sm" data-act="undo" title="退回上一步（包括战斗之前）">撤回</button>
-        <button class="btn btn-sm" data-act="god-map-upload" title="把这一局的地形和城位存成一张地图，交到云端地图库（要审核）">上传这张图</button>
-      </div>
-    </div>
     ${(() => {
       const note = ui.result || brushHint(ui, s);
       return note ? `<span class="god-status">${note}</span>` : '';
@@ -302,21 +343,6 @@ export function godSideCountText(s: GameState, p: PlayerId): string {
   return `${countUnits(s, p)} 兵 · ${s.cities.filter((c) => c.owner === p).length} 城`;
 }
 
-/**
- * "现在该谁动"。
- *
- * 三态要分清：AI 正在替对面走这一步、轮到玩家、轮到 AI 但还没推起来。
- * 最后一种看着像瞬间状态，其实会实打实出现在"你刚切到操控档、对面还没开跑"
- * 的那一帧上——那时候棋盘点不动，没有一句解释，玩家只会以为按钮坏了。
- */
-function turnLabel(ui: GodUi, s: GameState): string {
-  if (ui.passing) {
-    return `<span class="hint">${s.players[s.current].name}（AI）正在走这一步…</span>`;
-  }
-  if (ui.myTurn) return `<span class="hint">轮到${s.players[s.current].name}（你）</span>`;
-  return `<span class="hint">${s.players[s.current].name}（AI）的回合</span>`;
-}
-
 function brushHint(ui: GodUi, s: GameState): string {
   // 空手 + 操控档：这时候点棋盘不是"查看"，是走子。提示得跟着换，
   // 否则玩家看到"点一格看看那儿有什么"，点下去却把兵动了。
@@ -335,9 +361,9 @@ function brushHint(ui: GodUi, s: GameState): string {
     case 'city':
       return '笔刷：城市 —— 点 2×2 的左上角，橙格是能放的位置';
     case 'erase':
-      return '笔刷：橡皮 —— 点单位擦单位，点空城擦城；按住拖过去能连着擦';
+      return '笔刷：橡皮 —— 点单位擦单位、点城擦城、点地上的标记（粉末雨/地雷）也能擦；按住拖过去能连着擦';
     case 'terrain':
-      return `笔刷：${CONFIG.terrainName[ui.brush.terrain]} —— 点一格改地形，或按住拖过去整片刷（城格和站着东西的格改不了）`;
+      return `笔刷：${terrainNameOf(ui.brush.terrain)} —— 点一格改地形，或按住拖过去整片刷（城格和站着东西的格改不了）`;
     default:
       return '笔刷：查看 —— 点一格看看那儿有什么';
   }
@@ -388,29 +414,11 @@ function godSearchBox(q: string, shown: number, total: number): string {
   </div>`;
 }
 
-/** 最近这么几条战报。再多也读不过来，而且会把货架挤出屏幕 */
-const LOG_ROWS = 12;
-
 /**
- * 战报。
+ * 货架页：**只有兵种货架**（2026-12-14 G4 收尾）。
  *
- * 和正常对局那张卡的区别：这里不写"你"，两边都直呼其名——沙盒里没人
- * 是"你"，连视角都是全图的。
+ * 属性卡 / 战报在「战场概览」那一页；「场上」挪去 `godFieldHtml`。
  */
-function godLogHtml(ui: GodUi): string {
-  if (ui.log.length === 0) {
-    return '<div class="log-empty">还没有战报。摆完兵按「交给 AI」就有的看了。</div>';
-  }
-  const recent = ui.log.slice(-LOG_ROWS).reverse();
-  return `<div class="log">${recent
-    .map((e) => {
-      const side = e.player === 'A' ? 'a' : 'b';
-      return `<div class="log-item ${side}"><span class="who">${escapeHtml(ui.state.players[e.player].name)}</span>${escapeHtml(e.text)}</div>`;
-    })
-    .join('')}</div>`;
-}
-
-/** 侧栏：场上形势 + 战报 + 兵种货架。 */
 export function godShelfHtml(ui: GodUi): string {
   const s = ui.state;
 
@@ -460,33 +468,61 @@ export function godShelfHtml(ui: GodUi): string {
     </div>`;
   }).join('');
 
-  const side = (p: PlayerId) => `
-    <div class="god-side-row">
-      <span class="vs-dot ${p === 'A' ? 'a' : 'b'}"></span>
-      <b>${s.players[p].name}</b>
-      <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
-      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
+  /*
+   * 2026-12-14 23:08 用户：**摆兵种的这几样东西跟着货架走**——「阵营」「城市」「橡皮」
+   * 从顶部工具栏挪到货架卡里、排在选兵种（和筛选）之前。
+   *
+   * 理由："如果我要摆兵种，一般来说也会用上上面那个上帝模式面板里面的选择阵营、
+   * 城市、橡皮这 3 个功能"。摆兵的人就在这一页，不必再仰头去点工具栏。
+   *
+   * 座位跟着这一局的人数走：六席局要能摆紫方/青方的城，而不是只有红蓝。
+   */
+  const sideChips = seatsOf(s)
+    .map((p) => chip(ui.side === p, 'god-side', s.players[p].name, `data-side="${p}"`))
+    .join('');
+  /*
+   * 2026-12-14 23:37 用户：把货架上面那块弄整齐——
+   *   · 「城市」从按钮变成**文字**（和「阵营」一样是行标题），后面那排「xx时代」按钮
+   *     **一直显示**，并且省掉「时代」两字（用 `ERAS[].short`：青铜 / 铁器 / 火药…）；
+   *     点一个时代＝直接拿「城市」笔刷 + 设成那个时代（原来要先点城市、再点时代两步 → 一步）。
+   *   · 「橡皮」那行最前面写文字「清除」，后面放「橡皮」按钮，三行（阵营 / 城市 / 清除）对齐。
+   *   · 下面兵种那块（按包/按时代筛）和这三行之间画一条分割线，免得两组时代按钮混在一起。
+   */
+  const eraChips = ERAS.filter((e) => e.level <= eraCeilingOf(s))
+    .map((e) => chip(ui.brush.kind === 'city' && ui.cityEra === e.level, 'god-city-era', e.short, `data-era="${e.level}"`))
+    .join('');
+  const shelfBrushes = `
+    <div class="god-shelf-brushes">
+      <div class="god-group">
+        <span class="god-label">阵营</span>
+        <div class="chip-row">${sideChips}</div>
+      </div>
+      <div class="god-group">
+        <span class="god-label">城市</span>
+        <div class="chip-row">${eraChips}</div>
+      </div>
+      <div class="god-group">
+        <span class="god-label">清除</span>
+        <div class="chip-row">${chip(ui.brush.kind === 'erase', 'god-brush', '橡皮', 'data-brush="erase"')}</div>
+      </div>
     </div>`;
 
   /*
-   * AI 在打的时候，货架整块收掉。
+   * 2026-12-14 G4 收尾：**货架页只放货架**。
    *
-   * 两个理由：这时候点棋盘会被拦（"AI 正在打，先按停止"），货架留着也只是
-   * 一堆按不动的按钮；更重要的是战报——它是这几步里唯一能看到的东西，
-   * 压在六十个兵种下面等于没有。
+   * 以前这张卡里还塞着「手上这支兵」（属性卡）、「战报」、「场上」——
+   * 那是"侧栏被货架整块替换"时代的旧 UI。现在侧栏有「战场概览」那一页，
+   * 属性卡 / 战报都在那边；货架这一页只回答"还能摆什么"。
+   * 「场上」挪去 `godFieldHtml`（画在战场概览里）。
    */
-  const shelfCard = ui.running
+  return ui.running
     ? `<div class="card">
          <div class="card-title">兵种货架</div>
          <div class="hint">AI 在打，摆不了东西。先按「停止」，或者等它打完。</div>
        </div>`
     : `<div class="card">
          <div class="card-title">兵种货架</div>
-         <div class="hint">${
-           ui.play === null
-             ? '点一个兵种当笔刷，再点棋盘落子；点同一个兵种可以取消。'
-             : '点兵种当笔刷＝接着摆放；再点一次同一个兵种放下笔刷，就能直接用棋盘走子。'
-         }</div>
+         ${shelfBrushes}
          ${packRow(shelfDefs, ui.pack, 'god-pack')}
          ${eraChipRow(shelfDefs, ui.era, 'god-era')}
          ${godSearchBox(ui.query, pool.length, shelfDefs.length)}
@@ -499,35 +535,182 @@ export function godShelfHtml(ui: GodUi): string {
            }</div>`
          }</div>
        </div>`;
+}
 
-  /*
-   * 「手上这支兵」摆在货架**上面**。
-   *
-   * 不是塞进货架里：这块要回答的是"我这一下能做什么"，货架回答的是
-   * "还能摆什么"，摆完笔刷一放下就再也用不到货架了，而这块卡片
-   * 是操控档里每一步都要看的。AI 在跑的时候整块收掉——那时候没有
-   * "手上"这回事（点棋盘都不许）。
-   */
-  // AI 在跑的时候整块收掉：那时候点棋盘都不许，"选中了什么"没有意义
-  const picked = ui.running ? '' : ui.detail;
-
+/**
+ * 「场上」卡（2026-12-14 G4 收尾）：两边各几个兵/几座城 + 撤走部队。
+ *
+ * 从旧的 `godShelfHtml` 里拆出来——它原来跟着货架一起画，现在货架页只放货架，
+ * 这张卡归「战场概览」。
+ */
+export function godFieldHtml(ui: GodUi): string {
+  const s = ui.state;
+  const side = (p: PlayerId) => `
+    <div class="god-side-row">
+      <span class="vs-dot ${p.toLowerCase()}"></span>
+      <b>${s.players[p].name}</b>
+      <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
+    </div>`;
   return `
-    ${picked}
-    ${shelfCard}
-
-    <div class="card">
-      <div class="card-title">战报</div>
-      ${godLogHtml(ui)}
-    </div>
-
     <div class="card">
       <div class="card-title">场上</div>
       ${side('A')}
       ${side('B')}
-      <div class="hint" style="margin-top:8px">
-        金库和产线在这个模式里不起作用：两边都不会自己造兵，场上这些就是全部家当。
-        城留着当靶子用——想试"这支部队啃不啃得下一座城"，就摆一座上去。
-      </div>
-    </div>
-  `;
+    </div>`;
 }
+
+/**
+ * 「世界修改」页（2026-12-14 22:54 用户）：**地形笔刷** + **测试旋钮**（纬度 / 手数）。
+ *
+ * 用户："上帝模式上面的面板还是太多东西了…… 在右侧卡片里面的战场概览、兵种货架
+ * 之外加一个标签页「世界修改」，把那些地形修改的东西全部丢这里，还有什么修改纬度
+ * 之类的东西也丢这里。"
+ *
+ * 这两样原来都在顶部工具栏（地形是「笔刷」组里的下拉菜单、纬度/手数是「更多」折叠区
+ * 里的一组），都是"偶尔才用一次"的：摆兵走子才是天天点的。挪进侧栏第三页之后
+ * 工具栏只剩 阵营 / 视野 / 笔刷 / 交给 AI / 更多。
+ *
+ * 地形沿用原来那套 `god-terrain`（点一种地形当笔刷，再点一次同一种放下）。
+ */
+export function godWorldHtml(ui: GodUi): string {
+  const s = ui.state;
+  const curTerrain = ui.brush.kind === 'terrain' ? ui.brush.terrain : null;
+  const terrains = paintTerrainsFor(s)
+    .map((t) => chip(curTerrain === t, 'god-terrain', terrainNameOf(t), `data-terrain="${t}"`))
+    .join('');
+
+  const lat = Math.round(ui.latitude);
+  const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
+
+  return `
+    <div class="card">
+      <div class="card-title">地形</div>
+      <div class="chip-row god-world-terrains">${terrains}</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">纬度 · 手数</div>
+      <div class="hint">纬度由种子决定，管气温、年温差与地转偏向力。换一条纬度＝换种子（这张图仍然可复现）。</div>
+      <div class="chip-row">
+        <span class="hint" title="纬度由种子决定，管气温、年温差与地转偏向力">${escapeHtml(where)}</span>
+        <button class="btn btn-sm" data-act="god-lat-reroll" title="随机换一条纬度（换种子，整张图的气候带跟着变）">换一条纬度</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="0" title="调到赤道：全年最热，几乎没有冬天">赤道</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="30" title="调到北纬 30°：亚热带">N30</button>
+        <button class="btn btn-sm" data-act="god-lat-set" data-lat="60" title="调到北纬 60°：冬天最狠">N60</button>
+      </div>
+      <div class="chip-row" style="margin-top:8px">
+        <span class="hint">手数 ${s.turn}</span>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-10" title="往回拨 10 手（天气场会重新跑一遍）">−10</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
+        <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
+      </div>
+    </div>`;
+}
+
+
+/**
+ * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
+ *
+ * 三段：
+ *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
+ *   2. 本局 `state.itemTable` 的全部物品（按槽位分组，每件「＋塞入」按钮 → `god-item`）；
+ *   3. 没选中时提示"先在棋盘上选中一个单位"。
+ *
+ * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
+ */
+/**
+ * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
+ *
+ * 三段：
+ *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
+ *   2. 本局 `state.itemTable` 的全部物品，**按物品来源（`ItemDef.owner`）分类**——
+ *      核心（远征装备）、各扩展（修真 / 装甲时代 / 聚变时代 / 收容 …）各一个可展开可收起的组；
+ *      每组每件「＋塞入」按钮 → `god-item`；
+ *   3. 没选中时提示"先在棋盘上选中一个单位"。
+ *
+ * 折叠状态放在 `GodUi.itemGroupsClosed`（main 记着，面板每帧重建也不丢）。
+ * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
+ */
+export function godItemsHtml(ui: GodUi): string {
+  const s = ui.state;
+  /* 验收探针（hidden 物品）不该出现在上帝模式「物品增删」面板里 */
+  const items = Object.values(s.itemTable ?? {}).filter((d) => d.hidden !== true);
+  if (items.length === 0) {
+    return `<div class="card">
+      <div class="card-title">物品增删</div>
+      <div class="hint">这一局启用的扩展没有物品。</div>
+    </div>`;
+  }
+  const picked = ui.pickedUnit ?? null;
+  const pickedFull = picked ? s.units.find((x) => x.id === picked.id && x.hp > 0) : undefined;
+  const pickedArmor = !!(pickedFull && s.unitTypes[pickedFull.type]?.armorFrame);
+  const mine = ui.pickedItems ?? [];
+  const closed = ui.itemGroupsClosed ?? new Set<string>();
+  const GOD_SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
+  /* 按来源（owner）分组：core 排最前，其余按扩展名排序 */
+  const srcLabel = (owner: string): string => (owner === 'core' ? '核心（远征装备）' : expansionNameOf(owner) || owner);
+  const groups = new Map<string, typeof items>();
+  for (const d of items) {
+    const key = d.owner || 'core';
+    const list = groups.get(key);
+    if (list) list.push(d);
+    else groups.set(key, [d]);
+  }
+  const ordered = [...groups.keys()].sort((a, b) => {
+    if (a === 'core') return -1;
+    if (b === 'core') return 1;
+    return srcLabel(a).localeCompare(srcLabel(b), 'zh');
+  });
+  const armorShortcut = pickedArmor
+    ? `<div class="hint" style="margin:6px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+         <span>装甲素体可直接按 6 类插槽免费装拆模块</span>
+         <button type="button" class="btn btn-xs" data-act="god-open-armor">打开插槽装配 →</button>
+       </div>`
+    : '';
+  const head = picked
+    ? `<div class="god-group">
+         <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
+         ${armorShortcut}
+         ${
+           mine.length === 0
+             ? `<div class="hint">背包是空的。</div>`
+             : `<div class="chip-row">${mine
+                 .map(
+                   (it) =>
+                     `<span class="chip god-item-chip" title="${escapeHtml(it.slot)}">${escapeHtml(it.name)}${
+                       it.left !== undefined ? ` ×${it.left}` : ''
+                     }<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
+                 )
+                 .join('')}</div>`
+         }
+       </div>`
+    : `<div class="hint">先在棋盘上点选一个单位，再给它塞物品。</div>`;
+  const groupHtml = ordered.map((key) => {
+    const list = groups.get(key)!;
+    const isClosed = closed.has(key);
+    return `<details class="god-item-group" data-item-group="${escapeHtml(key)}"${isClosed ? '' : ' open'}>
+      <summary class="god-item-group-head"><b>${escapeHtml(srcLabel(key))}</b><span class="hint">${list.length} 件</span></summary>
+      <div class="chip-row god-item-group-body">
+        ${list
+          .map((d) => {
+            const tag = GOD_SLOT_CHAR[d.slot] ? `[${GOD_SLOT_CHAR[d.slot]}] ` : '';
+            return `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+              picked ? '' : ' disabled'
+            }>＋${tag}${escapeHtml(d.name)}</button>`;
+          })
+          .join('')}
+      </div>
+    </details>`;
+  }).join('');
+  return `<div class="card">
+      <div class="card-title">物品增删</div>
+      ${head}
+      <div class="god-group">
+        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限 · 按来源分组，点标题收起/展开）</span></span>
+        ${groupHtml}
+      </div>
+    </div>`;
+}
+

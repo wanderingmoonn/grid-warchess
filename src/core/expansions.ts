@@ -14,9 +14,17 @@
  * rules.ts 一行都不用改。
  */
 
-import type { Action, BoardId, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { earthW, earthH, earthTiles } from './query.ts';
+import { isExpansionHidden } from './channel.ts';
+import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
-import type { MapStyleBuild } from './mapgen.ts';
+import type { ManualUnlocks } from './manual-lock.ts';
+import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
+import type { TerrainDef } from './terrain-defs.ts';
+import { setTerrainOwnerLabel } from './terrain-defs.ts';
+import { registerTerrainDefs } from './terrain-defs.ts';
+import type { PlanetSpec } from './types.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -28,22 +36,32 @@ import type { AbilityDef } from './abilities.ts';
 // 留痕种类（水雷/地雷……）的接口。同样只 import type：实现在 core/marks.ts，
 // 那边只依赖 types.ts，不会绕回来。
 import type { MarkKindDef } from './marks.ts';
+// 单位状态的接口。同样只 import type：实现在 core/statuses.ts，注册由第 2 步接。
+import type { StatusDef } from './statuses.ts';
 // 光环的声明式数据。同样只 import type：auras.ts 才是合并实现，
 // 而且它反过来要用 activeExpansions，写反了就是一个环。
-import type { AbilityApi, AuraSpec } from './ability-hooks.ts';
+import type { AbilityApi, AuraSpec, HitCtx } from './ability-hooks.ts';
 import type { AiGoal } from './ai-goal.ts';
 // 五个时代兵种包放在单独文件里：六十多个单位的数据摆在这里会把钩子表淹掉。
 // 循环依赖是安全的——那边只 `import type`，运行时没有回指。
 import { ERA_ARMS } from './era-packs.ts';
-import { FANTASY } from './fantasy-packs.ts';
+import { FANTASY } from './fantasy/packs.ts';
 import { CITY_WORKS } from './city-works.ts';
 import { SEASONS } from './seasons/index.ts';
 import { SPACE_AGE } from './space/space-age.ts';
-import { SPACE_WAR } from './space/space-war.ts';
-import { HEIGHT_TERRAIN } from './height-terrain.ts';
+/*
+ * 「地形高差」2026-12-03 并进本体，**不再是扩展包**：
+ * 高度表、爬坡、俯射、地形视野都在 `height-terrain.ts`，由 rules.ts 直接读；
+ * 六种等高线地貌也进了本体地图生成器。这里不再 import 任何东西。
+ */
+import { BLACKOUT } from './blackout.ts';
+import { LAST_STAND } from './last-stand.ts';
+export { LAST_STAND_BONUS } from './last-stand.ts';
 //修真扩展包
 import { CULTIVATION_PACK } from './cultivation-packs.ts';
 import { DARK_TURMOIL } from './dark-turmoil-packs.ts';
+// 收容扩展包：一系列只能在关卡里遇到的收容物（2026-12-16 立项，空包骨架）
+import { CONTAINMENT } from './containment-packs.ts';
 import { CONTEMPORARY_BASE_PACK } from './contemporary-packs.ts';
 import { ARMOR_ERA7, ARMOR_ERA8 } from './armor-expansion.ts';
 // 海军两包（海战 / 现代海军）。舰船数值与两条海权规则都在 naval-packs.ts，
@@ -123,6 +141,84 @@ export interface SiegeDamageCtx {
   damage: number;
 }
 
+/**
+ * 「最后再追加一段伤害」的上下文。
+ *
+ * ── 为什么需要这个钩子（2026-12-04）──────────────────────────────
+ *
+ * 伤害管线最后有一个「真实伤害」阶段，但那个阶段**只认能力钩子**
+ * （`AbilityDef.hooks.damage`）。于是像修真真元、黑暗动乱暗蚀这种
+ * 「某个兵天生带的、非技能性质的」额外伤害，只能被迫做成一条能力——
+ * 结果是**规则书里数值印一列、能力又印一条，自定义兵种时还多看到一个能力**。
+ *
+ * 这个钩子给它们一条不走能力的路：扩展直接判断「这一下要不要加」，
+ * 兵种的 `abilities` 里干干净净。
+ *
+ * ── 位置：和 `DAMAGE_STAGE.trueDamage` 是**同一层** ──────────────
+ *
+ * 它在「真实伤害层」里跑，紧挨着 `DAMAGE_STAGE.trueDamage` 那批能力钩子
+ * （`rules.ts` 的 `computeDamage` 里，两者写在同一个块里）。
+ *
+ * **不是另一个阶段。** 这一层只有一个概念：「无视防御的那一段」。
+ * 2026-12-05 之前它是独立的一段（跑在 1000 之后），结果是
+ * 「魔法到底算不算真伤」要靠人记，连续改错两次才合并。
+ *
+ * 位置影响：它加的那段**吃反击折减和过桥折减**（和原来魔法段一样），
+ * 但**不吃** `damageTakenMul`(800) 的金刚不坏——那一层只管物理。
+ *
+ * ── 和 `modifyDamage` 的区别 ────────────────────────────────
+ *
+ * `modifyDamage` 跑在**减护甲之前**（拿到的数是没扣甲的），
+ * 想表达「目标实际掉血 ×0.7」还得自己算护甲——2026-11-13 那次就是卡在这。
+ * 这个钩子跑在最后，拿到的是**已经扣完甲、加完各种加成**的整段伤害。
+ */
+export interface TrueDamageAddCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方（攻城时是城市的壳，见 `cityHookView`） */
+  defender: Unit;
+  /** 当前的整段伤害（已经扣完护甲） */
+  damage: number;
+  isCounter: boolean;
+  /** 两者之间的攻击距离（含空中 +1） */
+  distance: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
+  /*
+   * ── 两个查表口（2026-12-05 加）──────────────────────────
+   *
+   * **为什么不直接给整个 `abilityApi`**：`rules.ts` → `expansions.ts` →
+   * `fantasy/packs.ts` 已经是一条链，钩子实现那边再 import `rules.ts`
+   * 取 `abilityApi` 就成环了（Node 的 ESM 环运行时才炸，编译期看不出来）。
+   *
+   * 所以按 `ArmorCtx.armorOf` 的老套路：**把要问的那两件事当函数递进来**。
+   * 扩展拿不到整个 api，只能问它真需要的问题——这也顺带限制了它能干的事。
+   */
+  utype: (state: GameState, id: string) => UnitTypeDef;
+  hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  /**
+   * 罩在**出手方**身上的某条友军光环值（取最强的一条，不叠乘）。
+   *
+   * ── 为什么加这个（2026-12-14）────────────────────────────────
+   *
+   * 修真要把真元从"能力"改成"属性"。改完之后它不能再靠
+   * `HookCtx.trueDamagePct` 那个**专用字段**拿光环——那是核心为真元
+   * 单开的一条通道，本身就是污染。
+   *
+   * 但扩展也不能直接 import `auras.ts`（会成环，
+   * `Cannot access 'EXPANSIONS' before initialization`），
+   * 所以照 `hasAbility` 的老办法：**核心把查询能力递进来**。
+   *
+   * ── 核心不认识具体属性 ──────────────────────────────────────
+   *
+   * 参数是 `AuraSpec` 的**字段名**（`'allyAtkPct'` / `'allyTrueDamagePct'` …），
+   * 核心只负责"去权威光环表查这个键、取最大的"，不知道那个键是什么含义。
+   * 以后别的扩展要读别的光环，用的是同一个口子，不用再改核心。
+   */
+  allyAuraPct?: (key: keyof AuraSpec) => number;
+}
+
 export interface MoveCtx {
   state: GameState;
   unit: Unit;
@@ -195,6 +291,8 @@ export interface IncomeCtx {
 
 export interface VisionCtx {
   state: GameState;
+  /** 同一席位同一次视野计算共用。仅缓存与具体单位、半径无关的加成。 */
+  shared?: Map<string, number>;
   player: PlayerId;
   /** 具体是哪个单位在问视野；不填表示"这一方的整体视野" */
   unit?: Unit;
@@ -317,6 +415,41 @@ export interface KillCtx {
   sweepDead: () => void;
 }
 
+/**
+ * 「真的造成了伤害」的通知（2026-12-14）。
+ *
+ * ── 为什么需要它 ─────────────────────────────────────────────────
+ *
+ * 修真的「战斗历练」改成了"按伤害攒，不按人头攒"，所以它需要**每一次伤害**。
+ * 可扩展层原来只有 `onUnitKilled`（只有打死才有），
+ * 而 `onStrike` 那条是**单位能力**的钩子（`stagedOfUnit` 只收挂载者的能力），
+ * 扩展根本够不着。
+ *
+ * 于是加这一个：主伤害 + 全部溅射，各通知一次。
+ *
+ * ── 只报"真打出来的"，不报纸面伤害 ────────────────────────────────
+ *
+ * `damage` 是已经过护甲、减伤、真实伤害各段结算之后的**净值**。
+ * 拿纸面伤害算历练，高甲单位就会变成提款机（打不动也照样涨）。
+ *
+ * ── 不报反击 ──────────────────────────────────────────────────────
+ *
+ * 反击是**挨打之后还手**，不是主动历练。修真那边靠这条区分
+ * "我出去历练"和"我在家里被人打"，所以这里明确不报。
+ * （如果以后有扩展要反击，再加一个 `kind: 'counter'` 字段，别让它自己判断。）
+ */
+export interface DealDamageCtx {
+  state: GameState;
+  /** 出手方 */
+  attacker: Unit;
+  /** 挨打方 */
+  defender: Unit;
+  /** 实际造成的伤害（净值，已过全部结算） */
+  damage: number;
+  /** 这一下是溅射余波还是主命中 */
+  splash: boolean;
+}
+
 export interface TurnStartCtx {
   state: GameState;
   player: PlayerId;
@@ -387,6 +520,18 @@ export interface ExpansionHooks {
   modifyDamage?: (c: DamageCtx) => number;
   /** 纯函数：修正攻城伤害（野战那套钩子不参与攻城） */
   modifySiegeDamage?: (c: SiegeDamageCtx) => number;
+
+  /**
+   * 纯函数：**在伤害最后再追加一段**（返回新的整段伤害）。
+   *
+   * 给「某个兵天生带的额外伤害」用，**不用做成能力**——见 `TrueDamageAddCtx`
+   * 的注释，那里写了为什么需要它、跑在哪一步。
+   *
+   * 调用方保证：**只有野战会调**（攻城那条路不算额外伤害）。
+   * 第一个判断通常是「这个兵有没有这个属性，没有就原样返回」，
+   * 所以大部分兵只花一次函数调用。
+   */
+  extraTrueDamage?: (c: TrueDamageAddCtx) => number;
   /** 纯函数：修正护甲（会在破甲之前生效） */
   modifyArmor?: (c: ArmorCtx) => number;
 
@@ -443,6 +588,12 @@ export interface ExpansionHooks {
    * 返回的是格索引（`y * w + x`），不是坐标对——调用方直接往 Set 里塞。
    */
   extraVision?: (c: { state: GameState; player: PlayerId }) => readonly number[];
+  /**
+   * 和 extraVision 一样、但**按图**给（2026-12-17，给「口袋次元」全图视野用）：
+   * 返回这张图上该玩家额外看得见的格索引（y * w + x）。任何图都认（extraVision 仍只地球）。
+   * 必须是纯函数。
+   */
+  extraVisionBoard?: (c: { state: GameState; player: PlayerId; board: BoardId }) => readonly number[];
 
   /**
    * 有单位真的掉了血（伤害已经写进 hp，死亡流程还没开始）。
@@ -600,12 +751,54 @@ export interface ExpansionHooks {
   modifyUpgradeCost?: (c: UpgradeCostCtx) => number | null;
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
+  /**
+   * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
+   * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
+   * 定美术（雕像/蜡像的随机/沿用贴图）、打标记……
+   * 传的是 `state` 与刚生成的 `unit`（拿得到它的坐标/主人/类型）。
+   */
+  onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
+  /**
+   * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
+   *
+   * 和 `onUnitKilled` 的区别就一句话：伤害发生了 vs 人死了。
+   * 修真用它攒「战斗历练」——打伤也算历练，不必等打死。
+   */
+  onDealDamage?: (c: DealDamageCtx) => void;
+  /**
+   * 有副作用：**施工完成的那一刻**（工地变成正式建筑）。
+   *
+   * 两条路都要喊：回合开始到账完工（`advanceConstruction`）和
+   * 工兵当场补最后一把力（`doBuild`）。只喊一边的话，"补完最后一下"建出来的
+   * 东西永远不会触发钩子，而这正是老玩家最常用的盖法。
+   *
+   * 第一个用户是月球定居点：它完工的那一刻要从"建筑"变成"一座城"。
+   */
+  onUnitBuilt?: (c: { state: GameState; unit: Unit }) => void;
+  /**
+   * 有副作用：**一座城被打成废墟**的那一刻（守军还没被挤出去）。
+   *
+   * 建筑被拆没有城市那条流程，所以想"城塌了就怎样"的扩展只能挂这里。
+   * 第一个用户是月球定居点：它被打塌时**不留废墟**——直接从场上消失。
+   */
+  onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
   /** 有副作用：开局时改初始状态 */
   onMatchStart?: (c: MatchStartCtx) => void;
+  /**
+   * 有副作用：**这条规则「开始生效」的那一刻**（2026-12-20 R2 / E 步）。
+   *
+   * 两个时点会调：① 开局时（紧跟 `onMatchStart` 之后，同一批扩展）；② 对局中途
+   * `TOGGLE_RULE` 把这条规则（包或子条目）打开时。**关掉时不调**。
+   *
+   * 和 `onMatchStart` 的分工：`onMatchStart` 只属于「开局」——中途开包**不补跑**它
+   * （半价、+20 耐久这种开局一次性的事补跑会重复施加）；想「一旦开就是开着的状态」
+   * 的初始化，挂这里。现在没人用，先把口子留着。
+   */
+  onRuleEnabled?: (c: MatchStartCtx) => void;
   /**
    * 纯函数：后手开局额外金币的**比例**（0.05 = 多拿 5% 起始金）。
    *
@@ -638,6 +831,39 @@ export interface ExpansionHooks {
   modifySplash?: (c: SplashCtx) => number;
 
   /**
+   * 纯函数：修正**魔法抗性**。
+   *
+   * 为什么是扩展钩子而不是 `StatusDef` 的字段（2026-12-04 修正）：
+   * 用户指出「魔攻和魔抗是奇想包才有的东西，也是设计时对核心的污染」。
+   * 核对属实——`config.ts` 里带 `magicAtk` 的单位**一个都没有**，
+   * 魔法那 17 行全是为奇想包加的。
+   *
+   * 所以状态系统**不再**碰魔抗：圣旗的「魔抗 +4」由奇想包用这个钩子实现，
+   * 状态只负责"还剩几回合"。将来把魔法整段搬进奇想包时，
+   * 这个钩子跟着一起走，核心不用再动。
+   */
+  modifyExtraResist?: (c: { state: GameState; unit: Unit; extraResist: number }) => number;
+  /**
+   * 纯函数：修正**已经减过魔抗**的魔法段。
+   *
+   * 和 `modifyExtraResist` 的分工：那个改"挨打的人的第二道抗性"，这个改"打出来的那一段额外伤害"。
+   * 属性精研·暗（暗属性魔法段 ×1.5）走的就是这个。
+   *
+   * 2026-12-05 从能力钩子 `AbilityHooks.magicMul` 搬过来：
+   * 魔法整段归奇想包之后，核心不该再认识"魔法段可以被放大"这件事。
+   * 搬走的同时删掉了能力上的 `magicMul`，**只有一份实现**。
+   */
+  modifyExtraSegment?: (c: {
+    state: GameState;
+    attacker: Unit;
+    defender: Unit;
+    /** 已经减过第二道抗性、还没被放大的那一段额外伤害 */
+    extra: number;
+    /** 查"这个兵有没有这条能力"（临时加成也算），见 `TrueDamageAddCtx.hasAbility` 的说明 */
+    hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  }) => number;
+
+  /**
    * 纯函数：扩展给兵种面板提供自定义的信息行。
    * 返回一个字符串数组，UI 会原样渲染在面板上。
    * 核心引擎不会读取这里的逻辑，只负责把它们画出来。
@@ -650,6 +876,60 @@ export interface ExpansionHooks {
    * 老调用方不传也不会坏。
    */
   getUnitPanelLines?: (c: { state: GameState; unit: Unit; viewer?: PlayerId }) => string[];
+
+  /**
+   * ★ 单位详情卡的**属性网格**里，扩展想加的几个格子（2026-12-14）。
+   *
+   * ── 和 `getUnitPanelLines` 的分工 ────────────────────────────
+   *
+   * `getUnitPanelLines` 是**说明区的纯文本行**（"真元：每次攻击附带 26 点…"），
+   * 挤在下面一堆字里；这个口子是**上面那排数字格子**，和生命、移动力、
+   * 攻击/护甲并排——玩家的眼睛本来就先扫那一排。
+   *
+   * 差别不只是位置：格子里是**纯数值**（标签 + 数字），没有解释性长句。
+   * 一项属性该在这里，一段规则说明该在下面。
+   *
+   * ── 为什么现在才开 ──────────────────────────────────────────
+   *
+   * 魔法攻击/魔抗那一格是**核心硬编码**的（`ui/panel.ts` 直接 import
+   * 奇想包的 `magic.ts`）——那正是"扩展污染核心"的形状。
+   * 修真要把真元也放进这一排时，不能再去核心加第二段硬编码，
+   * 所以开这个口子：**核心只知道"有几个格子要画"，不知道它们是什么属性**。
+   *
+   * `label` 是纯文本（核心会转义），`value` 也是纯文本——
+   * 扩展自己决定怎么拼（"26" / "36 / 14" / "2 格 · 50%"）。
+   *
+   * 返回空数组或不实现 = 不加格子。
+   */
+  getUnitStatCells?: (c: {
+    state: GameState;
+    unit: Unit;
+    viewer?: PlayerId;
+    /**
+     * 罩在这个单位身上的某条友军光环值（取最强一条，不叠乘）。
+     *
+     * 为什么不给整个 `auras.ts`：那条 import 会在初始化链上成环
+     * （`auras` → `ability-registry` → 顶层遍历 `EXPANSIONS`），
+     * `rules.ts` 里 `hasAbility` / `allyAuraPct` 用的是同一套办法——
+     * **把要问的那件事当函数递进来**。
+     *
+     * 核心不认识 `key` 的含义，只负责"查表取最大"。
+     */
+    auraPct: (key: keyof AuraSpec) => number;
+    /**
+     * 跑一遍「兵种基础值 + 能力修正」那套（`ability-registry` 的
+     * `applyBaseStatModifiers`）。魔抗要用它——圣剑觉醒这类能力会往上叠值。
+     *
+     * 同上，也是**递进来**而不是让扩展自己 import：`ability-registry`
+     * 顶层的 for 遍历注册表，扩展在自己文件里 import 它就成环。
+     */
+    baseStat: (
+      def: UnitTypeDef,
+      unit: Unit,
+      key: 'extraResist',
+      value: number,
+    ) => number;
+  }) => Array<{ label: string; value: string }>;
 
   /**
    * 选中一个**空格子**时，扩展想在侧栏补的几行。
@@ -775,6 +1055,13 @@ export interface ExpansionHooks {
    *
    * 观战（`reveal`）不裁：复盘和双 AI 观战要看全。
    */
+  /**
+   * 视图裁剪：**别人**单位背包（`Unit.items`）里，哪些物品对对手不可见。
+   *
+   * 核心已按 `ItemDef.visible` 裁过一遍（`always` 留、`never` 抹、`whenActive` 只在 `on` 时留）；
+   * 这里是**追加**的裁剪钩子（目前没人用，留给扩展）。返回 true = 抹掉这一件。
+   */
+  redactItem?: (c: { state: GameState; unit: Unit; viewer: PlayerId; item: { id: string; slot: string; uid: string } }) => boolean;
   redactUnit?: (c: { state: GameState; unit: Unit; viewer: PlayerId }) => void;
 
   /**
@@ -783,7 +1070,7 @@ export interface ExpansionHooks {
    * 和 `redactUnit` 分工不同：那个是"看得见这个人，抹掉他兜里的东西"，
    * 这个是"连人影都不给"。空间站的舱段是第一个用户——敌方空间站的**外形**
    * 是公开的（甲板铺到哪了大家都看得见），但舱段装的是什么、装在哪，
-   * 只能靠轨道轰击一格一格试出来。
+   * 只能靠轨道剪一格一格试出来。
    *
    * 三条约定和 `redactUnit` 一样（只对非自己的单位调用、观战不裁）。
    * 额外一条：**记忆也要过这道闸**。否则"曾经看过"会在 `memory.known` 里
@@ -844,6 +1131,26 @@ export interface BoardView {
     /** 一个字符（或很短的串），核心居中画出 */
     text: string;
   }>;
+  /**
+   * 格子上画一根**会跟着视角转**的箭头。
+   *
+   * 和 `glyph` 的分工：`glyph` 给的是**屏幕上的字**，字形的朝向是死的；
+   * 这里给的是**世界坐标里的方向**，界面拿到后乘上当前相机的旋转再画。
+   *
+   * 为什么必须分开：风向、水流、任何"在棋盘平面上指向某个方向"的东西，
+   * 一旦把方向写成 `↘` 这种字符，相机一转（甚至只是默认的 45° 斜视角）
+   * 它就和地形对不上了——2026-12-14 实机看到的"风向箭头永远指屏幕下方"
+   * 就是这个毛病。方向是数据，不是文字。
+   *
+   * 单位、取值与 `glyph` 相同：`dir` 是**网格坐标**里的方向
+   * （`+x` 向右、`+y` 向下，和 `x/y` 一致），界面负责换算。
+   */
+  arrows?: (c: { state: GameState; viewer: PlayerId; board?: BoardId }) => Array<{
+    x: number;
+    y: number;
+    /** 方向向量（网格坐标，长度随意，零向量 = 不画） */
+    dir: { x: number; y: number };
+  }>;
 }
 
 export interface UnitActionOption {
@@ -895,7 +1202,7 @@ export interface UnitActionOption {
  *
  * 为什么要这一层：全局 AI 是**按席位**算分的，所有兵共用一套评分，
  * 而且它完全不认识扩展（修士在电脑手里只会走过去平砍，不会施法）。
- * 兵种自带的技能它也不认——`heroSkillCandidate` 里是一串写死的 case。
+ * 兵种自带的技能它也不认——`skillCandidate` 里是一串写死的 case。
  * 所以"按特定流程行动的 boss"在这套结构里根本没有位置。
  *
  * 这一层只解决"什么时候问、问到的东西怎么接进去"：
@@ -955,9 +1262,31 @@ export interface UnitAiCtx {
    */
   foes: Unit[];
   allies: Unit[];
+  /**
+   * **这一方此刻看得见的格子**（`y * w + x`）。只有开了雾才有内容。
+   *
+   * 为什么单给这一份：`state` 里被裁掉的是"敌人"，地形和城**没有裁**——
+   * 所以光看 `state` 分不出"这片没敌人"和"这片我从没看过"。
+   * 而"朝没看过的地方搜过去"是野怪、冲锋兵该有的行为
+   * （不然它们会在原地发呆，玩家看到的是"AI 坏了"）。
+   *
+   * 核心的几种行为读它（`unit-ai-core.ts`）；不读也完全没问题——
+   * 自定义扩展大可以只用 `foes`，那是"已经看见的敌人"，一样是干净的。
+   */
+  visible: ReadonlySet<number>;
 }
 
-/** 扩展的回答。只有两项，别再扩。 */
+/**
+ * 扩展的回答。
+ *
+ * 三个出口，按"管得多到少"排：
+ *   · `claim` —— **整回合归我**（总指挥闭嘴）
+ *   · `must`  —— 这一手必须做（其余仍归总指挥）
+ *   · `add`   —— 加分表里塞几条（大家一起排序）
+ *
+ * 别再加第四个。加之前先想清楚：是"更想"还是"归我管"，
+ * 中间地带越多，调试时越说不清"这一步到底谁决定的"。
+ */
 export interface UnitAiResult {
   /**
    * 这个兵"自己想做"的动作。
@@ -977,6 +1306,44 @@ export interface UnitAiResult {
    * 它会被一次普攻抢走——普攻的分常常比"看起来很重要但没伤害"的动作高。
    */
   must?: { action: Action; reason?: string };
+  /**
+   * **接管**：这一回合这个兵归扩展管，总指挥给的候选全部作废。
+   *
+   * ── 和 `must` 差在哪 ─────────────────────────────────────────────
+   *
+   * · `must` 只保证"有一手必须做"，做完总指挥接着管其余的；
+   * · `claim` 是整回合归扩展，扩展自己排优先级，总指挥一个字都不许插。
+   *
+   * 有了它，扩展写的剧本行为才**不会随核心 AI 换版本而失真**：
+   * 以前单兵 AI 只能往打分表里塞意见（还要乘 `aiAutonomy`），
+   * 核心 AI 一换打分口径，"回家"就可能被"拆迁"压过去。
+   *
+   * ── 纪律（2026-12-01 作者定）────────────────────────────────────
+   *
+   * · 只准单兵动作，白名单见 `unit-ai.ts` 的 `ALLOWED_ACTIONS`
+   *   ——**不准**招募、升级、结束回合、改策略（那些是席位级的决定，
+   *   一个兵不该替整家花钱）；
+   * · **只准接管自己**，不能替别的兵做主。想让仆从跟着走，
+   *   让仆从自己也写一条 `claim`——各管各的，比"一个兵接管一批"好查得多。
+   *
+   * ── 两个必须分清的写法 ───────────────────────────────────────────
+   *
+   * · 不返回 `claim`（`undefined`）= **没接管**，总指挥照常管；
+   * · 返回 `claim: { actions: [] }` = **接管了，但这一回合原地不动**。
+   *
+   * 后一种是"我决定待着"，不是"我不干预"。仙帝待在沉眠地就是这种。
+   */
+  claim?: {
+    /**
+     * 这个兵这一回合想做的事，**按数组顺序**执行。
+     *
+     * 排在前面的先做。做不到的（被拒 / 冷却 / 距离不够）会自动跳过，
+     * 接着试下一条——所以不必自己排"万一失败怎么办"。
+     */
+    actions: Action[];
+    /** 为什么接管。只写进 AI 日志，不显示给玩家。调试时全靠这一行 */
+    reason?: string;
+  };
 }
 
 /** 一个行为表。实现跟着扩展走，删掉扩展就跟着消失（和 abilities / marks 同构）。 */
@@ -984,6 +1351,110 @@ export interface UnitAiProfile {
   /** 全局唯一。兵种数据里的 `aiProfile` 就是按它查的 */
   id: string;
   handler: (c: UnitAiCtx) => UnitAiResult;
+}
+
+/**
+ * 规则书兵种表里的**一列**，由扩展自己声明。
+ *
+ * ── 为什么要有它（2026-12-04）──────────────────────────────────
+ *
+ * 以前规则书的"魔攻 / 魔抗 / 属性"三列是**写死在构建脚本里**的：
+ *
+ *     const magic = kind === 'fantasy';     // ← 构建脚本认识"fantasy"
+ *     cols = magic ? [...'魔攻', ...'魔抗', ...'属性'] : [...]
+ *
+ * 也就是说：核心的数据定义里没有魔法了，构建脚本却还认识它——
+ * **换了个地方存同样的污染**。而且奇想包之外谁想加一列都得改构建脚本。
+ *
+ * 现在改成：**谁的数据谁声明**。构建脚本只负责"按声明的顺序把列排出来"，
+ * 它不认识任何具体概念（不知道"魔攻"是什么，只知道 `label` 字段）。
+ *
+ * ── 插在哪 ─────────────────────────────────────────────────
+ *
+ * 用 `after` 指定锚点，锚点是**基础列**（表里本来就有、不属于任何扩展的那些）：
+ *
+ *     名称 | 图标 | 来源 | 时代 | 造价 | 攻 | 甲 | 血 | 移 | 射 | 视 | 特性
+ *
+ * 比如魔攻在"攻"后面、魔抗在"甲"后面、属性在"视"后面。
+ * 多个扩展锚在同一个位置时，**按扩展注册顺序**依次插入（先后有确定性）。
+ */
+/**
+ * 兵种「额外数值」的声明口。
+ *
+ * ══════════════════════════════════════════════════════════════
+ * 为什么需要这个（2026-12-05）
+ * ══════════════════════════════════════════════════════════════
+ *
+ * 魔攻 / 魔抗 / 属性 / 弱点 / 抗性 这几个数**只有奇想包会填**，
+ * 但设计当时没有开扩展口子，只能把它们塞进 `UnitTypeDef` 当具名字段。
+ * 结果是核心到处都是 `def.magicAtk`，AI、估值、规则书、面板全被污染。
+ *
+ * 把数据搬进 `traits` 只解决了一半：**核心还是在问"这个兵多少魔攻"**，
+ * 只是改成从 `traits['fantasy-core:magicAtk']` 读——那仍然是核心认识奇想的名字。
+ *
+ * 真正的解法是开口子：**扩展声明"我贡献哪些键"，核心只负责问**。
+ *
+ * ══════════════════════════════════════════════════════════════
+ * 它和 `abilities` / `marks` / `statuses` 是同一个模式
+ * ══════════════════════════════════════════════════════════════
+ *
+ * 实现跟着扩展走，合并进一张注册表（`unit-stats.ts`），核心只查表。
+ * 删掉奇想包，它的键就跟着消失——核心不用回一行行找"哪段是谁的"。
+ *
+ * ⚠️ **核心不认识这些键的含义。** `magicAtk` 这个词只该出现在奇想包里。
+ *    核心说"问这个兵 `atk` 那个键的值"，至于 `atk` 背后是魔法还是别的，核心不管。
+ */
+export interface UnitStatProvider {
+  /**
+   * 这个扩展贡献的键名（不带命名空间的短名，比如 `'magicAtk'`）。
+   *
+   * 分两层是有理由的：
+   *   · 短名 → 核心/规则书/面板**显示**用的名字（`magicAtk`）
+   *   · 带命名空间的 traits 键 → **存档**里真正存的位置（`fantasy-core:magicAtk`）
+   * 前者是给人看的，后者是给机器存的，不混用。
+   */
+  keys: readonly string[];
+  /**
+   * 取一个键的值。**只取数，不做判断**——和 `magic-fields.ts` 的老规矩一致：
+   * 值取回来就完了，"法师打重甲加成"那种规则属于结算，不属于这里。
+   */
+  get: (def: UnitTypeDef, key: string) => unknown;
+  /**
+   * 写回一个键（返回**改好的新定义**，不就地改）。
+   *
+   * 为什么口子要双向：`customUnits.ts` 有个"老存档里整数抗性折成倍率"的修正，
+   * 它要把改好的值写回去。如果核心自己拼 `traits['fantasy-core:resist']`，
+   * 那核心还是在写奇想的键名——等于读口子开了、写口子没开，白搭。
+   *
+   * 不实现 `set` 的扩展就是**只读**的（核心不会尝试写）。
+   */
+  set?: (def: UnitTypeDef, key: string, value: unknown) => UnitTypeDef;
+}
+
+export interface ManualColumn {
+  /** 这一列印什么（表头文字）。例：'魔攻' */
+  label: string;
+  /**
+   * 插在哪一列之后。必须是基础列之一：
+   * `'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision'`。
+   *
+   * 不写 = 插在"特性"之前（最后一个数据列之后）。
+   */
+  after?: 'atk' | 'armor' | 'hp' | 'move' | 'range' | 'vision';
+  /**
+   * 从兵种定义里取这一格的内容。
+   *
+   * 返回 `undefined` 或空串 = 这一格印占位符（`—`）。
+   * **允许调扩展自己的函数**——构建脚本已经在调 `AbilityDef.valueLabel`，
+   * 调这个没有额外风险。
+   *
+   * 为什么给函数而不是"键名 + 格式"：有些列不是一个值，是几个值拼一句话
+   * （奇想的"属性"列要印 `火 · 怕水×1.5 · 抗光 0.7`）。用数据描述那种拼法
+   * 会很别扭，一个函数最直接。
+   */
+  cell: (def: UnitTypeDef) => string | undefined;
+  /** 这一列的样式类。`'num'` = 右对齐数字，`'traits'` = 文字说明。默认 `'num'` */
+  cls?: 'num' | 'traits';
 }
 
 export interface Expansion {
@@ -1007,6 +1478,35 @@ export interface Expansion {
    */
   summary: string;
   hooks: ExpansionHooks;
+  draftGroup?: 'naval' | 'air' | 'era';
+  draftSynergies?: ReadonlyArray<{ units: readonly [string, string]; score: number }>;
+  /** 处理单位身上已存在的技能增益，在常驻属性命中钩子之前运行。 */
+  onSkillBuffHit?: (ctx: HitCtx, status: NonNullable<Unit['status']>, hasElementHook: boolean) => void;
+  /** 为本局启用的扩展追加最终攻击力明细。 */
+  adjustDisplayedAttack?: (state: GameState, unit: Unit, attack: number) => { value: number; label: string } | undefined;
+  /** 只为本局启用的扩展追加单位说明。 */
+  unitDescription?: (state: GameState, owner?: PlayerId) => string | undefined;
+  /**
+   * 规则书兵种表要为本扩展的兵**额外显示哪几列**。
+   *
+   * 见 `ManualColumn` 的注释：以前这几列写死在构建脚本里，现在由数据方声明。
+   * **不声明 = 一列都不加**（基础兵种册子就是这种情况）。
+   */
+  manualColumns?: readonly ManualColumn[];
+  /**
+   * 这个扩展给兵种贡献的**额外数值**（魔攻、仇恨值、腐蚀度……）。
+   *
+   * 和 `abilities` / `marks` / `statuses` 同一个模式：实现跟着扩展走，
+   * 合并进 `unit-stats.ts` 的注册表，核心只查表。
+   *
+   * **这是"扩展包该有的口子"的样板**：以前这类数只能往 `UnitTypeDef`
+   * 塞具名字段，塞一次就污染核心一次（魔攻/魔抗就是这么来的）。
+   * 以后再有扩展要加"每个兵一个数"，走这里，别再改 `types.ts`。
+   *
+   * 注册是**全量**的（不看这一局勾了哪些扩展），理由同 `abilities`：
+   * 数值是兵种的一部分，自定义兵种勾了某个键，换一局也该照样生效。
+   */
+  unitStats?: UnitStatProvider;
   /**
    * 这个扩展带来的**兵种能力**：名字、说明、以及实现（钩子）。
    *
@@ -1054,6 +1554,24 @@ export interface Expansion {
    * 不用回规则层一行行找。
    */
   marks?: MarkKindDef[];
+  /**
+   * 这个扩展带来的**单位状态**（中毒、灼烧、麻痹……）。
+   *
+   * 和 `abilities` / `marks` 同一个模式，但有两点不一样：
+   *
+   * 1. **注册是全量的，不看这一局勾了哪些扩展。**
+   *    理由和兵种能力一致：自定义兵种编辑器里勾了「淬毒」，
+   *    在没开奇想包的局里也该照样生效。真按扩展过滤会变成
+   *    "玩家自己配的兵，换一局就哑了"，而且静默失败。
+   *    每条状态用 `StatusDef.from` 记住自己属于谁。
+   *
+   * 2. **没填 `from` 时由注册器自动补成这个扩展的 `id`**，
+   *    所以一般不用手写。
+   *
+   * ⚠️ 2026-12-04 第 0 步只加了字段，**注册还没切过来**：
+   *    现在各包仍在自己文件里调 `registerStatus(...)`。第 2 步才改成声明式。
+   */
+  statuses?: StatusDef[];
   /**
    * 这个扩展额外带来的兵种。
    * 不勾选这个扩展，这些兵种就不会出现在本局的兵种表里。
@@ -1148,17 +1666,43 @@ export interface Expansion {
    */
   citySize?: number;
   /**
-   * 这个扩展**新引入**的地形。
+   * 这个扩展带来的地形的**完整定义**（2026-12-03 步 7；2026-12-20 C 步合并入口）。
    *
-   * 本体只认平原/林/丘/水/山/桥/城这几样。扩展想加新地形（台地、熔岩……），
-   * 就在这里登记：地图生成器只在勾了这个扩展时才敢往图上画它们，
-   * 上帝模式的画笔也照着这张表出按钮。不登记的话，地图里会冒出
-   * "规则书没写、玩家不认识、关掉扩展也还在"的格子。
+   * **只留这一个字段**：写了 `terrainDefs`，名字清单（`ids`）就从它的 `id` 派生；
+   * 以前那个单独的 `terrains?: Terrain[]`（只写名字、不写定义）已删——
+   * 两个字段并存必然有人漏写一个（深水、阴影乱流就漏过）。
    *
-   * 反过来说，**没勾这个扩展时这些地形一格格都不会出现**，
-   * 所以老存档、老对局不会被新地形污染。
+   *   · 勾了它，`terrainTableFor()` 把这几条并进这一局的地形表；
+   *   · 没勾，核心连这几个名字都不认识（读存档时按虚空兜底 + 警告）；
+   *   · 上帝模式画笔、地图生成器、规则书都从 `terrainDefs` 的 `id` 取名字。
    */
-  terrains?: readonly Terrain[];
+  terrainDefs?: readonly TerrainDef[];
+  /**
+   * 这个扩展带来的**星球** —— 只适合「**声明式**」（2026-12-03 步 8 / 步 4 定位）。
+   *
+   * ── 两种造图模式，别混（用户 2026-12-03 定：并存）──────────
+   *
+   * | 模式 | 适合什么 | 在这儿吗 |
+   * |---|---|---|
+   * | **声明式** | 开局固定几张：月球、以后的火星 | ✅ 用 `planets` |
+   * | **工厂式** | 运行时按需造、能造多张、编号现编：空间站、以后的殖民站 | ❌ 自己造 |
+   *
+   * 判据一句话：**"固定有几个" → 声明式；"玩家能造第 N 个" → 工厂式。**
+   *
+   * 工厂式怎么造：直接往 `s.boards[id]` 里塞（照 `space/station.ts` 的
+   * `deployStationAt`），id 自己编（`station-3` 这种）。
+   * 别塞进这里——声明是"开局就有"的东西，玩家造的东西不该在开局列表里。
+   *
+   * 写一条 = 开局时多一张图、星图上多一个节点、地图列表里多一行。
+   * 以前这些都得在核心的初始化代码里手写 `s.boards.moon = createMoonBoard(…)`。
+   *
+   * 规矩（和地形那套一样）：
+   *   · **没加载这个扩展，这些图一格都不出现**；
+   *   · 图的名字、地形、属性、航线都跟着扩展走，核心不认识它们；
+   *   · 保存进存档的是造好的图本身（`s.boards[id]`），所以读档不依赖扩展还在不在。
+   */
+  planets?: readonly PlanetSpec[];
+  mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
    *
@@ -1225,6 +1769,42 @@ export interface Expansion {
    * 约定：用内联 SVG，不要引用外部图片——规则书要能单文件分发、能打印。
    */
   manualDiagram?: string;
+
+  /**
+   * 规则书「涂黑」的解锁表（2026-12-19）：哪些内容要通关哪些关卡才显示。
+   *
+   * 核心只认识"条件没满足就不显示内容"；**哪只收容物的哪句话要哪一关**由扩展自己
+   * 填在这里（见 `docs/` 与 `src/core/manual-lock.ts` 的文件头）。扩展不写这一项，
+   * 它的规则书就跟以前一样全部可见。空数组 = 永远锁着。
+   */
+  manualUnlocks?: ManualUnlocks;
+  /**
+   * 这个扩展包带的**子条目**（世界规则等；2026-12-20 R2 / A 步）。
+   *
+   * 子条目与包**同形状**（`Expansion`），只是**不许再嵌 `subRules`**（不许套娃）、
+   * 不带 `scale`；它的 `id` 直接用原来的扩展 id（如 `war-economy`）。
+   *
+   * 开关：子条目 id 可以单独写进 `state.config.expansionIds`（只开这一条）；
+   * 写包 id（如 `tactics`）＝包内所有子条目都算开；两者不并存——包 id 在时，
+   * 子条目 id 被吞掉。`activeExpansions(state)` 会把「开着的子条目」也当成一条
+   * `Expansion` 放进返回数组（按包内顺序），调用方零改动就能 `e.hooks.xxx(...)`。
+   */
+  subRules?: readonly Expansion[];
+  /**
+   * 这个扩展带来的**物品**（`ItemDef` 见 `types.ts`，实现见 `core/items.ts`）。
+   *
+   * 注册跟着扩展走：定义全量登记（存档/迁移查得到），"这一局能不能拿到"看本局启用。
+   * 核心本体（`owner: 'core'`）的东西不在这里放；这里只放扩展自己的。
+   */
+  items?: ItemDef[];
+  /**
+   * 这个扩展带来的**槽位类型**（`SlotDef`：槽位名 + 上限）。
+   *
+   * 给"按单位算上限"的槽位用（修真 `pill`：3 + ⌊境界 ÷ 2⌋；`sea` 识海无上限）。
+   * 装甲的 5 类槽位写在兵种自己的 `UnitTypeDef.slots` 上，不放这里。
+   */
+  slots?: SlotDef[];
+  /** 槽位上限：`cap` 可以是数字或 `(u, s) => number`（修真 `pill` = 3 + ⌊境界/2⌋）*/
 }
 
 function nameOf(state: GameState, typeId: string): string {
@@ -1264,6 +1844,20 @@ export function bloodTurnOf(s: { config: { playerCount?: number } }): number {
   const n = s.config.playerCount ?? 2;
   if (n <= 2) return BLOOD_TURN;
   return Math.round((BLOOD_TURN * n) / 2);
+}
+
+/**
+ * 这一局的血战刻度（**单位是 `round`（轮）**，2026-12-18 起）。
+ *
+ * 以前大家用 `turn` 的行动次数，2 人局是 50、3 人 75、4 人 100——等于拿
+ * 「人数/2」去放大，凑出来的。现在 `round` 本身就是「走完一圈 +1」，
+ * 所以任何人数都是同一个数：`BLOOD_TURN`（50 轮）。
+ *
+ * `bloodTurnOf` 保留着（老测试还在调用它、要守住「2/3/4 人局分别等于 50/75/100」
+ * 的旧口径），但血战判定**一律读这个**，别再读 `state.turn`。
+ */
+export function bloodRoundOf(): number {
+  return BLOOD_TURN;
 }
 
 /**
@@ -1316,19 +1910,6 @@ export function turnOrderBonusFor(size: number): number {
 }
 
 /**
- * 「哀兵必胜」的攻击加成比例。
- *
- * 10% 这个量级是挑过的：它够让劣势方在野战里换得更划算，但又小于
- * "差一个时代"的兵种差距（同代民兵 atk 10，下一时代的中坚大约 14~16，
- * 也就是 40%~60%）。所以它撮合对局，但翻不了盘——这正是这条规则该待的位置：
- * 给丢城的一方一口气，不给它一条捷径。
- *
- * 伤害是整数，10% 在低伤害上会被取整放大（10 → 11 是 10%，5 → 6 就是 20%），
- * 这是刻意的：小伤害的兵本来就该从这条规则里受益更多。
- */
-export const LAST_STAND_BONUS = 0.1;
-
-/**
  * 「老兵不死」在城市地块上的每回合回复比例（占最大生命）。
  *
  * 8% 这个数是按"两回合回一次有效攻击"挑的：蒸汽时代一轮集火大约打掉 30%~40%，
@@ -1336,17 +1917,6 @@ export const LAST_STAND_BONUS = 0.1;
  * 再高（比如 15%）会让攻城变成谁先撤谁赢的拉锯，那就不是在打，是在耗。
  */
 export const VETERAN_CITY_HEAL = 0.08;
-
-/**
- * 「哀兵必胜」的伤害修正，野战和攻城共用一份，免得两边取整规则走散。
- *
- * 靠 state.firstCityLost 而不是"当前城数"：城会被抢回来，抢回来那一刻
- * 当前城数就复原了，只有这条记录留得住"谁先丢的"。加成跟着人走、不跟着城走，
- * 所以抢回城之后它也不会消失。
- */
-function lastStandDamage(state: GameState, owner: PlayerId, damage: number): number {
-  return state.firstCityLost === owner ? Math.round(damage * (1 + LAST_STAND_BONUS)) : damage;
-}
 
 /**
  * 这一族兵算不算**陆地单位**。
@@ -1362,13 +1932,12 @@ function lastStandDamage(state: GameState, owner: PlayerId, damage: number): num
  */
 export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
-  if (def.layer === 'air' || def.flight === true) return false;
+  if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
   return def.domain !== 'water';
 }
 
-export const EXPANSIONS: Expansion[] = [
-  {
+const WAR_ECONOMY: Expansion = {
     id: 'war-economy',
     name: '战争经济',
     blurb: '击杀敌人当场拿赏金。',
@@ -1379,13 +1948,14 @@ export const EXPANSIONS: Expansion[] = [
         log(state, killerOwner, `战争经济：歼灭 ${nameOf(state, victim.type)}，获得 15 金币`);
       },
     },
-  },
-  {
+};
+
+const VETERANS: Expansion = {
     id: 'veterans',
     name: '老兵不死',
     blurb: '老兵越打越强，回城能补血。',
     summary:
-      '单位每击杀一个敌人永久 +1 攻击力，越打越硬；自己回合开始时，站在**己方城市地块**上的单位回复 8% 最大生命。',
+      '单位每击杀一个敌人永久 +1 攻击力；己方回合开始时，位于己方城市地块上的单位回复 8% 最大生命。',
     hooks: {
       // 只**读** `unit.kills`，不自己累加。
       //
@@ -1419,7 +1989,7 @@ export const EXPANSIONS: Expansion[] = [
         let healed = 0;
         for (const u of state.units) {
           if (u.owner !== player || u.hp <= 0) continue;
-          const tile = state.tiles[u.y * state.w + u.x];
+          const tile = earthTiles(state)[u.y * earthW(state) + u.x];
           if (!tile?.cityId) continue;
           const city = state.cities.find((c) => c.id === tile.cityId);
           if (!city || city.owner !== player || city.ruined) continue;
@@ -1436,29 +2006,30 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
+};
+
+const TRENCH: Expansion = {
     id: 'trench',
     name: '堑壕战',
     blurb: '森林与丘陵上防守更硬。',
     summary: '站在森林或丘陵上的单位额外 +2 护甲（吃破甲，也挡得住低时代攻击）。',
     hooks: {
       modifyArmor: ({ state, defender, armor }) => {
-        const tile = state.tiles[defender.y * state.w + defender.x];
+        const tile = earthTiles(state)[defender.y * earthW(state) + defender.x];
         if (tile && (tile.terrain === 'forest' || tile.terrain === 'hill')) {
           return armor + 2;
         }
         return armor;
       },
     },
-  },
-  {
+};
+
+const BLITZ: Expansion = {
     id: 'blitz',
     name: '闪电战',
     blurb: '陆地快速单位跑得更快，但更贵。',
     summary:
-      '**陆地**上移动力 3 以上的单位移动 +2、造价 +10%。水军与空军不吃这一套——它们的速度归各自的扩展管，' +
-      '再加一档会让"最快的船/最快的飞机"直接甩开陆地。',
+      '陆地移动力 ≥3 的单位移动 +2、造价 +10%（不影响水军与空军）。',
     hooks: {
       modifyMove: ({ state, unit, move }) => {
         const def = state.unitTypes[unit.type];
@@ -1468,8 +2039,9 @@ export const EXPANSIONS: Expansion[] = [
       modifyCost: ({ unitType, cost }) =>
         isGroundUnitType(unitType) && unitType.move >= 3 ? cost + Math.round(cost * 0.1) : cost,
     },
-  },
-  {
+};
+
+const CONSCRIPTION: Expansion = {
     id: 'conscription',
     name: '大征兵',
     blurb: '兵更便宜，起始金更少。',
@@ -1483,35 +2055,73 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
-  {
-    id: 'night-raid',
-    name: '大雾来了',
-    blurb: '全场视野 −1，撞上才知道是谁。',
-    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
+};
+
+const FORTRESS: Expansion = {
+    id: 'fortress',
+    name: '固若金汤',
+    blurb: '城市更耐打、更硬。',
+    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
     hooks: {
-      modifyVision: ({ base }) => Math.max(1, base - 1),
+      onMatchStart: ({ state }) => {
+        for (const city of state.cities) {
+          city.armor += 1;
+          increaseCityMaxHp(city, 20);
+        }
+      },
     },
-  },
-  {
-    id: 'blackout',
-    name: '浓雾蔽野',
-    blurb: '连地图也遮住，走过才记得。',
+};
+
+const BLOODBATH: Expansion = {
+    id: 'bloodbath',
+    name: '血战',
+    blurb: '第 50 回合起全面提速。',
+    summary: `第 ${BLOOD_TURN} 回合（轮）起：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
+    hooks: {
+      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
+      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
+      // 血战给它们一个到期日：前 50 轮照常磨，之后全线提速，逼出一个结果。
+      //
+      // 2026-12-18：门槛从 `state.turn`（行动次数）改成 `state.round`（轮）。
+      // 旧的 `bloodTurnOf` 是拿「人数/2」去放大 50 凑出来的，现在 2/3/4 人都读同一个 round。
+      modifyCityRegen: ({ state, regen }) => ((state.round ?? 0) >= bloodRoundOf() ? 0 : regen),
+      modifyUpgradeCost: ({ state, cost, nextEra }) => {
+        if (cost === null) return null;
+        return (state.round ?? 0) >= bloodRoundOf() ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
+      },
+      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
+      modifyMove: ({ state, move }) => ((state.round ?? 0) >= bloodRoundOf() && move >= 2 ? move + 1 : move),
+      modifyVision: ({ state, base }) => ((state.round ?? 0) >= bloodRoundOf() ? base + 1 : base),
+      onTurnStart: ({ state, player }) => {
+        const mark = bloodRoundOf();
+        if ((state.round ?? 0) !== mark) return;
+        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
+        const seats = seatsOf(state);
+        if (seats.length <= 2) {
+          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
+          if (player === 'A') log(state, 'A', note);
+          return;
+        }
+        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
+        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
+        for (const p of seats) log(state, p, note);
+      },
+    },
+};
+
+const TURN_ORDER_COMP: Expansion = {
+    id: 'turn-order-comp',
+    name: '先后手补偿',
+    blurb: '后手多拿一笔起始金。',
     summary:
-      '基础规则的雾只遮单位，地图永远看得见。这个扩展把地图本身也遮掉：没去过的格连地形和城市都不画，只剩一片黑。走过的地方会留在记忆里——地形按上次看到的样子画（压暗），城画成虚线框的"旧情报"，敌人的位置停在最后被看见的那一格。而且迷雾锁定开启、不能关掉；对面的金币也看不见（HUD 上只有一个「?」）。',
-    // 纯表现层扩展：不改任何规则数值，只让渲染层把"没去过"画成空白，
-    // 顺带让 HUD 藏起对面的金币（见 ui/panel.ts 的 resLine）——
-    // 两件事是同一个意思：看不见的东西不该出现在屏幕上。
-    //
-    // 为什么不连 AI 一起遮：地形是静态的，走一遍就记住了，让 AI 忘掉地形
-    // 只会让它的寻路整体失灵（一支部队卡在山口来回走），而不是变成"更笨的对手"。
-    // 单位迷雾照旧——AI 本来就只拿 playerView，看不到视野外的敌人。
-    // （玩家这边的"记忆里的地形"也只画不改：它进 PlayerView 的独立字段，
-    //   不覆盖 state.tiles，所以不会顺手把 AI 也蒙上眼睛。）
-    hooks: {},
-    presentationOnly: true,
-  },
-  {
+      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
+    hooks: {
+      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
+      modifySecondGold: ({ state }) => turnOrderBonusFor(earthW(state)),
+    },
+};
+
+const SCORCHED_EARTH: Expansion = {
     id: 'scorched-earth',
     name: '死亡枕藉',
     blurb: '单位阵亡时波及周围。',
@@ -1524,8 +2134,8 @@ export const EXPANSIONS: Expansion[] = [
           [0, 1],
           [0, -1],
         ];
-        const w = state.w;
-        const spanOf = (type: string): number => (state.unitTypes[type]?.footprint === 2 ? 2 : 1);
+        const w = earthW(state);
+        const spanOf = (type: string): number => { const fp = state.unitTypes[type]?.footprint; return typeof fp === 'number' && fp >= 1 ? fp : 1; };
 
         /*
          * 谁是"四周相邻"，要按**这个单位实际占的那几格**算，不能按它的锚点算。
@@ -1550,7 +2160,7 @@ export const EXPANSIONS: Expansion[] = [
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= state.h) continue;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= earthH(state)) continue;
             const nk = ny * w + nx;
             if (!body.has(nk)) ring.add(nk);
           }
@@ -1563,7 +2173,7 @@ export const EXPANSIONS: Expansion[] = [
           if (near.id === victim.id) continue;
           // 空中单位飞在上面：地面塌下去，砸不到它们。
           // 判据用 layer === 'air'，和自爆、区域防空同一个口径。
-          if (state.unitTypes[near.type]?.layer === 'air') continue;
+          if ((near.layer ?? state.unitTypes[near.type]?.layer) === 'air') continue;
           // 挨着的那一方也可能是 2×2：身体有一格压在环上就算挨着
           const ns = spanOf(near.type);
           let touches = false;
@@ -1593,82 +2203,69 @@ export const EXPANSIONS: Expansion[] = [
         }
       },
     },
-  },
+};
+
+/*
+ * 「战术与规则机制」：把原来分散在 12 个独立扩展里的规则合成一个包（2026-12-20 R2 / B 步）。
+ *
+ * 12 条规则（`war-economy` 战争经济 / `veterans` 老兵不死 / `trench` 堑壕战 / `blitz` 闪电战 /
+ * `conscription` 大征兵 / `fortress` 固若金汤 / `bloodbath` 血战 / `turn-order-comp` 先后手补偿 /
+ * `last-stand` 哀兵必胜 / `scorched-earth` 死亡枕藉 / `action-points` 行动点 / `high-mobility` 高机动性）
+ * 现在都是这个包的**子条目**（`subRules`），id 沿用原包 id（`war-economy` 等）——
+ * 老存档、关卡 `require`/`forbid`、测试里那些 id 原样可用。
+ *
+ * 开法：写包 id `tactics` ＝ 12 条全开；写子条目 id（如 `war-economy`）＝ 只开那一条。
+ */
+export const TACTICS: Expansion = {
+  id: 'tactics',
+  name: '战术与规则机制',
+  blurb: '12 项可单选的战术变体：赏金、老兵、堑壕与行动点等。',
+  summary:
+    '提供 12 项可自由组合的战局变体（战争经济、老兵不死、堑壕战、闪电战、大征兵、固若金汤、血战、' +
+    '先后手补偿、哀兵必胜、死亡枕藉、行动点、高机动性），既可整包启用，也可在下方逐条勾选。',
+  scale: 'small',
+  // 包本身不带钩子：12 条规则都在 subRules 里
+  hooks: {},
+  subRules: [
+    WAR_ECONOMY,
+    VETERANS,
+    TRENCH,
+    BLITZ,
+    CONSCRIPTION,
+    FORTRESS,
+    BLOODBATH,
+    TURN_ORDER_COMP,
+    SCORCHED_EARTH,
+    LAST_STAND,
+    ACTION_POINTS,
+    HIGH_MOBILITY,
+  ],
+};
+
+
+export const EXPANSIONS: Expansion[] = [
+  TACTICS,
   {
-    id: 'fortress',
-    name: '固若金汤',
-    blurb: '城市更耐打、更硬。',
-    summary: '所有城市耐久上限 +20、护甲 +1。攻城变成真正的苦差事。',
+    id: 'night-raid',
+    name: '大雾来了',
+    blurb: '全场视野 −1，撞上才知道是谁。',
+    summary: '大雾一起，所有单位视野 −1。撞上了才知道对面是谁。',
     hooks: {
-      onMatchStart: ({ state }) => {
-        for (const city of state.cities) {
-          city.armor += 1;
-          city.maxHp += 20;
-          city.hp = city.maxHp;
-        }
-      },
+      modifyVision: ({ base }) => Math.max(1, base - 1),
     },
   },
+  BLACKOUT,
   // 「奇想」：法则 + 骑士团 + 荒兽 + 秘法 + 英雄，一个包（2026-11-04 合并）。
   // 兵种数据在 fantasy-packs.ts 里——七十多个单位摆在这里会把钩子表淹掉。
   FANTASY,
-  {
-    id: 'bloodbath',
-    name: '血战',
-    blurb: '第 50 回合起全面提速。',
-    summary: `第 ${BLOOD_TURN} 回合起（三/四人局按人数等比顺延）：城市不再回血、升级时代恢复原价、全军移动与视野各 +1。后期不许再磨。`,
-    hooks: {
-      // 第 17～20 轮为了压节奏加的三样东西（机动/视野削减、城市回血、升级涨价）
-      // 确实把对局从 30 多回合拉到了 100 回合，代价是后期变成谁都推不动的拉锯。
-      // 血战给它们一个到期日：前 50 回合照常磨，之后全线提速，逼出一个结果。
-      modifyCityRegen: ({ state, regen }) => (state.turn >= bloodTurnOf(state) ? 0 : regen),
-      modifyUpgradeCost: ({ state, cost, nextEra }) => {
-        if (cost === null) return null;
-        return state.turn >= bloodTurnOf(state) ? (LEGACY_UPGRADE_COST[nextEra - 1] ?? cost) : cost;
-      },
-      // 只给移动力 ≥ 2 的加：机枪队那种 move 1 的单位本来就没被削过
-      modifyMove: ({ state, move }) => (state.turn >= bloodTurnOf(state) && move >= 2 ? move + 1 : move),
-      modifyVision: ({ state, base }) => (state.turn >= bloodTurnOf(state) ? base + 1 : base),
-      onTurnStart: ({ state, player }) => {
-        const mark = bloodTurnOf(state);
-        if (state.turn !== mark) return;
-        const note = '血战开始：城市不再回血、升级恢复原价、全军移动与视野各 +1';
-        const seats = seatsOf(state);
-        if (seats.length <= 2) {
-          // 两人局的老路：这一条只写给 A（照原样，别顺手改了行动方的语义）
-          if (player === 'A') log(state, 'A', note);
-          return;
-        }
-        // 三家四家局里这条消息对每个人都要紧，而战报是按席位过滤的——
-        // 只写一份的话，除了那一个席位，别人永远看不到"血战开了"
-        for (const p of seats) log(state, p, note);
-      },
-    },
-  },
-  {
-    id: 'turn-order-comp',
-    name: '先后手补偿',
-    blurb: '后手多拿一笔起始金。',
-    summary:
-      '后手开局多拿一笔起始金：12×12 补 20%、16×16 补 5%，中间尺寸线性插值。小图补得多，大图补得少。',
-    hooks: {
-      // 只报比例，具体加多少钱由 setup.ts 在"开局改动之后、第一回合收入之前"结算
-      modifySecondGold: ({ state }) => turnOrderBonusFor(state.w),
-    },
-  },
-  {
-    id: 'last-stand',
-    name: '哀兵必胜',
-    blurb: '先丢城的一方攻击更高。',
-    summary: `先丢掉一座城的一方，全军攻击 +${Math.round(LAST_STAND_BONUS * 100)}%——野战、反击、攻城都算。城没了，气还在。`,
-    hooks: {
-      modifyDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-      modifySiegeDamage: ({ state, attacker, damage }) => lastStandDamage(state, attacker.owner, damage),
-    },
-  },
-  // 地形高差：给地形加"高度"，并让高差影响射程与机动。
-  // 放在兵种包之前，因为它只动地形规则，不动兵种表。
-  HEIGHT_TERRAIN,
+  /*
+   * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
+   *
+   * 以前它排在这里、靠 `hooks` 把高度和爬坡挂上来；现在这些是本体规则，
+   * rules.ts 直接读 `height-terrain.ts` 的表，不需要任何包把它"装"上去。
+   * 老存档 / 老分享链接里的 `height-terrain` 由 setup 的归一化静默丢掉，
+   * 不会再被当成"未知扩展"报错，也不会再把地形关掉。
+   */
   // 「时代军备」：五个时代各一组兵 + 第六代的 15 个专精兵，一个包
   // （2026-11-04 由 pack-antiquity…pack-modern 五包 + pack-contemporary-war 合并）。
   // 第六代那批靠兵种级 requiresPack 门控，不开「信息化」不进场。
@@ -1678,9 +2275,8 @@ export const EXPANSIONS: Expansion[] = [
   // 太空时代：目前只做"开局生成月球图"，为后面的火箭/登月打底。
   // 排在季节之后、修真之前，只是读起来顺——它只挂 onMatchStart，没有判定顺序问题。
   SPACE_AGE,
-  // 「太空战争」：星图 + 空间站，**依赖太空时代**（requires）。
-  // 紧跟在基础包后面：它挂的是空间站那摊事，和修真/军备没有顺序关系。
-  SPACE_WAR,
+  // 2026-12-02：「太空战争」整个并进「太空时代」——没有月球就没有轨道站，
+  // 拆两个包只会让玩家开场多勾一个框。空间站那批兵种和钩子现在都在 SPACE_AGE 里。
   CULTIVATION_PACK,
   // 「信息化」：第六时代的底座——解锁这一级科技 + 9 个最基本的兵。
   // 它是「时代军备」「海军」「空军」里那批第六代兵种的兵种级前置（requiresPack）。
@@ -1699,14 +2295,26 @@ export const EXPANSIONS: Expansion[] = [
   // 行动点：一整条"行动经济"规则，排在最后——
   // 它的 modifyMove / modifyAttacks 只做"取更小的那个"，不关心别人先给了多少，
   // 所以放在钩子链末尾既不影响老扩展，也不会被它们绕过去。
-  ACTION_POINTS,
   // 高机动性：只在既有的 move / range / vision 三个钩子上把数值放大，
   // 没有判定顺序可言，放哪都一样。
-  HIGH_MOBILITY,
   // 「黑暗动乱」：剧情扩展，依赖修真包。排在最后——它的钩子只碰自己的兵种
   // （按 id 判断），不和任何别人的规则抢道。
   DARK_TURMOIL,
+  // 「收容」：和黑暗动乱同一种东西——一批不能造、只在关卡里出现的收容物。
+  // 排在最后：骨架期没有兵也没有钩子，不会和任何别人的规则抢道。
+  CONTAINMENT,
 ];
+
+/*
+ * 扩展地形定义统一登记（2026-12-20，R1 / A 步）：以前只有 `space-age.ts`
+ * 在模块顶层自己调一次 `registerTerrainDefs`（其它包没调，于是深水/阴影乱流
+ * 只能写死在核心）。现在在注册表这里扫一遍，所有扩展的 `terrainDefs`
+ * 都登记进来——谁写了 `terrainDefs`，谁的地形就自动被工具、界面、规则书按
+ * 全表认识（真正影响对局的仍是 `terrainTableFor(expansionIds)`）。
+ */
+for (const e of EXPANSIONS) {
+  if (e.terrainDefs && e.terrainDefs.length > 0) registerTerrainDefs(e.terrainDefs);
+}
 
 /**
  * 合并过的旧扩展 id → 现在那个包的 id。
@@ -1743,6 +2351,17 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
   // 空军 + 现代空军 → 空军
   'air-corps': 'air',
   'air-modern': 'air',
+  // 2026-12-02：「太空战争」整个并进「太空时代」。
+  // 老存档里存的是 space-war，不迁移的话那一局的兵种表会少掉整个空间站。
+  'space-war': 'space-age',
+  /*
+   * 2026-12-03：「地形高差」并进本体，**没有去处**（不是并进别的包，是并进引擎）。
+   * 老存档、老分享链接、老回放里这个 id 要**静默丢掉**：
+   * 留着它会让 `activeExpansions` 找不到对应的包，而那些对局本来也不该因为它
+   * 消失而失去地形高差——那套规则现在已经无条件生效了。
+   * 注意值的空串是"删掉"，见 `normalizeExpansionIds`。
+   */
+  'height-terrain': '',
 };
 
 /**
@@ -1750,14 +2369,122 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
  *
  * 去重是必须的：老配置里可能同时有 naval-fleet 和 naval-modern，两个都会变成 naval，
  * 不去重就会在数组里出现两次，进而让"按注册顺序排好"的那份 config 出现重复项。
+ *
+ * 子条目写法（2026-12-20 R2 / C 步）：包 id 在时子条目被吞掉（本文档的规矩）——
+ *   · `['tactics']` → 整包；
+ *   · `['tactics', 'bloodbath', 'turn-order-comp']` → 归一成 `['tactics']`；
+ *   · `['bloodbath']` → 只开那一条。
+ * 「包 + 同包只勾几条」的含义由 `resolveExpansionSelection` 还原（它不过这里）。
  */
 export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
   for (const id of ids) {
     const next = MERGED_INTO[id] ?? id;
+    if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
+    if (!out.includes(next)) out.push(next);
+  }
+  /*
+   * 包 id 与它的子条目 id 的写法（用户 2026-12-20 定）：包 id 在时，子条目被包 id 吞掉。
+   * 只写包 id → 整包全开；只写子条目 id → 只开那几条。
+   * （「包 + 同包只勾几条」的写法存在 `state.config.expansionIds` 里，由
+   *  `resolveExpansionSelection` 按「包 + 写出来的子条目」还原，不走这里。）
+   */
+  const packIds = new Set(out.filter((id) => expansionById(id)));
+  return out.filter((id) => {
+    if (packIds.has(id)) return true;
+    const owner = subRuleOwnerOf(id);
+    return !owner || !packIds.has(owner.id);
+  });
+}
+
+/**
+ * 只过别名表 + 去空 + 去重（**不**做「包 id 吞子条目」）。
+ * 用途：要保留「包 + 同包只勾几条」原文写法的地方（如 setup 写 state.config）拿它做集合判断。
+ */
+export function aliasExpansionIds(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
     if (!out.includes(next)) out.push(next);
   }
   return out;
+}
+
+/**
+ * 把 `config.expansionIds` 的写法解成「这一局实际要开的 id」（2026-12-20 R2 / C 步）。
+ *
+ * 归一化（`normalizeExpansionIds`）的规矩是「包 id 在就吞掉同包子条目」；
+ * 但默认配置是用户定的 (b)：`['tactics', 'bloodbath', 'turn-order-comp']` =
+ * 「整包里只勾血战和先后手补偿这两条」。同一个包 id 既可能表示整包、也可能表示
+ * 「包里只勾了几条」，只能靠**同包子条目有没有被写出来**区分：
+ *   · 包 id 在、同包**一条子条目都没写** → 整包全部子条目；
+ *   · 包 id 在、同包写了几条、没写全 → 只有写出来的那几条（包本身不生效）；
+ *   · 包 id 在、同包写全了 → 包本身（归一化会把子条目收掉）；
+ *   · 只写子条目 id → 只那几条。
+ * **顺序按输入顺序**（同包勾出来的子条目按包内顺序）：`enabledExpansionIds` 判冲突
+ * 时是「先勾的赢」，丢顺序就判错了；钩子顺序由调用方（setup / 面板）负责排。
+ * 未知 id 原样留在末尾。
+ */
+export function resolveExpansionSelection(ids: readonly string[]): string[] {
+  /*
+   * 这里**不能**先过 `normalizeExpansionIds`——它会把「包 id + 同包子条目」里
+   * 的子条目全吞掉，就分不清「整包」和「包里只勾了几条」了。所以先自己过别名表。
+   */
+  const raw: string[] = [];
+  for (const id of ids) {
+    const next = MERGED_INTO[id] ?? id;
+    if (!next) continue;
+    if (!raw.includes(next)) raw.push(next);
+  }
+  const packIds = new Set(raw);
+  const partial = new Map<string, string[]>();
+  for (const id of raw) {
+    const owner = subRuleOwnerOf(id);
+    if (!owner || !packIds.has(owner.id)) continue;
+    const list = partial.get(owner.id) ?? [];
+    list.push(id);
+    partial.set(owner.id, list);
+  }
+  const out: string[] = [];
+  /* 部分勾选时，同包子条目已经在包那一遍按包内顺序推过了；循环遇到它们不能再推第二遍 */
+  const emittedSub = new Set<string>();
+  for (const id of raw) {
+    const pack = expansionById(id);
+    if (pack) {
+      const picked = partial.get(pack.id);
+      const subs = pack.subRules ?? [];
+      if (picked && picked.length > 0 && picked.length < subs.length) {
+        /* 同包写出来的子条目按包内顺序放（同一个包内钩子顺序不该随勾选先后漂） */
+        const pickedSet = new Set(picked);
+        for (const r of subs) {
+          if (pickedSet.has(r.id)) {
+            out.push(r.id);
+            emittedSub.add(r.id);
+          }
+        }
+      } else {
+        out.push(pack.id);
+        /* 「包 + 写全子条目」= 整包：同包子条目在包那一遍已经全开了，原文里再出现也不能重复 */
+        for (const r of subs) emittedSub.add(r.id);
+      }
+      continue;
+    }
+    if (subRuleOwnerOf(id)) {
+      if (emittedSub.has(id)) continue;
+      out.push(id); // 子条目单独开：就在它原来的位置
+      continue;
+    }
+    if (!out.includes(id)) out.push(id); // 未知 id 原样留在末尾
+  }
+  return out;
+}
+
+/** 旧对局允许单独开启装甲时代，读取时补上新前置。 */
+export function restoreArmorPrerequisite(ids: string[]): string[] {
+  const armor = ids.indexOf('armor-era7');
+  if (armor < 0 || ids.includes('pack-contemporary')) return ids;
+  return [...ids.slice(0, armor), 'pack-contemporary', ...ids.slice(armor)];
 }
 
 /** 这个 id 是不是旧写法（给"要不要回存存档"这类判断用） */
@@ -1768,6 +2495,72 @@ export function isLegacyExpansionId(id: string): boolean {
 export function expansionById(id: string): Expansion | undefined {
   const canon = MERGED_INTO[id] ?? id;
   return EXPANSIONS.find((e) => e.id === canon);
+}
+
+/**
+ * 子条目查询（2026-12-20 R2 / A 步）：一个 `Expansion.subRules` 里的条目和包**同形状**，
+ * 它的 `id` 可以直接写进 `state.config.expansionIds`（只开这一条）。
+ *
+ * `subRuleOwnerOf(id)`：这个 id 是哪个包的子条目（不是子条目返回 `null`）。
+ * `subRulesOf(id)`：这个包（id 或包对象）带的子条目；没有/不是子条目返回空数组。
+ */
+export function subRuleOwnerOf(id: string): Expansion | null {
+  const canon = MERGED_INTO[id] ?? id;
+  for (const e of EXPANSIONS) {
+    if (e.subRules?.some((r) => r.id === canon)) return e;
+  }
+  return null;
+}
+
+/** 这个包带的子条目（传包 id 或包对象；没有返回空数组） */
+export function subRulesOf(idOrPack: string | Expansion): readonly Expansion[] {
+  const e = typeof idOrPack === 'string' ? expansionById(idOrPack) : idOrPack;
+  return e?.subRules ?? [];
+}
+
+/** 这个 id 是包 id 还是子条目 id（都不是返回 null） */
+export function ruleKindOf(id: string): 'pack' | 'sub' | null {
+  if (expansionById(id)) return 'pack';
+  if (subRuleOwnerOf(id)) return 'sub';
+  return null;
+}
+
+/** 这个 id 认不认识（包 id 或包的子条目 id；旧别名过表后再认）。 */
+export function isKnownRuleId(id: string): boolean {
+  return ruleKindOf(id) !== null;
+}
+
+/**
+ * 这条规则现在开没开（2026-12-20 R2 / B 步）：`id` 可以是包 id 或子条目 id。
+ * 包 id 开 → 它的所有子条目都算开；子条目 id 写进 `expansionIds` → 也只算它开。
+ * 给「按扩展 id 做判断」的代码用（如 RL 特征、UI）。
+ */
+export function ruleOn(state: GameState, id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  return activeExpansions(state).some((e) => e.id === canon);
+}
+
+/**
+ * 同上的「纯 id 数组」版（没有 GameState 的场景：规则书、脚本、面板）。
+ * 口径与 `ruleOn(state, id)` 一致：包整开 → 它的子条目也算开；「包 + 只勾几条」→ 只算那几条。
+ */
+export function ruleOnIds(ids: readonly string[], id: string): boolean {
+  const canon = MERGED_INTO[id] ?? id;
+  if (enabledExpansionIds(ids).has(canon)) return true;
+  /* 让上面的规则展开成子条目（与 activeExpansions 同一套口径）：整包开时子条目也算开 */
+  return enabledSubRuleIds(ids).has(canon);
+}
+
+/**
+ * 名字查询（包 id 或子条目 id 都行）：`expansionById` 只认包 id，
+ * 子条目（如 `war-economy`）要用这个才拿得到中文名。查不到原样返回 id。
+ */
+export function expansionNameOf(id: string): string {
+  const e = expansionById(id);
+  if (e) return e.name;
+  const canon = MERGED_INTO[id] ?? id;
+  const sub = subRuleOwnerOf(canon)?.subRules?.find((r) => r.id === canon);
+  return sub?.name ?? id;
 }
 
 /**
@@ -1803,7 +2596,8 @@ export function conflictIdsOf(id: string): string[] {
 
 /** 已经选中的这些包里，有哪些和 `id` 冲突（面板拒绝勾选时要指名道姓） */
 export function conflictsWith(ids: readonly string[], id: string): string[] {
-  return normalizeExpansionIds(ids).filter((x) => expansionsClash(x, id));
+  /* 2026-12-20 R2 / C 步：先解出这一局实际开了哪些（「包 + 只勾几条」时包本身不生效）再判冲突 */
+  return resolveExpansionSelection(ids).filter((x) => expansionsClash(x, id));
 }
 
 /**
@@ -1814,7 +2608,7 @@ export function conflictsWith(ids: readonly string[], id: string): string[] {
  * 得连带删掉依赖它的规则——见 `Expansion.hidden` 的注释。
  */
 export function availableExpansions(): Expansion[] {
-  return EXPANSIONS.filter((e) => e.hidden !== true);
+  return EXPANSIONS.filter((e) => !isExpansionHidden(e));
 }
 
 /**
@@ -1831,16 +2625,17 @@ export function availableExpansions(): Expansion[] {
 let lastIdsKey: string | null = null;
 let lastActive: Expansion[] = [];
 /**
- * 上一次命中时的那份**规范 id**（已过别名表）。
+ * 上一次命中时的那份**配置原文**（过别名表，**没**过 `resolveExpansionSelection`）。
  *
- * 上面那条"按内容记"的缓存已经存在，但它每次都要先 `normalizeExpansionIds`
- * （建一个数组）再 `join('|')`（建一个字符串）才能比对——命中率 100% 的路径上，
- * 两笔分配照样要付。实测 32×32、一百个兵的一次 AI 决策里这个函数被调几万次，
- * 光这两笔临时分配就占掉决策耗时的六分之一。
+ * 上面那条"按内容记"的缓存已经存在，但它每次都要先建一个数组再 `join('|')`
+ * 才能比对——命中率 100% 的路径上，两笔分配照样要付。实测 32×32、一百个兵的一次
+ * AI 决策里这个函数被调几万次，光这两笔临时分配就占掉决策耗时的六分之一。
  *
  * 所以先做一次**逐位比对**：没变就直接返回，一个对象都不建。
  * 不能只比数组引用——扩展列表是允许原地 push 的（开局面板、测试里都这么干），
  * 只认引用会把"刚 push 进来的那个包"永远关在门外。
+ * 2026-12-20 R2 / C 步：比对的是 `raw`（配置原文）而不是解析后的 `selected`——
+ * 否则「tactics + 2 条子条目」解析成 2 条子条目后，长度和原文对不上，逐位比对永远不中。
  */
 let lastCanon: string[] = [];
 
@@ -1860,19 +2655,35 @@ export function activeExpansions(state: GameState): Expansion[] {
   }
   // 先过别名表：老存档里写的是合并前的 id，不迁移的话这里会一个包都取不到，
   // 表现就是"读档之后所有扩展规则突然都不生效了"
-  const ids = normalizeExpansionIds(raw);
-  const key = ids.join('|');
+  /*
+   * 2026-12-20 R2 / C 步：`resolveExpansionSelection` 先分清「整包」和
+   * 「包 + 同包只勾了几条」（默认配置就是后者），再走 enabledExpansionIds 判前置/冲突。
+   */
+  const selected = resolveExpansionSelection(raw);
+  const key = selected.join('|');
+  lastCanon = raw.map((id) => MERGED_INTO[id] ?? id);
   if (key === lastIdsKey) {
-    lastCanon = ids;
     return lastActive;
   }
-  lastCanon = ids;
+  // 命中 false：selected 变了，下面重建 lastActive（lastCanon 已经指向新的原文写法）
   const out: Expansion[] = [];
-  const on = enabledExpansionIds(ids);
-  for (const id of ids) {
+  const on = enabledExpansionIds(selected);
+  for (const id of selected) {
     if (!on.has(id)) continue;
     const e = expansionById(id);
-    if (e) out.push(e);
+    if (e) {
+      /*
+       * 包 id 出现＝包内所有子条目都算开（用户 2026-12-20 定）：包本身先推，
+       * 再把它的每条子条目按包内顺序推上来——调用方对 `activeExpansions` 循环
+       * `e.hooks.xxx` 时，子条目的钩子天然跟着参与，零改动。
+       */
+      out.push(e);
+      if (e.subRules) for (const r of e.subRules) out.push(r);
+      continue;
+    }
+    /* 子条目（2026-12-20 R2 / A 步）：它和包同形状，直接当一条规则进数组 */
+    const sub = subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id);
+    if (sub) out.push(sub);
   }
   lastIdsKey = key;
   lastActive = out;
@@ -1896,13 +2707,20 @@ export function activeExpansions(state: GameState): Expansion[] {
 export function enabledExpansionIds(ids: readonly string[]): Set<string> {
   // 同样是先迁移再判前置：`requires` 里写的都是新 id，
   // 老配置带着旧 id 进来时若不迁移，"前置没满足"会把整个包剔掉
-  const order = normalizeExpansionIds(ids).filter((id) => !!expansionById(id));
+  /*
+   * 2026-12-20 R2 / C 步：先经 `resolveExpansionSelection` 分清「整包」和
+   * 「包 + 同包只勾了几条」——后者只把那几条子条目算开（包本身不算，否则
+   * 面板/UI 会以为 12 条都开）。
+   */
+  const order = resolveExpansionSelection(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
+  /* 不认识的 id 不算生效（和改前一致：面板/存档里可能带着本机没有的规则，规则层不认） */
   const pos = new Map(order.map((id, i) => [id, i]));
   const on = new Set(order);
   for (;;) {
     let changed = false;
     for (const id of Array.from(on)) {
-      const need = expansionById(id)?.requires ?? [];
+      /* 子条目的前置看它所属的包（子条目自己一般不带 requires） */
+      const need = expansionById(id)?.requires ?? subRuleOwnerOf(id)?.requires ?? [];
       if (need.every((r) => on.has(r))) continue;
       on.delete(id);
       changed = true;
@@ -1928,6 +2746,28 @@ export function enabledExpansionIds(ids: readonly string[]): Set<string> {
     }
     if (!changed) return on;
   }
+}
+
+/**
+ * 只取「子条目」的开关集合（2026-12-20 R2 / C 步）：这份扩展 id 里，
+ * 哪些**子条目**算开。
+ *
+ * - 包 id 在、同包没有子条目写出来 → 整包，全部子条目算开；
+ * - 包 id + 同包部分子条目 id → 只把那几条写成子条目（包本身不算开）；
+ * - 子条目 id 单独写 → 只算它。
+ * 给「包带子条目的资源/地貌/时代」这类查询用（以前只认包 id 的 `expansionById` 看不到部分子条目）。
+ */
+export function enabledSubRuleIds(ids: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const id of enabledExpansionIds(ids)) {
+    const pack = expansionById(id);
+    if (pack) {
+      for (const r of pack.subRules ?? []) out.add(r.id);
+      continue;
+    }
+    if (subRuleOwnerOf(id)) out.add(id);
+  }
+  return out;
 }
 
 /**
@@ -1974,6 +2814,34 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
   );
 }
 
+/** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
+export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
+  /*
+   * 2026-12-20 R2 / C 步：先解出「这一局实际开哪些」（包整开 / 包+只勾几条 / 子条目单独开），
+   * 再按 enabledExpansionIds 判前置。包整开时子条目的兵也收，部分勾选时只收勾了的那几条。
+   */
+  const selected = resolveExpansionSelection(expansionIds);
+  const live = enabledExpansionIds(selected);
+  const out: Record<string, UnitTypeDef> = {};
+  const addUnits = (e: Expansion | undefined): void => {
+    for (const u of e?.units ?? []) {
+      if (u.requiresPack && !live.has(u.requiresPack)) continue;
+      out[u.id] = { ...u };
+    }
+  };
+  for (const id of selected) {
+    if (!live.has(id)) continue;
+    const p = expansionById(id);
+    if (p) {
+      addUnits(p);
+      for (const r of p.subRules ?? []) addUnits(r);
+      continue;
+    }
+    addUnits(subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id));
+  }
+  return out;
+}
+
 /**
  * 这个兵种来自哪个扩展包（原版兵种返回 null）。
  *
@@ -1984,6 +2852,10 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
 export function unitSourceOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.name;
+    /* 2026-12-20 R2 / C 步：子条目（`Expansion.subRules`）也可能带兵种 */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return r.name;
+    }
   }
   return null;
 }
@@ -1998,6 +2870,10 @@ export function unitSourceOf(id: string): string | null {
 export function unitSourceIdOf(id: string): string | null {
   for (const e of EXPANSIONS) {
     if (e.units?.some((u) => u.id === id)) return e.id;
+    /* 2026-12-20 R2 / C 步：子条目带的兵属于它所属的包（反查到包 id） */
+    for (const r of e.subRules ?? []) {
+      if (r.units?.some((u) => u.id === id)) return e.id;
+    }
   }
   return null;
 }
@@ -2016,3 +2892,10 @@ export function unitSourceIdOf(id: string): string | null {
 for (const e of EXPANSIONS) {
   for (const r of e.resources ?? []) registerResourceName(r);
 }
+
+/*
+ * 地形归属标签（2026-12-20，R1 / A 步）：`resolveTerrainId` 的警告要说出
+ * 「这个地形属于哪个包」，以前在 `terrain-defs.ts` 里写死「太空 / 海战 / 修真」
+ * 三目。现在由这里把查询注入进去：扩展 id → 中文包名（`space-age` → 太空时代）。
+ */
+setTerrainOwnerLabel((owner) => expansionById(owner)?.name ?? owner);

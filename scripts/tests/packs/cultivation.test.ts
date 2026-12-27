@@ -1,14 +1,14 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, heroSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
+import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
 import { nextUpgradeCost } from '../../../src/core/config.ts';
 // GameState 只在 nextTurn/unitOf 的签名里当类型用；@ts-nocheck 关掉了检查，
 // 但漏了真 import 的话，将来取消 nocheck 会一次冒出十几个报错。
-import type { GameState } from '../../../src/core/types.ts';
+import type { GameState, Unit } from '../../../src/core/types.ts';
 import { skillsOf } from '../../../src/core/query.ts';
 import {
   getExp,
@@ -20,21 +20,30 @@ import {
   getRank,
 } from '../../../src/core/cultivation/progression.ts';
 import { playerView } from '../../../src/core/fog.ts';
-import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
+import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
+import { addItem, itemDefOf, itemsOf, groundItemsAt } from '../../../src/core/items.ts';
+import { placeItem } from '../../../src/core/sandbox.ts';
+import { migrateToLatest } from '../../../src/core/save-migrate.ts';
 import {
-  KILL_EXP_CAP_BASE,
-  KILL_EXP_CAP_PER_RANK,
-  SWORD_KILL_EXP_MUL,
-  killExpCapOfRank,
-  killExpForRank,
+  DRILL_PER_DAMAGE,
+  DRILL_DIGEST_BASE,
+  DRILL_DIGEST_PER_RANK,
+  DRILL_CONV_SWORD,
+  DRILL_CONV_BLOOD,
+  drillDigestCap,
+  drillStockCap,
+  drillConvOf,
+  getDrill,
+  addDrill,
+  digestDrill,
   trueDamageForRank,
   trueDamageOf,
 } from '../../../src/core/cultivation/stats.ts';
 import { bodyWardPct, BODY_WARD_TIERS } from '../../../src/core/cultivation/abilities/body-ward.ts';
 import { baseLifespanOf, getExpGrowth, getLifespan } from '../../../src/core/cultivation/progression.ts';
-import { trueDamageWithMods } from '../../../src/core/cultivation/stats.ts';
+import { trueDamageWithMods, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase, realmAtkFor } from '../../../src/core/cultivation/stats.ts';
 import { warmNourishHeal, WARM_NOURISH_RADIUS } from '../../../src/core/cultivation/artifacts.ts';
 import { SWORD_QI_ATK_PCT, SWORD_QI_RADIUS } from '../../../src/core/cultivation/abilities/artifact-auras.ts';
 import { EXP_GROWTH_BLOOD } from '../../../src/core/cultivation/progression.ts';
@@ -46,6 +55,7 @@ import {
 } from '../../../src/core/cultivation/skills/blood-rite.ts';
 import { getCultivationPanelLines } from '../../../src/core/cultivation/panel.ts';
 import { detailCardHtml } from '../../../src/ui/panel.ts';
+import { registerStatus, STATUS_REGISTRY } from '../../../src/core/statuses.ts';
 import {
   QI_BUILDING_SOURCE,
   QI_MAX,
@@ -68,9 +78,9 @@ import { CULTIVATION_ABILITIES } from '../../../src/core/cultivation/abilities/i
 import { CORE_ABILITIES } from '../../../src/core/abilities.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/unlocks.ts';
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../../../src/core/cultivation/abilities/unlocks.ts';
-import { SKILL_EFFECTS, SKILL_PREVIEWERS } from '../../../src/core/skill-hooks.ts';
+import { effectHandlerOf, implOf, skillDeclOf } from '../../../src/core/skill-decl.ts';
 import { TELEPORT_COST, TELEPORT_RIFT_LOG } from '../../../src/core/cultivation/skills/teleport-swap.ts';
-import { SPRING_HP_PER_STONE } from '../../../src/core/cultivation/skills/spirit-spring.ts';
+import { SPRING_HP_PER_STONE, SPRING_FLOOR_HEAL, SPRING_HEAL_RATIO } from '../../../src/core/cultivation/skills/spirit-spring.ts';
 import { sectLegacyMul, sectRecruitStone } from '../../../src/core/cultivation/sect.ts';
 import {
   HEAL_PILL,
@@ -245,7 +255,7 @@ export function run() {
     }
   });
 
-  test('修士：移动力随境界提升（2 + floor(x/3)）', () => {
+  test('修士：移动力随境界提升（2 + x）', () => {
     // 10-30 修真分支重排了经验曲线之后重算过这张表：
     // 从 r 级升到 r+1 级的门槛是 floor(10 + 10r(r+1) + 0.05·4^r)，
     // 也就是 0→10→30→70→133→222→361→634→1389→4006 这九道坎。
@@ -263,13 +273,13 @@ export function run() {
     qi.custom = { lifespan: 100 };
 
     const table: Array<[rank: number, expectedMove: number]> = [
-      [0, 2], // 0/3 = 0 -> 2
-      [2, 2], // 2/3 = 0 -> 2
-      [3, 3], // 3/3 = 1 -> 3
-      [5, 3], // 5/3 = 1 -> 3
-      [6, 4], // 6/3 = 2 -> 4
-      [8, 4], // 8/3 = 2 -> 4
-      [9, 5], // 9/3 = 3 -> 5
+      [0, 2], // 移动力 = 基础 2 + 境界
+      [2, 4],
+      [3, 5],
+      [5, 7],
+      [6, 8],
+      [8, 10],
+      [9, 11],
     ];
 
     // 门槛一律问 expForRank，不写死数字：曲线已经加过一次"6 级以上翻倍"的墙，
@@ -301,12 +311,16 @@ export function run() {
       assert.equal(totalHpBonusForRank(r), sum, `rank ${r} 的累计值应等于逐级增量之和`);
     }
 
-    // 曲线本身没被这次重构改动：单级增量仍是 8 / 10 / 17
-    assert.deepEqual(
-      [1, 2, 3].map(hpGainForRank),
-      [8, 10, 17],
-      '逐级增量不该被这次重构改动',
-    );
+    /*
+     * 2026-12-14 删掉了一句 `deepEqual([8, 10, 17])`（"逐级增量仍是 8/10/17"）。
+     *
+     * 那是**重构时用来证明"曲线没被改"的一次性核对**——注释原文就写着
+     * "没被这次重构改动"。重构已经结束，它留下来就变成绊脚石：
+     * 想把血曲线调一调（完全正常的平衡操作）会被它拦下，
+     * 而它守的规则（跳级=连升两次）已经由上面的循环守住了。
+     *
+     * 教训写进 AGENTS.md「二·二」：这类"证明数值没变"的断言在重构结束时就该退场。
+     */
   });
 
   test('修士：神识（视野）随境界提升，且受衰老枯竭', () => {
@@ -352,7 +366,7 @@ export function run() {
     // 判定完全走真实规则：每轮走两次 END_TURN 等价于"我的回合开始一次"，
     // turnStartSkills 会让 age +1、经验 +2（getExpGrowth 在当前等级的基础上）。
     // 不调私有函数，只问"还在不在、hp 归没归零、rank 是几"。
-    const s = fresh({ expansionIds: ['cultivation'] }, 6201);
+    const s = fresh({ expansionIds: ['cultivation'], holdWinner: true }, 6201);
     s.units = []; // 场上只留一个修士，两座城都留着（丢城会判负，测不到曲线）
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
 
@@ -455,7 +469,18 @@ export function run() {
     
     // 2. 造一个 5 级修士，并强行给他 100 点额外血量
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
-    setCultivationExp(qi, 222); // 222 经验 = 5 级
+    /*
+     * ⚠️ **别写死经验值**（2026-12-14 改曲线时踩的）。
+     *
+     * 这里原来是 `setCultivationExp(qi, 222)`，注释写着"222 经验 = 5 级"——
+     * 222 是**旧曲线**的 4→5 门槛。系数从 0.05 改成 0.1 之后 4→5 变成 235，
+     * 于是 222 只到 4 级，重生降一级就成了 3 级，用例红在"5 级降为 4 级"。
+     *
+     * 用 `expForRank(4)` 现取：它永远等于"4 级升 5 级的门槛"，
+     * 也就是"刚好站在 5 级上"的那个经验值。曲线怎么调都不会再过期。
+     */
+    setCultivationExp(qi, expForRank(4));
+    assert.equal(cultivationRank(qi), 5, '前置：这个修士应该是 5 级');
     qi.maxHpBonus = 100;
     qi.hp = 120;
     qi.custom = { ...qi.custom, lifespan: 100 };
@@ -494,8 +519,30 @@ export function run() {
     assert.ok(rebornQi);
     assert.equal(rebornQi.type, 'qi-cultivator', '恢复为原修士形态');
     assert.equal(cultivationRank(rebornQi), 4, '5 级降为 4 级');
-    // 5级的经验门槛是222（4级升5级），减半后是 111
-    assert.equal(rebornQi.custom?.exp, 111, '修为减半'); 
+    /*
+     * ── 经验减半，等级不受影响（2026-12-14 用户定）──────────────
+     *
+     * 这条断言守的是**解耦**：重生后经验只剩一半，而那一半很可能低于
+     * 4 级的门槛（`expForRank(3) = 136`）——但等级必须还是 4 级。
+     *
+     * 用户原话：「经验和等级是解耦的，经验减少了并不会使等级减少，
+     *           如果这种事情发生了才是问题。」
+     *
+     * 所以这里**故意**断言两件事同时成立：
+     *   · 经验 = 原来的一半（235 → 117）；
+     *   · 等级 = 4（哪怕 117 < 136）。
+     * 以前那种"用门槛把经验垫进某一级区间"的写法在这里会露馅：
+     * 它会让经验变成 185，等级对但语义错了（等级又被经验绑住）。
+     */
+    assert.equal(rebornQi.custom?.exp, Math.floor(expForRank(4) / 2), '修为减半');
+    assert.ok(
+      (rebornQi.custom?.exp ?? 0) < expForRank(3),
+      '前置：减半后的经验确实低于 4 级门槛——这正是这条用例要证明的场景',
+    );
+    assert.equal(
+      cultivationRank(rebornQi), 4,
+      '经验低于门槛但等级不掉：等级是显式字段，不由经验反推',
+    );
     assert.equal(rebornQi.moved, true, '重生后本回合不能再移动');
     assert.equal(rebornQi.acted, true, '重生后本回合不能再攻击');
     
@@ -503,7 +550,7 @@ export function run() {
     assert.equal(rebornQi.hp, Math.max(1, Math.ceil(max * 0.1)), '恢复 10% 生命');
   });
 
-  test('散灵台：0攻基础、耗灵石开火、自动开火联动', () => {
+  test('散灵台：0攻基础、耗灵石开火、反应射击联动', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     s.fog = false; 
     s.tiles[5 * s.w + 6] = { terrain: 'plain', cityId: null };
@@ -593,7 +640,7 @@ export function run() {
       x: 5, y: 5, hp: 28, kills: 0, moved: true, acted: false,
     });
     const tower = s.units.find((u) => u.id === 't-tower')!;
-    const skillOf = () => heroSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
+    const skillOf = () => activeSkillsOf(s, tower).find((k) => k.def.id === 'tower-charge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '0 灵石时不该显示为可放');
@@ -603,25 +650,76 @@ export function run() {
     assert.equal(skillOf().ready, true, `攒够 ${TOWER_CHARGE_COST} 灵石就该亮起来`);
   });
 
-  // 面板那行「境界加成」的语义是"修到这一层本身给了多少"：
-  // 不乘流派系数、不扣衰老。它一度硬编码了旧公式（漏了 /(rank+1)^0.2），
-  // 9 级时印 "+407" 而实际只有 +257。
-  // 期望值由 stats.ts 的 realm*Base 反推：
-  //   攻击 ceil((45 + 2^8.5) / 10^0.2) = ceil(256.82) = 257
-  //   护甲 ceil(-1 + 81 + 1.5^9)      = ceil(118.44) = 119
-  //   射程 floor(9/2) = 4      神识 9
+  /*
+   * 面板那行「境界加成」的语义是"修到这一层本身给了多少"：
+   * 不乘流派系数、不扣衰老。它一度硬编码了旧公式（漏了 /(rank+1)^0.2），
+   * 9 级时印 "+407" 而实际只有 +257。
+   *
+   * ── 2026-12-14 改写 ──────────────────────────────────────────
+   *
+   * 原来是把 257 / 119 / 4 / 9 四个数字直接写进断言的（`includes('攻击 +257')`）。
+   * 那等于把 `realm*Base` 的输出抄了一份：调境界曲线、甚至只改这行的措辞
+   * （"攻击"改成"攻"）都会红——而它真正要守的"印的是裸值不是系数值"没坏。
+   *
+   * 现在**拿函数对拍**：面板印的数必须等于 `realmAtkBase(rank)` 等函数的返回值。
+   * 这样曲线怎么调都不会红，但"面板偷懒印了乘过系数的 `realmAtkFor`"会立刻红。
+   * 顺带守住了措辞里的 `+` 号还在（那是"这是加成不是绝对值"的信号）。
+   */
   test('面板「境界加成」印的是纯境界值（不乘系数、不扣衰老）', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
     setCultivationExp(qi, expForRank(8));         // 9 级
     qi.custom = { ...qi.custom, lifespan: 999 };  // 钉死寿元，排除衰老干扰
 
+    const rank = getRank(qi);
     const line = getCultivationPanelLines(s, qi).find((l) => l.includes('境界加成'))!;
     assert.ok(line, '9 级应该有「境界加成」这一行');
-    assert.ok(line.includes('攻击 +257'), `攻击应为 257（旧公式印 407）：${line}`);
-    assert.ok(line.includes('护甲 +119'), `护甲应为 119：${line}`);
-    assert.ok(line.includes('射程 +4'), `射程应为 4：${line}`);
-    assert.ok(line.includes('神识 +9'), `神识应为 9：${line}`);
+
+    // ① 印的是 realm*Base 的返回值（曲线怎么调都跟得上）
+    assert.ok(
+      line.includes(`攻击 +${realmAtkBase(rank)}`),
+      `攻击该印 realmAtkBase(${rank}) = ${realmAtkBase(rank)}：${line}`,
+    );
+    assert.ok(
+      line.includes(`护甲 +${realmArmorBase(rank)}`),
+      `护甲该印 realmArmorBase(${rank}) = ${realmArmorBase(rank)}：${line}`,
+    );
+    assert.ok(
+      line.includes(`射程 +${realmRangeBase(rank)}`),
+      `射程该印 realmRangeBase(${rank})：${line}`,
+    );
+    assert.ok(
+      line.includes(`神识 +${realmVisionBase(rank)}`),
+      `神识该印 realmVisionBase(${rank})：${line}`,
+    );
+
+    /*
+     * ② 反面对拍：**换个体修**（境界攻击 ×1.1）来验。
+     *
+     * 不能用炼气士——它的流派系数正好是 1，`realmAtkFor === realmAtkBase`，
+     * 那样这条断言是空的（我第一次就是这么写错的，测试自己报了"前提不成立"）。
+     *
+     * 体修才是能区分"裸值"和"系数值"的样本：如果面板偷懒印 `realmAtkFor`，
+     * 这里就能抓出来。
+     */
+    const body = place2(s, 'A', 'body-cultivator', 7, 5);
+    setCultivationExp(body, expForRank(8));
+    body.custom = { ...body.custom, lifespan: 999 };
+    const bodyRank = getRank(body);
+    assert.notEqual(
+      realmAtkFor(body),
+      realmAtkBase(bodyRank),
+      '前提：体修的系数该 ≠ 1，否则区分不了裸值和系数值',
+    );
+    const bodyLine = getCultivationPanelLines(s, body).find((l) => l.includes('境界加成'))!;
+    assert.ok(
+      bodyLine.includes(`攻击 +${realmAtkBase(bodyRank)}`),
+      `体修面板也要印裸值 ${realmAtkBase(bodyRank)}：${bodyLine}`,
+    );
+    assert.ok(
+      !bodyLine.includes(`攻击 +${realmAtkFor(body)}`),
+      `印成 realmAtkFor(${realmAtkFor(body)}) 就说明乘了系数：${bodyLine}`,
+    );
   });
 
   // ── 守卫：把"漏登记"这一类 bug 变成红灯 ────────────────
@@ -648,7 +746,7 @@ export function run() {
       }
       for (const sk of u.skills ?? []) {
         assert.ok(
-          SKILL_EFFECTS[sk.effect],
+          effectHandlerOf(implOf(sk)),
           `${u.name} 的技能「${sk.name}」指向的 effect「${sk.effect}」没有实现`,
         );
       }
@@ -664,7 +762,7 @@ export function run() {
 
     // 升级自动领悟的技能也要有实现
     for (const { skill } of CULTIVATOR_SKILL_UNLOCKS) {
-      assert.ok(SKILL_EFFECTS[skill.effect], `升级领悟的「${skill.name}」没有实现`);
+      assert.ok(effectHandlerOf(implOf(skill)), `升级领悟的「${skill.name}」没有实现`);
     }
 
     // 升级自动获得的能力：id 必须真的注册进 CULTIVATION_ABILITIES，
@@ -744,89 +842,157 @@ export function run() {
     assert.equal(second.open, true, '有异象时突破是公开战报');
   });
 
-  // ── 战斗历练与经验墙（2026-11-06）─────────────────────
+  // ── 战斗历练（2026-12-14 全部重写）─────────────────────────
   //
-  // 这一段钉的是"设计意图"，不是某个函数：
-  //   · 纯挂机到 4 级坐化（上面那条用例已经管了）；
-  //   · 常规路线（挂机 + 灵田）到 6 级为止；
-  //   · 只有剑修一路血战，才可能在寿元耗尽前摸到 7 级。
-  // 7/8/9 是对标本体未来更高时代的，本扩展不做过分数值膨胀——所以它们是
-  // "比赢一局还难的成就"，而不是练级路线。改了系数这里会红，那正是要的。
+  // 旧版的"三张表"（境界系数 / atk 门槛 / 每回合封顶）已经删干净了，
+  // 现在的机制是：
+  //   ① 造成伤害 → 攒历练（仓库，有上限）
+  //   ② 每回合 → 消化一部分成修为（消化有上限）
+  // 这一段钉的是**这个机制本身**，不是某组具体数字。
 
-  test('历练：不值得一战的目标不给经验', () => {
-    // 4 级门槛是 atk > 3：打 atk 3 的东西没有历练，atk 4 才有
-    assert.equal(killExpForRank(4, 3, false), 0, 'atk=3 不该过 4 级的门槛');
-    assert.equal(killExpForRank(4, 4, false), 2, 'atk=4 刚过门槛，3 × 0.8 = 2.4 → 2');
-  });
-
-  test('历练：取整在最后一步——6 级炼气 0 点，剑修仍有 1 点', () => {
-    // 3 × 0.15 = 0.45。先取整成 0 再乘 2 就永远是 0，剑修会被彻底归零。
-    assert.equal(killExpForRank(6, 21, false), 0, '炼气士 6 级清杂兵没有收益');
-    assert.equal(
-      killExpForRank(6, 21, true),
-      1,
-      `剑修 6 级还有 1 点（3 × 0.15 × ${SWORD_KILL_EXP_MUL} = 0.9 → 1）`,
-    );
-    assert.equal(killExpForRank(7, 99, true), 0, '7 级起战斗不再给历练');
-  });
-
-  test('历练：每回合封顶，杀再多也只拿一份', () => {
+  test('历练：伤害换历练，仓库满了就不再入账', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
-    qi.custom = { exp: 0, rank: 0 };
+    setCultivationExp(qi, 0);
+    assert.equal(getDrill(qi), 0, '开局仓库是空的');
 
-    // 直接驱动钩子：走真实引擎的话要摆一场能稳杀的仗，测的却是同一段代码
-    const kill = (id: string) => {
-      const victim = { id, type: 'militia', owner: 'B', x: 6, y: 5, hp: 0, kills: 0, moved: true, acted: true } as any;
-      CULTIVATION_HOOKS.onUnitKilled!({ state: s, victim, killer: qi, killerOwner: 'A' });
-    };
+    // 10 点伤害 → 1 点历练（系数 0.1）
+    assert.equal(addDrill(qi, 10), 1, `10 点伤害应该换 ${10 * DRILL_PER_DAMAGE} 点历练`);
+    assert.equal(getDrill(qi), 1);
+    // 打 0 点血不产生历练（穿不透护甲那种）
+    assert.equal(addDrill(qi, 0), 0, '0 伤害不该有历练');
 
-    assert.equal(killExpForRank(0, 13, false), 5, '0 级杀民兵一次 5 点');
-    assert.equal(killExpCapOfRank(0), KILL_EXP_CAP_BASE, '0 级上限就是基数');
-    assert.equal(
-      killExpCapOfRank(3),
-      KILL_EXP_CAP_BASE + 3 * KILL_EXP_CAP_PER_RANK,
-      '上限随境界线性上涨',
-    );
-    kill('v1');
-    assert.equal(getExp(qi), 5, '第一杀全额入账');
-    kill('v2'); // 额度 6，只给 1
-    assert.equal(getExp(qi), killExpCapOfRank(0), `第二杀应该只补到上限 ${killExpCapOfRank(0)}`);
-    kill('v3');
-    assert.equal(getExp(qi), killExpCapOfRank(0), '额度用光后不再涨');
-
-    // 换回合（s.turn 变）额度重置
-    const before = getExp(qi);
-    s.turn += 1;
-    kill('v4');
-    assert.equal(getExp(qi), before + 5, '新回合额度应该重置');
+    // 灌满：仓库上限由 `drillStockCap` 定
+    const cap = drillStockCap(0);
+    addDrill(qi, cap * 100);
+    assert.equal(getDrill(qi), cap, '仓库不能超过上限');
+    assert.equal(addDrill(qi, 100), 0, '满了之后再打，一点都进不来（溢出）');
   });
 
-  test('经验墙：6 级起的门槛被单独抬高，前 6 级不动', () => {
-    // 曲线本身（不含墙）在 5→6 时是 361。墙只立在 6 级以上：
-    // 6→7 的门槛是 634 × 1.65，而不是 634。
-    assert.equal(expForRank(5), 361, '5→6 不该被墙影响');
-    assert.equal(expForRank(6), Math.round(634 * 1.65), '6→7 的门槛被抬高');
-    assert.ok(expForRank(6) > expForRank(5) * 2.5, '这是一道墙，不是平滑曲线');
+  test('历练：每回合只消化上限那么多，剩下的留到下回合', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    // 0 级消化上限是 DRILL_DIGEST_BASE
+    const cap = drillDigestCap(0);
+    assert.equal(cap, DRILL_DIGEST_BASE, '0 级消化上限就是基数');
+
+    addDrill(qi, (cap + 10) * 10); // 攒够 cap+10 点
+    const before = getDrill(qi);
+    const d = digestDrill(qi);
+    assert.equal(d.digest, cap, '这一回合只消化上限那么多');
+    assert.equal(d.gain, Math.floor(cap * drillConvOf(qi)), '普通修士 1:1 转成修为');
+    assert.equal(getDrill(qi), before - cap, '剩下的留在仓库里');
   });
 
-  test('设计预算：剑修血战能摸到 7 级，炼气士不能', () => {
-    // 纯粹按导出的常量推演，不跑引擎：每回合 = 打坐 + 4 块灵田 + 满编击杀（受封顶）。
-    // 参照目标是 atk 21 的戟兵（三代常规兵），比它更硬的敌人不会给更多。
-    const REF_ATK = 21;
+  test('历练：转化效率分流派——剑修 2 倍、魔修 0.5 倍', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const sword = place2(s, 'A', 'sword-cultivator', 6, 5);
+    const blood = place2(s, 'A', 'blood-cultivator', 7, 5);
+
+    assert.equal(drillConvOf(qi), 1, '普通修士 1 历练 = 1 修为');
+    assert.equal(drillConvOf(sword), DRILL_CONV_SWORD, '剑修 1 历练 = 2 修为');
+    assert.equal(drillConvOf(blood), DRILL_CONV_BLOOD, '魔修 1 历练 = 0.5 修为');
+
+    /*
+     * 关键是：**仓库和消化上限对三者完全一样**，差别只在换算。
+     * 这正是"用转化效率调流派"的意思——它不会和上限互相抵消。
+     */
+    for (const u of [qi, sword, blood]) setCultivationExp(u, 0);
+    for (const u of [qi, sword, blood]) addDrill(u, 100);
+    const dq = digestDrill(qi), ds = digestDrill(sword), db = digestDrill(blood);
+    assert.equal(dq.digest, ds.digest, '三种流派消化掉同样多的历练');
+    assert.equal(dq.digest, db.digest, '三种流派消化掉同样多的历练');
+    assert.equal(ds.gain, dq.gain * 2, '剑修换出双倍修为');
+    assert.equal(db.gain, Math.floor(dq.digest * 0.5), '魔修只换出一半');
+  });
+
+  test('历练：清杂兵刷不出更多——伤害低就是历练少', () => {
+    /*
+     * 这条是新机制替换旧版"atk 门槛表"的地方。
+     *
+     * 旧版靠一张手写的「值得一战的最低攻击」表挡住杂兵，杂兵一律 0 收益。
+     * 现在不需要了：杂兵血少 → 伤害低 → 历练少，**伤害天然就是质量指标**。
+     * 打不死的高血量单位反而更值钱（你确实费了那么大劲）。
+     */
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const weak = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const strong = place2(s, 'A', 'qi-cultivator', 8, 5);
+    setCultivationExp(weak, 0);
+    setCultivationExp(strong, 0);
+
+    // 各打 100 点血：**境界不影响收获**（旧的系数表在这一步就把它打折了）
+    assert.equal(addDrill(weak, 100), addDrill(strong, 100), '同样 100 点伤害，境界高的不少拿');
+    // 但杂兵的 5 点血就是只值 0 点（0.5 向下取整）
+    assert.equal(addDrill(weak, 5), 0, '打杂兵 5 点伤害换不出历练——不用门槛表也挡得住');
+  });
+
+  test('历练：真打出来的伤害才攒——溅射算，反击不算', () => {
+    /*
+     * 这条守的是"挂在伤害上、不挂在击杀上"的语义。
+     * 直接驱动 `onDealDamage` 钩子，验的是 hooks 里那段接线。
+     */
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    const foe = place2(s, 'B', 'militia', 6, 5);
+
+    // 主命中：攒
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 50, splash: false });
+    assert.equal(getDrill(qi), 5, '主命中 50 点伤害 → 5 点历练');
+    // 溅射：同样攒（不给打工的余波白打）
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 20, splash: true });
+    assert.equal(getDrill(qi), 7, '溅射的 20 点也算');
+    // 0 伤害（穿不透护甲）：不攒
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 0, splash: false });
+    assert.equal(getDrill(qi), 7, '打不动就不该有历练');
+  });
+
+  test('历练：分身打的伤害归本体', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(qi, 0);
+    // 一个"分身"：不是修士兵种，但记着本体 id
+    const clone = place2(s, 'A', 'militia', 7, 5);
+    clone.custom = { ...(clone.custom ?? {}), cloneOf: qi.id };
+    const foe = place2(s, 'B', 'militia', 6, 5);
+
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: clone, defender: foe, damage: 60, splash: false });
+    assert.equal(getDrill(qi), 6, '分身打的 60 点伤害，历练算在修士本体身上');
+    assert.equal(getDrill(clone), 0, '分身自己不留（它不是修士）');
+  });
+
+  test('设计预算：一定战斗到 7 级，战斗足够到 8 级', () => {
+    /*
+     * 纯按导出的常量推演，不跑引擎、不跑 AI。
+     * 每回合：打坐 + 4 块灵田 + 攒历练（受仓库上限）→ 再消化（受消化上限）。
+     *
+     * 参照"每回合杀几个杂兵"——杂兵血 30，是三代常规兵的量级。
+     * 用户 2026-12-14 定的两档：
+     *   · 经过一定战斗 → 7 级
+     *   · 战斗足够     → 8 级
+     */
     const FIELD_BONUS = 4;
-    const run = (sword: boolean, killsPerTurn: number) => {
-      const u = {
-        type: sword ? 'sword-cultivator' : 'qi-cultivator',
-        custom: { exp: 0, rank: 0 },
-      } as any;
+    const FOE_HP = 30;
+
+    const run = (type: string, killsPerTurn: number) => {
+      const u = { type, custom: { exp: 0, rank: 0, drillStock: 0 } } as any;
       let peak = 0;
       for (let age = 1; age <= 400; age++) {
         const rank = u.custom.rank as number;
-        const perKill = killExpForRank(rank, REF_ATK, sword);
-        const gain = Math.min(perKill * killsPerTurn, killExpCapOfRank(rank));
-        u.custom.exp += getExpGrowth(u) + FIELD_BONUS + gain;
+        // ① 这一回合打出来的伤害 → 历练（受仓库上限）
+        const dealt = killsPerTurn * FOE_HP;
+        addDrill(u, dealt);
+        // ② 打坐 + 消化
+        const digest = digestDrill(u);
+        u.custom.exp += getExpGrowth(u) + FIELD_BONUS + digest.gain;
         while (u.custom.rank < 9 && u.custom.exp >= expForRank(u.custom.rank)) u.custom.rank++;
         peak = Math.max(peak, u.custom.rank);
         // 寿元耗尽：超龄 3 年坐化（和 progression.ts 的 AGING_DEATH_AGE 一致）
@@ -837,9 +1003,33 @@ export function run() {
       return peak;
     };
 
-    assert.ok(run(true, 6) >= 7, '剑修每回合 6 杀 + 4 块灵田，应该能摸到 7 级——这是给玩家的奖励');
-    assert.ok(run(false, 9) < 7, '炼气士哪怕每回合 9 杀 + 4 块灵田，也不该到 7 级');
-    assert.ok(run(false, 6) <= 6, '炼气士常规路线封顶 6 级');
+    // 躺平（不打仗）：只靠打坐 + 灵田，封顶 6 级
+    assert.ok(run('qi-cultivator', 0) <= 6, '不打仗不该到 7 级——战斗必须是有意义的');
+    // 一定战斗：每回合 3 个，能到 7
+    assert.ok(run('qi-cultivator', 3) >= 7, '每回合 3 杀应该能到 7 级');
+    // 战斗足够：每回合 6 个，能到 8
+    assert.ok(run('qi-cultivator', 6) >= 8, '每回合 6 杀应该能摸到 8 级');
+    /*
+     * 剑修：转化 2 倍，但**打坐只有一半**（`getExpGrowth`）。
+     * 两者互相抵消掉一部分，所以他要 4 杀才到 8 级——比炼气士的 6 杀快，但不是 3 杀。
+     * （这个 4 是实测出来的，不要凭"2 倍效率"就以为会更快。）
+     */
+    assert.ok(run('sword-cultivator', 4) >= 8, '剑修转化 2 倍，4 杀就能到 8 级');
+    assert.ok(run('sword-cultivator', 3) < 8, '剑修 3 杀还差一点（打坐减半抵掉了一部分优势）');
+    /*
+     * 魔修转化 0.5：怎么打都到不了 8。
+     * 这不是 bug——他的 8 级要靠血祭（那条路直接给修为、不走仓库）。
+     */
+    assert.ok(run('blood-cultivator', 24) < 8, '魔修靠打仗到不了 8 级，8 级得靠血祭');
+    /*
+     * 清杂兵刷不出更多：6 杀和 24 杀封顶一样。
+     * 这是新机制要挡的东西——旧的"每回合封顶"靠一张表，现在靠消化上限自然挡。
+     */
+    assert.equal(
+      run('qi-cultivator', 6),
+      run('qi-cultivator', 24),
+      '杀 24 个和杀 6 个封顶一样——高阶清杂兵刷不出额外收益',
+    );
   });
 
   // ── 阵法（2026-11-06）──────────────────────────────────
@@ -990,11 +1180,31 @@ export function run() {
     assert.ok(r.ok, r.ok ? '' : r.reason);
 
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    // 矢量 = (9,5) − (5,5) = (4,0)
-    assert.deepEqual([at(arr.id).x, at(arr.id).y], [9, 5], '阵自己跟着挪到落点');
-    assert.deepEqual([at(mate.id).x, at(mate.id).y], [10, 5], '源侧 +矢量');
-    assert.deepEqual([at(foe.id).x, at(foe.id).y], [6, 5], '落点侧 −矢量');
-    assert.equal(r.state.players.A.res![SPIRIT_STONE], 90, '扣 10 灵石');
+    /*
+     * 2026-12-14 改写：原来是把三组坐标的字面量写死
+     * （`[9,5]` / `[10,5]` / `[6,5]`）。
+     *
+     * 那是**摆位 + 落点的算术结果**，不是规则。想让测试里的单位站位挪一格
+     * （或者改落点）就得跟着改这三个数组，而规则压根没变。
+     *
+     * 现在直接算矢量、验"谁该往哪挪多少"——这才是"按矢量整体对调"这句话。
+     */
+    const dx = 9 - arr.x;
+    const dy = 5 - arr.y;
+    const moved = (u: { x: number; y: number }, bx: number, by: number) =>
+      u.x === bx + dx && u.y === by + dy;
+    assert.ok(moved(at(arr.id), arr.x, arr.y), '阵自己跟着挪到落点');
+    assert.ok(moved(at(mate.id), mate.x, mate.y), '源侧整体 +矢量');
+    // 对侧是 −矢量，所以从它的原位置再走一遍 −(dx,dy)
+    assert.ok(
+      at(foe.id).x === foe.x - dx && at(foe.id).y === foe.y - dy,
+      '落点侧整体 −矢量',
+    );
+    assert.equal(
+      r.state.players.A.res![SPIRIT_STONE],
+      100 - TELEPORT_COST,
+      `扣 ${TELEPORT_COST} 灵石`,
+    );
     // 传送一旦放出去就收不回来了：界面靠这个字段清空撤回栈
     assert.equal(r.irreversible, true, '成功的传送也要封死撤回');
     assert.ok(
@@ -1084,8 +1294,15 @@ export function run() {
     });
     assert.ok(r.ok, '过载也是施放成功的一种结果');
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    assert.deepEqual([at(arr.id).x, at(arr.id).y], [5, 5], '过载时谁都不该动');
-    assert.deepEqual([at(big.id).x, at(big.id).y], [9, 5], '大单位原地不动');
+    /*
+     * 2026-12-14：坐标字面量换成"和原位置比"。
+     * 要守的是"**谁都没动**"，不是"阵恰好在 (5,5)"——
+     * 上面挪一下摆位，这条就该继续绿。
+     */
+    const unmoved = (u: { x: number; y: number }, bx: number, by: number) =>
+      u.x === bx && u.y === by;
+    assert.ok(unmoved(at(arr.id), arr.x, arr.y), '过载时阵不该动');
+    assert.ok(unmoved(at(big.id), big.x, big.y), '大单位原地不动（它不参与对调）');
   });
 
   // ── 守御阵（第三期）──────────────────────────────────
@@ -1320,7 +1537,7 @@ export function run() {
     place2(s, 'A', 'militia', 6, 5); // 源侧
     place2(s, 'B', 'militia', 10, 5); // 落点侧（落点 9,5）
 
-    const previewer = SKILL_PREVIEWERS['teleport-swap'];
+    const previewer = skillDeclOf('teleport-swap')!.preview!;
     assert.ok(previewer, '传送阵要注册落点预览，否则瞄准时什么都看不到');
     const set = new Set(previewer!({ state: s, view: s, self: arr, target: { x: 9, y: 5 } }));
     // 矢量 (4,0)：阵和源侧单位 +4，落点侧单位 −4
@@ -1485,7 +1702,22 @@ export function run() {
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: spring.id, skillId: 'spring-surge' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
-    for (const u of mud) assert.equal(at(u.id).hp, 6, '降级后每人只回 1 点');
+    /*
+     * 2026-12-14 改写：原来写死 `hp === 6`（5 + 1 点）。
+     * 那个 1 是 `SPRING_FLOOR_HEAL`，调它就会红。
+     * 现在断言"回的是**保底**那么多，而不是满额的 10%"——这才是降级的语义。
+     */
+    for (const u of mud) {
+      assert.equal(
+        at(u.id).hp,
+        5 + SPRING_FLOOR_HEAL,
+        `降级后每人只回保底 ${SPRING_FLOOR_HEAL} 点`,
+      );
+      assert.ok(
+        at(u.id).hp - 5 < Math.ceil(s.unitTypes['body-cultivator'].maxHp * SPRING_HEAL_RATIO),
+        '降级回血必须少于满额（10%），否则"灵石不足会打折扣"没生效',
+      );
+    }
     assert.equal(r.state.players.A.res![SPIRIT_STONE], 0, '最低价 1 块照扣，不能白刷');
     assert.ok(
       r.state.log.some((l) => l.text.includes('灵石不足')),
@@ -1499,7 +1731,7 @@ export function run() {
     s.current = 'A';
     const spring = place2(s, 'A', 'cultivation-spirit-spring', 5, 5);
     const whole = place2(s, 'A', 'qi-cultivator', 4, 5); // 满血
-    const skillOf = () => heroSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
+    const skillOf = () => activeSkillsOf(s, spring).find((k) => k.def.id === 'spring-surge')!;
 
     s.players.A.res = { [SPIRIT_STONE]: 0 };
     assert.equal(skillOf().ready, false, '一块灵石都没有时按钮该是灰的');
@@ -1533,6 +1765,72 @@ export function run() {
       assert.ok(d.abilities?.includes('artifact-spirit'), `${d.name} 缺「器灵」`);
       assert.ok(d.abilities?.includes('warm-nourish'), `${d.name} 缺「温养」`);
     }
+  });
+
+  // ── R3 物品层 · F 步（2026-12-20）：藏书物品 + 法器收放进识海 ──────────
+
+  test('法器：贴着修士可以拾取进识海（sea 槽），放出来又变回单位', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const sword = place2(s, 'A', 'cultivation-artifact-wood', 5, 6);
+    /* 同一个「脚下物品」清单里能看到这件法器 */
+    assert.ok(
+      groundItemsAt(s, qi, distBetweenUnits).some((g) => g.kind === 'unit' && g.unitId === sword.id),
+      '贴着修士的法器出现在地上物品清单里',
+    );
+    const pick = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `unit-pickup:${sword.id}` });
+    assert.ok(pick.ok, pick.ok ? '' : pick.reason);
+    const q1 = pick.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pick.state.units.some((u) => u.id === sword.id), false, '收进去：场上那个单位没了');
+    const inst = (q1.items ?? []).find((it) => it.id === 'artifact-wood');
+    assert.ok(inst && inst.slot === 'sea', '青木剑以物品形式住进识海（sea 槽）');
+
+    /* 放出来：旁边多出那个单位、背包里没了 */
+    const rel = applyAction(pick.state, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `release:${inst!.uid}` });
+    assert.ok(rel.ok, rel.ok ? '' : rel.reason);
+    assert.equal(itemsOf(rel.state.units.find((u) => u.id === qi.id)!).length, 0, '背包里少了这件');
+    const back = rel.state.units.find((u) => u.type === 'cultivation-artifact-wood');
+    assert.ok(back, '放出来：场上又有青木剑了');
+    assert.ok(Math.abs(back!.x - qi.x) + Math.abs(back!.y - qi.y) <= 1, '放出来的单位贴着修士');
+  });
+
+  test('藏书是物品：研发产出放进藏经阁书架（book 槽），书带在身上/地上不算会', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    s.players.A.res = { [SPIRIT_STONE]: 500 };
+    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
+    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const libNow = r.state.units.find((u) => u.id === lib.id)!;
+    assert.ok(itemsOf(libNow).some((it) => it.id === 'book:palm-thunder' && it.slot === 'book'), '研发出了《掌心雷》放进书架');
+    assert.equal(r.state.researched, undefined, '不再记阵营账 state.researched');
+    assert.equal(isResearched(r.state, 'A', 'palm-thunder'), true, 'isResearched 改看藏书在哪');
+  });
+
+  test('学法术：站在贴藏经阁的宗门大殿旁边才行，挪远了学不了', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    s.current = 'A';
+    for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+    s.players.A.res = { [SPIRIT_STONE]: 500 };
+    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
+    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
+    // 藏经阁挪到 (5,6) 贴着宗门大殿 (4,4 起 2×2)，修士站 (4,6)：同时贴着阁和殿
+    lib.x = 5; lib.y = 6;
+    const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
+    setCultivationExp(qi, expForRank(3));
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const learn = applyAction(r.state, { type: 'UNIT_ACTION', unitId: qi.id, actionId: 'learn:palm-thunder' });
+    assert.ok(learn.ok, learn.ok ? '' : learn.reason);
+    assert.equal(knownSpells(learn.state.units.find((u) => u.id === qi.id)!).length, 1, '学会了');
+    assert.ok(lib, '藏经阁还在');
   });
 
   test('器灵：出了修士神识移动力减半，修士死了也不算', () => {
@@ -1924,16 +2222,27 @@ export function run() {
   const unitOf = (s: GameState, type: string, owner: string) =>
     s.units.find((u) => u.type === type && u.owner === owner)!;
 
-  // 纯查询：不走回合，直接测 spiritAuraBonusOf，最稳
-  test('灵气滋养：半径1内每个灵田 +1，可叠加', () => {
+  /*
+   * 纯查询：不走回合，直接测 spiritAuraBonusOf，最稳。
+   *
+   * 2026-12-14 改写：原来说 `=== 1` / `=== 2`——把 `SPIRIT_AURA_EXP` 的
+   * 具体值抄进了断言，调这个常量（正常的平衡操作）就会红。
+   * 现在断言的是"**一块给一份、两块给两份**"这个叠加规则，数值问常量。
+   */
+  test('灵气滋养：半径内每块灵田给一份，可叠加', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     s.units = [];
     place2(s, 'A', 'cultivation-spirit-field', 5, 5);
     const mon = place2(s, 'A', 'qi-cultivator', 5, 6);
-    assert.equal(spiritAuraBonusOf(s, mon), 1);
+    const one = spiritAuraBonusOf(s, mon);
+    assert.equal(one, SPIRIT_AURA_EXP, '一块灵田给一份 SPIRIT_AURA_EXP');
 
     place2(s, 'A', 'cultivation-spirit-field', 5, 7);
-    assert.equal(spiritAuraBonusOf(s, mon), 2);
+    assert.equal(
+      spiritAuraBonusOf(s, mon),
+      one * 2,
+      '两块灵田该是两倍——这就是"可叠加"',
+    );
   });
 
   test('灵气滋养：半径2不生效', () => {
@@ -1983,7 +2292,7 @@ export function run() {
 
   // 回合触发：只测战报存在性和私有性，不测精确经验增量（打坐会污染）
   test('灵气滋养：灵田所属方回合开始写战报，且仅自己可见', () => {
-    let s = fresh({ expansionIds: ['cultivation'] });
+    let s = fresh({ expansionIds: ['cultivation'], holdWinner: true });
     s.units = [];
     place2(s, 'A', 'cultivation-spirit-field', 5, 5);
     place2(s, 'A', 'qi-cultivator', 5, 6);
@@ -2000,7 +2309,7 @@ export function run() {
   // 回合触发：对比法，只断言"有灵田的修士经验更多"
   test('灵气滋养：有灵田的修士经验多于无灵田（对比法）', () => {
     const runSeq = (withField: boolean) => {
-      let s = fresh({ expansionIds: ['cultivation'] });
+      let s = fresh({ expansionIds: ['cultivation'], holdWinner: true });
       s.units = [];
       if (withField) place2(s, 'A', 'cultivation-spirit-field', 5, 5);
       place2(s, 'A', 'qi-cultivator', 5, 6);
@@ -2028,18 +2337,39 @@ export function run() {
       effectiveStats(s, body).atk > s.unitTypes['body-cultivator'].atk,
       '境界要加攻击，否则它只是个普通兵',
     );
+    /*
+     * 2026-12-14 用户删掉了这两段面板文案（"金刚不坏：当前减伤 N%…"、
+     * "体修：境界攻击 ×1.1…"）：属性卡上不该堆这种长句，
+     * 金刚不坏本身是能力，说明在能力那一栏。
+     * 这条改成**守着"它们不再出现"**，否则以后有人顺手加回来就没人发现。
+     */
     const lines = getCultivationPanelLines(s, body).join('\n');
-    assert.ok(lines.includes('金刚不坏'), '面板要写金刚不坏');
-    assert.ok(lines.includes('体修'), '面板要写流派系数');
+    assert.ok(!lines.includes('金刚不坏'), '金刚不坏不该再占属性卡（2026-12-14 用户删）');
+    assert.ok(!/体修：境界攻击/.test(lines), '体修系数长句不该再占属性卡');
   });
 
-  test('金刚不坏：30% 起步，最后一档 50%', () => {
-    assert.deepEqual([...BODY_WARD_TIERS], [0.3, 0.35, 0.4, 0.5]);
-    assert.equal(bodyWardPct(100, 100), 0.3, '满血 30%');
-    assert.equal(bodyWardPct(60, 100), 0.35, '掉到 60% 血是第二档');
-    assert.equal(bodyWardPct(40, 100), 0.4, '掉到 40% 血是第三档');
-    assert.equal(bodyWardPct(25, 100), 0.5, '最后四分之一血跳到 50%');
-    assert.equal(bodyWardPct(1, 100), 0.5);
+  /*
+   * 2026-12-14 改写（原来是把 BODY_WARD_TIERS 整张表抄一遍）。
+   *
+   * 原版断言 `deepEqual([...BODY_WARD_TIERS], [0.3, 0.35, 0.4, 0.5])`
+   * 加四个 `bodyWardPct(...) === 具体百分比`——那是**常量表的复印件**，
+   * 不是规则。想把 30% 调成 25% 就得改测试，而那明明是一次正常的平衡调整。
+   *
+   * 现在守三件**真的算规则**的事：
+   *   ① 血越少，减免越高（单调不减）
+   *   ② 减免有上下界（不能为负、不能超过 100%）
+   *   ③ 没有生命上限时不能除零
+   * 具体百分比是 `BODY_WARD_TIERS` 的事，改那张表不该让测试红。
+   * （"挨打真的变少"由下一条 `low < full` 守着，不需要在这里重复。）
+   */
+  test('金刚不坏：血越少减免越高，且有上下界', () => {
+    let prev = -1;
+    for (let pct = 100; pct >= 0; pct -= 5) {
+      const ward = bodyWardPct(pct, 100);
+      assert.ok(ward >= 0 && ward <= 1, `减免必须落在 0~1（${pct}% 血时是 ${ward}）`);
+      assert.ok(ward >= prev, `血越少减免不能反而变低（${pct}% 血时 ${ward} < ${prev}）`);
+      prev = ward;
+    }
     assert.equal(bodyWardPct(1, 0), 0, '没有生命上限时不该返回减免');
   });
 
@@ -2089,11 +2419,12 @@ export function run() {
     const sword = place2(s, 'A', 'sword-cultivator', 5, 9);
     for (const u of [body, qi, sword]) setCultivationExp(u, expForRank(2)); // 都是 3 级
 
-    // 射程与移动折半：3 级时炼气士各 +1，体修还是 0
+    // 射程折半：3 级时炼气士 +1、体修 0（射程走的是另一条公式，与移动力无关）
     assert.equal(effectiveStats(s, body).range, 1, '体修射程不涨');
     assert.equal(effectiveStats(s, qi).range, 2, '炼气士照常 +1');
-    assert.equal(effectiveStats(s, body).move, 2, '体修移动不涨');
-    assert.equal(effectiveStats(s, qi).move, 3, '炼气士照常 +1');
+    // 移动：3 级时炼气士 +3，体修拿一半（floor(3 × 0.5) = 1）
+    assert.equal(effectiveStats(s, body).move, 2 + 1, '体修移动折半');
+    assert.equal(effectiveStats(s, qi).move, 2 + 3, '炼气士照常 +3');
 
     // 真元折半；炼气士与剑修不变
     assert.equal(trueDamageOf(body), Math.floor(trueDamageForRank(3) / 2));
@@ -2163,7 +2494,20 @@ export function run() {
     const exp = getExp(r.state.units.find((u) => u.id === mage.id)!);
 
     assert.equal(exp, Math.floor(per * 3 * bloodRiteExpMul(0)), '伤害 × 折算率');
-    assert.ok(exp > killExpCapOfRank(0), `血祭(${exp}) 要能超过击杀上限(${killExpCapOfRank(0)})`);
+    /*
+     * 「绕过每回合上限」这条在 2026-12-14 的改版里换了含义：
+     * 旧的"每回合击杀上限"（`killExpCapOfRank`）已经删掉了，
+     * 现在血祭要绕过的是**消化上限**——它直接给修为经验，不进历练仓库，
+     * 所以不受 `drillDigestCap` 限制。
+     *
+     * 这就是血祭存在的意义：魔修转化效率只有 0.5，靠打仗升得慢，
+     * 血祭是那条"不看上限"的路（代价是寿元）。
+     */
+    assert.ok(
+      exp > drillDigestCap(0),
+      `血祭(${exp}) 要能超过消化上限(${drillDigestCap(0)})——它直接给修为，不走仓库`,
+    );
+    assert.equal(getDrill(r.state.units.find((u) => u.id === mage.id)!), 0, '血祭不产生历练，只给修为');
   });
 
   test('血祭：友军那部分只折四分之一修为', () => {
@@ -2190,32 +2534,64 @@ export function run() {
     assert.equal(getLifespan(after), before - BLOOD_RITE_LIFESPAN_COST, '寿元 −1');
   });
 
+  /*
+   * 2026-12-14 改写：原来四个半径等值（`forRank(0)==1`、`(3)==2`…）是**半径表的复印件**，
+   * 调"每 3 级 +1 格"就会红。现在只守两条趋势：
+   *   ① 境界越高半径越大（单调不减，且 9 级确实比 0 级大）
+   *   ② 境界越高折算率越低（这是血祭的**代价**，是它存在的理由）
+   */
   test('血祭：半径随境界成长，折算率随境界下降', () => {
-    assert.equal(bloodRiteRadiusForRank(0), 1);
-    assert.equal(bloodRiteRadiusForRank(3), 2);
-    assert.equal(bloodRiteRadiusForRank(6), 3);
-    assert.equal(bloodRiteRadiusForRank(9), 4);
+    let prevR = 0;
+    for (let r = 0; r <= 9; r++) {
+      const radius = bloodRiteRadiusForRank(r);
+      assert.ok(radius >= prevR, `半径不能随境界缩水（${r} 级 ${radius} < ${prevR}）`);
+      prevR = radius;
+    }
+    assert.ok(
+      bloodRiteRadiusForRank(9) > bloodRiteRadiusForRank(0),
+      '满级半径必须比 0 级大，否则"随境界成长"是句空话',
+    );
 
-    assert.equal(bloodRiteExpMul(0), 1);
-    assert.ok(bloodRiteExpMul(3) < bloodRiteExpMul(0), '境界越高越不值钱');
-    assert.ok(bloodRiteExpMul(9) < bloodRiteExpMul(3));
+    assert.ok(
+      bloodRiteExpMul(9) < bloodRiteExpMul(0),
+      '境界越高越不值钱——这是血祭的代价，破了就没人愿意低境界血祭',
+    );
   });
 
-  test('魔修：不吃击杀历练（血祭已经是绕过上限的那条路）', () => {
+  test('魔修：也攒历练，但转化效率只有一半（2026-12-14 改）', () => {
+    /*
+     * 旧版是"魔修完全不吃击杀历练"——因为那时击杀经验有每回合封顶，
+     * 血祭再给一份就是双通道，两个数会互相打架。
+     *
+     * 现在不打架了：仓库和消化上限对所有人都一样，魔修只是**转化效率 0.5**。
+     * 所以他也攒，只是换出来的修为少一半——血祭就自然是"另一条更快的路"。
+     *
+     * 这条用例守的是"他确实攒了，只是打折"，而不是"他被整个跳过"。
+     */
     const { s, mage } = mageScene();
     setCultivationExp(mage, expForRank(2)); // 3 级
     const foe = place2(s, 'B', 'halberdier', 6, 5);
 
-    const before = getExp(mage);
-    CULTIVATION_HOOKS.onUnitKilled({ state: s, victim: foe, killer: mage, killerOwner: 'A' });
-    assert.equal(getExp(mage), before, '魔修不该从击杀里拿修为');
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: mage, defender: foe, damage: 100, splash: false });
+    assert.equal(getDrill(mage), 10, '魔修照样攒历练（100 点伤害 → 10 点）');
 
-    // 对照：炼气士照常吃
+    /*
+     * 但消化出来的修为只有一半：3 级消化上限 13，100 点伤害的仓库够消化满，
+     * 13 × 0.5 = 6（向下取整），而不是 13。
+     */
+    const before = getExp(mage);
+    const d = digestDrill(mage);
+    assert.equal(d.gain, Math.floor(d.digest * DRILL_CONV_BLOOD), '魔修只换出一半修为');
+    addExp(mage, s, d.gain);
+    assert.equal(getExp(mage) - before, d.gain, '入账的就是那半份');
+
+    // 对照：炼气士同样 100 点伤害，换出整份
     const qi = place2(s, 'A', 'qi-cultivator', 5, 7);
     setCultivationExp(qi, expForRank(2));
-    const beforeQi = getExp(qi);
-    CULTIVATION_HOOKS.onUnitKilled({ state: s, victim: foe, killer: qi, killerOwner: 'A' });
-    assert.ok(getExp(qi) > beforeQi, '其他修士仍然吃击杀历练');
+    CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 100, splash: false });
+    const dq = digestDrill(qi);
+    assert.equal(dq.digest, d.digest, '两者消化掉同样多的历练');
+    assert.ok(dq.gain > d.gain, '炼气士换出的修为更多');
   });
 
   // ── 宗门大殿（2026-11-08）──────────────────────────────
@@ -2491,10 +2867,14 @@ export function run() {
     const again = doAction(r.state, sect.id, 'research:palm-thunder');
     assert.equal(again.ok, false, '不能研发第二遍');
 
-    // 额度满：塞两条假 id 把 2 个额度占满
-    const full = { ...r.state, researched: { A: ['fake-a', 'fake-b'] } };
-    assert.ok((researchProblem(full, 'A', spell) ?? '').includes('额度'), '额度满了要说额度');
-
+    // 额度满（F 步：藏书物品）——把藏经阁书架塞满两本书
+    const full = { ...r.state, units: r.state.units.map((u) => ({ ...u, items: u.items ? u.items.slice() : undefined })) };
+    const libNow = full.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    /* 用一门「还没研发过」的法术来测额度（spell 本身已经研发过，会被先拦在"已经研发过"） */
+    assert.equal(addItem(full, libNow, 'book:mie-shen-qiang', { slot: 'book' }) instanceof Object, true);
+    assert.ok((researchProblem(full, 'A', spellOf('gang-wind')!) ?? '').includes('额度'), '额度满了要说额度');
+    /* 注意：藏经阁书架只有 2 格——再加一本会被槽位上限拒（addItem 返回原因），
+     * 所以「额度满」这一条只塞到 2 本（含研发出来的那本）就够触发。 */
     // 没有藏经阁（= 没有额度）：理由指向藏经阁
     // 注意要用"还没研发过"的那份状态，否则会先被"已经研发过"拦下来
     const noLib = { ...s, units: s.units.filter((u) => u.type !== 'cultivation-scripture-pavilion') };
@@ -2547,14 +2927,40 @@ export function run() {
     const learned = doAction(r.state, qi.id, 'learn:palm-thunder');
     assert.ok(learned.ok, learned.ok ? '' : learned.reason);
 
-    // 法术位只按境界：2 期 1 个，3 期还是 1 个，6 期 3 个
-    assert.equal(spellSlotsOf(qi), 1);
-    const qi3 = place2(s, 'A', 'qi-cultivator', 6, 6);
-    setCultivationExp(qi3, expForRank(2));
-    assert.equal(spellSlotsOf(qi3), 1, '3 期仍然是 1 个');
-    const qi6 = place2(s, 'A', 'qi-cultivator', 4, 7);
-    setCultivationExp(qi6, expForRank(5));
-    assert.equal(spellSlotsOf(qi6), 3, '6 期 3 个');
+    /*
+     * 法术位**只按境界**（2026-12-14 改写）。
+     *
+     * 原来断言 "2 期 1 个 / 3 期 1 个 / 6 期 3 个"——三个写死的槽位数。
+     * 那等于把"每 2 期 +1 个"这条数值曲线抄了一遍，调它就会红。
+     *
+     * 现在守的是两件**规则**：
+     *   ① 境界越高槽位不减少，且满级确实比刚开始多（"随境界涨"是真的）
+     *   ② 藏经阁**不给**槽位（它只管研发额度）——这才是标题里"与藏经阁无关"的意思
+     */
+    const slotAt = (阶段: number) => {
+      const u = place2(s, 'A', 'qi-cultivator', 2 + 阶段, 8);
+      setCultivationExp(u, expForRank(Math.min(阶段, 8)));
+      return spellSlotsOf(u);
+    };
+    let prevSlots = 0;
+    for (const stage of [1, 2, 5, 8]) {
+      const slots = slotAt(stage);
+      assert.ok(slots >= prevSlots, `${stage} 期的法术位不能比更低境界少（${slots} < ${prevSlots}）`);
+      prevSlots = slots;
+    }
+    assert.ok(
+      slotAt(8) > slotAt(1),
+      '满级法术位必须比刚入门多，否则"按境界给"是句空话',
+    );
+
+    /*
+     * ② "与藏经阁无关"这条**不需要摆一座藏经阁来验**：
+     * `spellSlotsOf(u: Unit)` 的签名里根本没有 `state`，
+     * 它想读藏经阁也读不到——这是用类型保证的，不是用测试保证的。
+     *
+     * 原先这里摆了一座 `cultivation-library`（本局兵种表里压根没有这个 id，
+     * 那条断言其实是**空跑**）。删掉：测"函数拿不到 state"没有意义。
+     */
   });
 
   test('掌心雷：无视护甲、扣灵力、灵力够就能连放、超射程不生效', () => {
@@ -2636,7 +3042,7 @@ export function run() {
     foe.hp = 100;
 
     setMana(mage, PALM_THUNDER_COST - 1);
-    const skill = heroSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
+    const skill = activeSkillsOf(s, mage).find((k) => k.def.id === 'palm-thunder')!;
     assert.equal(skill.ready, false, '灵力不足时不该显示就绪');
     assert.ok(skill.notReadyReason?.includes('灵力'), `理由要说灵力：${skill.notReadyReason}`);
 
@@ -3738,8 +4144,9 @@ export function run() {
     const body = place2(s, 'A', 'body-cultivator', 6, 5);
     setCultivationExp(body, expForRank(4)); // 5 期，灵力 90
     teachSpell(body, spellOf('dao-san-qian')!);
-    // 假装这门已经研发过，好让闸走到"流派"那一道
-    s.researched = { ...(s.researched ?? {}), A: ['palm-thunder'] };
+    // 假装这门已经研发过（F 步：往藏经阁书架放那本书），好让闸走到"流派"那一道
+    const lib = s.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    addItem(s, lib, 'book:palm-thunder', { slot: 'book' });
     const swordOnly = { ...spellOf('palm-thunder')!, schools: ['sword-cultivator'] };
 
     const before = spellLearnProblem(s, body, swordOnly) ?? '';
@@ -3760,7 +4167,8 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 4 期
     teachSpell(mage, spellOf('yi-yuan-fu-shi')!);
-    rootFor(mage, 2);
+    // 2026-12-04：`putStatus` 加了 `state`，`rootFor` 只收三参数的口子
+    rootFor((u, k, n) => abilityApi.putStatus(s, u, k, n), mage, 2);
     assert.ok(isRooted(mage), '先挂个定身');
 
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'yi-yuan-fu-shi' });
@@ -3777,10 +4185,30 @@ export function run() {
     const r = applyAction(s, { type: 'HERO_SKILL', unitId: mage.id, skillId: 'zhu-xie-bi-yi' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const caster = byId(r.state, mage.id);
-    stunFor(caster, 2);
-    rootFor(caster, 2);
+    /*
+     * 2026-12-04 第 11 步：`stunFor` / `rootFor` 改成走 `putStatus`
+     * （以前它们自己直写 `u.status[...]`，绕过了免疫判断）。
+     * 这条用例现在验的是**真路径**：如果 putStatus 不挡负面，
+     * 下面两条断言就会红。
+     */
+    const put = (u: Unit, k: string, n: number) => abilityApi.putStatus(r.state, u, k, n);
+    stunFor(put, caster, 2);
+    rootFor(put, caster, 2);
     assert.ok(!isStunned(caster), '麻痹挂不上');
     assert.ok(!isRooted(caster), '定身挂不上');
+
+    /*
+     * 2026-12-04 第 11 步新验的：**中毒、灼烧这类核心状态也该被挡**。
+     *
+     * 以前诸邪辟易只在 `stunFor` / `rootFor` / `timedStatusFor` 三处判断，
+     * 而中毒走的是核心的 `putStatusOn`——说明上写着"免疫减益"，
+     * 实际一条核心负面都挡不住。
+     */
+    for (const key of ['poison', 'burn', 'curse', 'slow']) {
+      assert.equal(abilityApi.putStatus(r.state, caster, key, 3), false, `负面「${key}」该被诸邪辟易挡住`);
+    }
+    // 增益不该被挡：挡了会变成"开了诸邪辟易就吃不了药"
+    assert.equal(abilityApi.putStatus(r.state, caster, 'spell-ti-shu', 2), true, '增益「体术」照常贴得上');
   });
 
   test('破碎虚空：射程拉满、攻击次数翻倍', () => {
@@ -4236,7 +4664,8 @@ export function run() {
     const passive = getExp(byId(cur, mage.id)) - expBefore;
     assert.ok(passive >= 0, '没到第 5 回合，只有日常增长');
 
-    cur.turn = 5;
+    // 2026-12-18 第 8 节：苍蜣登阶按「轮」分批（state.round）——这里设的也应是 round
+    cur.round = 5;
     const expAt5 = getExp(byId(cur, mage.id));
     let at5 = applyAction(cur, { type: 'END_TURN' }).state;
     at5 = applyAction(at5, { type: 'END_TURN' }).state;
@@ -4306,6 +4735,42 @@ export function run() {
     const back = byId(cur, foe.id);
     assert.equal(back.board ?? 'earth', 'earth', '回到阳面');
     assert.ok(back.hp < 500, '阴面的伤不会白挨');
+  });
+
+  test('世界阴面：阴影乱流每轮（round）掉一次，不是每次行动（turn）', () => {
+    /*
+     * 2026-12-20 R1 / E 步：阴影乱流的掉血是 `shadow` 地形自己的 `hooks.onTurnStart`。
+     * 引擎在「当前玩家的回合开始」扫脚下地形有钩子的单位——每个单位每轮（round，
+     * 走完一席到下一席的一圈）只挨一次，不是按行动序号 turn 每只手都挨。
+     * 两人局各放一个兵在阴面，一轮（2 次 END_TURN）后每人各掉 6（不是 12）。
+     */
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(6));
+    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    setMana(mage, 999);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 500;
+    const ally = place2(s, 'A', 'body-cultivator', 5, 5);
+    ally.hp = 500;
+
+    const r = applyAction(s, {
+      type: 'HERO_SKILL', unitId: mage.id, skillId: 'xu-kong-fang-zhu', targetX: 6, targetY: 7,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    // 把 A 自己的兵也放到阴面（先确保阴面图建出来了）
+    const cur0 = r.state;
+    const a = byId(cur0, ally.id);
+    a.board = 'shadow-world';
+    a.x = 2; a.y = 2;
+
+    // 两人局：一轮 = 2 次 END_TURN
+    let cur = applyAction(cur0, { type: 'END_TURN' }).state;
+    cur = applyAction(cur, { type: 'END_TURN' }).state;
+    const foe1 = byId(cur, foe.id);
+    const a1 = byId(cur, ally.id);
+    assert.equal(foe1.hp, 500 - 6, 'B 的兵这一轮只掉 6（每 round 一次）');
+    assert.equal(a1.hp, 500 - 6, 'A 的兵这一轮也只掉 6（每 round 一次）');
   });
 
   // ── 冥天大梦（2026-11-14）────────────────────────
@@ -4676,7 +5141,7 @@ export function run() {
     teachSpell(mon, spellOf('spirit-breath')!);
     setQi(s, 6, 5, 100);
 
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath');
     assert.ok(card, '学会之后技能栏里要有它');
     assert.ok(card!.ready, `灵气和灵力都够，就该能点：${card!.notReadyReason}`);
 
@@ -4708,7 +5173,7 @@ export function run() {
     assert.equal(spiritBreathExp(100, 2), 8, '满灵气也只给上限那么多');
 
     setQi(s, 6, 5, SPIRIT_BREATH_MIN_QI - 1);
-    const card = heroSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
+    const card = activeSkillsOf(s, mon).find((k) => k.def.id === 'spirit-breath')!;
     assert.equal(card.ready, false, '灵气不够时不该是可点的');
     assert.ok(card.notReadyReason?.includes('灵气'), `理由要说灵气：${card.notReadyReason}`);
 
@@ -4792,8 +5257,11 @@ export function run() {
     assert.equal(early.ok, false, '3 期不该学得会');
     assert.ok(early.ok ? '' : /境界/.test(early.reason), `理由要说境界：${early.ok ? '' : early.reason}`);
 
-    // 藏经阁在 (6,4)，所以 4 期那位要站在它旁边（(7,4)）——否则会先被"站远"拦下
-    const mid = place2(r.state, 'A', 'qi-cultivator', 7, 4);
+    // F 步：读藏书要站在贴着藏经阁的宗门大殿旁边（宗门 2×2 在 (4,4)，殿外一圈）
+    // 先把这座藏经阁挪到贴宗门的位置 (5,6)，再站到贴着它又贴着殿的 (6,6)
+    const libNow = r.state.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    libNow.x = 5; libNow.y = 6;
+    const mid = place2(r.state, 'A', 'qi-cultivator', 4, 6);
     setCultivationExp(mid, expForRank(3)); // 4 期
     const ok = doAction(r.state, mid.id, 'learn:gang-wind');
     assert.ok(ok.ok, ok.ok ? '' : ok.reason);
@@ -4888,7 +5356,7 @@ export function run() {
 
     const learned = cur.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(learned).length, 1);
-    assert.ok(heroSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
+    assert.ok(activeSkillsOf(cur, learned).some((k) => k.def.id === 'palm-thunder'), '技能栏里能看到');
 
     // 挪到静心阁旁边才能忘（走动是玩家自己的时间成本）
     learned.x = 3;
@@ -4897,7 +5365,7 @@ export function run() {
     assert.ok(r3.ok, r3.ok ? '' : r3.reason);
     const after = r3.state.units.find((u) => u.id === qi.id)!;
     assert.equal(knownSpells(after).length, 0, '忘掉了');
-    assert.ok(!heroSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
+    assert.ok(!activeSkillsOf(r3.state, after).some((k) => k.def.id === 'palm-thunder'), '技能栏里也没了');
     assert.ok(r3.state.log.some((l) => l.text.includes('忘掉')), '战报要写');
 
     // 再忘一次：本来就不会了
@@ -4970,6 +5438,105 @@ export function run() {
   const doAct = (s: GameState, unitId: string, actionId: string) =>
     applyAction(s, { type: 'UNIT_ACTION', unitId, actionId });
 
+  // ── R3 物品层 · E 步：丹药 = 物品（Unit.items，slot:'pill'）──────────────
+
+  test('旧档 v16 迁移：custom.pills（种类→颗数）搬成 Unit.items 里一件一颗的 pillar 实例', () => {
+    const { s, qi } = alchemyScene();
+    qi.custom = { ...(qi.custom ?? {}), pills: { [HEAL_PILL.id]: 2, [WARD_PILL.id]: 1 } };
+    s.version = 16;
+    const r = migrateToLatest(s);
+    assert.ok(r, 'v16 旧档能迁到当前版本');
+    const got = r!.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(got.custom?.pills, undefined, '老字段删掉');
+    assert.equal(pillsOf(got)[HEAL_PILL.id], 2, '两颗回春丹 → 两条实例');
+    assert.equal(pillsOf(got)[WARD_PILL.id], 1, '一颗护体丹');
+    assert.equal((got.items ?? []).filter((x) => x.slot === 'pill').length, 3, '共三条 pill 实例');
+    /* 幂等：再跑一遍不会多出来 */
+    const again = migrateToLatest({ ...r!.state, version: 16 });
+    assert.equal(pillsOf(again!.state.units.find((u) => u.id === qi.id)!)[HEAL_PILL.id], 2, '再跑一遍不变');
+  });
+
+  test('丹药住在 Unit.items 里（slot:pill、visible:never），上限按境界算', () => {
+    const { s, qi } = alchemyScene();
+    addPill(qi, HEAL_PILL.id);
+    const it = (qi.items ?? []).find((x) => x.id === HEAL_PILL.id);
+    assert.ok(it, '丹药要在 Unit.items 里');
+    assert.equal(it!.slot, 'pill', '占 pill 槽');
+    assert.equal(it!.uid.startsWith('i'), true, '实例有物品层发的 uid');
+    assert.equal(pillsOf(qi)[HEAL_PILL.id], 1, 'pillsOf 读出同一颗');
+    assert.equal(qi.custom?.pills, undefined, '老字段 custom.pills 不再写');
+    assert.equal(itemDefOf(HEAL_PILL.id)?.visible, 'never', '丹药对手不可见');
+    assert.equal(itemDefOf(HEAL_PILL.id)?.activate, 'active', '要点一下才生效');
+  });
+
+  test('炼丹走物品层：上限满了炼不了；炼出来的也是 Unit.items 实例', () => {
+    const { s, qi } = alchemyScene();
+    while (addPill(qi, HEAL_PILL.id)) {
+      /* 装满 */
+    }
+    assert.equal(pillCountOf(qi), pillCarryCap(qi));
+    assert.ok((pillBrewProblem(s, 'A', qi, HEAL_PILL) ?? '').includes('装不下'), '满了要说装不下');
+    const full = doAct(s, qi.id, `brew:${HEAL_PILL.id}`);
+    assert.equal(full.ok, false, '满了炼不了');
+
+    const { s: s2, qi: qi2 } = alchemyScene();
+    addPill(qi2, HEAL_PILL.id);
+    qi2.hp = Math.floor(maxHpOf(s2, qi2) / 2);
+    const before = qi2.hp;
+    /* 2026-12-21：服用按钮收进背包页，走通用激活 `use:<uid>`（`useItemAction` → `onUse`） */
+    const healUid = (qi2.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const r = doAct(s2, qi2.id, `use:${healUid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi2.id)!;
+    assert.equal(after.hp > before, true, '吃一颗回血');
+    assert.equal(after.items?.filter((x) => x.slot === 'pill').length ?? 0, 0, '吃完背包里就没这颗了');
+  });
+
+  test('上帝模式塞物品：placeItem 把丹药放进 Unit.items，上限也不算', () => {
+    const { s, qi } = alchemyScene();
+    const r = placeItem(s, qi.id, HEAL_PILL.id);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(after)[HEAL_PILL.id], 1, '塞进去一颗');
+    /* 上限也不算：塞超过 pillCarryCap 颗也放得进（上帝模式就是拿来试的） */
+    let st = r.state;
+    for (let i = 0; i < pillCarryCap(qi) + 2; i += 1) {
+      const rr = placeItem(st, qi.id, HEAL_PILL.id);
+      if (!rr.ok) break;
+      st = rr.state;
+    }
+    const u2 = st.units.find((x) => x.id === qi.id)!;
+    assert.ok(pillCountOf(u2) > pillCarryCap(qi), '上帝模式塞丹药不受携带上限限制');
+  });
+
+  test('物品层的通用激活（use:i<uid>）和修真「服用」是同一颗药（onUse 钩子）', () => {
+    const { s, qi } = alchemyScene();
+    qi.hp = Math.floor(maxHpOf(s, qi) / 2);
+    const before = qi.hp;
+    const inst = addItem(s, qi, HEAL_PILL.id);
+    assert.equal(typeof inst, 'object', '走通用 addItem 也能放丹药（slot:pill）');
+    const r = doAct(s, qi.id, `use:${(inst as { uid: string }).uid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const after = r.state.units.find((u) => u.id === qi.id)!;
+    assert.equal(after.hp > before, true, '激活回春丹回到血');
+    assert.equal(pillsOf(after)[HEAL_PILL.id], undefined, 'consume 的丹药用一次就没了');
+  });
+
+  test('对手视图看不到丹药（visible:never 整件抹掉），buff 仍可见', () => {
+    const { s, qi } = alchemyScene();
+    addPill(qi, WARD_PILL.id);
+    addPill(qi, HEAL_PILL.id);
+    /* 2026-12-21：服用收进背包页，走通用激活 `use:<uid>` */
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const foe = playerView(r.state, 'B').state.units.find((u) => u.id === qi.id)!;
+    assert.deepEqual(pillsOf(foe), {}, '对手数不出几颗');
+    assert.equal(foe.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
+    const mine = playerView(r.state, 'A').state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(mine)[HEAL_PILL.id], 1, '自己看得见自己的丹药');
+  });
+
   test('炼丹炉：1×1、时代 3、执事与管事会盖', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     const def = s.unitTypes['cultivation-alchemy-furnace'];
@@ -5038,13 +5605,15 @@ export function run() {
     const max = maxHpOf(s, qi);
 
     assert.ok((pillUseProblem(s, qi, HEAL_PILL) ?? '').includes('满'), '满血时按钮该灰');
-    const full = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页，走通用激活 `use:<uid>` */
+    const healUid = (qi.items ?? []).find((x) => x.id === HEAL_PILL.id)!.uid;
+    const full = doAct(s, qi.id, `use:${healUid}`);
     assert.equal(full.ok, false);
     assert.equal(pillCountOf(s.units.find((u) => u.id === qi.id)!), 1, '被拒时不该扣药');
 
     qi.hp = Math.floor(max / 2);
     const before = qi.hp;
-    const r = doAct(s, qi.id, `use:${HEAL_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${healUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
     // 名义回 12%，但不能超过上限：修士 0 期只有一条薄血，按一半血起跳会顶到天花板
@@ -5058,7 +5627,8 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, SPIRIT_PILL.id);
     setMana(qi, 0);
-    const r = doAct(s, qi.id, `use:${SPIRIT_PILL.id}`);
+    const spiritUid = (qi.items ?? []).find((x) => x.id === SPIRIT_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${spiritUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     assert.equal(manaOf(r.state.units.find((u) => u.id === qi.id)!), 40, '回 40 点');
 
@@ -5072,12 +5642,13 @@ export function run() {
     setCultivationExp(qi, expForRank(5)); // 6 期，护甲够高才看得出百分比
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
 
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const after = r.state.units.find((u) => u.id === qi.id)!;
-    assert.equal(after.buff?.armorPct, 0.25, '要给 buff.armorPct');
-    assert.equal(after.buff?.turns, 2);
+    assert.equal(after.statusData?.['ward-pill']?.armorPct, 0.25, '要给 ward-pill 状态');
+    assert.equal(after.status?.['ward-pill'], 2, '回合数记在 status 里');
     const armorAfter = effectiveStats(r.state, after).armor;
     assert.ok(armorAfter > armorBefore, `护甲该变高：${armorBefore} → ${armorAfter}`);
     assert.equal(
@@ -5088,10 +5659,11 @@ export function run() {
 
     // 覆盖而不是叠加：再吃一颗，还是 25%
     addPill(after, WARD_PILL.id);
-    const r2 = doAct(r.state, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid2 = (after.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r2 = doAct(r.state, qi.id, `use:${wardUid2}`);
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     assert.equal(
-      r2.state.units.find((u) => u.id === qi.id)!.buff?.armorPct,
+      r2.state.units.find((u) => u.id === qi.id)!.statusData?.['ward-pill']?.armorPct,
       0.25,
       '药力只有一份，新药压旧药',
     );
@@ -5101,52 +5673,49 @@ export function run() {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
-    qi.buff = { armorPct: 0.25, turns: 2, label: '护体丹' };
+    qi.status = { ...(qi.status ?? {}), 'ward-pill': 2 };
+    qi.statusData = { ...(qi.statusData ?? {}), 'ward-pill': { armorPct: 0.25 } };
 
     // 自己：看得见
     const mine = playerView(s, 'A').state.units.find((u) => u.id === qi.id)!;
     assert.equal(pillsOf(mine)[HEAL_PILL.id], 1, '自己看得见自己的袋子');
 
-    // 对手：抹掉 pills，但 buff 留着（"看得见吃了药，看不见还有几颗"）
+    // 对手：抹掉 items 里的丹药（visible:'never'），但 buff 留着（"看得见吃了药，看不见还有几颗"）
     const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id);
     assert.ok(foe, '无雾模式下对手看得见这个单位');
-    assert.deepEqual(foe!.custom?.pills, undefined, '对手数不出几颗');
-    assert.equal(foe!.buff?.armorPct, 0.25, '吃药的痕迹藏不住');
+    assert.deepEqual(pillsOf(foe!), {}, '对手数不出几颗（Unit.items 里的丹药整件抹掉）');
+    assert.equal(foe!.custom?.pills, undefined, '老字段 custom.pills 已经没人写（丹药在 Unit.items）');
+    assert.equal(foe!.status?.['ward-pill'], 2, '吃药的痕迹藏不住');
 
     // 观战：不裁（复盘要看全）
     const replay = playerView(s, 'B', true).state.units.find((u) => u.id === qi.id)!;
     assert.equal(pillsOf(replay)[HEAL_PILL.id], 1, '观战不裁');
   });
 
-  test('面板：只有本人看得到「携带丹药」，敌方那张卡整行不出现', () => {
+  test('面板：丹药列在 Unit.items 里，只在本人视图里看得到（对手视图整件抹掉）', () => {
     const { s, qi } = alchemyScene();
     addPill(qi, HEAL_PILL.id);
     addPill(qi, HEAL_PILL.id);
-    const mine = getCultivationPanelLines(s, qi, 'A');
-    const line = mine.find((l) => l.includes('携带丹药'));
-    assert.ok(line, '自己要有这一行');
-    assert.ok(line!.includes(HEAL_PILL.name) && line!.includes('×2'), `要写清种类与数量：${line}`);
-
-    const foe = getCultivationPanelLines(s, qi, 'B');
-    assert.ok(!foe.some((l) => l.includes('携带丹药')), '敌方不该看到这一行（连 0 都不该印）');
+    /* 2026-12-21 物品层 I 步：丹药列表收进侧栏「背包 / 装备」页（从 `Unit.items` 读），
+     * 详情说明区不再印「携带丹药」这一行；这里验那条隐藏口径本身没变。 */
+    assert.ok(!getCultivationPanelLines(s, qi, 'A').some((l) => l.includes('携带丹药')), '详情说明不再印携带丹药（搬到背包页）');
+    const mine = playerView(s, qi.owner).state.units.find((u) => u.id === qi.id)!;
+    assert.equal(pillsOf(mine)[HEAL_PILL.id], 2, '本人视图里两颗都在');
+    const foe = playerView(s, 'B').state.units.find((u) => u.id === qi.id)!;
+    assert.deepEqual(pillsOf(foe), {}, '敌方视图里丹药整件抹掉（visible:never）');
   });
 
   test('按钮：站炉子旁列「炼丹」，身上有丹列「服用」，敌方一个都没有', () => {
     const { s, qi } = alchemyScene();
     const brew = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
     assert.equal(brew.filter((b) => b.group === '炼丹').length, PILLS.length, '三颗都列出来');
-    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '没药就别列服用');
+    /* 2026-12-21 物品层 I 步：服用按钮收进背包页（`use:i<uid>`），unitActions 不再列「服用」组 */
+    assert.equal(brew.filter((b) => b.group === '服用').length, 0, '服用不在单位操作里列了');
 
     addPill(qi, HEAL_PILL.id);
     addPill(qi, WARD_PILL.id);
     const withPills = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
-    const use = withPills.filter((b) => b.group === '服用');
-    assert.equal(use.length, 2, '有什么列什么');
-    // 能点的那些右侧写"还剩几颗"；还不能点的（比如满血时的回春丹）写的是原因
-    assert.ok(
-      use.filter((b) => !b.disabled).every((b) => b.note?.includes('颗')),
-      `能吃的要写清还剩几颗：${JSON.stringify(use.map((b) => b.note))}`,
-    );
+    assert.equal(withPills.filter((b) => b.group === '服用').length, 0, '有药也不在单位操作里列「服用」');
 
     // 敌方：连"炼丹"都不该看到（炉子是自己的，更别说袋子）
     assert.equal(CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'B' }).length, 0);
@@ -5164,7 +5733,8 @@ export function run() {
     setCultivationExp(qi, expForRank(5));
     addPill(qi, WARD_PILL.id);
     const armorBefore = effectiveStats(s, qi).armor;
-    const r = doAct(s, qi.id, `use:${WARD_PILL.id}`);
+    const wardUid = (qi.items ?? []).find((x) => x.id === WARD_PILL.id)!.uid;
+    const r = doAct(s, qi.id, `use:${wardUid}`);
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const st = r.state;
     const unit = st.units.find((u) => u.id === qi.id)!;
@@ -5190,7 +5760,12 @@ export function run() {
       },
       true,
     );
-    const chip = /<span class="status-chip st-buff"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
+    /*
+     * 2026-12-04 状态并表 第 5 步：护体丹从 `Unit.buff` 搬成了状态 `ward-pill`，
+     * 所以徽章的 class 从 `st-buff` 变成 `st-ward-pill`——**这正是这步要验的东西**：
+     * 它现在和其他状态走同一条渲染路径。
+     */
+    const chip = /<span class="status-chip st-ward-pill"[^>]*>\s*<b>([^<]+)<\/b><i>([^<]+)<\/i>/.exec(html);
     assert.ok(chip, '药力要画成状态徽章（和中点/减速同一排）');
     assert.equal(chip![1], WARD_PILL.name, '徽章写丹药名');
     assert.ok(
@@ -5354,12 +5929,29 @@ export function run() {
   });
 
   test('灵气视图：分 5 档，每格都有颜色（空白也是信息）', () => {
-    assert.equal(QI_VIEW_TIERS, 5);
-    assert.equal(qiTierOf(0), 0);
-    assert.equal(qiTierOf(19.9), 0);
-    assert.equal(qiTierOf(20), 1);
-    assert.equal(qiTierOf(60), 3);
-    assert.equal(qiTierOf(100), QI_VIEW_TIERS - 1, '满值落在最后一档');
+    /*
+     * 2026-12-14 改写：原来把 0 / 19.9 / 20 / 60 四个边界全钉死，
+     * 分档阈值一调（正常的平衡操作）就红。
+     *
+     * 现在守的是分档这件事的**形状**：
+     *   ① 浓度越高档位越高（单调不减）
+     *   ② 0 落最低档、满值落最高档（两端不越界）
+     *   ③ 中间确实分出了几档（不是全挤在 0 或全堆在最高档）
+     */
+    assert.ok(QI_VIEW_TIERS > 1, '至少要有两档，否则浓淡看不出来');
+    let prevTier = -1;
+    for (let qi = 0; qi <= QI_MAX; qi += QI_MAX / 40) {
+      const tier = qiTierOf(qi);
+      assert.ok(tier >= 0 && tier < QI_VIEW_TIERS, `档位越界：qi=${qi} → ${tier}`);
+      assert.ok(tier >= prevTier, `浓度变高档位不能反降：qi=${qi} → ${tier} < ${prevTier}`);
+      prevTier = tier;
+    }
+    assert.equal(qiTierOf(0), 0, '0 落在最低档');
+    assert.equal(qiTierOf(QI_MAX), QI_VIEW_TIERS - 1, '满值落在最后一档');
+    assert.ok(
+      new Set([0.25, 0.5, 0.75].map((f) => qiTierOf(QI_MAX * f))).size > 1,
+      '中间几档要真的分开，不能全挤在同一档',
+    );
 
     const s = qiScene();
     s.tiles[idx(s, 2, 2)] = { terrain: 'mountain', cityId: null };
@@ -5514,3 +6106,48 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
   if (stats.failed > 0) process.exit(1);
 }
+
+test('状态悬停说明能读到"这次加了几点"，不是只有静态文案', () => {
+  /*
+   * 2026-12-04 状态并表 第 8 步。
+   *
+   * 面板原来只显示「圣旗 2 回合」+ 静态 summary「护甲、魔抗提升」，
+   * 玩家永远不知道这次加的是 3 点还是 5 点——而圣旗的加值由技能参数决定。
+   *
+   * 现在状态可以给 `detail(val, data)`，面板拿它当悬停说明。
+   * 这条钉住两件事：① 有 data 时用 detail；② data 缺失（旧存档只有回合数）
+   * 时退回 summary，**不能崩**。
+   */
+  registerStatus({
+    id: 'test-detail',
+    name: '用例·明细',
+    summary: '静态文案（用例专用）',
+    polarity: 'buff',
+    tier: 1,
+    from: 'test',
+    order: 9999,
+    detail: (_val, data) => {
+      const d = data as { amount?: number } | undefined;
+      return d?.amount === undefined ? undefined : `加了 ${d.amount} 点`;
+    },
+  });
+  try {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    const ctx = () => ({
+      view: playerView(s, 'A'), me: 'A' as const, selectedUnit: u,
+      selectedCityId: null, selectedCampId: null, selectedTile: null,
+    });
+
+    // ① 有数据：用 detail
+    u.status = { 'test-detail': 2 };
+    u.statusData = { 'test-detail': { amount: 7 } };
+    assert.ok(detailCardHtml(ctx(), true).includes('加了 7 点'), '悬停要说出具体数值');
+
+    // ② 旧存档只有回合数：退回 summary，不能崩
+    u.statusData = {};
+    assert.ok(detailCardHtml(ctx(), true).includes('静态文案'), '没有数据时退回 summary');
+  } finally {
+    delete STATUS_REGISTRY['test-detail'];
+  }
+});

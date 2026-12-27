@@ -13,7 +13,7 @@
  * 用法：
  *   node --experimental-strip-types scripts/naval-batch.ts \
  *     --games 50 --seed 900 --style isles --era 3 \
- *     --expansions bloodbath,height-terrain,naval-fleet \
+ *     --expansions bloodbath,naval-fleet \
  *     --out results/naval --parallel 32
  */
 
@@ -32,7 +32,7 @@ const GAMES = Number(argOf('games', '50'));
 const SEED = Number(argOf('seed', '900'));
 const ERA = argOf('era', '3');
 const STYLE = argOf('style', 'isles');
-const EXPANSIONS = argOf('expansions', 'bloodbath,height-terrain,naval-fleet');
+const EXPANSIONS = argOf('expansions', 'bloodbath,naval-fleet');
 const OUT = argOf('out', 'results/naval');
 const CAP = argOf('cap', '200');
 /**

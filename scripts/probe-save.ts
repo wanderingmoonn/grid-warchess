@@ -89,7 +89,7 @@ const empty = (): Stat => ({
   saveTurns: {},
   notes: new Map(),
 });
-const tot: Record<PlayerId, Stat> = { A: empty(), B: empty(), C: empty(), D: empty() };
+const tot: Record<PlayerId, Stat> = { A: empty(), B: empty(), C: empty(), D: empty(), E: empty(), F: empty() };
 
 /** 这一方现在买得起的最便宜战斗兵（拿来判"钱够却没造东西"） */
 function cheapestCombat(s: GameState, p: PlayerId): number {

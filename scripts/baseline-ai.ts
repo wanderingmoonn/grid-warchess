@@ -29,8 +29,10 @@
  *   4. 不做伤害玩家的特殊照顾。它就是一个贪心的、会算账的对手。
  */
 
+import { terrainPassable, terrainNavigable } from '../src/core/terrain-defs.ts';
+import { EARTH } from '../src/core/board.ts';
 import { hasAbility } from '../src/core/abilities.ts';
-import { CONFIG, ORDER_IDLE, ORDER_UPGRADE, navigable, passable } from '../src/core/config.ts';
+import {CONFIG, ORDER_IDLE, ORDER_UPGRADE} from '../src/core/config.ts';
 import { hasHold, holdOf, holdRoom } from '../src/core/carry.ts';
 import { isProducer } from '../src/core/produce.ts';
 import { cityGap } from '../src/core/geo.ts';
@@ -51,7 +53,7 @@ import {
   eggSpots,
   effectiveRangeAgainst,
   heroBlocked,
-  heroSkillsOf,
+  activeSkillsOf,
   idx,
   inBounds,
   incomeOf,
@@ -70,7 +72,7 @@ import {
   siegeTargets,
   stepCostBetween,
   supplyEraAt,
-  tileAt,
+  tileAtOn,
   underConstruction,
   unitAt,
   unitYield,
@@ -90,6 +92,7 @@ import type { Action, City, GameState, PlayerId, Terrain, Unit, UnitTypeDef } fr
 // 不该为了两行判断把整个引擎拉进首屏。这里只是转手引用（并继续对外导出）。
 import type { AiBudget } from '../src/core/ai-meta.ts';
 import { DEFAULT_BUDGET, aiLevelOf, isAiSide } from '../src/core/ai-meta.ts';
+import { magicAtkOfDef, magicResOfDef } from '../src/core/magic-fields.ts';
 
 export type { AiBudget } from '../src/core/ai-meta.ts';
 
@@ -559,7 +562,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
   // 留出一个回合给新生产者离开产兵格，避免一次正常采购就反向增援危城。
   const withdrawal = doom ? myCities.find(c => c.id===doom.id) : sacrifice?.city;
   const fallback = myCities.filter(c => c.id!==withdrawal?.id).find(c =>
-    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAt(s,c.x,c.y))+2));
+    foeCombat.every(u => distToCity(u,c)>effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,c.x,c.y))+2));
   const localPower = (us: Unit[], city: City) => us.filter(u => distToCity(u,city)<=5)
     .reduce((n,u) => n+unitValue(s,u)*u.hp/Math.max(1,def(u).maxHp),0);
   const doomedObject = myCities.find(c => c.id===doom?.id);
@@ -570,7 +573,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     cities: s.cities.map(c => c.id === withdrawal.id ? { ...c, ruined: true } : c),
     // 已暴露在敌军附近的生产者不计入可保障收入。
     units: s.units.filter(u => u.owner !== me || economicYield(def(u)) === 0 ||
-      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAt(s,u.x,u.y))+2)),
+      foeCombat.every(e => distance(u,e) > effectiveRangeAgainst(s,e,tileAtOn(s, EARTH,u.x,u.y))+2)),
   } : s;
   const retainedIncome = incomeResOf(retainedState,me);
   const canFund = (cost: ResourceCost) => Object.entries(cost).every(([id,n]) =>
@@ -749,7 +752,7 @@ function escapeRoutes(
     const ny = y + dy;
     if (!inBounds(s, nx, ny)) continue;
     const tile = s.tiles[ny * s.w + nx];
-    if (!tile || !passable(tile.terrain)) continue;
+    if (!tile || !terrainPassable(tile.terrain)) continue;
     if (excludeCityId && tile.cityId === excludeCityId) continue;
     // 别的地方可能站着人，但那是暂时的；地形才是永久性的墙。
     // 出城要按"从城里往外走"的真实价算：往高处走还要加爬坡费。
@@ -810,7 +813,7 @@ function enemyThreatAt(
     // 只按 atk 估的话，法师在 AI 眼里是个"7 攻的废物"——它会心安理得地
     // 把兵停在法师脸上，然后被那 18 点魔攻（还不吃护甲）一炮带走。
     // 魔法段不吃护甲，所以这里不减那 2 点：它对重甲单位也照打。
-    dmg += Math.max(0, def.atk - 2) + (def.magicAtk ?? 0);
+    dmg += Math.max(0, def.atk - 2) + (magicAtkOfDef(def));
   }
   return { n, dmg };
 }
@@ -1081,11 +1084,11 @@ export function cityDistanceField(
       if (mode === 'water') {
         // 水军的图只走水面：深水、桥面、浅滩都算
         // （浅滩是水军抄近路的地方，不是只有陆军能过）
-        if (!navigable(tile.terrain)) continue;
+        if (!terrainNavigable(tile.terrain)) continue;
       } else if (mode === 'land') {
         // 严格旱路：水面和高山一样是墙
-        if (!passable(tile.terrain)) continue;
-      } else if (!passable(tile.terrain) && tile.terrain !== 'water') {
+        if (!terrainPassable(tile.terrain)) continue;
+      } else if (!terrainPassable(tile.terrain) && tile.terrain !== 'water') {
         // 涉水估算：过不去的地形（山、火山）仍然是墙，水给"很贵但有限"的价
         continue;
       }
@@ -1361,7 +1364,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
       const j = ny * s.w + nx;
       if (seen.has(j)) continue;
       const t = s.tiles[j];
-      if (!t || !passable(t.terrain)) continue;
+      if (!t || !terrainPassable(t.terrain)) continue;
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
@@ -1445,7 +1448,7 @@ function bridgeGap(
     // 身后得是陆地或已经架好的桥，否则这桥不通向任何地方
     if (!inBounds(s, x - dx, y - dy)) continue;
     const back = s.tiles[(y - dy) * s.w + (x - dx)];
-    if (!back || !passable(back.terrain)) continue;
+    if (!back || !terrainPassable(back.terrain)) continue;
 
     let steps = 0;
     let cx = x;
@@ -1455,7 +1458,7 @@ function bridgeGap(
       if (!inBounds(s, cx, cy)) break;
       const t = s.tiles[cy * s.w + cx];
       if (!t) break;
-      if (passable(t.terrain)) {
+      if (terrainPassable(t.terrain)) {
         far = { x: cx, y: cy };
         break;
       }
@@ -1572,7 +1575,7 @@ export function cityThreatUrgency(s: GameState, enemy: Unit, owner: PlayerId): n
   const cities = citiesOf(s,owner).filter(c => !c.ruined);
   let urgency = 0;
   for (const city of cities) {
-    const range = effectiveRangeAgainst(s,enemy,tileAt(s,city.x,city.y));
+    const range = effectiveRangeAgainst(s,enemy,tileAtOn(s, EARTH,city.x,city.y));
     const d = distToCity(enemy,city);
     if (d>range+2) continue;
     const damage = damageToCity(enemy,city,s);
@@ -1604,7 +1607,7 @@ function nearestEnemyPort(
         const inside = dx >= 0 && dx < c.size && dy >= 0 && dy < c.size;
         if (inside) continue;
         const t = s.tiles[(c.y + dy) * s.w + (c.x + dx)];
-        if (t && navigable(t.terrain)) hasPort = true;
+        if (t && terrainNavigable(t.terrain)) hasPort = true;
       }
     }
     if (!hasPort) continue;
@@ -1664,7 +1667,7 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   const def = utype(s, unit.type);
   if (def.category !== 'combat' || def.domain === 'water') return -Infinity;
   if (all.commit) return -Infinity;
-  const tile = tileAt(s, unit.x, unit.y);
+  const tile = tileAtOn(s, EARTH, unit.x, unit.y);
   if (!tile) return -Infinity;
   const guard = tileDefenseValue(def, tile.terrain);
   if (guard < 2) return -Infinity;
@@ -1675,8 +1678,8 @@ function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): num
   if (!foe.some((e) => distance(e, unit) <= 4)) return -Infinity;
   let open = 0;
   for (const [dx, dy] of DIRS) {
-    const t = tileAt(s, unit.x + dx, unit.y + dy);
-    if (t && passable(t.terrain)) open += 1;
+    const t = tileAtOn(s, EARTH, unit.x + dx, unit.y + dy);
+    if (t && terrainPassable(t.terrain)) open += 1;
   }
   const choke = open <= 2 ? 1.7 : open <= 3 ? 1.25 : 0.7;
   const adjacent = foe.some((e) => distance(e, unit) <= 1);
@@ -1731,7 +1734,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 老写法是全兵种共用一个数，于是"树人站丘陵（6 甲 +3 林地之主 +2 丘陵 = 9 甲）"
    * 和"民兵站丘陵（2+2）"在决策层是同一个分数——AI 自然学不会把树人放进林子里。
    */
-  score += tileDefenseValue(def, tileAt(s, x, y)!.terrain) * 1.5 - 1;
+  score += tileDefenseValue(def, tileAtOn(s, EARTH, x, y)!.terrain) * 1.5 - 1;
 
   /*
    * ── 间隔：别挨着站 ──
@@ -2225,7 +2228,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   if (!def.hero && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
-  const brawler = (def.atk ?? 0) >= 20 || (def.magicAtk ?? 0) >= 16;
+  const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
   if (!brawler && ab.some((a) => SUPPORT_ABILITIES.includes(a))) return 'support';
   if (def.range >= 3) return 'ranged';
   if ((def.armor ?? 0) >= 5 || (def.maxHp ?? 0) >= 65 || ab.includes('shield-wall')) return 'tank';
@@ -2708,7 +2711,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
       if (!inBounds(s, x, y)) continue;
       if (unitAt(s, x, y)) continue;
       const tile = s.tiles[y * s.w + x];
-      if (!tile || !passable(tile.terrain)) continue;
+      if (!tile || !terrainPassable(tile.terrain)) continue;
       const side = enemySideScore(s, me, x, y);
       if (side <= 0) continue;
       for (const c of cargo) {
@@ -2785,7 +2788,7 @@ interface RecruitSource {
  * 早开一轮和晚开一轮的差别远小于"根本不开"。
  * 分数给得比普通动作高一点（20~40），因为技能不占行动：开了还能接着打。
  */
-function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
+function skillCandidate(view: GameState, u: Unit): Candidate | null {
   const def = utype(view, u.type);
   const skills = def.skills ?? [];
   if (skills.length === 0) return null;
@@ -2796,10 +2799,10 @@ function heroSkillCandidate(view: GameState, u: Unit): Candidate | null {
   const hpRatio = u.hp / def.maxHp;
 
   for (const k of skills) {
-    // 能不能开读 heroSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
+    // 能不能开读 activeSkillsOf，别自己翻 skillCd：隐匿这类技能改成充能之后，
     // 只认冷却会让 AI 以为它永远"不能用"（skillCd 一直是空的），
     // 于是整局一次都不藏。
-    const state = heroSkillsOf(view, u).find((x) => x.def.id === k.id);
+    const state = activeSkillsOf(view, u).find((x) => x.def.id === k.id);
     if (!state?.ready) continue;
     let score = 0;
     switch (k.effect) {
@@ -3101,7 +3104,7 @@ function buildPlan(
   // 后方受威胁、经济基础不足或局势不再适合发展时，自然恢复常规防守/进攻。
   const developingRear = myCities.length === 1 && mood.weight.boom >= ABANDON_AT &&
     mood.metrics.earners >= 2 && foe.every(u =>
-      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAt(s,myCities[0]!.x,myCities[0]!.y))+2);
+      utype(s,u.type).category !== 'combat' || distToCity(u,myCities[0]!) > effectiveRangeAgainst(s,u,tileAtOn(s, EARTH,myCities[0]!.x,myCities[0]!.y))+2);
   const urgent = (army < 3 && !developingRear && !mood.abandonedCityId) || threaten;
 
   // 没被打塌的敌城，和已经塌了等接管的废墟。
@@ -3287,7 +3290,7 @@ export const aiRecruitTrace: {
  */
 function combatEfficiency(d: UnitTypeDef, price: number): number {
   return (
-    ((d.atk + (d.magicAtk ?? 0) * 1.2) *
+    ((d.atk + (magicAtkOfDef(d)) * 1.2) *
       Math.sqrt(d.maxHp) *
       (1 + Math.min(4, Math.max(0, d.range - 1)) * 0.45)) /
     Math.max(20, price) ** 0.8
@@ -3354,9 +3357,9 @@ function recruitCandidate(
 
     const out: Array<{ x: number; y: number }> = [];
     for (const cell of cells) {
-      const tile = tileAt(s, cell.x, cell.y);
+      const tile = tileAtOn(s, EARTH, cell.x, cell.y);
       if (!tile) continue;
-      if (water ? !navigable(tile.terrain) : !passable(tile.terrain)) continue;
+      if (water ? !terrainNavigable(tile.terrain) : !terrainPassable(tile.terrain)) continue;
       if (unitAt(s, cell.x, cell.y)) continue;
       out.push(cell);
     }
@@ -3629,7 +3632,7 @@ function recruitCandidate(
       // 打分一直只认 d.atk，于是法师在 52 个候选里排第 42 名：它把一半的伤害
       // 搬进了 magicAtk，而那笔钱 AI 不认。结果是"法师在表里、在规则里、
       // 就是不在战场上"。真把攻击力调到 20 才能进前十——那它就不是法师了。
-      const magic = d.magicAtk ?? 0;
+      const magic = magicAtkOfDef(d);
       if (magic > 0) score += Math.min(9, magic * 0.5);
 
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
@@ -3854,8 +3857,8 @@ function ghostSpot(s: GameState): { x: number; y: number } {
   }
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
-      if (!t || !passable(t.terrain)) continue;
+      const t = tileAtOn(s, EARTH, x, y);
+      if (!t || !terrainPassable(t.terrain)) continue;
       if (blocked.has(`${x},${y}`)) continue;
       if (unitAt(s, x, y)) continue;
       return { x, y };
@@ -4140,7 +4143,7 @@ export function aiNextAction(s: GameState, budget: AiBudget = DEFAULT_BUDGET, re
 
   for (const u of unitsOf(view, me)) {
     candidates.push(...unitCandidates(view, u, fields, traits, rejected));
-    const skill = heroSkillCandidate(view, u);
+    const skill = skillCandidate(view, u);
     if (skill) candidates.push({ ...skill, score:skill.score+300 });
   }
 

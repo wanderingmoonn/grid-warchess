@@ -6,17 +6,20 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { abilityById, abilityNames } from './ability-registry.ts';
+import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
-import { LAST_STAND_BONUS, activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, heightOfTerrain, nearSpecText, splashRadiusOf, splashRatioOf } from './rules.ts';
+import { abilityById, abilityNames } from './ability-registry.ts';
+import { activeExpansions, unitSourceOf } from './expansions.ts';
+import { adjacentRequirementText, heightOfTerrain, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
 import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
+import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
+import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -28,122 +31,52 @@ export interface TerrainInfo {
   note: string;
 }
 
-export const TERRAIN_INFO: Record<Terrain, TerrainInfo> = {
-  shadow: {
-    name: '阴影乱流',
-    cost: '2 移动力',
-    defense: '无加成',
-    note: '世界阴面唯一的地貌：站上去每回合被撕掉一段血。',
-  },
-  plain: {
-    name: '平原',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '地形开阔，没有掩护。',
-  },
-  forest: {
-    name: '森林',
-    cost: '2 移动力',
-    defense: '护甲 +2',
-    note: '树木丛生。',
-  },
-  hill: {
-    name: '丘陵',
-    cost: '2 移动力',
-    defense: '护甲 +3',
-    note: '崎岖不平，难以通行。',
-  },
-  regolith: {
-    name: '月壤',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '月球表面最常见的地形，开阔、没有掩护。',
-  },
-  crater: {
-    name: '环形山',
-    cost: '2 移动力',
-    defense: '护甲 +2',
-    note: '坑缘的碎石坡，能挡一点，但要爬上去。',
-  },
-  void: {
-    name: '虚空',
-    cost: '不可通行',
-    defense: '—',
-    note: '空间站里还没铺出来的地方。花资源把它铺成甲板，站才长得大。',
-  },
-  deck: {
-    name: '甲板',
-    cost: '1 移动力',
-    defense: '无掩护',
-    note: '空间站铺好的地板。舱段和人都站在这里。',
-  },
-  wreck: {
-    name: '破损舱段',
-    cost: '2 移动力',
-    defense: '无掩护',
-    note: '被轨道轰击打穿的甲板。还能走人、还能从旁边接着铺，但站不住建筑；修复要走「扩建甲板」。',
-  },
-  water: {
-    name: '水域',
-    cost: '不可通行',
-    defense: '无加成',
-    note: `相邻的经济单位或经济建筑会额外产出 ${CONFIG.riverTradeBonus} 金。`,
-  },
-  deep: {
-    name: '深水',
-    cost: '船 1 移动力 / 陆军不可通行',
-    defense: '无加成',
-    note: '外海，难以架桥。',
-  },
-  bridge: {
-    name: '桥',
-    cost: '1 移动力',
-    defense: '无加成',
-    note: '架在水面上的建筑，供友军通行。',
-  },
-  mountain: {
-    name: '高山',
-    cost: '不可通行',
-    defense: '—',
-    note: '连成脉的天险，任何单位都翻不过去，只能绕。',
-  },
-  city: {
-    name: '城市',
-    cost: '1 移动力',
-    defense: '护甲 +3',
-    note: '可产兵、可升级时代。耐久打空才会易主，攻陷时城内守军一起损失。',
-  },
-  plateau: {
-    name: '台地',
-    cost: '2 移动力（爬坡另计）',
-    defense: '护甲 +3',
-    note: '高处的平原。',
-  },
-  valley: {
-    name: '谷地',
-    cost: '1 移动力',
-    defense: '护甲 +2',
-    note: '更低的平原。',
-  },
-  marsh: {
-    name: '沼泽',
-    cost: '2 移动力（走出去 +1）',
-    defense: '无加成',
-    note: '与平原同高，但烂泥拖脚：进去 2 点，**从沼泽里走出去还要再多 1 点**——进来容易出去难。芦苇高过人头，视野 -1，也没有任何掩护。',
-  },
-  dune: {
-    name: '沙丘',
-    cost: '2 移动力',
-    defense: '护甲 +1',
-    note: '比平原高 1 层。沙脊上射程 +1、视野 +1（看得远、也看得清），但几乎没有掩护——沙地上站谁谁明显。',
-  },
-  shallow: {
-    name: '浅流',
-    cost: '2 移动力（陆军可涉水）',
-    defense: '护甲 -1',
-    note: '水深刚过脚踝的漫水滩。',
-  },
-};
+/**
+ * 地形说明（悬停 / 规则书用）。
+ *
+ * 2026-12-03：名字和"一句话说明"来自 `core/terrain-defs.ts`（每种地形一条记录），
+ * 这里只负责把数字翻成人话——消耗和防御的措辞要看具体数值，
+ * 而且水域那条还要带上"河边经济"的额外说明，纯数据表里放不下。
+ */
+export const TERRAIN_INFO: Record<Terrain, TerrainInfo> = (() => {
+  const out = {} as Record<Terrain, TerrainInfo>;
+  for (const d of Object.values(TERRAIN_DEFS)) out[d.id] = terrainInfoOf(d);
+  return out;
+})();
+
+function costText(d: { cost: number }): string {
+  return d.cost >= 99 ? '不可通行' : `${d.cost} 移动力`;
+}
+
+function defenseText(d: { def: number }): string {
+  if (d.def === 0) return '无加成';
+  return `护甲 ${d.def > 0 ? '+' : ''}${d.def}`;
+}
+
+/**
+ * "这格站不上去"的地形，防御栏写破折号而不是"无加成"。
+ *
+ * 判据是消耗 99（不可通行）——防御加成对它们是**没有意义**的，
+ * 而"无加成"会让人以为"站在上面不加防御"，两者不是一回事。
+ */
+function defenseOrDash(d: TerrainDef): string {
+  return d.cost >= 99 ? '—' : defenseText(d);
+}
+
+function terrainInfoOf(d: TerrainDef): TerrainInfo {
+  /*
+   * 2026-12-20（R1 / D 步）：原来的 `switch (d.id)` 点名了 deep/mountain/void/water/
+   * marsh/shallow/plateau 几种地形写特例文案——加新地形只能落到 default。现在特例
+   * 文案搬到地形定义自己身上（`TerrainDef.info?: { cost?, defense?, note? }`），
+   * 这里只剩「默认怎么把人话推出来」。
+   */
+  return {
+    name: d.name,
+    cost: d.info?.cost ?? costText(d),
+    defense: d.info?.defense ?? (d.surface ? defenseOrDash(d) : '无掩护'),
+    note: d.info?.note ?? d.note,
+  };
+}
 
 /**
  * 一个单位的特殊之处，翻成人话。
@@ -171,7 +104,8 @@ export function unitStatBits(def: UnitTypeDef): string[] {
   bits.push(`射 ${def.range}`, `视野 ${def.vision ?? 0}`);
   if (def.splash) bits.push(`溅射 ${def.splash}`);
   if (def.burst && def.burst > 1) bits.push(`连击 ${def.burst}`);
-  if (def.magicAtk) bits.push(`魔攻 ${def.magicAtk}`);
+  const mAtk0 = magicAtkOfDef(def);
+  if (mAtk0) bits.push(`魔攻 ${mAtk0}`);
   return bits;
 }
 
@@ -191,118 +125,115 @@ export function describeUnit(
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
   /*
-   * 哀兵必胜：这条加成写在伤害结算里，面板上不写就等于没有——
-   * 玩家只看到"我打它 13 点"，永远不知道为什么是 14。
-   *
-   * **但必须确认这一包开着**（2026-11-17 修）。`firstCityLost` 是局面字段，
-   * 不管开没开这一包都会记下来；原来这里只看这个字段，于是没开「哀兵必胜」的局
-   * 照样在面板上写"全军伤害 ×1.10"，玩家照这个数去算，伤害少 2 点，
-   * 报上来是"明明该打死却剩 2 血"。面板说的每一句都得是这一局真在跑的东西。
+   * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
    */
-  const lastStandOn = activeExpansions(s).some((e) => e.id === 'last-stand');
-  if (lastStandOn && owner && s.firstCityLost === owner) {
-    lines.push(
-      `哀兵必胜：本方丢过首城，全军伤害 ×${(1 + LAST_STAND_BONUS).toFixed(2)}（+${Math.round(
-        LAST_STAND_BONUS * 100,
-      )}%，野战、反击、攻城都算）`,
-    );
+  const names = abilityNames(def);
+  if (names.length > 0) {
+    lines.push(`特殊能力：${names.join('、')}`);
+    for (const id of def.abilities ?? []) {
+      const a = abilityById(id);
+      if (a) lines.push(`　${a.name} — ${a.summary}`);
+    }
+  }
+
+  for (const expansion of activeExpansions(s)) {
+    const description = expansion.unitDescription?.(s, owner);
+    if (description) lines.push(description);
   }
 
   if (def.domain === 'water') {
-    lines.push('只在水上行动：上不了岸，只能在临水的城市下水。能打岸上的目标，也会被岸上打。');
+    lines.push('水军：仅在水上行动，只能由临水城市出产；可与岸上单位互攻。');
   }
   // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
+  if (def.layer === 'underwater') {
+    lines.push('水下层：可从舰船下方穿行或停留，与水面、空中单位互不占格。');
+  }
   if (def.layer === 'air' || def.flight === true) {
     lines.push(
-      '飞行：能掠过水面（也能停在水上），森林和丘陵按 1 步算，和地面单位互不占格；地上打天上距离 +1。河防对它不成立。');
+      '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');
   }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
-  if (def.magicAtk) {
+  const mAtk = magicAtkOfDef(def);
+  const mRes = magicResOfDef(def);
+  const el = elementOfDef(def);
+  if (mAtk) {
     lines.push(
-      `魔法攻击 ${def.magicAtk}：这是**第二段伤害**，不吃护甲、不吃地形、也不吃破甲，只被目标的魔法抗性平减。打重甲特别划算。`,
+      `魔法攻击 ${mAtk}：独立于物理的第二段伤害，无视护甲与地形，仅受目标魔抗减免。`,
     );
   }
-  if (def.magicRes) lines.push(`魔法抗性 ${def.magicRes}：直接减掉对方魔法段，对物理伤害无效。`);
-  if (def.element) {
+  if (mRes) lines.push(`魔法抗性 ${mRes}：直接抵减魔法伤害，对物理伤害无效。`);
+  if (el) {
     lines.push(
-      `攻击属性：${ELEMENT_NAME[def.element]}。属性本身不加伤害，但怕它的兵会多吃——看下面的弱点表。`,
+      `攻击属性：${ELEMENT_NAME[el]}（命中克制弱点时触发倍率加成）。`,
     );
   }
-  const weakEntries = Object.entries(def.weak ?? {}) as Array<[Element, number]>;
+  const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
   if (weakEntries.length > 0) {
     lines.push(
       `弱点：${weakEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  const resistEntries = Object.entries(def.resist ?? {}) as Array<[Element, number]>;
+  /*
+   * 抗性是**倍率**（0.7 = 打七折），不是"少挨几点"。
+   * 2026-12-05 修：原来这里印的是 `−${v}`，玩家看到"抗水 −0.7"，
+   * 读起来像"少挨 0.7 点"——和实际差了十万八千里。
+   * 改成 `×${v}`，和弱点那一行的写法对齐。
+   */
+  const resistEntries = Object.entries(resistOfDef(def)) as Array<[Element, number]>;
   if (resistEntries.length > 0) {
     lines.push(
-      `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 −${v}`).join('、')}`,
+      `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：打完魔法段归零、射程掉到 1，只能贴身砍。`);
+  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：耗尽后魔法段归零、射程降为 1。`);
   if (def.summon) {
     const what = def.summon.random
       ? '随机一种元素'
       : (def.summon.type ? '随从' : '随从');
     lines.push(
-      `召唤：每 ${def.summon.every} 个自己的回合，在相邻空格召来一个${what}，场上最多 ${def.summon.max} 个。`,
+      `召唤：每 ${def.summon.every} 个己方回合在相邻空格召唤 1 个${what}，上限 ${def.summon.max} 个。`,
     );
   }
-  if (def.cycle && def.cycle.length > 0) {
+  if (cycleOfDef(def).length > 0) {
     lines.push(
-      `可切属性：${def.cycle.map((e) => ELEMENT_NAME[e]).join(' → ')}。切换后攻击按当前属性附带效果（火=点燃、水=霜缚、自然=自身回血 10%、暗=魔法段 ×1.5）。`,
+      `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}（火=点燃、水=霜缚、自然=回血 10%、暗=魔法段 ×1.5）。`,
     );
   }
 
-  // 英雄技能：写成"每回合一次的选择"，和界面上那块菜单对应
-  if (def.skills && def.skills.length > 0) {
-    for (const k of def.skills) {
-      // 两种模型分开说：充能型不是"多久能用一次"，而是"一共攒几次、多久回一发"
-      const cd =
-        (k.charges ?? 0) > 0
-          ? `最多 ${k.charges} 发，每 ${Math.max(1, k.regen ?? 2)} 回合回一发`
-          : (k.cooldown ?? 1) > 1
-            ? `冷却 ${k.cooldown} 回合`
-            : '每回合可用';
-      lines.push(`技能「${k.name}」（${cd}）：${k.summary}`);
-    }
-  }
+  /*
+   * ── 这里**不再复述技能的名字和说明**（2026-12-01 作者反馈）──────────
+   *
+   * 作者原话："两个技能也没用，因为上方就是这2个技能的按钮和说明，
+   * 这里又说了一次。"
+   *
+   * 面板上那块技能按钮本来就带着名字、可用状态和悬浮说明——同一个信息
+   * 在上面已经有一份，这里再铺一遍只会把说明区拉长。
+   *
+   * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
+   * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
+   */
   if (def.hero) {
     lines.push(
-      `英雄：同方场上只能有一个。第一次招募要额外付 ${def.unlockCost ?? 0} 金解锁，解锁后永久开放。`,
+      `英雄：同方场上限 1 个；首次招募需支付 ${def.unlockCost ?? 0} 金解锁，此后永久开放。`,
     );
   }
-  if (def.summonedOnly) lines.push('只能被召唤出来，不能从产线生产。');
-  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命，撑不了几回合。`);
+  if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
+  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命。`);
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
-  const baseSplash = def.splash ?? 0;
-  const radius = unit ? splashRadiusOf(s, unit) : baseSplash;
-  if (baseSplash > 0 || radius > 0) {
-    lines.push(
-      radius > 0
-        ? `溅射：主目标 ${radius} 格内的敌人各吃 ${Math.round(
-            (unit ? splashRatioOf(unit) : CONFIG.splashRatio) * 100,
-          )}% 伤害（不打自己人）`
-        : '溅射：这个单位眼下没有溅射范围（扩展按境界/状态给的半径是 0）',
-    );
-  }
   // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
   const hold = holdOf(def);
   if (hold) {
     lines.push(
-      `货舱：能把贴身的${describeAllow(hold.allow, nameOf)}装进来，最多 ${hold.max} 个。` +
-        `装船占掉那个单位这一回合，运过去再放下来。`,
+      `货舱：可装载相邻的${describeAllow(hold.allow, nameOf)}（上限 ${hold.max}），登船消耗该单位本回合行动。`,
     );
-    lines.push('舱里的人在棋盘上不存在：不占格、不挨打，也不能作战。船被打沉，里面的人一起没。');
+    lines.push('舱内单位不占格、不受伤且无法作战；载具被毁时一并损失。');
   }
   const deck = deckCarryOf(def);
   if (deck) {
     lines.push(
-      `甲板：能停 ${deck.max} 架舰载机，起飞/回收半径 ${deck.launchRange} 格。` +
-        `停在甲板上的飞机仍然是一架能出击的单位（需要空军扩展接入）。`,
+      `甲板：可停放 ${deck.max} 架舰载机，起降半径 ${deck.launchRange} 格（需开启空军扩展）。`,
     );
   }
   if (def.bridges) {
@@ -315,7 +246,7 @@ export function describeUnit(
      */
     const on = (def.buildOn ?? ['water']).map((t) => TERRAIN_INFO[t].name).join('或');
     lines.push(
-      `架在${on}上：双向通行，谁都能从上面走过，也能停在桥上；船还能从桥下过。耐久归零就塌回${on}。`,
+      `架于${on}：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为${on}。`,
     );
   }
   if (isProducer(def)) {
@@ -360,25 +291,16 @@ export function describeUnit(
   }
   if ((def.builds ?? []).length > 0) {
     lines.push(
-      `施工能力 ${buildPowerOf(def)}：每回合能往工地里投多少点。换个更强的工兵，同一座塔会更快立起来。`,
+      `施工能力 ${buildPowerOf(def)}：每回合投入工地的建造点数。`,
     );
   }
   if ((def.footprint ?? 1) > 1) {
-    lines.push('占地 2×2 ，锚点在左上角。');
+    lines.push(`占地 ${def.footprint}×${def.footprint}，锚点在左上角。`);
   }
   if (def.garrison) {
     lines.push(
       `可驻军：友军站上来额外 +${CONFIG.garrisonArmor} 护甲、并借用它的视野。`,
     );
-  }
-
-  const names = abilityNames(def);
-  if (names.length > 0) {
-    lines.push(`特殊能力：${names.join('、')}`);
-    for (const id of def.abilities ?? []) {
-      const a = abilityById(id);
-      if (a) lines.push(`　${a.name} — ${a.summary}`);
-    }
   }
 
   if (def.category === 'economy' || def.category === 'building') {
@@ -409,14 +331,18 @@ export function describeUnit(
     if (def.incomeByTerrain) {
       const parts = (Object.keys(def.incomeByTerrain) as Terrain[])
         .map((t) => {
-          const v = def.incomeByTerrain?.[t] ?? 0;
+          const v = campaignEconomyGold(s.config, def, def.incomeByTerrain?.[t] ?? 0);
           return `${TERRAIN_INFO[t].name} +${v}`;
         })
         .join(' · ');
       lines.push(`基础产出（金币，按所站地形）：${parts}`);
-      lines.push(`相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
+      if (riverEconomy(s.config)) lines.push('战役2.0 · 表中为基础产金，相邻水域时翻倍。');
+      else if (s.config.campaignV2 && def.category === 'economy') {
+        lines.push(`旧版战役2.0 · 临水先加 ${CONFIG.riverTradeBonus} 金，再将常规收入减半，矿金另计。`);
+      } else lines.push(`相邻水域额外 +${CONFIG.riverTradeBonus} 金`);
     } else if (def.income) {
-      lines.push(`基础产出 ${def.income} 金（未计扩展加成）`);
+      lines.push(`基础产出 ${campaignEconomyGold(s.config, def, def.income)} 金（未计扩展加成）`);
+      if (riverEconomy(s.config)) lines.push('相邻水域时产金翻倍。');
     }
   }
 
@@ -425,7 +351,7 @@ export function describeUnit(
       .filter(([, v]) => (v ?? 0) > 0)
       .map(([id, v]) => `${v} ${resourceShort(id)}`)
       .join(' + ');
-    if (extra) lines.push(`另外要 ${extra}（金币之外的那份）`);
+    if (extra) lines.push(`额外消耗：${extra}`);
   }
 
   if ((def.builds ?? []).length > 0) {
@@ -441,19 +367,14 @@ export function describeUnit(
       exists: (id) => !!s.unitTypes[id] && (!seat || canUseType(s, seat, id)),
       eraOf: (id) => s.unitTypes[id]?.era,
     });
-    lines.push(`可建造：${names.join('、')}（建造占掉整个回合，范围 ${CONFIG.buildRange} 格）`);
-    lines.push('本身不产金，靠盖出来的东西挣钱或防守');
+    lines.push(`可建造：${names.join('、')}（消耗整回合，范围 ${CONFIG.buildRange} 格）`);
+    lines.push('本身不产金，依靠所建建筑创收或防守。');
   }
 
   if (def.autoAttack) {
     lines.push(
-      `敌人踏进 ${def.range} 格射程时立即开火（反应射击），先打刚进来的那一个，` +
-        '其次按"最近、血最少"选目标；打出去的发数和手动开火共用同一份次数',
+      `反应射击：敌人踏入 ${def.range} 格射程时自动开火，与手动攻击共用开火次数。`,
     );
-  }
-
-  if (def.move === 0) {
-    lines.push('无法移动，也不能被推走');
   }
 
   if (def.range > 1) {
@@ -499,8 +420,11 @@ export const ELEMENT_EFFECT: Partial<Record<Element, string>> = {
 };
 
 /** 地形说明，直接给面板用。传了 state 才会算高度（高度是扩展给的）。 */
-export function describeTerrain(t: Terrain, s?: GameState): string[] {  const info = TERRAIN_INFO[t];
-  const lines = [`进入消耗：${info.cost}`, `防御：${info.defense}`, info.note];
+export function describeTerrain(t: Terrain, s?: GameState): string[] {
+  const info = TERRAIN_INFO[t];
+  const note = t === 'water' && s && riverEconomy(s.config)
+    ? '相邻的经济单位和经济建筑产金翻倍。多格水域不叠加。' : info.note;
+  const lines = [`进入消耗：${info.cost}`, `防御：${info.defense}`, note];
 
   if (s && heightRuleOn(s)) {
     const h = heightOfTerrain(s, t);
@@ -521,7 +445,7 @@ export function describeTerrain(t: Terrain, s?: GameState): string[] {  const in
     return typeof v === 'number' && v > 0;
   });
   if (fit.length > 0) {
-    const names = fit.map((d) => `${d.name} +${d.incomeByTerrain?.[t] ?? 0}`).join('、');
+    const names = fit.map((d) => `${d.name} +${s ? campaignEconomyGold(s.config, d, d.incomeByTerrain?.[t] ?? 0) : d.incomeByTerrain?.[t] ?? 0}`).join('、');
     lines.push(`适合布置：${names}`);
   }
 
@@ -538,7 +462,7 @@ export function currentIncomeText(s: GameState, typeId: string): string {
     (a, b) => (table[b] ?? 0) - (table[a] ?? 0),
   )[0];
   if (!best) return '';
-  return `最佳地形：${TERRAIN_INFO[best].name}（+${table[best] ?? 0}）`;
+  return `最佳地形：${TERRAIN_INFO[best].name}（+${campaignEconomyGold(s.config, def, table[best] ?? 0)}）`;
 }
 
 /** 单位是不是"经济型"，UI 用来决定显不显示产出说明 */

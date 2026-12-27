@@ -1,3 +1,5 @@
+import { terrainPassable } from '../terrain-defs.ts';
+import { surfaceTerrain } from '../bridges.ts';
 /**
  * **约束层**：把"要做什么"翻译成"哪几格必须空、哪几个兵归哪队、去打哪座城"。
  *
@@ -9,10 +11,11 @@
  *
  * 所以 v4 先把这个工具做对：**必须做的事不参与打分**。
  */
-import { EARTH, boardIdOf, boardOf, tileOn } from '../board.ts';
-import { passable } from '../config.ts';
-import { attackableTargets, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
-import { occupantAt, utype } from '../rules.ts';
+import { EARTH, boardIdOf, boardOf } from '../board.ts';
+import { tileAtOn } from '../query.ts';
+
+import { attackableTargets, cityCaptureProblem, cityTiles, effectiveStats, previewAttack, produceAt, reachableTiles, rebuildActionFor, rebuildCost, recruitCost, recruitSpawnCells, threatTiles } from '../rules.ts';
+import { unitInLayerOn, unitLayer, occupantAt, recruitPriceOf, unitYieldAt, utype } from '../rules.ts';
 import { eraDef } from '../config.ts';
 import { upgradeTargetOf } from '../era-routes.ts';
 import { stanceOf } from './types.ts';
@@ -67,8 +70,8 @@ function planTactics(s: GameState, ids: string[], canMove: boolean): SquadTactic
     const spots: Unit[] = [u];
     if (canMove) {
       for (const [k] of reachableTiles(s, u)) {
-        if (k === u.y * s.w + u.x) continue;
-        spots.push({ ...u, x: k % s.w, y: Math.floor(k / s.w), moved: true } as Unit);
+        if (k === u.y * boardOf(s, EARTH).w + u.x) continue;
+        spots.push({ ...u, x: k % boardOf(s, EARTH).w, y: Math.floor(k / boardOf(s, EARTH).w), moved: true } as Unit);
       }
     }
     /* 同一个敌人，这个兵最多能打出多少（多格取最大，不累加） */
@@ -180,8 +183,8 @@ function assemblePoint(s: GameState, world: World, cityId: string): { x: number;
     { x: city.x, y: city.y + dy * 3 },
   ];
   for (const p of cand) {
-    if (p.x < 0 || p.y < 0 || p.x >= s.w || p.y >= s.h) continue;
-    if (s.units.some((u) => u.x === p.x && u.y === p.y)) continue;
+    if (p.x < 0 || p.y < 0 || p.x >= boardOf(s, EARTH).w || p.y >= boardOf(s, EARTH).h) continue;
+    if (unitInLayerOn(s, EARTH, p.x, p.y)) continue;
     return p;
   }
   return undefined;
@@ -256,7 +259,7 @@ function applySpawnQuota(
   for (const info of world.cities) {
     /* ① 没挨打 → 城格本来就在表里（产兵口是全清的），不用补 */
     if (info.foeEta > 1) continue;
-    const cells = cityTiles(info.city).map((t) => t.y * s.w + t.x);
+    const cells = cityTiles(info.city).map((t) => t.y * boardOf(s, EARTH).w + t.x);
     /*
      * **名额 = 1 格，不是"这一手买得起几个"**（2026-11-27 实测定的）。
      *
@@ -272,7 +275,7 @@ function applySpawnQuota(
 
     /* 挑 want 格：空 → 非战斗 → 战斗；同类按格号 */
     const rankOf = (k: number): number => {
-      const u = occupantAt(s, k % s.w, Math.floor(k / s.w));
+      const u = occupantAt(s, k % boardOf(s, EARTH).w, Math.floor(k / boardOf(s, EARTH).w));
       if (!u || u.owner !== world.me) return u ? 3 : 0;
       return utype(s, u.type).category === 'combat' ? 2 : 1;
     };
@@ -285,7 +288,7 @@ function applySpawnQuota(
     for (const k of pick) {
       keepClear.push(k);
       keepSet.add(k);
-      const u = occupantAt(s, k % s.w, Math.floor(k / s.w));
+      const u = occupantAt(s, k % boardOf(s, EARTH).w, Math.floor(k / boardOf(s, EARTH).w));
       if (u && u.owner === world.me) freed.push(k);
     }
     out.push({ cityId: info.city.id, want, cells: pick, evict: freed });
@@ -326,7 +329,7 @@ function spanChain(
   /** 走到这一格就停（默认一直走到最近的空格） */
   goal?: { x: number; y: number },
 ): number[] {
-  const w = s.w;
+  const w = boardOf(s, EARTH).w;
   const xy = (k: number) => ({ x: k % w, y: Math.floor(k / w) });
   const start = xy(cell);
   type Node = { k: number; prev: Node | null };
@@ -355,7 +358,7 @@ function spanChain(
     for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const x = start.x + ox;
       const y = start.y + oy;
-      if (x < 0 || y < 0 || x >= w || y >= s.h) continue;
+      if (x < 0 || y < 0 || x >= w || y >= boardOf(s, EARTH).h) continue;
       const occ = occupantAt(s, x, y);
       if (!occ || occ.owner !== world.me) continue;
       seedFrom(root, occ);
@@ -464,7 +467,7 @@ function planYield(
   const cityCells = new Set<number>();
   for (const c of world.myCities) {
     const n = c.size ?? 2;
-    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) cityCells.add((c.y + dy) * s.w + (c.x + dx));
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) cityCells.add((c.y + dy) * boardOf(s, EARTH).w + (c.x + dx));
   }
   const targets = keepClear.filter(
     (k) => (need.spawn && cityCells.has(k)) || (need.exit && !cityCells.has(k)),
@@ -485,19 +488,19 @@ function planYield(
       for (let i = chain.length - 2; i >= 0; i--) {
         const to = chain[i + 1]!;
         const from = chain[i]!;
-        const occ = occupantAt(s, from % s.w, Math.floor(from / s.w));
+        const occ = occupantAt(s, from % boardOf(s, EARTH).w, Math.floor(from / boardOf(s, EARTH).w));
         const u = occ && occ.owner === world.me ? occ : undefined;
         if (!u || usedU0.has(u.id) || usedC0.has(to)) continue;
         usedU0.add(u.id);
         usedC0.add(to);
-        out0.push({ unitId: u.id, x: to % s.w, y: Math.floor(to / s.w) });
+        out0.push({ unitId: u.id, x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) });
       }
     }
     return out0;
   }
 
   if (targets.length === 0) return [];
-  const N = s.w * s.h;
+  const N = boardOf(s, EARTH).w * boardOf(s, EARTH).h;
 
   /*
    * ② 播种：**所有能站的空格**都是种子（距离 0）。
@@ -508,10 +511,10 @@ function planYield(
    */
   const seeds: number[] = [];
   for (let k = 0; k < N; k++) {
-    const t = s.tiles[k];
+    const t = boardOf(s, EARTH).tiles[k];
     if (!t || t.terrain === 'city') continue;
-    if (s.units.some((u) => u.y * s.w + u.x === k)) continue;
-    if (!passable(t.terrain)) continue;
+    if (groundAtIndex(s, k)) continue;
+    if (!terrainPassable(surfaceTerrain(t))) continue;
     seeds.push(k);
   }
 
@@ -559,7 +562,7 @@ function planYield(
      * **桥不算占位者**：桥和兵可以同格（引擎 `blockedAnchor` 对桥返回 false），
      * 把桥当成"要挪开的人"会白派一条永远被拒的 MOVE（W4，2026-11-26）。
      */
-    const occupant = occupantAt(s, cell % s.w, Math.floor(cell / s.w));
+    const occupant = occupantAt(s, cell % boardOf(s, EARTH).w, Math.floor(cell / boardOf(s, EARTH).w));
     const blocker = occupant && occupant.owner === world.me ? occupant : undefined;
     if (!blocker || usedUnits.has(blocker.id) || passing.has(blocker.id)) continue;
 
@@ -610,12 +613,12 @@ function planYield(
     for (let i = chain.length - 1; i >= 0; i--) {
       const to = chain[i]!;
       const from = i === 0 ? cell : chain[i - 1]!;
-      const nu = occupantAt(s, from % s.w, Math.floor(from / s.w));
+      const nu = occupantAt(s, from % boardOf(s, EARTH).w, Math.floor(from / boardOf(s, EARTH).w));
       const u = nu && nu.owner === world.me ? nu : undefined;
       if (!u || usedUnits.has(u.id) || usedCells.has(to)) continue;
       usedUnits.add(u.id);
       usedCells.add(to);
-      out.push({ unitId: u.id, x: to % s.w, y: Math.floor(to / s.w) });
+      out.push({ unitId: u.id, x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) });
     }
   }
   return out;
@@ -671,7 +674,7 @@ function planTransit(
    */
   const spawnCells = new Set<number>();
   for (const c of world.myCities) {
-    for (const t of cityTiles(c)) spawnCells.add(t.y * s.w + t.x);
+    for (const t of cityTiles(c)) spawnCells.add(t.y * boardOf(s, EARTH).w + t.x);
   }
 
   /* 目的地：接管废墟时就是废墟格；否则跟"正在往外走的队"走 */
@@ -696,7 +699,7 @@ function planTransit(
   if (dests.length === 0) return out;
 
   for (const u of blockers) {
-    if (!spawnCells.has(u.y * s.w + u.x)) continue; /* 窄道/城圈交给搬迁链（见上） */
+    if (!spawnCells.has(u.y * boardOf(s, EARTH).w + u.x)) continue; /* 窄道/城圈交给搬迁链（见上） */
     /*
      * 多城分兵时挑**离自己最近**的那支（`marchTurns`，不是直线距离）。
      * 这不是新口径：`planMains` 的"剩下的人补到最近的那座城"用的就是这一条
@@ -894,14 +897,14 @@ function planColumns(
    * 于是"离目标更近"的比较全失效，兵会绕着障碍打转（S-011 实测：全队漂到西北角）。
    */
   const snap = (p: { x: number; y: number }): { x: number; y: number } => {
-    if (passable(s.tiles[p.y * s.w + p.x]?.terrain ?? 'wall')) return p;
+    if (terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'wall')) return p;
     for (let r = 1; r <= 2; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           const x = p.x + dx;
           const y = p.y + dy;
-          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          if (passable(s.tiles[y * s.w + x]?.terrain ?? 'wall')) return { x, y };
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          if (terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x]) ?? 'wall')) return { x, y };
         }
       }
     }
@@ -987,7 +990,7 @@ function planEconPosts(
    * ① 已经站人的格先算被占：**脚下的格就是他的岗**。
    *    不先占的话，两个同产出的人会互相"看见对方的格更肥"（其实同分），来回换。
    */
-  for (const u of econ) claimed.add(u.y * s.w + u.x);
+  for (const u of econ) claimed.add(u.y * boardOf(s, EARTH).w + u.x);
 
   /*
    * ② **按出生顺序配岗：先出生的去远的，后出生的拿近的。**
@@ -1064,14 +1067,52 @@ function planEconPosts(
      * 出生序没有删掉，只降级成**同代价时的并列判据**（`seniority`）。
      * ════════════════════════════════════════════════════════════════
      */
-    /* 候选岗：同城同兵种，取"离城最近"的前 N+2 个（留两个余量给配对挑） */
+    /*
+     * ════════════════════════════════════════════════════════════════
+     * **候选岗：按"回本最快"挑，不只按"离城最近"**（阶段 6 §37，2026-11-29 22:40）
+     *
+     * 旧写法只留"离城最近的 N 个"——实测后果（`E-2-01`）：
+     * 远处 (6,8)~(10,8) 有一排 **产 15** 的森林岗，而近处是产 7~8 的平原/丘陵；
+     * 候选池只收最近的 N 个 → **产 15 的岗根本没进过池子** → 兵全散在产 4~7 的地方。
+     *
+     * ── 用户三条纠正（原话）────────────────────────────
+     *
+     * > "回本最快"注意加上到岗时间，通常情况下或许取最近的岗位就行。
+     * > 剔掉有些过分了，让那些岗位排序靠后一些就行了，
+     * > 因为有些地形会被迫在"前方"安排经济产区，因为有时候没有后方。
+     *
+     * 所以：
+     *   ① 排序键 = **回本手数 + 到岗手数**（`gold ÷ yield + turns`）——两项都是"手"，
+     *      这就是 `econPaybackTurns` 的同一个式子，不引入第二个口径；
+     *   ② **危险岗不剔除，只降权**：按敌人 ETA 加一段惩罚（见 `risk`）。
+     *      剔除会出事——"有些地形会被迫在前方安排经济区，因为有时候没有后方"；
+     *   ③ 池子放宽到 N+2 个，让"远但高产"的岗有机会进池。
+     * ════════════════════════════════════════════════════════════════
+     */
+    const DANGER_WEIGHT = 3;
     const cands = usable
       .filter((p) => p.type === type && p.cityId === cityId)
-      .sort((a, b) => a.turns - b.turns || (a.y * s.w + a.x) - (b.y * s.w + b.x))
-      .slice(0, units.length);
+      .map((p) => {
+        /*
+         * **危险降权**（不是剔除）：敌人几手能摸到这一格 → 每早一手，排序键虚增 `DANGER_WEIGHT`。
+         *
+         * 为什么不剔：用户明确说"有些地形会被迫在'前方'安排经济产区，因为有时候没有后方"。
+         * 剔掉等于"没有后方就不许发展"，那是错的。降权 = "能选后方就选后方，没得选仍然会去"。
+         *
+         * 系数 3 的来历：一局 40~100 手、经济兵回本 6.5 手，
+         * 3 手风险 ≈ 半个回本周期——大到足以把"贴着敌城的高产岗"排到后面，
+         * 又没大到"永远不去"。**它是这里唯一的拍板系数，单独写出来，方便以后重定。**
+         */
+        const eta = world.foeEta({ x: p.x, y: p.y });
+        const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_WEIGHT : 0;
+        return { spot: p, cost: p.gold / Math.max(1, p.yield) + p.turns + risk };
+      })
+      .sort((a, b) => a.cost - b.cost || (a.spot.y * boardOf(s, EARTH).w + a.spot.x) - (b.spot.y * boardOf(s, EARTH).w + b.spot.x))
+      .slice(0, units.length + 2)
+      .map((x) => x.spot);
     if (cands.length === 0) {
       for (const u of units) {
-        if (!keepSet.has(u.y * s.w + u.x)) posts[u.id] = { x: u.x, y: u.y };
+        if (!keepSet.has(u.y * boardOf(s, EARTH).w + u.x)) posts[u.id] = { x: u.x, y: u.y };
       }
       continue;
     }
@@ -1080,7 +1121,7 @@ function planEconPosts(
     const fields = cands.map((p) => world.stepsFrom({ x: p.x, y: p.y }));
     const pairs: Array<{ u: Unit; i: number; d: number }> = [];
     for (const u of units) {
-      const here = u.y * s.w + u.x;
+      const here = u.y * boardOf(s, EARTH).w + u.x;
       for (let i = 0; i < cands.length; i++) {
         const d = fields[i]![here] ?? Infinity;
         if (Number.isFinite(d)) pairs.push({ u, i, d });
@@ -1097,12 +1138,12 @@ function planEconPosts(
       takenPost.add(pr.i);
       const p = cands[pr.i]!;
       posts[pr.u.id] = { x: p.x, y: p.y };
-      claimed.add(p.y * s.w + p.x);
+      claimed.add(p.y * boardOf(s, EARTH).w + p.x);
     }
     /* 一个岗都到不了的：原地不动（交给后面的"换空岗"兜底） */
     for (const u of units) {
       if (assigned.has(u.id) || posts[u.id]) continue;
-      if (!keepSet.has(u.y * s.w + u.x)) posts[u.id] = { x: u.x, y: u.y };
+      if (!keepSet.has(u.y * boardOf(s, EARTH).w + u.x)) posts[u.id] = { x: u.x, y: u.y };
     }
 
     /*
@@ -1136,8 +1177,8 @@ function planEconPosts(
      * ════════════════════════════════════════════════════════════════
      */
     const holeCells = cands
-      .filter((p) => !s.units.some((v) => v.y * s.w + v.x === p.y * s.w + p.x))
-      .map((p) => p.y * s.w + p.x);
+      .filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y))
+      .map((p) => p.y * boardOf(s, EARTH).w + p.x);
     if (holeCells.length > 0) {
       /* 唯一的场：多源（所有洞）、穿过人群、带前驱 */
       const flow = world.field(holeCells, { through: 'units', prev: true });
@@ -1154,15 +1195,15 @@ function planEconPosts(
        */
       const chains: Array<{ u: Unit; from: number; cells: number[] }> = [];
       for (const u of queued) {
-        const from0 = u.y * s.w + u.x;
+        const from0 = u.y * boardOf(s, EARTH).w + u.x;
         /* 这一手走得动吗？走得动就自己走，不建链 */
         const own = world.stepsFrom(posts[u.id]!);
         const here = own[from0] ?? Infinity;
         let canWalk = false;
         for (const [k] of reachableTiles(s, u)) {
-          const x = k % s.w;
-          const y = (k - x) / s.w;
-          if (s.units.some((v) => v.id !== u.id && v.x === x && v.y === y)) continue;
+          const x = k % boardOf(s, EARTH).w;
+          const y = (k - x) / boardOf(s, EARTH).w;
+          if (occupantAt(s, x, y, u.id)) continue;
           if ((own[k] ?? Infinity) < here) {
             canWalk = true;
             break;
@@ -1179,7 +1220,7 @@ function planEconPosts(
           if (p < 0) break;
           cells.push(p);
           k = p;
-          if (!s.units.some((v) => v.y * s.w + v.x === k)) {
+          if (!groundAtIndex(s, k)) {
             sink = true;
             break;
           }
@@ -1208,8 +1249,27 @@ function planEconPosts(
             ok = false;
             break;
           }
+          /*
+           * **链上不许有"必须空"的格子**（2026-11-30 14:40，城格死锁的真因）。
+           *
+           * 这一段是"建链搬运"：把中间每个人的岗位改写成"链上下一步"（`posts[mover.id] = to`）。
+           * 如果链从城格里穿过去，那个人的岗位就被改成**城格**，
+           * 而城格是 `keepClear`——`stepToward` 不许往那儿走 → 他的 `actFor` 返回 null →
+           * **他永远不动，也不会让开**。
+           *
+           * 实测（`E-2-01` T19）：u64 的岗位是 (17,2)，正是城格；
+           * 它站在 (17,1) 也走不出去，四个兵在 2×2 的城格里谁也不动，
+           * 4 个产兵格全被占 → 金 982 造不出兵 → `armyWorth` 只剩 1。
+           *
+           * 从洞那一端算链时只看了"有没有人"，没看"这格许不许停"。
+           * 这里补上：链上出现 keepClear 格，**整条放弃**（和撞格同样的处理）。
+           */
+          if (keepSet.has(cell)) {
+            ok = false;
+            break;
+          }
           const isSink = idx === ch.cells.length - 1;
-          const occ = s.units.find((v) => v.y * s.w + v.x === cell);
+          const occ = groundAtIndex(s, cell);
           if (isSink) {
             if (occ) {
               ok = false;
@@ -1236,15 +1296,15 @@ function planEconPosts(
         /* 执行：从洞那一端往人这一端递补 */
         for (let idx = ch.cells.length - 1; idx >= 1; idx--) {
           const to = ch.cells[idx]!;
-          const mover = s.units.find((v) => v.y * s.w + v.x === ch.cells[idx - 1]!);
+          const mover = groundAtIndex(s, ch.cells[idx - 1]!);
           if (!mover || mover.owner !== world.me) continue;
-          posts[mover.id] = { x: to % s.w, y: Math.floor(to / s.w) };
+          posts[mover.id] = { x: to % boardOf(s, EARTH).w, y: Math.floor(to / boardOf(s, EARTH).w) };
           movedUnits.add(mover.id);
         }
         /* 最后是这个兵自己走进链头 */
         posts[ch.u.id] = {
-          x: ch.cells[0]! % s.w,
-          y: Math.floor(ch.cells[0]! / s.w),
+          x: ch.cells[0]! % boardOf(s, EARTH).w,
+          y: Math.floor(ch.cells[0]! / boardOf(s, EARTH).w),
         };
         movedUnits.add(ch.u.id);
         for (const cell of ch.cells) usedCells.add(cell);
@@ -1261,21 +1321,148 @@ function planEconPosts(
    * 两格森林一次都没用上，总产反而低。
    * 钱的问题交给"买不起就跳过"，不掺进排序。
    */
+  /*
+   * ════════════════════════════════════════════════════════════════
+   * **③ 下一个造谁：两段式（回本时间 → 容差内比产量）**
+   * （阶段 7 §L，2026-11-30 13:40；用户 13:18 定的口径，13:34 "先按这个测一下"）
+   *
+   * ── 用户的口径（原话）────────────────────────────
+   *
+   * > 人在决定要用哪种经济兵的时候会考虑几种属性：一个是**包含走到岗位耗时的回本时间**，
+   * > 一个是**产量**。**回本时间差异不大的时候，一般会选择产量大的**，
+   * > 因为回本时间里面的小数点没什么用。
+   *
+   * ── 为什么前四次都失败 ───────────────────────────
+   *
+   * 前四次都在找**一个尺子**（每金 / 每格 / 手数），全部失败：
+   *
+   *   · 每金（产 ÷ 价）：**没算走到岗的时间**、**没有容差** → 永远选最便宜的；
+   *   · 每格（产）：**不管价** → 永远选最贵的，会破产（实测经济兵只剩 3 个）；
+   *   · 手数（产 × 手 − 价）：`left` 恒约 20 时退化成"每格"。
+   *
+   * 人的做法**不是折中，是另一个结构**：
+   *
+   *     第一段：算回本手数 = 造价 ÷ 产量 + 走到岗几手
+   *     第二段：在回本"差不多"的里面，**挑产量最大的**
+   *
+   * "差不多"承认了一个事实：**回本差 0.5 手没有意义**（一局 100 手，那是噪声）。
+   *
+   * ── 数据验证（附录 L.3）─────────────────────────
+   *
+   *   谷地：种植园主 产24 价120 回本 **7.00** ＝ 农民 产9 价45 回本 **7.00**
+   *         → 回本一样，产量 2.7 倍 → **选种植园主**（人就是这么做的）
+   *   平原：农业公司 回本 7.42 vs 农民 8.43，产量 48 vs 7 → **选农业公司**
+   *   森林：伐木工 回本 7.83 vs 种植园主 12.00 → 超出容差 → **只能选伐木工**
+   *
+   * ── 唯一要拍的系数：容差 ─────────────────────────
+   *
+   * `PAYBACK_TOLERANCE = 0.15`：**回本差不到 15% 就当一样**。
+   * 一局 100 手、经济兵回本 7 手左右 → 15% ≈ 1 手。
+   * 这就是用户那句"回本时间里面的小数点没什么用"的量化。
+   * 它是**比值**（手数 ÷ 手数），扩展包不影响。
+   *
+   * ── 危险降权 ───────────────────────────────────
+   *
+   * 沿用之前的口径（`DANGER_W`）：贴敌城的岗把"到岗手数"往上加，
+   * **只影响排序，不剔除**（用户 22:40："有些地形会被迫在前方安排经济区，因为有时候没有后方"）。
+   * ════════════════════════════════════════════════════════════════
+   */
   const gold = s.players[world.me]?.gold ?? 0;
-  let next: { type: string; x: number; y: number } | undefined;
+  const PAYBACK_TOLERANCE = 0.15;
+  const DANGER_W = 3;
+  /*
+   * 候选 = 每个空岗 × 每个造得起的经济兵。
+   * **同一个格子能派不同代的兵**（谷地上，种植园主和农民产出分别是 24 和 9），
+   * 这正是旧写法看不到的（它一格只认一个"天然"兵种）。
+   */
+  type Pick = { type: string; x: number; y: number; yield: number; payback: number };
+  const picks: Pick[] = [];
+  /*
+   * **两段式只在"不紧急"的时候用**（2026-11-30 13:55）。
+   *
+   * 实测 `S-012`（守城题）：两段式会挑**更贵**的经济兵（回本更快，但一把要 120 金），
+   * 于是同一笔钱能造的经济兵变少、挤掉防守兵——那局我方兵从 3 个掉到 1 个（T3~T7）。
+   *
+   * 判据：**城守得住才按两段式挑贵的**；守不住（`defensible !== 'hold'`）时
+   * 退回老口径（每格产出最高的那个，也就是按当前代最便宜的那类），
+   * 让钱尽量留在兵上。
+   *
+   * "回本快所以值得买贵的"这个逻辑在**能安心发展**的时候成立；
+   * 城要塌的时候，钱花在兵上比花在更贵的农民上更值。
+   */
+  const calm = world.myCities.every((c) => !c.ruined && world.defensible(c).state === 'hold');
+  /* 这座城最高能造到第几代（引擎硬规则：只能造 ≤ 城代的兵） */
+  const cityEra = world.myCities.reduce((n, c) => Math.max(n, c.era ?? 1), 1);
+  /*
+   * ⚠️ **`usable` 每格只有一个兵种**（`econSpots()` 用"产出最高"给每格定了属性），
+   * 所以只在 `usable` 上取候选，**高层兵永远进不了池子**——
+   * 谷地上它登记的是"农民岗（产 9）"，而种植园主在同一格产 24，却不在候选里。
+   *
+   * 这里**不动 `econSpots()`**（它被 5 处共用，改结构会连带一片），
+   * 只在本函数内按"格子的坐标"重新展开：每格试一遍所有造得起的兵。
+   * 坐标取自 `usable`（那些格已经过"期限内产得出、不能站人、不是桥口"的筛选）。
+   */
   for (const p of usable) {
-    const k = p.y * s.w + p.x;
+    const k = p.y * boardOf(s, EARTH).w + p.x;
     if (claimed.has(k)) continue;
-    if (s.units.some((v) => v.y * s.w + v.x === k)) continue;
-    if (p.gold > gold) continue; /* 买不起就跳过，换下一个岗 */
-    if (!next) {
-      next = { type: p.type, x: p.x, y: p.y };
-      continue;
+    if (groundAtIndex(s, k)) continue;
+    const eta = world.foeEta({ x: p.x, y: p.y });
+    const risk = Number.isFinite(eta) ? Math.max(0, 20 - eta) * DANGER_W : 0;
+    /* 到岗手数（含危险折算）：先扣掉它，再看回本 */
+    const walk = p.turns + risk;
+    for (const def of Object.values(s.unitTypes)) {
+      if (def.category !== 'economy') continue;
+      /*
+       * **城代不够的一律不进候选**（2026-11-30 13:45，`S-015` 实测逼出来的）。
+       *
+       * 第一版只判"买得起"，没判"造得出"。而 4 代农业公司回本只要 5.42 手
+       * （比 2 代伐木工的 7.83 更短），于是 2 代的城一直选中它 →
+       * 引擎每次都拒 → **10 手一个经济兵都没造出来，产出 0**。
+       *
+       * 城代是引擎的硬规则（只能造 ≤ 城代的兵），所以这里必须按它剪枝，
+       * 不能指望"拒了会自动换下一个"（`next` 只返回一个候选，拒了就是空手）。
+       */
+      if ((def.era ?? 1) > cityEra) continue;
+      const g = unitYieldAt(s, { type: def.id } as never, p.x, p.y).gold ?? 0;
+      if (g <= 0) continue;
+      const price = recruitPriceOf(s, world.me, def).gold;
+      if (price > gold) continue; /* 买不起就跳过 */
+      picks.push({ type: def.id, x: p.x, y: p.y, yield: g, payback: price / g + walk });
     }
-    const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
-    if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
-      next = { type: p.type, x: p.x, y: p.y };
+  }
+  let next: { type: string; x: number; y: number } | undefined;
+  if (!calm) {
+    /* 紧急：退回老口径（未认领格里产出最高的那个，产出相同取近的） */
+    for (const p of usable) {
+      const k = p.y * boardOf(s, EARTH).w + p.x;
+      if (claimed.has(k)) continue;
+      if (groundAtIndex(s, k)) continue;
+      if (p.gold > gold) continue;
+      if (!next) {
+        next = { type: p.type, x: p.x, y: p.y };
+        continue;
+      }
+      const cur = spots.find((q) => q.x === next!.x && q.y === next!.y)!;
+      if (p.yield > cur.yield || (p.yield === cur.yield && p.turns < cur.turns)) {
+        next = { type: p.type, x: p.x, y: p.y };
+      }
     }
+  } else if (picks.length > 0) {
+    /* 第一段：最短回本 */
+    const minPay = Math.min(...picks.map((q) => q.payback));
+    /* 第二段：容差内按产量降序（产量相同取回本短的，再相同取格号小的，保证可复现） */
+    const lim = minPay * (1 + PAYBACK_TOLERANCE);
+    const cand = picks
+      .filter((q) => q.payback <= lim)
+      .sort(
+        (a, b) =>
+          b.yield - a.yield ||
+          a.payback - b.payback ||
+          a.y * boardOf(s, EARTH).w + a.x - (b.y * boardOf(s, EARTH).w + b.x) ||
+          (a.type < b.type ? -1 : a.type > b.type ? 1 : 0),
+      );
+    const w0 = cand[0]!;
+    next = { type: w0.type, x: w0.x, y: w0.y };
   }
 
   /*
@@ -1290,7 +1477,7 @@ function planEconPosts(
     .map((u) => {
       const p = posts[u.id];
       if (!p) return { id: u.id, d: Infinity };
-      const d = p.x === u.x && p.y === u.y ? 0 : (world.stepsFrom(p)[u.y * s.w + u.x] ?? Infinity);
+      const d = p.x === u.x && p.y === u.y ? 0 : (world.stepsFrom(p)[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity);
       return { id: u.id, d };
     })
     .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
@@ -1315,7 +1502,7 @@ function interceptAt(
     (a, b) => world.marchTurns(a, city) - world.marchTurns(b, city) || (a.id < b.id ? -1 : 1),
   )[0];
   if (!foe) return undefined;
-  const cityCells = new Set(cityTiles(city).map((p) => p.y * s.w + p.x));
+  const cityCells = new Set(cityTiles(city).map((p) => p.y * boardOf(s, EARTH).w + p.x));
   const cands = [
     { x: foe.x + 1, y: foe.y },
     { x: foe.x - 1, y: foe.y },
@@ -1325,11 +1512,11 @@ function interceptAt(
     (p) =>
       p.x >= 0 &&
       p.y >= 0 &&
-      p.x < s.w &&
-      p.y < s.h &&
-      !cityCells.has(p.y * s.w + p.x) &&
-      passable(s.tiles[p.y * s.w + p.x]?.terrain ?? 'water') &&
-      !s.units.some((u) => u.x === p.x && u.y === p.y),
+      p.x < boardOf(s, EARTH).w &&
+      p.y < boardOf(s, EARTH).h &&
+      !cityCells.has(p.y * boardOf(s, EARTH).w + p.x) &&
+      terrainPassable(surfaceTerrain(boardOf(s, EARTH).tiles[p.y * boardOf(s, EARTH).w + p.x]) ?? 'water') &&
+      !unitInLayerOn(s, EARTH, p.x, p.y),
   );
   if (cands.length === 0) return undefined;
   const dist = (p: { x: number; y: number }): number =>
@@ -1557,7 +1744,7 @@ function planMarch(
     /* 这一队所在的图（多图下别拿地球的格表去查月球的兵） */
     const tiles = boardOf(s, boardIdOf(units[0]!)).tiles;
     const toBase = world.stepsFrom(base);
-    const axisOf = (u: Unit): number => toBase[u.y * s.w + u.x] ?? Infinity;
+    const axisOf = (u: Unit): number => toBase[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
     const pending = units.filter((u) => axisOf(u) > 0);
     if (pending.length === 0) continue;
 
@@ -1582,21 +1769,21 @@ function planMarch(
      * 只看终点附近的宽度测不到——城门口是开阔的，窄的是半路上的桥。
      */
     let narrow = world.corridorWidth({ x: front.x, y: front.y }, base) <= 2;
-    for (let k = front.y * s.w + front.x, guard = 0; !narrow && guard < 40; guard += 1) {
-      if (tiles[k]?.terrain === 'bridge') {
+    for (let k = front.y * boardOf(s, EARTH).w + front.x, guard = 0; !narrow && guard < 40; guard += 1) {
+      if (surfaceTerrain(tiles[k]) === 'bridge') {
         narrow = true;
         break;
       }
       if ((toBase[k] ?? 0) <= 0) break;
       let next = k;
       let bestD = toBase[k] ?? Infinity;
-      const x0 = k % s.w;
-      const y0 = (k - x0) / s.w;
+      const x0 = k % boardOf(s, EARTH).w;
+      const y0 = (k - x0) / boardOf(s, EARTH).w;
       for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x0 + ox;
         const ny = y0 + oy;
-        if (nx < 0 || ny < 0 || nx >= s.w || ny >= s.h) continue;
-        const nk = ny * s.w + nx;
+        if (nx < 0 || ny < 0 || nx >= boardOf(s, EARTH).w || ny >= boardOf(s, EARTH).h) continue;
+        const nk = ny * boardOf(s, EARTH).w + nx;
         const d = toBase[nk] ?? Infinity;
         if (d < bestD) {
           bestD = d;
@@ -1629,17 +1816,16 @@ function planMarch(
      */
     const engaged = units.some((u) => {
       const t = threatTiles(s, u);
-      return world.foeCombat.some((f) => t.has(f.y * s.w + f.x));
+      return world.foeCombat.some((f) => t.has(f.y * boardOf(s, EARTH).w + f.x));
     });
     if (engaged) {
       /* 接敌：各自找最靠近敌人的位置，不排阵型 */
       const usedF = new Set<number>();
       for (const u of [...pending].sort((a, b) => axisOf(a) - axisOf(b) || (a.id < b.id ? -1 : 1))) {
-        const here = toBase[u.y * s.w + u.x] ?? Infinity;
+        const here = toBase[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * s.w + v.x === k)) continue;
           if (usedF.has(k)) continue;
           const d = toBase[k] ?? Infinity;
           if (d < bestD) {
@@ -1648,7 +1834,7 @@ function planMarch(
           }
         }
         if (best === null) continue;
-        out[u.id] = { x: best % s.w, y: Math.floor(best / s.w) };
+        out[u.id] = { x: best % boardOf(s, EARTH).w, y: Math.floor(best / boardOf(s, EARTH).w) };
         usedF.add(best);
         order.push(u.id);
       }
@@ -1714,13 +1900,13 @@ function planMarch(
             if (Math.abs(ox) + Math.abs(oy) !== r) continue;
             const x = aim.x + ox;
             const y = aim.y + oy;
-            if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-            const k = y * s.w + x;
+            if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+            const k = y * boardOf(s, EARTH).w + x;
             if (used.has(k)) continue;
             const t = tiles[k];
-            if (!t || !passable(t.terrain) || t.terrain === 'city') continue;
+            if (!t || !terrainPassable(surfaceTerrain(t)) || t.terrain === 'city') continue;
             /* 敌人占着的格不能当阵位（那是要打的地方，不是要站的地方） */
-            if (s.units.some((v) => v.owner !== world.me && v.y * s.w + v.x === k)) continue;
+            if (s.units.some((v) => v.owner !== world.me && unitLayer(s, v) === 'ground' && v.y * boardOf(s, EARTH).w + v.x === k)) continue;
             slots.push(k);
             if (slots.length >= n) break;
           }
@@ -1746,12 +1932,11 @@ function planMarch(
         const u = rowSorted[idx]!;
         const slot = slotSorted[idx]!;
         used.add(slot);
-        const field = world.stepsFrom({ x: slot % s.w, y: Math.floor(slot / s.w) });
-        const here = field[u.y * s.w + u.x] ?? Infinity;
+        const field = world.stepsFrom({ x: slot % boardOf(s, EARTH).w, y: Math.floor(slot / boardOf(s, EARTH).w) });
+        const here = field[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         let best: number | null = null;
         let bestD = here;
         for (const [k] of reachableTiles(s, u)) {
-          if (s.units.some((v) => v.id !== u.id && v.y * s.w + v.x === k)) continue;
           if (taken.has(k)) continue;
           const d = field[k] ?? Infinity;
           if (d < bestD) {
@@ -1760,7 +1945,7 @@ function planMarch(
           }
         }
         if (best === null) continue;
-        out[u.id] = { x: best % s.w, y: Math.floor(best / s.w) };
+        out[u.id] = { x: best % boardOf(s, EARTH).w, y: Math.floor(best / boardOf(s, EARTH).w) };
         taken.add(best);
         order.push(u.id);
       }
@@ -1841,8 +2026,8 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       ] as const) {
         const x = cx + ox;
         const y = cy + oy;
-        if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-        const k = y * s.w + x;
+        if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+        const k = y * boardOf(s, EARTH).w + x;
         if (!keepSet.has(k)) {
           keepClear.push(k);
           keepSet.add(k);
@@ -1919,7 +2104,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 允许它站在桥上继续走；其余（守家的、让位的、散兵）照旧驱离。
    * 只对**桥面**放宽，城格（产兵口）不动——堵产兵口是真的不出兵。
    */
-  const onBridge = (u: Unit): boolean => tileOn(s, boardIdOf(u), u.x, u.y)?.terrain === 'bridge';
+  const onBridge = (u: Unit): boolean => surfaceTerrain(tileAtOn(s, boardIdOf(u), u.x, u.y)) === 'bridge';
   /*
    * **桥面和桥头都算"在过桥"**（W4-4d-3，2026-11-26）。
    *
@@ -1930,7 +2115,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const nearBridge = (u: Unit): boolean => {
     const b = boardIdOf(u);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      if (tileOn(s, b, u.x + dx, u.y + dy)?.terrain === 'bridge') return true;
+      if (surfaceTerrain(tileAtOn(s, b, u.x + dx, u.y + dy)) === 'bridge') return true;
     }
     return false;
   };
@@ -1943,7 +2128,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 把工兵也算进"挡路的人"，搬迁计划会把它们挪到旁边去。
    */
   const blockers = [...world.myCombat, ...world.myBuilders].filter(
-    (u) => keepSet.has(u.y * s.w + u.x) && !passing(u),
+    (u) => keepSet.has(u.y * boardOf(s, EARTH).w + u.x) && !passing(u),
   );
   /*
    * **桥面上的人一律有任务**（W4-4d-3，2026-11-26）。
@@ -1987,6 +2172,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    *   · enter：从主力里挑**一个**兵走进城格，其余继续守。
    */
   let captureId: string | undefined;
+  let captureCityId: string | undefined;
   let captureTarget: { x: number; y: number } | undefined;
   /*
    * 采购上限**由决定层给**（D1，2026-11-25）：这里只往下传，不再自己算"金币 − 重建费"。
@@ -2010,9 +2196,23 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
   const bridgePlan =
     !!city && (decision.kind === 'bridge' || decision.kind === 'press');
   const reserveGold = bridgePlan && city && world.needsBridge(city) ? bridgePrice : 0;
-  const spendCap =
+  /*
+   * **`save` 就是"这一手不采购"**（阶段 8 问题 b，2026-12-01）。
+   *
+   * `R-1-01` 实测：T5 起 `spend.mode` 已经是 `save`、`cap = 金 − 重建费 = 437`，
+   * 但 `recruitAction` 把 `cap` 当成"**最多**能花 437"，于是照样买了 1 个农民 +
+   * 下一手又买了 3 个火枪——**钱全花在采购上，重建费没了**。
+   *
+   * "留 203 金给重建费"这句话的语义是**一分都不花**（钱留在账上，下一手还在），
+   * 不是"最多花 437"。所以 `save` 一律封到 0。
+   * `cap` 仍然算出来，保留它作为"重建费预算"的记录（面板和理由都用得着）。
+   *
+   * ⚠️ 这条**只改"已经在 save 的钱"**：`save` 的语义本来就是"这一期不花"，
+   * 之前之所以没做到，是 `cap` 被下游当成了额度。修的是这一处不一致。
+   */
+  let spendCap: number | undefined =
     decision.spend.mode === 'save'
-      ? decision.spend.cap
+      ? 0
       : reserveGold > 0
         ? Math.max(0, (s.players[world.me]?.gold ?? 0) - reserveGold)
         : undefined;
@@ -2050,9 +2250,9 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         for (let dx = -1; dx <= n; dx += 1) {
           const x = city.x + dx;
           const y = city.y + dy;
-          if (x < 0 || y < 0 || x >= s.w || y >= s.h) continue;
-          const tile = s.tiles[y * s.w + x];
-          if (!tile || !passable(tile.terrain)) continue;
+          if (x < 0 || y < 0 || x >= boardOf(s, EARTH).w || y >= boardOf(s, EARTH).h) continue;
+          const tile = boardOf(s, EARTH).tiles[y * boardOf(s, EARTH).w + x];
+          if (!tile || !terrainPassable(surfaceTerrain(tile))) continue;
           /*
            * **"城格"要按 `cityId` 判，不能按地形判**（2026-11-27 踩的）：
            * 废墟的格子地形已经不是 `city`，只看地形会把集结点选到废墟格上，
@@ -2060,7 +2260,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
            */
           if (tile.cityId !== null) continue;
           const d = Math.abs(x - center.x) + Math.abs(y - center.y);
-          const k = y * s.w + x;
+          const k = y * boardOf(s, EARTH).w + x;
           if (d < bestD || (d === bestD && k < bestK)) {
             bestD = d;
             bestK = k;
@@ -2085,12 +2285,13 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
        * 最近的那个少走两步，被路上的炮打的机会也最少。
        */
       const field = world.stepsFrom(center);
-      const pick = [...rest].sort(
+      const pick = rest.filter((u) => !cityCaptureProblem(s, u, city)).sort(
         (a, b) =>
-          (field[a.y * s.w + a.x] ?? Infinity) - (field[b.y * s.w + b.x] ?? Infinity) ||
+          (field[a.y * boardOf(s, EARTH).w + a.x] ?? Infinity) - (field[b.y * boardOf(s, EARTH).w + b.x] ?? Infinity) ||
           (a.id < b.id ? -1 : 1),
       )[0];
-      if (pick) captureId = pick.id;
+      captureId = rebuildActionFor(s, city)?.unitId ?? pick?.id;
+      captureCityId = city.id;
     }
     /*
      * **打空了就原地转任务：整队保留，只换任务名**（W3.6 第 3a 步，2026-11-26）。
@@ -2650,7 +2851,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         const dy = foe ? Math.sign(foe.y - cy) : 0;
         const far = { x: cx + dx * 2, y: cy + dy * 2 };
         const near = { x: cx + dx, y: cy + dy };
-        const okFar = passable(tileOn(s, EARTH, far.x, far.y)?.terrain ?? 'water');
+        const okFar = terrainPassable(surfaceTerrain(tileAtOn(s, EARTH, far.x, far.y)) ?? 'water');
         const at = foe && okFar ? far : foe ? near : undefined;
         squads.push({
           id: 'guard',
@@ -2867,7 +3068,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
    * 现在按用户原话判：**钱买得起的东西装不进空着的格子 = 格子紧**。
    */
   const freeCells = city
-    ? cityTiles(city).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length
+    ? cityTiles(city).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length
     : cityCells;
   const bottleneck: 'cell' | 'gold' =
     freeCells > 0 && bestPrice > 0 && (s.players[world.me]?.gold ?? 0) >= freeCells * bestPrice
@@ -2917,6 +3118,34 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       : undefined;
 
   const econPlan = planEconPosts(s, world, mem);
+  /*
+   * **invest（为升级攒钱）：这一刻要不要真的攒，由计划层判**（阶段 6 §22 / 3a''，2026-11-29 16:35）。
+   *
+   * 决定层只说"我想攒到第 N 代"，它**看不见经济岗有没有铺满**（那是这里的 `econPlan.next`）。
+   * 所以：
+   *   · 还有经济岗 → **降级**成"先铺经济"的语义（`spendCap` 保持 undefined = 照常花）；
+   *   · 已经铺满   → 真的攒，这一期一分钱不花（`spendCap = 0`）。
+   *
+   * 用户 2026-11-29 15:28 的原话正是这个意思：
+   * "单纯攒钱不造经济单位等升级，一定会拖慢发展"。
+   *
+   * 为什么放在这里而不是 `spendCap` 最初那一处：那时 `econPlan` 还没算出来。
+   * 第一版的实现顺序错了一次（`econPlan` 在 700 行之后），tsc 当场拦下——分工没错，位置错了。
+   */
+  if (decision.spend.mode === 'invest' && !econPlan.next && spendCap === undefined) spendCap = 0;
+  /*
+   * **攒钱期间还有空的经济岗 → 先补经济兵**（阶段 6 §28，2026-11-29 18:50）。
+   *
+   * 用户 2026-11-29 15:28 的原话："**单纯攒钱不造经济单位等升级，一定会拖慢发展**"。
+   *
+   * 实测（`E-2-01`）：`invest` 期间场上**只剩 3 个经济兵，空岗 186 个**，一手都没补，
+   * 于是攒了 16 手钱、经济没长大、开打之后被逐个打光（`econYield = 0`）。
+   *
+   * 决定层判不了这个：它看不见 `econPlan.next`（那是计划层的账）。
+   * 所以在这里兜底——**攒钱模式也有一个"经济优先级"**：
+   * 只要还有空岗，这一手照造经济兵（不花战斗兵的钱，攒钱的大头不受影响）。
+   */
+
   /*
    * 这一手"有没有人真要用关键格"——决定要不要赶人（见 `planYield` 顶部）。
    *
@@ -3008,21 +3237,21 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     const stand = decision.bridge.stand;
     const chain: number[] = [];
     if (builder) {
-      chain.push(stand.y * s.w + stand.x);
+      chain.push(stand.y * boardOf(s, EARTH).w + stand.x);
       const field0 = world.stepsFrom(stand);
       /* 从桥头出发，找"离桥头最近的自己人"当第一个要挪的人 */
       let first: Unit | undefined;
       let bestD = Infinity;
       for (const u of s.units) {
         if (u.owner !== world.me) continue;
-        const d = field0[u.y * s.w + u.x] ?? Infinity;
+        const d = field0[u.y * boardOf(s, EARTH).w + u.x] ?? Infinity;
         if (d < bestD && !(u.x === stand.x && u.y === stand.y)) {
           bestD = d;
           first = u;
         }
       }
       if (first) {
-        const tail = spanChain(s, world, first.y * s.w + first.x, builder);
+        const tail = spanChain(s, world, first.y * boardOf(s, EARTH).w + first.x, builder);
         if (tail.length > 0) chain.push(...tail);
       }
       /*
@@ -3042,13 +3271,13 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       const head = first ?? builder;
       if (head) {
         const seenK = new Set<number>(chain);
-        let front = head.y * s.w + head.x;
+        let front = head.y * boardOf(s, EARTH).w + head.x;
         for (let step = 0; step < 2; step += 1) {
           let prevU: Unit | undefined;
           let bestD2 = Infinity;
           for (const u of s.units) {
             if (u.owner !== world.me) continue;
-            const k = u.y * s.w + u.x;
+            const k = u.y * boardOf(s, EARTH).w + u.x;
             if (seenK.has(k)) continue;
             /* 这个兵能不能一步站到链头 */
             if (!reachableTiles(s, u).has(front)) continue;
@@ -3059,7 +3288,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
             }
           }
           if (!prevU) break;
-          const k = prevU.y * s.w + prevU.x;
+          const k = prevU.y * boardOf(s, EARTH).w + prevU.x;
           seenK.add(k);
           chain.unshift(k);
           front = k;
@@ -3089,7 +3318,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
           ? `left=${horizon.left}（看到第 ${s.turn + horizon.left} 手，编队 ${horizon.n}人）`
           : `left=${horizon.left}（看到第 ${s.turn + horizon.left} 手，地图 ${horizon.steps}步/${horizon.move}速）`;
     console.error(
-      `[horizon] ${s.w}x${s.h} 城距=${Number.isFinite(md) ? md : '-'}(曼)/${Number.isFinite(ms) ? ms : '-'}(步) ${t} 决定=${decision.kind}`,
+      `[horizon] ${boardOf(s, EARTH).w}x${boardOf(s, EARTH).h} 城距=${Number.isFinite(md) ? md : '-'}(曼)/${Number.isFinite(ms) ? ms : '-'}(步) ${t} 决定=${decision.kind}`,
     );
   }
   /*
@@ -3102,6 +3331,10 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     const seenType = new Set<string>();
     for (const c of world.myCities) {
       for (const o of world.affordableCombat(c, Number.MAX_SAFE_INTEGER)) {
+        /* 水军一律不计（2026-11-30 13:00，用户："先禁止造任何船"）。
+         * 这是"估算战力"的地方，船算进来会把"造一堆开不上岸的船"评估成很强的样子
+         * （`bestPerCell` 的注释里记过同样的坑）。采购那边已经在 `recruitAction` 关掉了。 */
+        if (utype(s, o.type).domain === 'water') continue;
         if (seenType.has(o.type)) continue;
         seenType.add(o.type);
         picks.push({ type: o.type, gold: o.gold, worth: unitWorthOfType(s, o.type) });
@@ -3114,7 +3347,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
       spots,
       combat: picks,
       soldierSlots: world.myCities.reduce(
-        (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+        (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
         0,
       ),
     });
@@ -3144,7 +3377,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         spots,
         combat: picks,
         soldierSlots: world.myCities.reduce(
-          (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+          (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
           0,
         ),
       });
@@ -3187,7 +3420,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         eras.push({ era: e, spots: spots2, cityIncome: eraDef(e).cityIncome, cost });
       }
       const slots = world.myCities.reduce(
-        (n, c) => n + cityTiles(c).filter((p) => !s.units.some((u) => u.x === p.x && u.y === p.y)).length,
+        (n, c) => n + cityTiles(c).filter((p) => !unitInLayerOn(s, EARTH, p.x, p.y)).length,
         0,
       );
       const epts = projectWithEra({
@@ -3336,11 +3569,17 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
     spendCap,
     reserveGold,
     captureId,
+    captureCityId,
     captureTarget,
     transit,
     horizon,
     upgrade: upgradePlan.upgrade,
     upgradeBlocked: upgradePlan.blocked,
+    /*
+     * **战斗兵清单**（阶段 8 第 2 件）：决定层算好了，这里原样交给采购。
+     * 不在这一层重算，也不再排序——排序回去就变回"挑性价比"（附录 Y/Z/AA 三次失败）。
+     */
+    battleBuys: decision.upgrade?.battleBuys ?? undefined,
     lane,
     bands: outBands,
     buildBand: outBuildBand,
@@ -3370,6 +3609,11 @@ export function taskOf(con: Constraints, unit: Unit): Squad | undefined {
 export function blockers(s: GameState, con: Constraints, world: World): Unit[] {
   const keep = new Set(con.keepClear);
   return s.units.filter(
-    (u) => u.owner === world.me && keep.has(u.y * s.w + u.x) && utype(s, u.type).category !== undefined,
+    (u) => u.owner === world.me && unitLayer(s, u) === 'ground' && keep.has(u.y * boardOf(s, EARTH).w + u.x) && utype(s, u.type).category !== undefined,
   );
+}
+
+function groundAtIndex(s: GameState, k: number): Unit | undefined {
+  const w = boardOf(s, EARTH).w;
+  return unitInLayerOn(s, EARTH, k % w, Math.floor(k / w));
 }

@@ -1,3 +1,4 @@
+import { bridgeAt as facilityAt, layUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * 关卡链路探针（批次 0 的验收脚本）。
  *
@@ -19,7 +20,7 @@
 
 import { aiNextAction } from '../src/core/ai.ts';
 import { isAiSide } from '../src/core/ai-meta.ts';
-import { applyAction, canStandAt, isEliminated, runLevelEvents } from '../src/core/rules.ts';
+import { applyAction, canStandAt, runLevelEvents, seatsOf } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch, startGoldFor } from '../src/core/setup.ts';
 import { allLevels, demoLevels, levelById, playableLevels, sideLevels, storyLevels, validateLevel } from '../src/core/level.ts';
 import { MAP_MAX_SIZE, MAP_MIN_SIZE, validateFixedMap } from '../src/core/fixed-maps.ts';
@@ -64,11 +65,52 @@ for (const def of allLevels()) {
   ok(`${def.id}（${res.level.name} ${res.level.map.w}×${res.level.map.h}）`);
   check(res.level.map.rows.every((r) => r.length === res.level.map.w),
     `${def.id} 每行长度一致`);
-  // cityless 席位（护送关的 A）**没有城是故意的**，不能拿"双方各有城"卡它
-  const cityless = new Set(res.level.seats?.cityless ?? []);
-  const aOk = res.level.map.citiesA.length > 0 || cityless.has('A');
-  const bOk = res.level.map.citiesB.length > 0 || cityless.has('B');
-  check(aOk && bOk, `${def.id} 非无城席位各有城`);
+  // 2026-12-18 第 3 步：cityless 删了——关卡里没城是常态，不再检查「双方各有城」
+  // （地图文件上传那条路 validateFixedMap 仍要求双方有城）。
+
+  /*
+   * ★ `assassinate` 要打的兵种，必须真的会被部署上去（2026-12-06）。
+   *
+   * 踩过：1-2「别硬拼」的敌方从骠骑兵换成骑士，`deploy` 改了、`goals` 忘了改。
+   * 结果是场上根本没有骠骑兵 → `singleGoalWinner` 里
+   * `stillThere` 恒为 false → **第一手就判玩家赢**。
+   *
+   * 引擎里那条"兵种不在 `unitTypes` 里就不算"的防护拦不住这个：
+   * 骠骑兵是注册过的兵种，`unitTypes` 里有它，只是这张关没摆。
+   *
+   * 所以在这里从**关卡数据**（deploy + 刷兵事件）里数一遍：
+   * 这个兵种到底有没有可能出现在场上。
+   */
+  const lv = res.level;
+  const deployed = new Set<string>();
+  for (const seat of Object.keys(lv.deploy ?? {}) as Array<'A' | 'B' | 'C' | 'D'>) {
+    for (const d of lv.deploy?.[seat] ?? []) deployed.add(d.type);
+  }
+  /* 刷兵事件也算——事件里刷出来的兵同样会上场 */
+  const walk = (list: unknown[]): void => {
+    for (const act of list as Array<Record<string, unknown>>) {
+      if (!act || typeof act !== 'object') continue;
+      if (act.kind === 'spawn') {
+        for (const u of (act.units as Array<{ type?: string }>) ?? []) {
+          if (u?.type) deployed.add(u.type);
+        }
+      }
+      if (Array.isArray(act.then)) walk(act.then);
+      if (Array.isArray(act.else)) walk(act.else);
+      if (Array.isArray(act.do)) walk(act.do);
+    }
+  };
+  for (const ev of lv.events ?? []) walk([ev]);
+
+  for (const goal of lv.goals ?? []) {
+    if ((goal.kind !== 'killTarget' && goal.kind !== 'keepTarget') || !goal.unitType) continue;
+    check(
+      deployed.has(goal.unitType),
+      `${def.id} 「${goal.kind}」要打的「${goal.unitType}」确实会被部署上场`,
+      `场上永远不会有这个兵种 → 第一手就判 ${goal.seat} 赢（` +
+        `这一关实际没得打）。部署表里有：${[...deployed].join('、') || '（空）'}`,
+    );
+  }
 }
 
 /*
@@ -550,7 +592,7 @@ line('13. "走进区域"必须是"从外面走进去"');
         {
           id: 'step',
           when: { kind: 'enter', zone: { x0: 5, y0: 5, x1: 5, y1: 5 }, owner: 'A' },
-          do: [{ kind: 'say', text: '踩到了' }],
+          do: [{ kind: 'log', text: '踩到了' }],
         },
       ]) as never,
     },
@@ -583,17 +625,17 @@ line('14. 坏事件');
 {
   const mk = (events: unknown): unknown => ({ ...rear!, id: 'level:x', events });
   const cases: Array<[string, unknown]> = [
-    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['没写 id', mk([{ when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] }])],
     ['id 重复', mk([
-      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'say', text: 'x' }] },
-      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'say', text: 'y' }] },
+      { id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'log', text: 'x' }] },
+      { id: 'a', when: { kind: 'turn', at: 3 }, do: [{ kind: 'log', text: 'y' }] },
     ])],
-    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'say', text: 'x' }] }])],
+    ['条件不认识', mk([{ id: 'a', when: { kind: 'moonPhase' }, do: [{ kind: 'log', text: 'x' }] }])],
     ['动作不认识', mk([{ id: 'a', when: { kind: 'turn', at: 2 }, do: [{ kind: 'explode' }] }])],
     ['区域越界', mk([{
       id: 'a',
       when: { kind: 'enter', zone: { x0: 0, y0: 0, x1: 99, y1: 99 } },
-      do: [{ kind: 'say', text: 'x' }],
+      do: [{ kind: 'log', text: 'x' }],
     }])],
     ['给不存在的席位刷兵', mk([{
       id: 'a', when: { kind: 'turn', at: 2 },
@@ -680,21 +722,21 @@ line('17. 另外两种目标');
   check(moved.ok && moved.state.winner === 'A', '护送：走到终点就赢',
     `胜方 ${moved.ok ? moved.state.winner ?? '无' : moved.reason ?? '动作被拒'}`);
 
-  // 斩首：B 的斥候没了就判 A 赢
+  // 击杀目标：B 的斥候没了就判 A 赢
   const assass = createMatch(
     {
       ...DEFAULT_CONFIG,
-      level: mk([{ kind: 'assassinate', winner: 'A', loser: 'B', unitType: 'scout' }]) as never,
+      level: mk([{ kind: 'killTarget', seat: 'A', unitType: 'scout' }]) as never,
     },
     7,
   );
-  check(assass.winner === null, '斩首：目标还在，不判赢');
+  check(assass.winner === null, '击杀目标：目标还在，不判赢');
   const before = assass.units.filter((x) => x.owner === 'B' && x.type === 'scout').length;
-  check(before === 1, `被斩方开局确实有那个兵（${before} 个）`);
+  check(before === 1, `被击杀方开局确实有那个兵（${before} 个）`);
   // 直接从局面上拿掉那个斥候，再走一步让结算跑一遍
   assass.units = assass.units.filter((x) => !(x.owner === 'B' && x.type === 'scout'));
   const after = applyAction(assass, { type: 'END_TURN' } as Action);
-  check(after.ok && after.state.winner === 'A', '斩首：目标没了就判赢',
+  check(after.ok && after.state.winner === 'A', '击杀目标：目标没了就判赢',
     `胜方 ${after.ok ? after.state.winner ?? '无' : after.reason ?? '动作被拒'}`);
 }
 
@@ -708,7 +750,7 @@ line('18. 写错的胜利条件');
     ['守方不是这一局的人', mk([{ kind: 'survive', seat: 'D', untilTurn: 10 }])],
     ['时限越界', mk([{ kind: 'survive', seat: 'A', untilTurn: 0 }])],
     ['护送终点越界', mk([{ kind: 'escort', seat: 'A', zone: { x0: 0, y0: 0, x1: 99, y1: 99 } }])],
-    ['斩首自己', mk([{ kind: 'assassinate', winner: 'A', loser: 'A' }])],
+    ['旧写法 assassinate 已废弃', mk([{ kind: 'assassinate', winner: 'A', loser: 'A' }])],
   ];
   for (const [label, raw] of cases) {
     const res = validateLevel(raw);
@@ -752,18 +794,70 @@ line('19. 时代 / 先手被关卡钉住（不是只在面板上灰掉）');
     `期望 3，实际 ${s2.config.startEra}`);
 }
 
-/* ── 20. 未登场的席位（批次 5）──────────────────────────────── */
-line('20. 未登场：第三家第 8 次行动才上场');
+/* ── 19b. 只认关卡目标（onlyGoals，2026-12-06）────────────────── */
+line('19b. onlyGoals：占城不算赢，只有目标算');
+{
+  /*
+   * 玩家反馈：「boss 关占领城市后直接赢了，不用打 boss，
+   * 关卡胜利条件没有拦住核心的胜利条件」。
+   *
+   * 引擎里 `goals` 只是**加在**通用判定之上的"提前赢"，
+   * 之后照样走"城丢光 = 出局"。B 只有一座城的关卡，占城就等于通关。
+   *
+   * `onlyGoals: true` 让 `checkWinner` 只看 goals，目标不成立就返回 null。
+   * 这一条钉住两个方向：占城不赢、目标达成才赢。
+   */
+  const bossLevel = levelById('level:main-ch2-stronghold');
+  if (!bossLevel) {
+    bad('找不到 level:main-ch2-stronghold', '注册表里没有这张关卡');
+  } else {
+    check(bossLevel.onlyGoals === true, 'boss 关开了 onlyGoals',
+      '这一关必须只认斩首——B 只有一座城，占城就会触发通用判负');
+    check((bossLevel.goals ?? []).some((g) => g.kind === 'killTarget'),
+      'boss 关的目标是击杀目标', 'onlyGoals 要配至少一条会成立的目标，否则这一局永远结束不了');
+
+    const build = () => createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level: bossLevel }, 1);
+    /*
+     * 模拟"玩家占了城、B 的杂兵清光，但首领还站着"。
+     * 老行为下这里会判 A 赢；onlyGoals 下必须还是 null。
+     */
+    let s0 = build();
+    s0 = {
+      ...s0,
+      cities: s0.cities.map((c) => ({ ...c, owner: 'A' as const })),
+      units: s0.units.filter((u) => u.owner === 'A' || u.type === 'harbinger'),
+    };
+    const r1 = applyAction(s0, { type: 'END_TURN' } as Action);
+    if (!r1.ok) bad('占城后能结束一手', r1.reason);
+    else {
+      check(r1.state.winner === null,
+        '占城 + 首领还活着 → 不判赢',
+        `onlyGoals 没生效，占城就判了 ${r1.state.winner} 赢`);
+      /* 再把首领拿掉：这次该判 A 赢 */
+      const s1 = { ...r1.state, units: r1.state.units.filter((u) => u.type !== 'harbinger') };
+      const r2 = applyAction(s1, { type: 'END_TURN' } as Action);
+      if (!r2.ok) bad('首领死了能结束一手', r2.reason);
+      else {
+        check(r2.state.winner === 'A', '首领死了 → A 赢',
+          `期望 A，实际 ${r2.state.winner}`);
+      }
+    }
+  }
+}
+
+/* ── 20. 中途加入的席位（第 4 步：addSeat）────────────────────── */
+line('20. 中途加入：第三家第 8 次行动才加入这一局（addSeat）');
 {
   const lc = levelById('level:latecomer');
   if (!lc) {
     bad('找不到 level:latecomer', '注册表里没有这张关卡');
   } else {
     let s = createMatch({ ...DEFAULT_CONFIG, level: lc }, 20261115);
+    // 第 4 步：黄雀改成 count 2 + 事件 addSeat C —— 开局 C 根本不在席位表里
+    check(!seatsOf(s).includes('C'), '开局绿方不在席位表里（还没加入这一局）');
     check(s.cities.filter((c) => c.owner === 'C').length === 0, '开局绿方没有城');
     check(s.units.filter((u) => u.owner === 'C').length === 0, '开局绿方没有兵');
-    check(isEliminated(s, 'C') === false, '绿方没城，但**不算出局**');
-    check(s.winner === null, '开局没有判赢（三家局里只来了两家）');
+    check(s.winner === null, '开局没有判赢（两家局）');
 
     // 前 7 次行动应该只有红蓝两家在轮
     const order: string[] = [];
@@ -773,39 +867,26 @@ line('20. 未登场：第三家第 8 次行动才上场');
       if (!r.ok) break;
       s = r.state;
     }
-    check(order.every((p) => p === 'A' || p === 'B'), `未登场时不占回合（${order.join(' ')}）`,
+    check(order.every((p) => p === 'A' || p === 'B'), `第 8 手之前只有红蓝两家（${order.join(' ')}）`,
       `轮到了不该上场的人：${order.join(' ')}`);
 
-    // 再走一步到第 8 次行动，绿方该登场了
+    // 再走一步到第 8 次行动，事件把绿方加进来
     const r8 = applyAction(s, { type: 'END_TURN' } as Action);
     if (!r8.ok) {
       bad('第 8 次行动能走', r8.reason);
     } else {
       s = r8.state;
+      check(seatsOf(s).includes('C'), '第 8 次行动后 C 加入席位表');
       const cities = s.cities.filter((c) => c.owner === 'C').length;
       const units = s.units.filter((u) => u.owner === 'C').length;
-      check(cities === 1, `登场时放下了一座城（${cities}）`);
-      const wantUnits = lc.deploy?.C?.length ?? 0;
-      check(units === wantUnits, `登场时摆上了关卡写的那几个兵（${units}/${wantUnits}）`);
-      check((s.levelState?.hidden ?? []).length === 0, '"未登场"的名单空了');
-      check(s.log.some((l) => l.text.includes('登场了')), '战报里有一句登场提示');
-      check(s.winner === null, '登场不改变胜负');
+      check(cities === 1, `加入时放下了一座城（${cities}）`);
+      const cCity = s.cities.find((c) => c.owner === 'C');
+      check(cCity?.era === 2, `这座城是铁器时代（era ${cCity?.era}）`);
+      const wantUnits = 5;
+      check(units === wantUnits, `加入时摆上了铁器兵的五个兵（${units}/${wantUnits}）`);
+      check(s.log.some((l) => l.text.includes('加入了这一局')), '战报里有一句加入提示');
+      check(s.winner === null, '加入不改变胜负');
     }
-  }
-
-  // 未登场时守方就被打光：不该因为"还有一家没来"而卡住
-  {
-    let s = createMatch({ ...DEFAULT_CONFIG, level: lc! }, 20261115);
-    s.cities = s.cities.filter((c) => c.owner !== 'A');
-    const r = applyAction(s, { type: 'END_TURN' } as Action);
-    check(r.ok && r.state.winner === 'B', '未登场的那家不该拦住"只剩一家"的判定',
-      `胜方 ${r.ok ? r.state.winner ?? '无' : r.reason ?? '动作被拒'}`);
-  }
-
-  // 普通对局：完全没有这个字段
-  {
-    const plain = createMatch(DEFAULT_CONFIG, 5);
-    check(plain.levelState === undefined, '普通对局没有 levelState 字段（老行为不变）');
   }
 }
 
@@ -817,7 +898,7 @@ line('21. 改地形：桥塌、水退、兵被挤走');
     bad('找不到 level:cut-bridge', '注册表里没有这张关卡');
   } else {
     let s = createMatch({ ...DEFAULT_CONFIG, level: cut }, 7);
-    const at = (st: GameState, x: number, y: number): string => st.tiles[y * st.w + x]?.terrain ?? '?';
+    const at = (st: GameState, x: number, y: number): string => surfaceTerrain(st.tiles[y * st.w + x]) ?? '?';
     check(at(s, 7, 7) === 'bridge', `开局桥还在（${at(s, 7, 7)}）`);
 
     // 走到第 4 次行动：桥应该没了
@@ -959,10 +1040,10 @@ line('23. 地图上的桥不该自己塌');
 {
   const rear = levelById('level:rear-guard')!;
   let s = createMatch({ ...DEFAULT_CONFIG, level: rear }, 1);
-  const bridgeAt = (st: GameState): string => st.tiles[7 * 14 + 6]?.terrain ?? '?';
+  const bridgeAt = (st: GameState): string => surfaceTerrain(st.tiles[7 * 14 + 6]) ?? '?';
   check(bridgeAt(s) === 'bridge', '开局桥在');
   check(s.units.filter((u) => u.owner === 'A').length === 1, '开局守桥的兵在');
-  check((s.mapBridges ?? []).includes(7 * 14 + 6), '这一格被记进 mapBridges（地图自带）');
+  check(facilityAt(s.tiles[7 * 14 + 6])?.source === 'map', '这一格是地图自带的桥');
 
   /*
    * 这一步是关键：以前 `syncBridges` 会在**第一次结算**就把地图桥判成塌了，
@@ -983,10 +1064,10 @@ line('23. 地图上的桥不该自己塌');
   {
     let st = createMatch({ ...DEFAULT_CONFIG, level: levelById('level:cut-bridge')! }, 7);
     const W = st.w;
-    const spot = 3 * W + 7; // 河里的一格，不在 mapBridges 里
-    check(!(st.mapBridges ?? []).includes(spot), '这一格不是地图自带的桥');
+    const spot = 3 * W + 7;
+    check(!facilityAt(st.tiles[spot]), '这一格不是地图自带的桥');
     const def = st.unitTypes['bridge']!;
-    st.tiles[spot]!.terrain = 'bridge'; // 模拟 deckBridge
+    st.tiles[spot]!.terrain = 'water';
     st.units.push({
       id: `u${st.nextUnitSeq++}`,
       type: 'bridge',
@@ -998,14 +1079,15 @@ line('23. 地图上的桥不该自己塌');
       moved: false,
       acted: false,
     });
+    layUnitBridge(st, st.units.at(-1)!);
     const keep = applyAction(st, { type: 'END_TURN' } as Action);
-    check(keep.ok && keep.state.tiles[spot]?.terrain === 'bridge', '工兵桥有单位撑着：不塌',
+    check(keep.ok && !!facilityAt(keep.state.tiles[spot]), '工兵桥有单位撑着：不塌',
       `实际 ${keep.ok ? keep.state.tiles[spot]?.terrain : '动作被拒'}`);
 
     const without = keep.ok ? keep.state : st;
     without.units = without.units.filter((u) => u.type !== 'bridge');
     const gone = applyAction(without, { type: 'END_TURN' } as Action);
-    check(gone.ok && gone.state.tiles[spot]?.terrain === 'water', '工兵没了：桥面照旧塌回水面',
+    check(gone.ok && gone.state.tiles[spot]?.terrain === 'water' && !facilityAt(gone.state.tiles[spot]), '工兵没了：桥面照旧塌回水面',
       `实际 ${gone.ok ? gone.state.tiles[spot]?.terrain : '动作被拒'}`);
   }
 }
@@ -1119,7 +1201,7 @@ line('24. 玩家关：孤城 / 斩首 / 黄雀 / 护送 / 邪龙');
       '邪龙：A / B 同队、C 单独一队',
       JSON.stringify(v.level.seats?.teams),
     );
-    check((v.level.seats?.cityless ?? []).includes('C'), '邪龙：C 是「没有城」的席位');
+    check(!v.level.seats?.cities?.C?.length, '邪龙：C 没有城位（没有城）');
     check(
       (v.level.expansions?.require ?? []).includes('fantasy'),
       '邪龙：要求开奇想',
@@ -1232,7 +1314,7 @@ line('25. 孤城：隔河白打与一夫当关都不成立');
    * 只看桥面在 y 方向占了几个格子。只画 (7,7)(8,7) 是"跨过两列河、只开一个口子"，
    * 还是一个兵堵得死。四格才是两条通道。
    */
-  const bridges = s.tiles.map((t, i) => ({ t, i })).filter((x) => x.t.terrain === 'bridge');
+  const bridges = s.tiles.map((t, i) => ({ t, i })).filter((x) => facilityAt(x.t));
   check(bridges.length === 4, `桥面是 2×2 四格（${bridges.length} 格）`, '一格宽＝一个兵封死全场');
   const lanes = new Set(bridges.map((b) => Math.floor(b.i / s.w)));
   check(lanes.size === 2, `两条过河通道（y=${[...lanes].join('/')}）`, '桥还是只有一条通道');
@@ -1290,7 +1372,7 @@ line('25. 孤城：隔河白打与一夫当关都不成立');
     `两翼兵种都在本局兵种表里（${[...new Set(spots.map((u) => u.type))].join('、')}）`,
     `这些兵种本局不存在，刷不出来：${missing.join('、')}`,
   );
-  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'say')).map((w) => w.id);
+  const silent = waves.filter((w) => !w.do.some((d) => d.kind === 'log' || d.kind === 'card')).map((w) => w.id);
   check(silent.length === 0, '每一波援军都有播报', `这几波是静默的：${silent.join('、')}`);
   /*
    * 桥塌：**从关卡数据里读**时间和目标地形，不写死。
@@ -1344,7 +1426,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   const counted = validateLevel({
     ...structuredClone(base),
     id: 'level:tmp-count',
@@ -1404,7 +1486,7 @@ console.log('');
 
   // 城血条件：开局城有血，`<= 0` 不该触发
   const hpLevel = mk([
-    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'say', text: '城没了' }] },
+    { id: 'gone', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 }, do: [{ kind: 'log', text: '城没了' }] },
   ]);
   if (hpLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: hpLevel.level }, 3);
@@ -1419,7 +1501,7 @@ console.log('');
 
   // 时代条件：开局城是 1 级
   const eraLevel = mk([
-    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'say', text: '已经是 1 级' }] },
+    { id: 'era', when: { kind: 'cityEra', seat: 'A', value: 1 }, do: [{ kind: 'log', text: '已经是 1 级' }] },
   ]);
   if (eraLevel.ok) {
     let st = createMatch({ ...DEFAULT_CONFIG, level: eraLevel.level }, 3);
@@ -1435,7 +1517,7 @@ console.log('');
 
 {
   const base = allLevels().find((l) => l.id === 'level:probe-flat')!;
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
   /*
    * 先扣光钱再判断：验证「分支条件读的是执行到这一步时的局面」。
    * 如果读的是事件触发那一刻的局面，这里就会走 then（开局有钱）。
@@ -1535,7 +1617,7 @@ console.log('');
           { kind: 'damage', zone, amount, ...extra },
         ],
       },
-      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'say', text: '炸死了' }] },
+      { id: 'after', when: { kind: 'unitDied', owner: 'B' }, do: [{ kind: 'log', text: '炸死了' }] },
     ]);
 
   const hitOne = (lv: { ok: boolean; level?: unknown }) => {
@@ -1648,13 +1730,13 @@ console.log('');
   });
   if (lv2.ok) {
     const st = createMatch({ ...DEFAULT_CONFIG, level: lv2.level }, 3);
-    const bridge = (st.mapBridges ?? [])[0];
-    check(typeof bridge === 'number', '这一关有地图自带的桥');
-    if (typeof bridge === 'number') {
+    const bridge = st.tiles.findIndex((t) => facilityAt(t)?.source === 'map');
+    check(bridge >= 0, '这一关有地图自带的桥');
+    if (bridge >= 0) {
       const r = applyAction(st, { type: 'END_TURN' } as Action);
       const after = r.ok ? r.state : st;
       check(
-        after.tiles[bridge]?.terrain === 'bridge',
+        !!facilityAt(after.tiles[bridge]) && after.tiles[bridge]?.terrain === 'shallow',
         '桥下改成浅水，桥面还在',
         `实际 ${String(after.tiles[bridge]?.terrain)}`,
       );
@@ -1671,7 +1753,7 @@ console.log('');
     const v = validateLevel({ ...structuredClone(base), id: 'level:tmp-lint', name: 'lint 探针', events });
     return v.ok ? lintLevel(v.level) : [];
   };
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const missing = lintOf([{ id: 'a', when: { kind: 'fired', id: 'nope' }, do: say('x') }]);
   check(
@@ -1716,7 +1798,7 @@ console.log('');
   const withEvents = (events: unknown[]) =>
     validateLevel({ ...structuredClone(base), id: 'level:tmp-ev', name: '事件条件探针', events });
 
-  const say = (text: string) => [{ kind: 'say', text }];
+  const say = (text: string) => [{ kind: 'log', text }];
 
   const empty = withEvents([{ id: 'e1', when: { all: [] }, do: say('x') }]);
   check(!empty.ok, '空组被拦下（不能当成"恒真"）', empty.ok ? '' : empty.errors[0]?.slice(0, 40));

@@ -42,7 +42,7 @@ s.units = [];
 const mine = s.cities.filter((c) => c.owner === me);
 const foes = s.cities.filter((c) => c.owner !== me);
 if (mine.length === 0 || foes.length === 0) throw new Error('这张图没有双方城市，换种子');
-const foeSeat = foes[0]!.owner;
+const foeSeat = foes[0]!.owner!;
 
 function repaintCity(c: (typeof s.cities)[number], x: number, y: number, owner: PlayerId): void {
   c.x = x;

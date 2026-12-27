@@ -1,3 +1,4 @@
+import { surfaceTerrain } from '../src/core/bridges.ts';
 /**
  * 探针：军队堵住桥点，工程队挤不挤得进去？
  *
@@ -46,7 +47,7 @@ s.units = [];
 const mine = s.cities.filter((c) => c.owner === me);
 const foes = s.cities.filter((c) => c.owner !== me);
 if (mine.length === 0 || foes.length === 0) throw new Error('这张图没有双方城市，换种子');
-const foeSeat = foes[0]!.owner;
+const foeSeat = foes[0]!.owner!;
 
 /** 重铺一块 2×2 城格，并把城挪过去 */
 function repaintCity(c: (typeof s.cities)[number], x: number, y: number, owner: PlayerId): void {
@@ -286,7 +287,7 @@ const workerDist = (): number => {
  */
 const bridgeCount = (): number =>
   s.units.filter((u) => u.owner === me && u.type.startsWith('bridge')).length;
-const bridgeTiles = (): number => s.tiles.filter((t) => t.terrain === 'bridge').length;
+const bridgeTiles = (): number => s.tiles.filter((t) => surfaceTerrain(t) === 'bridge').length;
 /** 工人 8 邻格里能站的空格数：0 = 物理上寸步难行，而不是"它不想动" */
 const freeAroundWorker = (): number => {
   const b = s.units.find((u) => u.owner === me && u.type === 'laborer');
@@ -363,7 +364,7 @@ for (let round = 1; round <= ROUNDS; round++) {
 }
 for (const r of rows) console.log(r);
 const bridgeCells = s.tiles
-  .map((t, i) => (t.terrain === 'bridge' ? `${i % W},${Math.floor(i / W)}` : null))
+  .map((t, i) => (surfaceTerrain(t) === 'bridge' ? `${i % W},${Math.floor(i / W)}` : null))
   .filter((z): z is string => z !== null);
 if (bridgeCells.length > 0) console.log('桥面坐标:', bridgeCells.join(' '), '（我方桥建筑', bridgeCount(), '座）');
 

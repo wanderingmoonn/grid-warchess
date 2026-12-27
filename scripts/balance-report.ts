@@ -17,8 +17,10 @@
  * 输出：  results/balance-era1.json（每个时代一个文件，便于三个进程并行跑）
  */
 
+import { EARTH } from '../src/core/board.ts';
+import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
-import { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction } from '../src/core/ai.ts';
+import { AI_MAX_STEPS, DEFAULT_BUDGET } from '../src/core/ai.ts';
 import {
   applyAction,
   armySize,
@@ -28,7 +30,7 @@ import {
   idx,
   inBounds,
   recruitCost,
-  tileAt,
+  tileAtOn,
   unitAt,
   unitsOf,
   utype,
@@ -93,6 +95,27 @@ const STYLE = argOf('style', 'random');
 const COMMANDER = args.includes('--commander');
 /** 给了路径就额外写一份 Markdown 表格（模组平衡报告直接引用这一份） */
 const MD = argOf('md', '');
+
+/*
+ * **跑批默认用 v3**（2026-12-05 起，用户定的）。
+ *
+ * 之前这里是从 `core/ai.ts` 静态导入 `aiNextAction`——那是 **v1**。而界面里"高级"
+ * 走的是 `engineForAi()` → **v3**（见 `core/ai-loader.ts`）。于是命令行写着
+ * `--level advanced`、跑出来的却是 v1 的棋：未决率、交换比、选卡胜率全是老引擎的数。
+ *
+ * `--engine v1` 仍然保留：历史基线都是 v1 的，要跟旧数据对齐时才用。
+ */
+const ENGINE = argOf('engine', 'v3');
+const engineMod = ENGINE === 'v1'
+  ? await import('../src/core/ai.ts')
+  : ENGINE === 'v4'
+    ? await import('../src/core/v4/ai-v4.ts')
+    : await import('../src/core/ai-v3.ts');
+const aiNextAction: typeof import('../src/core/ai.ts').aiNextAction = ENGINE === 'v4'
+  // v4 的入口是另一个名字、参数少两个；包一层只为把签名对齐到调用方
+  ? ((s, b, r) => (engineMod as typeof import('../src/core/v4/ai-v4.ts')).aiNextActionV4(s, b, r))
+  : (engineMod as typeof import('../src/core/ai.ts')).aiNextAction;
+
 
 /** 一个兵种的累计账 */
 interface Tally {
@@ -305,7 +328,7 @@ interface DrawInfo {
   }>;
   cityList: Array<{
     id: string;
-    owner: PlayerId;
+    owner: PlayerId | null;
     x: number;
     y: number;
     era: number;
@@ -370,7 +393,7 @@ function boardOf(s: GameState): { terrain: string[]; units: string[] } {
     let trow = '';
     let urow = '';
     for (let x = 0; x < s.w; x++) {
-      const t = tileAt(s, x, y);
+      const t = tileAtOn(s, EARTH, x, y);
       trow += t ? (TERRAIN_CH[t.terrain] ?? '?') : '?';
       const u = unitAt(s, x, y);
       urow += u ? (utype(s, u.type).short || '?') : '.';
@@ -411,12 +434,12 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
         const nx = cur.x + dx;
         const ny = cur.y + dy;
         if (!inBounds(s, nx, ny)) continue;
-        const t = tileAt(s, nx, ny);
+        const t = tileAtOn(s, EARTH, nx, ny);
         if (!t) continue;
         // 陆军进不了水（桥面算路）；水军只能待在航道和桥下
         if (waterUnit) {
-          if (t.terrain !== 'water' && t.terrain !== 'bridge') continue;
-        } else if (CONFIG.terrainCost[t.terrain] >= 99) continue;
+          if (t.terrain !== 'water') continue;
+        } else if (terrainCostOf(t.terrain) >= 99) continue;
         const ni = idx(s, nx, ny);
         if (seen.has(ni)) continue;
         seen.add(ni);
@@ -429,7 +452,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
 
 /** 一条直线（整列/整行）上，两端都接陆地的连续水面最短要几格 —— 也就是最少要连铺几座桥 */
 function minBridgeSpan(s: GameState): number {
-  const pass = (t: Terrain): boolean => CONFIG.terrainCost[t] < 99;
+  const pass = (t: Terrain): boolean => terrainCostOf(t) < 99;
   let best = 0;
   const consider = (n: number) => {
     if (n > 0 && (best === 0 || n < best)) best = n;
@@ -879,7 +902,7 @@ function runGame(seed: number): {
     for (const c0 of before.cities) {
       const c1 = after.cities.find((c) => c.id === c0.id);
       if (c1 && c1.owner !== c0.owner) {
-        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner, to: c1.owner });
+        flips.push({ turn: before.turn, cityId: c0.id, from: c0.owner ?? '中立', to: c1.owner ?? '中立' });
       }
     }
 

@@ -10,13 +10,13 @@
  *   combat   战斗单位，打仗的
  *   economy  经济单位，站在合适地形上产金（农民在平原、伐木工在森林）
  *   builder  建造单位，自己不产金，但能盖建筑
- *   building 建筑，不能移动；军事建筑自动开火，经济建筑产金
+ *   building 建筑，不能移动；军事建筑带「反应射击」（敌人踏进射程立刻打），经济建筑产金
  *
  * 注意：建筑不是凭空造出来的，是**由建造单位走过去盖**出来的。
  * 所以民夫不产金，"磨坊"才产金 —— 这更接近历史，也更有决策感。
  */
 
-import type { Terrain, UnitCategory, UnitTypeDef } from './types.ts';
+import type { MatchConfig, Terrain, UnitCategory, UnitTypeDef } from './types.ts';
 
 /**
  * 算作「水」的四种地形。
@@ -108,103 +108,21 @@ export const CONFIG = {
    */
   splashRatio: 0.5,
 
-  /** 地形防御加成，算进守方护甲 */
-  terrainDef: {
-    // 阴影乱流：什么都挡不住，也什么都藏不住
-    shadow: 0,
-    plain: 0,
-    forest: 2,
-    hill: 3,
-    city: 3,
-    water: 0,
-    // 站不上去的地形，防御加成没有意义
-    mountain: 0,
-    bridge: 0,
-    // 台地：坡陡墙高，但顶上没什么遮挡
-    plateau: 3,
-    // 谷地：被两边的坡夹着，等于半个掩体
-    valley: 2,
-    // 浅流：站在漫到小腿的水里，没处躲——比平地还差
-    shallow: -1,
-    // 深水：外海，没遮没挡（船在这里挨打就是挨打）
-    deep: 0,
-    // 沼泽：没掩护，还得站在泥里
-    marsh: 0,
-    // 沙丘：沙脊上目标明显
-    dune: 1,
-    // 月壤：开阔、没有掩护
-    regolith: 0,
-    // 环形山：坑缘的碎石能挡一下
-    crater: 2,
-    // 虚空：站不上去，防御加成没有意义
-    void: 0,
-    // 甲板：平的，没遮挡
-    deck: 0,
-    // 破损舱段：破口两面透风，站在那里就是露着
-    wreck: 0,
-  } as Record<Terrain, number>,
-
-  /** 进入一格的移动力消耗，99 表示不可通行。爬坡附加属于「地形高差」扩展，不在这里。 */
-  terrainCost: {
-    // 阴影乱流：地面是"有"的，只是每走一步都在被撕——能走，但走不快
-    shadow: 2,
-    plain: 1,
-    forest: 2,
-    hill: 2,
-    city: 1,
-    water: 99,
-    mountain: 99,
-    // 桥面就是普通路面
-    bridge: 1,
-    plateau: 2,
-    valley: 1,
-    // 浅流：陆军能涉水过去，但水底打滑、看不清脚，走一格顶两格。
-    // 水军也能过（水够深，船浮得起来）——它的水面判定在 navigable()，
-    // 这里写的只是陆军的价；水军照旧按 1 点一步算。
-    shallow: 2,
-    // 深水：陆军一律过不去（99），水军按 navigable() 走 1 点一步
-    deep: 99,
-    marsh: 2,
-    dune: 2,
-    // 月壤：松但平，正常走
-    regolith: 1,
-    // 环形山：爬坑缘费劲
-    crater: 2,
-    // 虚空：过不去（99 是"不可通行"的通用写法）
-    void: 99,
-    // 甲板：正常走
-    deck: 1,
-    // 破损舱段：能过，但碎钢架和裸露的管路绊脚，走一格顶两格
-    wreck: 2,
-  } as Record<Terrain, number>,
-
-  /**
-   * 爬坡附加消耗、高度差射程阈值、地形高度表——
-   * 都属于「地形高差」扩展，定义在 core/height-terrain.ts 里，
-   * 本体不认识"高度"这件事（关掉扩展就完全不存在这套规则）。
+  /*
+   * ── 地形三张表：已删除（2026-12-03 步 7）──────────────────────────
+   *
+   * 这里原来有三张派生视图：`terrainCost` / `terrainDef` / `terrainName`。
+   * 步 2 把它们从"手写全量表"改成了"从地形定义派生"，步 4 把读取点全换成
+   * `terrainCostOf()` 这类函数，步 7 把太空地形搬进太空包之后它们必须删掉：
+   *
+   *   **它们是模块加载那一刻就算好的快照。** 扩展注册自己地形定义发生在
+   *   之后（`space-age.ts` 顶层），派生视图因此永远看不到月壤和甲板——
+   *   实测 `CONFIG.terrainCost.deck` 是 `undefined`。
+   *
+   * 现在想知道地形的事，一律问 `core/terrain-defs.ts` 的函数：
+   *   `terrainCostOf` / `terrainDefOf` / `terrainNameOf` /
+   *   `terrainHeightOf` / `terrainVisionOf`。
    */
-
-  /** 地形中文名，给 UI 用 */
-  terrainName: {
-    plain: '平原',
-    forest: '森林',
-    hill: '丘陵',
-    city: '城市',
-    water: '水域',
-    mountain: '高山',
-    bridge: '桥',
-    plateau: '台地',
-    valley: '谷地',
-    marsh: '沼泽',
-    dune: '沙丘',
-    shallow: '浅流',
-    deep: '深水',
-    regolith: '月壤',
-    crater: '环形山',
-    void: '虚空',
-    deck: '甲板',
-    wreck: '破损舱段',
-  } as Record<Terrain, string>,
 };
 
 /**
@@ -231,36 +149,28 @@ export const ORDER_UPGRADE = '@upgrade';
  */
 export const ORDER_IDLE = '@idle';
 
+/** 守城反攻只供标准战役选择。关卡、远征、肉鸽、沙盒与旧设施规则沿用原值。 */
+export function supportsFortifiedRebuild(c: MatchConfig): boolean {
+  return !c.level && !c.extractZoneId && !c.noIncome && !c.freeRebuild && !c.holdWinner &&
+    !c.godMode && !c.examId && c.facilityRules !== 'legacy';
+}
+
 /** 城市参数（与时代无关的部分） */
 export const CITY = {  /** 边长：占 size × size 个格子 */
   size: 2,
   /** 被攻陷后易主时保留的血量比例 */
   captureHpRatio: 0.3,
+  /** 守城反攻开启时，原主收复本次被攻破的城市 */
+  fortifiedRebuildHpRatio: 0.5,
 };
 
-/**
- * 不可通行的地形：水、高山、火山。
- * 不能进入、不能建造、不能驻军；高山和火山是纯粹的"天险"，水还额外提供临水收益。
- * 熔岩不在其中——它是"能过，但一步顶三步"，用来给机动判死刑而不是直接堵死。
+/*
+ * 2026-12-20（R1 / B 步）：`passable()` / `navigable()` 两个函数**已删**——
+ * 它们写死地形名（`t !== 'water' && t !== 'deep' && t !== 'mountain'`），
+ * 加一种地形就得回来改核心。现在「谁能过」由**地形自己回答**：
+ * 见 `terrain-defs.ts` 的 `terrainPassable(t)` / `terrainNavigable(t)`（读 `TerrainDef.passage`）。
+ * 兵种的例外（飞行掠水、穿墙、两栖、走虚空）仍在 `rules.ts` 的 `terrainWalkable` 那层判。
  */
-export function passable(t: Terrain): boolean {
-  return t !== 'water' && t !== 'deep' && t !== 'mountain';
-}
-
-/**
- * 船能不能待在这一格。
- *
- * 四种水面：水域（water）、深水（deep）、桥面（bridge）、浅滩（shallow）。
- * 浅滩是**双方共用**的口子——陆军涉水、水军也能贴着它滑过去，
- * 它存在的意义之一就是给水军一条抄近路：不用绕整片海，直接从浅滩挤过去。
- * （所以"船搁底进不了浅流"是错的，别再把浅流当成只有陆军能走的地形。）
- *
- * 浅滩只有在开了「地形高差」的对局里才会出现在地图上，
- * 所以这条判断对本体对局没有任何影响。
- */
-export function navigable(t: Terrain): boolean {
-  return t === 'water' || t === 'deep' || t === 'bridge' || t === 'shallow';
-}
 
 export interface EraDef {
   level: number;
@@ -571,8 +481,9 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 30,
     range: 3,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
+    blocksVision: true,
   },
   mill: {
     id: 'mill',
@@ -587,7 +498,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 24,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 8, hill: 5, forest: 4, city: 0, plateau: 4, valley: 9, marsh: 2, dune: 1 },
   },
 
@@ -627,7 +538,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 35,
     range: 2,
-    vision: 3,
+    vision: 3,
+
   },
   longbow: {
     id: 'longbow',
@@ -716,8 +628,9 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 而铁器的攻城火力（投石/火炮）恰恰在三格外就能点掉它——一座"守不住自己"的堡。
     // 加一格之后它终于能在自己被打之前先还手，其余数值一个没动。
     range: 3,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
+    blocksVision: true,
   },
   watermill: {
     id: 'watermill',
@@ -732,7 +645,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 28,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 13, forest: 8, hill: 6, city: 4, plateau: 3, valley: 14, marsh: 6, dune: 1 },
   },
 
@@ -902,8 +815,9 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 50,
     range: 4,
     splash: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
+    blocksVision: true,
   },
   factory: {
     id: 'factory',
@@ -918,7 +832,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 40,
     range: 1,
-    vision: 2,
+    vision: 3,
     // 城市 20 → 30（2026-11-01）：火器档唯一"城里赚钱"的建筑。
     // 180 局里它几乎没被造过——20/回合撑不起 180 金造价 + 36 点工期。
     incomeByTerrain: { city: 30, plain: 10, hill: 6, forest: 6, plateau: 7, valley: 8, marsh: 3, dune: 2 },
@@ -1023,8 +937,9 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 11,
     maxHp: 66,
     range: 4,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
+    blocksVision: true,
   },
   arsenal: {
     id: 'arsenal',
@@ -1039,7 +954,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 7,
     maxHp: 50,
     range: 1,
-    vision: 2,
+    vision: 3,
     // 城市 30 → 40（2026-11-01）：和工厂同一条理由，4 代这一档更依赖它回本
     incomeByTerrain: { city: 40, plain: 14, hill: 9, forest: 9, plateau: 10, valley: 11, marsh: 4, dune: 3 },
   },
@@ -1156,10 +1071,11 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 13,
     maxHp: 86,
     range: 4,
-    // 视野必须 ≥ 射程：2026-11-09 起"看不见就不能开火"，自动开火也吃这条。
+    // 视野必须 ≥ 射程：2026-11-09 起"看不见就不能开火"，反应射击也吃这条。
     // 留着原来的 3 等于把这座塔的射程悄悄砍成 3，而造价和攻击都是按 4 定的。
-    vision: 4,
+    vision: 5,
     autoAttack: true,
+    blocksVision: true,
   },
   industrialpark: {
     id: 'industrialpark',
@@ -1174,7 +1090,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 9,
     maxHp: 60,
     range: 1,
-    vision: 2,
+    vision: 3,
     incomeByTerrain: { plain: 34, city: 22, forest: 14, hill: 14, plateau: 15, valley: 26, marsh: 6, dune: 5 },
   },
 
@@ -1227,7 +1143,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 0,
     maxHp: 40,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1244,7 +1160,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 3,
     maxHp: 60,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1261,7 +1177,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 6,
     maxHp: 120,
     range: 0,
-    vision: 0,
+    vision: 1,
     bridges: true,
     buildOn: ['water', 'marsh'],
   },
@@ -1278,7 +1194,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 4,
     maxHp: 34,
     range: 1,
-    vision: 3,
+    vision: 4,
     // 营里有哨兵，贴着营门的敌人每回合都会被敲一下
     autoAttack: true,
     // 产兵能力：这座营能造什么、多快、多贵，全在这一行。
@@ -1303,7 +1219,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 5,
     maxHp: 42,
     range: 1,
-    vision: 3,
+    vision: 4,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1322,7 +1238,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 6,
     maxHp: 52,
     range: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1341,7 +1257,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 7,
     maxHp: 64,
     range: 1,
-    vision: 4,
+    vision: 5,
     autoAttack: true,
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -1360,7 +1276,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     armor: 8,
     maxHp: 78,
     range: 1,
-    vision: 5,
+    vision: 6,
     autoAttack: true,
     // 整条营线里唯一做了"产能差异"的一档：它把兵工厂和补给站搬到了前线，
     // 在它这儿产兵便宜一成（0.3.7 之前五档营完全一样，差异只在攻/甲/血上）。

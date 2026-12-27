@@ -24,6 +24,7 @@
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`。
  */
+import { earthW, earthH } from '../query.ts';
 import type { BoardId, GameState, Tile, Unit } from '../types.ts';
 import { coversTile } from '../query.ts';
 
@@ -46,7 +47,7 @@ export function hasShadowWorld(s: GameState): boolean {
 export function ensureShadowWorld(s: GameState): BoardId {
   if (s.boards?.[SHADOW_BOARD]) return SHADOW_BOARD;
   const tiles: Tile[] = [];
-  for (let i = 0; i < s.w * s.h; i++) {
+  for (let i = 0; i < earthW(s) * earthH(s); i++) {
     tiles.push({ terrain: SHADOW_TERRAIN, cityId: null });
   }
   s.boards = {
@@ -55,8 +56,8 @@ export function ensureShadowWorld(s: GameState): BoardId {
       id: SHADOW_BOARD,
       kind: 'shadow',
       name: '世界阴面',
-      w: s.w,
-      h: s.h,
+      w: earthW(s),
+      h: earthH(s),
       tiles,
     },
   };

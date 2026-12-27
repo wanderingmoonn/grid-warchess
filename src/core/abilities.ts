@@ -38,8 +38,20 @@ export interface AbilityDef {
   name: string;
   summary: string;
   group: AbilityGroup;
+  /** 估值比例及进攻／防守倾向，由兵种估值模型读取。 */
+  aiValue?: { bonus: number; tempoTilt?: number };
   /** 引擎在哪些时机问它。没有钩子的能力只是个标签（留给将来的机制用） */
   hooks?: AbilityHooks;
+  /**
+   * 「信息深度」（2026-12-19 用户定的概念）：越深，在世界观里越靠近根源——两条能力
+   * 对同一件事给出相反结论时，深度大的那条优先。**本体和其它扩展不填 = 默认 0**；
+   * 收容物扩展给自己的能力强到「只能收容控制不能清理」的程度填正数，甚至负数
+   * （比普通能力还后生效），没有上下限。
+   *
+   * 核心只存这个数，不自己拿它裁决：真正的比较在收容物扩展内部（见
+   * `AbilityHooks.diffStatusEffect` 的说明）。目前只有状态施加这一处冲突在用它。
+   */
+  infoDepth?: number;
   /**
    * 这条能力在某个兵种身上的**具体数值**，例如「暗蚀 12 点」「每 5 回合召唤一个」。
    *
@@ -142,7 +154,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
             if (near.x !== c.victim.x + dx || near.y !== c.victim.y + dy) continue;
             // 自爆是贴地的冲击波：飞在天上的东西，扫不到。
             // 判据用 layer === 'air'，和「区域防空」同一个口径（见 air-packs）。
-            if (c.api.utype(c.state, near.type).layer === 'air') continue;
+            if (c.api.isAirborne(c.state, near)) continue;
             // 自爆也是直接伤害，走唯一出口：转移、受伤钩子、致死清场一个不少。
             // 清场本身仍由主流程按 result.blasts 统一 sweepDead。
             //

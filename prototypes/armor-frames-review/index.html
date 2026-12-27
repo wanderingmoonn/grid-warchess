@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>机甲单机精审 · 「蜂群母体」夜莺原型</title>
+  <style>
+    :root {
+      --bg: #e7dfd0;
+      --surface: rgba(248, 243, 232, 0.96);
+      --ink: #241f19;
+      --muted: #685f52;
+      --border: rgba(74, 62, 46, 0.22);
+      --accent: #9f3d33;
+      --accent-ink: #faf5ea;
+      --shadow: 0 8px 24px rgba(34, 26, 16, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 30%, #f1eadb 0%, #ddd3bf 100%);
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+
+    .app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+    }
+
+    .brand { display: flex; align-items: baseline; gap: 8px; margin-right: 4px; }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 800; }
+    .brand .sub { font-size: 11.5px; color: var(--muted); }
+
+    .ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px;
+      border-radius: 8px;
+      background: rgba(74, 62, 46, 0.07);
+      border: 1px solid rgba(74, 62, 46, 0.12);
+    }
+    .ctrl-label { font-size: 11px; color: var(--muted); padding: 0 4px 0 6px; user-select: none; }
+    .btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+      white-space: nowrap;
+    }
+    .btn:hover { background: rgba(74, 62, 46, 0.10); }
+    .btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+
+    .split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      gap: 12px;
+      padding: 12px 14px 14px;
+    }
+
+    .pane {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: rgba(251, 248, 240, 0.84);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(74, 62, 46, 0.06);
+      border-bottom: 1px solid rgba(74, 62, 46, 0.14);
+      font-size: 12px;
+      font-weight: 700;
+      color: #2f2922;
+    }
+    .pane-sub { font-size: 11px; font-weight: 500; color: var(--muted); }
+
+    .studio-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.72) 0%, rgba(226, 222, 212, 0.55) 100%),
+        repeating-linear-gradient(0deg, rgba(60, 72, 82, 0.05) 0 1px, transparent 1px 28px),
+        repeating-linear-gradient(90deg, rgba(60, 72, 82, 0.05) 0 1px, transparent 1px 28px);
+    }
+    #studio-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .studio-notes {
+      padding: 8px 12px;
+      background: rgba(248, 244, 236, 0.94);
+      border-top: 1px solid rgba(74, 62, 46, 0.14);
+      font-size: 11.5px;
+      color: #463e34;
+      line-height: 1.5;
+    }
+    .studio-notes strong { color: #1f1a15; }
+
+    .board-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #eee7d7 0%, #dad0bc 100%);
+      user-select: none;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+    }
+    #review-board {
+      display: block;
+      max-width: 96%;
+      max-height: 96%;
+      width: auto;
+      height: auto;
+      filter: drop-shadow(0 10px 22px rgba(34, 26, 16, 0.22));
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1>单机精审 #1 · 「蜂群母体」夜莺裸素体（减法克制版）</h1>
+        <span class="sub">去 Q 化真实重装比例 · 零浮空深嵌颈座 · 浮游炮/燃料罐/光脉留给后续模块挂件</span>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="涂装">
+        <span class="ctrl-label">涂装</span>
+        <button class="btn" data-team="A" aria-pressed="true">猩红（夜莺经典）</button>
+        <button class="btn" data-team="B" aria-pressed="false">皇家蓝</button>
+        <button class="btn" data-team="C" aria-pressed="false">战术绿</button>
+        <button class="btn" data-team="D" aria-pressed="false">辉金</button>
+        <button class="btn" data-team="DIM" aria-pressed="false">已行动</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="特写倍率">
+        <span class="ctrl-label">工作室放大</span>
+        <button class="btn" data-studio-zoom="5.5" aria-pressed="false">5.5× 全身</button>
+        <button class="btn" data-studio-zoom="7.5" aria-pressed="true">7.5× 精审</button>
+        <button class="btn" data-studio-zoom="10.5" aria-pressed="false">10.5× 头胸特写</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="沙盘倍率">
+        <span class="ctrl-label">沙盘</span>
+        <button class="btn" data-board-zoom="1" aria-pressed="true">1× 实战</button>
+        <button class="btn" data-board-zoom="1.8" aria-pressed="false">1.8× 近景</button>
+      </div>
+
+      <div class="ctrl-group" role="group" aria-label="操作">
+        <button class="btn" id="flip-facing" aria-pressed="false">翻转朝向</button>
+        <button class="btn" data-cam="left">↺</button>
+        <button class="btn" data-cam="right">↻</button>
+        <button class="btn" data-cam="reset">复位</button>
+      </div>
+    </header>
+
+    <main class="split">
+      <section class="pane">
+        <div class="pane-head">
+          <span>高倍工作室立绘精审（纯裸素体）</span>
+          <span class="pane-sub" id="studio-readout">比例：头高约 16% · 零浮空深嵌颈座</span>
+        </div>
+        <div class="studio-body">
+          <canvas id="studio-canvas" aria-label="蜂群母体夜莺原型高倍特写"></canvas>
+        </div>
+        <div class="studio-notes">
+          <strong>裸素体减法口径：</strong>
+          ① <strong>头部与颈座</strong>：扁平后掠鸭嘴独眼头雕深嵌高领（零浮空）；
+          ② <strong>光滑大肩翼</strong>：移除预装浮游炮/喷口群/能量条，翼脊仅留平齐内凹空置挂载槽（装蜂群/母舱模块后再长出浮游炮）；
+          ③ <strong>干净下盘</strong>：移除外挂燃料罐（留给推进器模块），仅保留夜莺本体弧面后尾裙、前垂重裆甲与钟形重装甲腿。
+        </div>
+      </section>
+
+      <section class="pane">
+        <div class="pane-head">
+          <span>真实 3D 沙盘实战尺寸对照（配 E8 聚变城池）</span>
+          <span class="pane-sub">红蓝双机同屏 · 检验 1× 战场剪影与辨识度</span>
+        </div>
+        <div class="board-body">
+          <div class="stage" id="stage">
+            <canvas id="review-board" aria-label="蜂群母体实机沙盘对照"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="../../src/prototypes/armor-frames-review.ts"></script>
+</body>
+</html>

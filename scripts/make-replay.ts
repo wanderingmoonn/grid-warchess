@@ -34,7 +34,7 @@ const foe = (await import('../src/core/ai.ts')).aiNextAction as unknown as AiFn;
 async function loadAi(kind: string): Promise<AiFn | null> {
   if (kind === 'none') return null;
   if (kind === 'v3') return ((await import('../src/core/ai-v3.ts')) as { aiNextAction: AiFn }).aiNextAction;
-  if (kind === 'v1') return ((await import('./baselines/ai-9efb961.ts')) as { aiNextAction: AiFn }).aiNextAction;
+  if (kind === 'v1') return ((await import(new URL('./baselines/ai-9efb961.ts', import.meta.url).href)) as { aiNextAction: AiFn }).aiNextAction;
   if (kind === 'auto') return foe;
   if (kind === 'v4') return ((await import('../src/core/v4/ai-v4.ts')) as { aiNextAction: AiFn }).aiNextAction;
   throw new Error(`不认识这个答题者：${kind}（只有 v4/v3/v1/auto/none）`);

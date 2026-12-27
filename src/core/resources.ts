@@ -200,7 +200,13 @@ export function normalizePlayerResources(p: { gold: number; res?: Partial<Record
 
 /** 便于测试与调试：把玩家的资源打成一行（有几个席位打几段） */
 export function resourceSnapshot(players: Record<PlayerId, PlayerResources>): string {
-  return PLAYER_ORDER.filter((p) => players[p])
+  // 2026-12-18 第 3.2 步：席位 id 开放后不再只认 PLAYER_ORDER 六座——
+  // 收容物自己的席位（`@statue` 等）、第 7 家也要能打出来（先老顺序，再其余席位）
+  const ids = [
+    ...PLAYER_ORDER.filter((p) => players[p]),
+    ...Object.keys(players).filter((p) => !PLAYER_ORDER.includes(p)),
+  ];
+  return ids
     .map((p) => {
       const extra = Object.entries(players[p].res ?? {})
         .filter(([, n]) => (n ?? 0) > 0)

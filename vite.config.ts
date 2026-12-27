@@ -23,13 +23,51 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 const inSandbox = !!process.env.PORT;
 const port = Number(process.env.PORT) || 5178;
 const host = inSandbox ? '0.0.0.0' : '127.0.0.1';
+const appChannel = process.env.WARCHESS_CHANNEL === 'beta' ? 'beta' : 'prod';
+const appApiPrefix = (process.env.WARCHESS_API_PREFIX ?? '').trim().replace(/\/+$/, '');
 
 export default defineConfig({
   // 相对路径：部署到任何子目录都不会 404
   base: './',
   define: {
-    // 用法见 src/core/build-info.ts：那边会兜底成 'dev'
+    // 用法见 src/core/build-info.ts 与 src/core/channel.ts：脚本/Node 侧会兜底
     __APP_VERSION__: JSON.stringify(pkg.version ?? 'dev'),
+    __APP_CHANNEL__: JSON.stringify(appChannel),
+    __APP_API_PREFIX__: JSON.stringify(appApiPrefix),
+  },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        // 按无环领域拆分为可长期 immutable 缓存的并行分片：
+        // 1) 重型扩展画笔（修真/黑暗动乱/收容）与整套斜俯视兵种美术（art-units）随画布/扩展按需异步加载；
+        // 2) 规则扩展数据、肉鸽核心、战斗动效与第三方依赖分离，发版仅重下变更分片。
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/')) return 'vendor';
+          if (norm.includes('/src/ui/dark-turmoil/')) return 'art-dark-turmoil';
+          if (norm.includes('/src/ui/cultivation/')) return 'art-cultivation';
+          if (norm.includes('/src/ui/containment/')) return 'art-containment';
+          if (norm.includes('/src/ui/angled-units') ||
+              norm.includes('/src/ui/angled-unit-outline') ||
+              norm.includes('/src/ui/board-city-art')) {
+            return 'art-units';
+          }
+          if (norm.includes('/src/ui/combat-')) return 'art-combat';
+          if (norm.includes('/src/core/roguelike')) return 'core-roguelike';
+          if (norm.includes('/src/core/dark-turmoil') ||
+              norm.includes('/src/core/cultivation') ||
+              norm.includes('/src/core/containment') ||
+              norm.includes('/src/core/fantasy') ||
+              norm.includes('/src/core/space') ||
+              norm.includes('/src/core/era-arms') ||
+              norm.includes('/src/core/seasons')) {
+            return 'core-expansions';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host,

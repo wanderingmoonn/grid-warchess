@@ -1,0 +1,95 @@
+// 收容扩展的关卡机制测试（2026-12-17）：waxBelow 目标 + aiControl 事件动作
+// @ts-nocheck
+import { test, assert, fresh, place2, stats } from '../support.ts';
+import { refreshMemory, applyAction } from '../../../src/core/rules.ts';
+import { levelById, validateLevel } from '../../../src/core/level.ts';
+import { isAiSide } from '../../../src/core/ai-meta.ts';
+import { CHAPTERS } from '../../../src/levels/chapters.ts';
+
+function flat() {
+  const s = fresh({ expansionIds: ['containment'] });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.units = [];
+  refreshMemory(s);
+  return s;
+}
+
+function run() {
+  console.log('\n收容关卡机制（2026-12-17）');
+
+  test('第 2 关「蜡」：validateLevel 通过 + 在收容章里', () => {
+    const lv = levelById('level:containment-02-wax');
+    assert.ok(lv, '关卡存在');
+    const v = validateLevel(lv);
+    assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+    const ch = CHAPTERS.find((c) => c.id === 'containment');
+    assert.ok(ch.nodes.some((n) => n.levelId === 'level:containment-02-wax'), '收容章含第 2 关');
+  });
+
+  test('waxBelow：到 afterTurn 时全场蜡像 < max → seat 赢；>= max → 不判', () => {
+    const s = flat();
+    s.config.level = { ...(s.config.level ?? {}), goals: [{ kind: 'waxBelow', seat: 'A', afterTurn: 10, max: 3 }], onlyGoals: true };
+    place2(s, 'A', 'militia', 1, 1);
+    place2(s, 'B', 'wax-effigy', 5, 5);
+    place2(s, 'B', 'wax-effigy', 5, 6);
+    s.turn = 10; s.current = 'A';
+    refreshMemory(s);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.winner, 'A', '蜡像 2 < 3 → A 赢');
+  });
+
+  test('waxBelow：蜡像 >= max 不判赢（继续打）', () => {
+    const s = flat();
+    s.config.level = { ...(s.config.level ?? {}), goals: [{ kind: 'waxBelow', seat: 'A', afterTurn: 10, max: 3 }], onlyGoals: true };
+    place2(s, 'A', 'militia', 1, 1);
+    for (let i = 0; i < 4; i++) place2(s, 'B', 'wax-effigy', 5, 5 + i);
+    s.turn = 10; s.current = 'A';
+    refreshMemory(s);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.winner ?? null, null, '蜡像 4 >= 3 → 不判');
+  });
+
+  test('aiControl 事件动作：把席位交给 AI + 倒计时 15 个该席位回合后自动收回', () => {
+    const s = flat();
+    s.config.level = {
+      ...(s.config.level ?? {}),
+      events: [{ id: 'h', when: { kind: 'turn', at: 2 }, do: [{ kind: 'aiControl', seat: 'A', turns: 2 }] }],
+    };
+    place2(s, 'A', 'militia', 1, 1);
+    place2(s, 'B', 'militia', 10, 10);
+    s.levelState = { fired: [], counts: {} };
+    s.turn = 1; s.current = 'A';
+    refreshMemory(s);
+    const r1 = applyAction(s, { type: 'END_TURN' }); // → B 回合（turn 2，事件在 turn 2 时触发？）
+    // 事件 turn at 2 会在 turn==2 时触发；看一下当前状态
+    let st = r1.state;
+    if (st.aiControl?.A !== true) {
+      // 再 END_TURN 一次（B → A，turn 3）
+      st = applyAction(st, { type: 'END_TURN' }).state;
+    }
+    assert.equal(st.aiControl?.A, true, 'A 被交给 AI');
+    assert.equal(isAiSide(st, 'A'), true, 'isAiSide(A) 为真');
+    const left = st.aiAutoTurns?.A;
+    assert.ok(typeof left === 'number' && left >= 1, '有倒计时');
+    // 推进直到倒计时走完：轮流 END_TURN（A→B→A）
+    let guard = 0;
+    while (st.aiAutoTurns?.A !== undefined && guard < 20) { st = applyAction(st, { type: 'END_TURN' }).state; guard++; }
+    assert.equal(st.aiAutoTurns?.A, undefined, '倒计时走完');
+    assert.notEqual(st.aiControl?.A, true, 'A 的 AI 托管被收回');
+  });
+
+  test('第 2 关事件 handover：第 40 次行动触发 aiControl A 15 回合（1 只蜡像放远处）', () => {
+    const lv = levelById('level:containment-02-wax');
+    const s = fresh({ level: lv, expansionIds: ['containment'] });
+    assert.equal(s.aiControl?.A, undefined, '开局不是 AI');
+    s.turn = 39; s.current = 'A';
+    refreshMemory(s);
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.equal(r.state.aiControl?.A, true, 'turn 40 事件触发 → A 交给 AI');
+    assert.equal(r.state.aiAutoTurns?.A, 15, '15 个 A 回合');
+  });
+}
+
+run();
+console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
+if (stats.failed > 0) process.exit(1);

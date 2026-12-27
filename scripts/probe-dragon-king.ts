@@ -26,6 +26,7 @@
  * 用法：node --experimental-strip-types scripts/probe-dragon-king.ts [--turns 14]
  */
 
+import { boardIdOf } from '../src/core/board.ts';
 import { DEFAULT_BUDGET, aiNextAction, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
@@ -110,7 +111,7 @@ function reachable(c: UnitAiCtx, steps: number): Array<{ x: number; y: number; d
         const y = p.y + dy;
         const key = `${x},${y}`;
         if (seen.has(key)) continue;
-        if (!c.api.canStandAt(c.state, x, y, c.unit.type)) continue;
+        if (!c.api.canStandAt(c.state, boardIdOf(c.unit), x, y, c.unit.type)) continue;
         const node = { x, y, d: p.d + 1 };
         seen.set(key, node);
         next.push(node);
@@ -257,8 +258,8 @@ function play(arm: 'baseline' | 'hover'): Run {
    * 所以两家各留一座城，摆在对角——它们的"家"在，但战场在中间。
    */
   s.cities = [
-    { id: 'ca', owner: 'A', x: 2, y: 2, size: 2, era: 3, hp: 70, maxHp: 70, armor: 4 },
-    { id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 3, hp: 70, maxHp: 70, armor: 4 },
+    { kind: 'city', id: 'ca', owner: 'A', x: 2, y: 2, size: 2, era: 3, hp: 70, maxHp: 70, armor: 4 },
+    { kind: 'city', id: 'cb', owner: 'B', x: 12, y: 12, size: 2, era: 3, hp: 70, maxHp: 70, armor: 4 },
   ];
   for (const c of s.cities) {
     for (let dy = 0; dy < c.size; dy += 1) {

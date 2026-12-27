@@ -33,6 +33,11 @@ registerStatus({
   id: DAI_STATUS,
   name: '张冠李戴',
   summary: '冲着施法者来的一切，都落到替身头上',
+  /* 中性：保护施法者，但代价转移给替身——好坏取决于替身是不是自己想牺牲的 */
+  polarity: 'neutral',
+  tier: 1,
+  from: 'cultivation',
+  order: 760,
 });
 
 /** 施法者身上记的"替身是谁" */

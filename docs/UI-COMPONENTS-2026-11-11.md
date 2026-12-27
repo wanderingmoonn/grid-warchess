@@ -303,7 +303,9 @@ npm run test:ui         # jsdom 跑真入口，227 项
 - 手机详情容器为 `#side-drawer`，按钮不随 `renderPanel` 重建，支持键盘焦点和 `aria-expanded`。内容摘要只读 `playerView`，不额外暴露迷雾中的情报；折叠只改变界面状态，不修改存档。
 - 构建后可运行 `node --experimental-strip-types scripts/ui-shot.ts phase3 mobile w=360 root=dist out=.tmp/phase3-shots`，附加 `modern` 检查深色；横屏使用 `phase3 mobile w=844 h=390`。脚本同时校验展开状态、棋盘边界和结束回合按钮避让。
 
-### 2026-11-21 UI 回滚入口
+### 2026-11-21 UI 回滚入口（历史记录）
+
+回滚入口现已退役。旧链接中的 `?layout=classic` 会打开新版布局，深浅主题仍可独立切换。
 
 - 首页右上角和「设置 → 外观 → 界面回滚」提供「回滚到经典 UI / 恢复新版 UI」。经典模式恢复居中首页、阵营色底棋子与手机上下滚动布局；交锋预览、生产交互和进度保留。
 - 界面布局轴 `data-ui-layout` 与深浅色 `data-ui`、动效 `data-motion` 独立。选择写入 `warchess:ui-layout`，切换即时生效，不重载页面、不写对局存档。
