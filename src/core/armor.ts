@@ -557,7 +557,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 240,
     draw: 6,
     unique: true,
-    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: 4, radius: 2 },
+    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: -4, maxLayers: 2, radius: 3 },
   },
   gyro: {
     id: 'gyro',
@@ -790,7 +790,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 450,
     draw: 10,
     unique: true,
-    aura: { label: '反导穹顶', foeAtkPct: 0.22, allyArmor: 5, radius: 2 },
+    aura: { label: '反导穹顶', foeAtkPct: 0.28, allyArmor: 10, radius: 5 },
   },
   antigrav: {
     id: 'antigrav',
@@ -1006,9 +1006,9 @@ function auraSpecText(a: AuraSpec): string {
   if (a.allyArmor) bits.push(`友军护甲 +${a.allyArmor}`);
   if (a.allyArmorPct) bits.push(`友军护甲 +${pct(a.allyArmorPct)}`);
   if (a.allyMove) bits.push(`友军移速 +${a.allyMove}`);
-  if (a.foeAtk) bits.push(`敌军攻击 −${a.foeAtk}`);
+  if (a.foeAtk) bits.push(`敌军攻击 −${Math.abs(a.foeAtk)}`);
   if (a.foeAtkPct) bits.push(`敌军攻击 −${pct(a.foeAtkPct)}`);
-  if (a.foeArmor) bits.push(`敌军护甲 −${a.foeArmor}`);
+  if (a.foeArmor) bits.push(`敌军护甲 −${Math.abs(a.foeArmor)}`);
   return bits.length > 0 ? `光环（半径 ${a.radius}）：${bits.join(' · ')}` : '';
 }
 

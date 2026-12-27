@@ -13,6 +13,7 @@ import {
   doUnmount,
   extraHpCap,
   isArmorSlot,
+  moduleSpecText,
   modulesOf,
   weaponsOf,
 } from '../../src/core/armor.ts';
@@ -166,6 +167,15 @@ check('「炉」支持 1/1/1/1/2/2 共 8 格装配，主动整备臂与被动蜂
   assert.equal(MODULES.reactive.ciws, 18, '爆炸反应装甲应实际接入远程减伤 ciws');
   assert.equal(MODULES.skirts.splashCut, 1, '防爆裙板应实际接入 100% 溅射免疫');
   assert.ok(MODULES.jammer.aura && MODULES.jammer.aura.foeAtkPct! > 0, '电子压制核应实际接入削弱敌军光环');
+  assert.equal(MODULES.jammer.aura!.foeArmor, -4, '电子压制核减甲必须为负数以通过 auras.ts 校验');
+  assert.ok(moduleSpecText(MODULES.jammer).includes('敌军护甲 −4'), '电子压制核面板文本应展示 敌军护甲 −4 而非双重负号');
+  const foeTank = place('armor_anvil', 8, 5);
+  foeTank.owner = 'B';
+  assert.equal(
+    effectiveStats(s, foeTank).armor,
+    s.unitTypes['armor_anvil']!.armor - 4,
+    '电子压制核减甲在半径 3 内应真实扣减敌军 4 点护甲',
+  );
   assert.deepEqual(
     devicesOf(forge).map((d) => d.id),
     ['servicerig'],

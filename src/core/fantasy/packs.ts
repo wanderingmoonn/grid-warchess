@@ -2109,19 +2109,19 @@ const BEASTS: Expansion = {
       abilities: ['drag-to-sea'],
     },
     {
-      // 矮人攻城车：4 速近战，带破城。同时代最贵的近战之一，专为拆城而生。
+      // 矮人攻城车：4 速重甲铁箍冲车，带破城。2 代重装高速攻城主力，能扛箭塔火力强冲城墙。
       id: 'dwarf-siegecart',
       name: '矮人攻城车',
       short: '攻',
       era: 2,
       category: 'combat',
-      cost: 150,
+      cost: 135,
       move: 4,
-      atk: 14,
-      armor: 4,
-      maxHp: 45,
+      atk: 24,
+      armor: 7,
+      maxHp: 85,
       range: 1,
-      vision: 2,
+      vision: 3,
       abilities: ['siege-master'],
     },
     {
@@ -2936,16 +2936,16 @@ const HERO_UNITS: UnitTypeDef[] = [
     era: 4,
     category: 'combat',
     cost: 430,
-    move: 3,
-    atk: 30,
-    armor: 3,
-    maxHp: 78,
+    move: 5,
+    atk: 50,
+    armor: 5,
+    maxHp: 105,
     range: 1,
     // 视野 5 → 7：刺客要挑"从哪边绕过去"，看不清两格外的援兵就挑不了
     vision: 7,
     hero: true,
     unlockCost: 180,
-    abilities: ['kill-rush'],
+    abilities: ['kill-rush', 'armor-pierce', 'first-strike'],
     skills: [
       {
         id: 'vanish',
@@ -3160,8 +3160,8 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 46,
     armor: 11,
     maxHp: 140,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     traits: {
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
@@ -3207,11 +3207,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 40,
     armor: 8,
     maxHp: 190,
-    range: 4,
-    // 视野 11：它落在哪儿，方圆十一格就该是它的疆域——陨卵的射程也是 11，
-    // 两者对齐，玩家看到"能砸到的地方"和"能看见的地方"是同一片。
-    // 2026-11-10：两边一起从 9 提到 11（用户点单），对齐关系保持不变。
-    vision: 11,
+    range: 5,
+    // 视野 12：它落在哪儿，方圆十二格就该是它的疆域——陨卵的射程同步对齐为 12。
+    vision: 12,
     traits: {
       'fantasy-core:magicAtk': 30,
       'fantasy-core:magicRes': 12,
@@ -3233,7 +3231,7 @@ const HERO_UNITS: UnitTypeDef[] = [
         id: 'dragon-egg',
         name: '陨卵',
         summary:
-          '在 11 格内指定一格落下魔龙卵，对周围 1 格敌人造成暗属性魔法伤害；魔龙卵 2 回合后孵化为魔龙。',
+          '在 12 格内指定一格落下魔龙卵，对周围 1 格敌人造成暗属性魔法伤害；魔龙卵 2 回合后孵化为魔龙。',
         effect: 'dragon-egg',
         // 落点由玩家点，不再由引擎替他想。高亮的格子＝射程内放得下蛋的格子；
         // 2026-11-10 起**点空地也算合法**——卵本身是两回合后的一条龙，
@@ -3242,8 +3240,8 @@ const HERO_UNITS: UnitTypeDef[] = [
         cooldown: 3,
         // 卵要两回合才孵：早放早出兵，空着三回合等于白白少一条龙
         mustCast: true,
-        // 9 → 11（2026-11-10）：和视野同步，砸得到的地方＝看得见的地方
-        radius: 11,
+        // 和视野同步，砸得到的地方＝看得见的地方
+        radius: 12,
         power: 1,
       },
     ],
@@ -3290,8 +3288,8 @@ const HERO_UNITS: UnitTypeDef[] = [
     atk: 34,
     armor: 10,
     maxHp: 150,
-    range: 3,
-    vision: 7,
+    range: 4,
+    vision: 8,
     traits: {
       'fantasy-core:magicAtk': 22,
       'fantasy-core:magicRes': 8,

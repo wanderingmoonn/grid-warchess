@@ -506,15 +506,16 @@ export const SPACE_AGE: Expansion = {
   hooks: {
     /* ── 原「太空战争」的钩子（2026-12-02 合并进来，内容一字未改）── */
     /**
-     * 材料研究室：本方**所有单位**护甲 +1/座，上限 +5。
+     * 材料研究室：本方**所有单位**护甲 +3/座，上限 +12（4 座顶满）。
      *
      * 走普通的 `modifyArmor`（和环境除法之前那些加成同一条路）——这条加成
      * **本来就是给地球上的部队用的**：站里那点空间，装甲板再好也挡不住没有空气，
      * 所以它在站内会被「恶劣外空环境」÷5 吃掉，这是有意的，不是漏洞。
      */
     modifyArmor: ({ state, defender, armor }) => {
-      const n = Math.min(MATERIAL_CAP, activeModuleCount(state, defender.owner, STATION_LAB_MATERIAL_ID));
-      return n > 0 ? armor + n * MATERIAL_PER : armor;
+      const count = activeModuleCount(state, defender.owner, STATION_LAB_MATERIAL_ID);
+      const bonus = Math.min(MATERIAL_CAP, count * MATERIAL_PER);
+      return bonus > 0 ? armor + bonus : armor;
     },
 
     /** 通讯模块：本方所有单位视野 +1/座，上限 +3 */

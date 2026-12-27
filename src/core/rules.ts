@@ -2725,11 +2725,12 @@ function makeUnit(
 }
 
 export function maxHpOf(s: GameState, u: Unit): number {
-  const base = utype(s, u.type).maxHp;
-  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct`
+  let base = utype(s, u.type).maxHp + (u.maxHpBonus ?? 0);
+  // 物品（远征装备等）：`ItemDef.mods.maxHp` / `maxHpPct` —— 与攻击/护甲同口径：先加固定值再乘百分比
   const im = itemModsOf(s, u);
-  const withItems = im.maxHpPct ? base + Math.round(base * (im.maxHpPct / 100)) : base;
-  return withItems + im.maxHp + (u.maxHpBonus ?? 0);
+  base += im.maxHp;
+  if (im.maxHpPct) base = Math.round(base * (1 + im.maxHpPct / 100));
+  return base;
 }
 
 /**

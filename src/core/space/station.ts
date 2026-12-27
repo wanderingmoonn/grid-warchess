@@ -309,9 +309,9 @@ export const LANDING_PAD_COST = Math.round(320 * PRICE_CUT);
  */
 export const GRAVITY_PER = 0.1;
 export const GRAVITY_CAP = 0.4;
-/** 材料研究室：每座全方护甲 +1，软上限 +5 */
-export const MATERIAL_PER = 1;
-export const MATERIAL_CAP = 5;
+/** 材料研究室：每座全方护甲 +3，软上限 +12（4 座顶满） */
+export const MATERIAL_PER = 3;
+export const MATERIAL_CAP = 12;
 /** 通讯模块：每座全方视野 +1，软上限 +3 */
 export const COMM_PER = 1;
 export const COMM_CAP = 3;

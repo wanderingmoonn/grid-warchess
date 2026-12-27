@@ -149,8 +149,8 @@ export const SPACE_TROOPER: UnitTypeDef = {
   atk: 34,
   armor: 6,
   maxHp: 52,
-  range: 3,
-  vision: 5,
+  range: 4,
+  vision: 6,
   /*
    * 突击队不值班（他不是技师），也不修舱段——带这两条等于白送辅助能力。
    * 宇航服是必须的：他干的就是"钻进外空打一架"。
@@ -290,7 +290,7 @@ export const SPACE_ENGINEER: UnitTypeDef = {
   armor: 4,
   maxHp: 36,
   range: 2,
-  vision: 3,
+  vision: 4,
   /*
    * 和航天员一样的"身份"（宇航服 + 随军技师），外加**舱段维修**：
    * 半径 2 内建筑每回合回 10% 血。这是他比航天员贵的那部分价值。

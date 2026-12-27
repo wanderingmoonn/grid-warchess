@@ -7,7 +7,7 @@ import { expForRank, getRank, totalHpBonusForRank } from '../../src/core/cultiva
 import { baseUnitId, isCultivatorUnit } from '../../src/core/cultivation/identity.ts';
 import { cultivatorRealmLabel, expProgress, raidExp, rankFromExp, registerRankGearVariant, rosterUnitMaxHp } from '../../src/core/roguelike/exp.ts';
 import {
-  chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemById, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
+  applyGearMaxHp, chestGoldRate, expeditionGear, codexItemsFor, ITEMS, itemById, itemRarity, rarityLabel, lootForEra, lootForType, lootFrom, itemEffectText, gearBonusText, gearBonus, isPermitItem, itemPrice, keepBest, makePermitId, permitDisplayName, permitUnitId, gearItemDefOf,
 } from '../../src/core/roguelike/items.ts';
 import { itemModsOfDefs, itemTableFor } from '../../src/core/items.ts';
 import { itemModsOf } from '../../src/core/items.ts';
@@ -95,17 +95,22 @@ test('物品说明覆盖全部装备、许可、押运封条，汇总只算同�
   assert.equal(itemEffectText(ESCORT_SEAL), '押运物资 · 占1格，带回完成押运委托');
   assert.equal(gearBonusText(gearBonus(['sword', 'spear', 'mail'])), '攻+5(+14%) · 甲+4 · 血+8(+15%)');
 
-  // 百分比与固定值混算：高时代单位受益随面板放大，且与营地血量上限口径一致
+  // 百分比与固定值混算：高时代单位受益随面板放大，攻/甲/血三者统一为"先加固定再乘百分比"
   const tank = UNIT_TYPES.tank;
   const mods = itemModsOfDefs(['rail_barrel', 'titan_bulwark', 'war_banner'].map(gearItemDefOf));
   const equipped = {
-    atk: tank.atk + mods.atk + Math.round((tank.atk + mods.atk) * mods.atkPct / 100),
+    atk: Math.round((tank.atk + mods.atk) * (1 + mods.atkPct / 100)),
     armor: tank.armor + mods.armor + Math.round((tank.armor + mods.armor) * mods.armorPct / 100),
-    maxHp: tank.maxHp + Math.round(tank.maxHp * mods.maxHpPct / 100) + mods.maxHp,
+    maxHp: Math.round((tank.maxHp + mods.maxHp) * (1 + mods.maxHpPct / 100)),
   };
-  assert.equal(equipped.atk, tank.atk + 22 + Math.round((tank.atk + 22) * 0.70));
+  assert.equal(equipped.atk, Math.round((tank.atk + 22) * 1.70));
   assert.equal(equipped.armor, tank.armor + 29 + Math.round((tank.armor + 29) * 0.58));
-  assert.equal(equipped.maxHp, tank.maxHp + Math.round(tank.maxHp * 0.77) + 110);
+  assert.equal(equipped.maxHp, Math.round((tank.maxHp + 110) * 1.77));
+  assert.equal(
+    applyGearMaxHp(tank.maxHp, ['rail_barrel', 'titan_bulwark', 'war_banner']),
+    equipped.maxHp,
+    'applyGearMaxHp 应与 maxHpOf 同口径（先加固定再乘百分比）',
+  );
 });
 
 test('经验按兵按档计数，深区与撤离只在最后取整', () => {

@@ -378,10 +378,12 @@ export function padGear(gear: readonly (string | null)[] | undefined): (string |
   return out;
 }
 
-/** 结合固定值与百分比装备加成后的生命上限（治疗、营地血条与战局变体共用同一公式） */
+/** 结合固定值与百分比装备加成后的生命上限（治疗、营地血条与战局变体共用同一公式：先加固定再乘百分比） */
 export function applyGearMaxHp(baseMaxHp: number, gear: readonly (string | null)[] | undefined): number {
   const b = gearBonus(gear);
-  return Math.max(1, baseMaxHp + b.maxHp + Math.round(baseMaxHp * (b.maxHpPct / 100)));
+  let out = baseMaxHp + b.maxHp;
+  if (b.maxHpPct) out = Math.round(out * (1 + b.maxHpPct / 100));
+  return Math.max(1, out);
 }
 
 /** 这个兵带着这套装备时的血量上限（治疗、进场夹取 hp 都用它） */

@@ -107,7 +107,7 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
   const map = new Map<string, UnitEntry>();
 
   for (const def of Object.values(UNIT_TYPES)) {
-    if (isPseudoUnit(def.id)) continue;
+    if (isPseudoUnit(def.id) || def.legacy) continue;
     map.set(def.id, { def, source: '本体', inMatch: !activeUnits || Boolean(activeUnits[def.id]) });
   }
   for (const exp of EXPANSIONS) {
@@ -115,7 +115,7 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
     const isOn = normEnabled.has(exp.id);
     if (isExpansionHidden(exp) && !isOn) continue;
     for (const def of exp.units) {
-      if (isPseudoUnit(def.id)) continue;
+      if (isPseudoUnit(def.id) || def.legacy) continue;
       if (!map.has(def.id)) {
         map.set(def.id, { def, source: exp.name, inMatch: isOn || Boolean(activeUnits?.[def.id]) });
       }
@@ -123,7 +123,7 @@ function collectAllUnits(enabledIds: string[], activeUnits?: Record<string, Unit
   }
   if (activeUnits) {
     for (const def of Object.values(activeUnits)) {
-      if (isPseudoUnit(def.id) || map.has(def.id)) continue;
+      if (isPseudoUnit(def.id) || def.legacy || map.has(def.id)) continue;
       map.set(def.id, { def, source: '本局专属', inMatch: true });
     }
   }

@@ -112,11 +112,11 @@ function defenseSpecialists(): NonNullable<LevelDef['units']> {
   return {
     cnt_specops: {
       ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_specops')!,
-      atk: 48, burst: 2, range: 5,
+      atk: 48, burst: 2, range: 7,
     },
     cnt_atgm: {
       ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_atgm')!,
-      range: 7, vision: 7, splash: 1, splashLine: true,
+      range: 9, vision: 9, splash: 1, splashLine: true,
     },
     ct_infantry: {
       ...CONTEMPORARY_BASE_PACK.units!.find((u) => u.id === 'ct_infantry')!,

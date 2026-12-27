@@ -101,6 +101,24 @@ check('「塔」支持 2主+1副+2甲+1背+2统+1外共 9 格满配，装反重�
   const u = doUnmount(s, tower.id, 'antigrav');
   assert.equal(u.ok, true, u.ok ? '' : u.reason);
   assert.equal(unitLayer(s, tower), 'ground', '卸下反重力悬浮后塔应回落地面层');
+
+  // 校验反导穹顶（半径 5、敌攻 −28%、友甲 +10）在远距 E8 战场真实生效
+  assert.equal(MODULES.aegisdome.aura?.radius, 5);
+  assert.equal(MODULES.aegisdome.aura?.foeAtkPct, 0.28);
+  assert.equal(MODULES.aegisdome.aura?.allyArmor, 10);
+  const allyAt5 = place('armor_hunter', 13, 6); // 距 2×2 塔右缘 (8,6) 曼哈顿 5 格
+  assert.equal(
+    effectiveStats(s, allyAt5).armor,
+    s.unitTypes['armor_hunter']!.armor + 10,
+    '反导穹顶半径 5 处友军应获 +10 护甲',
+  );
+  const foeAt5 = place('armor_hunter', 13, 7);
+  foeAt5.owner = 'B';
+  assert.equal(
+    effectiveStats(s, foeAt5).atk,
+    Math.round(s.unitTypes['armor_hunter']!.atk * (1 - 0.28)),
+    '反导穹顶半径 5 处敌军应受 −28% 攻击削弱',
+  );
 });
 
 check('「蜂群母体」支持 0主+1副+1甲+1背+1统+3外共 7 格满配，被动重装母舱与主动轨道/护盾设备精确分流', () => {
