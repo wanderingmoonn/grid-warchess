@@ -14,7 +14,7 @@
 | 结构 | 三幕 × 三场 = 9 关（每幕第 3 场是 boss），节点只有 battle / rest | 每层 **10 步 × 2 门 = 20 房**，三层，房型含事件 / 商店 / 营地 |
 | 战斗 | 沿用原版的城与经济 | **玩家前三层没有城**；遭遇/精英**双方都没城**（兵打光算输），攻坚/层末才攻城 |
 | 代码 | `src/core/roguelike/*` + `src/ui/roguelike/run-screen.ts`，接在 `main.ts` 里 | `src/roguelike/*`，**不引用对方任何模块** |
-| 存档 | 有自己的 run 存档 | 不落盘（刷新即重开） |
+| 存档 | 有自己的 run 存档 | 有自己的（localStorage：`save.ts`，进/出房自动存，续档回门口） |
 
 **约定（对方原话）**："不要覆盖，留着""你自己搞个肉鸽 2.0""搞好就让它在你原版肉鸽旁边再加个接口"。
 所以本实现动到的共享文件只有两处：**标题页加了并排的一个按钮**、**`ui/panel.ts` 加了一个可选的 `opsHtml` 字段**（不传就走原默认文案）。原版肉鸽的代码一个字节都没改。
@@ -36,22 +36,22 @@
 
 | 文件 | 行数* | 职责 |
 |---|---|---|
-| `src/roguelike/entry.ts` | 16 | 地址入口：**只有带 `?rogue` 才挂载**，平时一个模块都不加载 |
-| `src/roguelike/mount.ts` | 72 | 挂载点：藏主界面、建根节点、拦两个全局快捷键、退出回标题 |
-| `src/roguelike/app.ts` | 1091 | 界面与流程：开局 → 层地图 → 房间（事件/商店/营地）→ 战斗 → 结算；局外检视栏 |
-| `src/roguelike/run.ts` | 1559 | 纯逻辑：房间图生成、效果结算、跨层推进、敌人编成（不碰 DOM） |
-| `src/roguelike/data.ts` | 1086 | 全部内容表：方略 / 四种世界 / 18 事件 / 10 藏品 / 8 决议 / 休整池；**兵池由 `packs.ts` 现算** |
-| `src/roguelike/packs.ts` | 380 | **扩展接入层**：28 个包的定性（`PACK_PLANS`）、`poolOf` 兵池现算、`packsForUnit` 前置闭包、开局可选包 |
-| `src/roguelike/battle.ts` | 1133 | **与规则层唯一的适配层**：把一关翻成 `GameState`，打完翻回来 |
-| `src/roguelike/battle-screen.ts` | 851 | 战斗屏：**复用战役模式的面板/资源条/攻击预览/缩放**，只写肉鸽自己的选择、强制模式、外人卡、守城波次与 AI 循环 |
-| `src/roguelike/types.ts` | 279 | 数据形状 |
+| `src/roguelike/entry.ts` | 21 | 地址入口：**只有带 `?rogue` 才挂载**，平时一个模块都不加载 |
+| `src/roguelike/mount.ts` | 75 | 挂载点：藏主界面、建根节点、拦两个全局快捷键、退出回标题 |
+| `src/roguelike/app.ts` | 1224 | 界面与流程：开局 → 层地图 → 房间（事件/商店/营地）→ 战斗 → 结算；局外检视栏 |
+| `src/roguelike/run.ts` | 2470 | 纯逻辑：房间图生成、效果结算、跨层推进、敌人编成（不碰 DOM） |
+| `src/roguelike/data.ts` | 1360 | 全部内容表：方略 / 四种世界 / 事件 / 藏品 / 决议 / 休整池；**兵池由 `packs.ts` 现算** |
+| `src/roguelike/packs.ts` | 634 | **扩展接入层**：28 个包的定性（`PACK_PLANS`）、`poolOf` 兵池现算、`packsForUnit` 前置闭包、开局可选包 |
+| `src/roguelike/battle.ts` | 1316 | **与规则层唯一的适配层**：把一关翻成 `GameState`，打完翻回来 |
+| `src/roguelike/battle-screen.ts` | 1682 | 战斗屏：**复用战役模式的面板/资源条/攻击预览/缩放**，只写肉鸽自己的选择、强制模式、外人卡、守城波次与 AI 循环 |
+| `src/roguelike/types.ts` | 418 | 数据形状 |
 | `src/roguelike/save.ts` | 364 | **局内存档**：`RunState` + 随机流状态，读写/校验/版本/摘要 |
-| `src/roguelike/rng.ts` | 44 | 可复现随机（mulberry32） |
-| `src/roguelike/rogue.css` | 950 | 样式，全部 `rg-` 前缀，不与本体类名冲突 |
-| `scripts/rogue-smoke.ts` | 894 | 无头冒烟：房间图 / 流程推进 / 真打一场 |
-| `scripts/rogue-ui-smoke.ts` | 338 | jsdom 界面冒烟：开局 → 战斗 → 认输 → 结算 → 再走三层 |
+| `src/roguelike/rng.ts` | 52 | 可复现随机（mulberry32） |
+| `src/roguelike/rogue.css` | 1485 | 样式，全部 `rg-` 前缀，不与本体类名冲突 |
+| `scripts/rogue-smoke.ts` | 1658 | 无头冒烟：房间图 / 流程推进 / 真打一场 |
+| `scripts/rogue-ui-smoke.ts` | 777 | jsdom 界面冒烟：开局 → 战斗 → 认输 → 结算 → 再走三层 |
 
-\* 行数随迭代增长，这里记的是 2026-11-26 的值（初版那张表已经过时）。
+\* 行数随迭代增长，这里记的是 2026-12-27 的值（每次大改后顺手重跑 `wc -l`）。
 
 没有新增依赖，没有改 `package.json`，没有改任何既有脚本，**`src/main.ts` 与原版肉鸽模块仍然一个字节没动**。
 但「完全不碰 `src/core`」这句话到后面不成立了，两处**只增不改**的核心改动要如实记上：
