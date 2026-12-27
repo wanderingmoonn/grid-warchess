@@ -288,6 +288,16 @@ export type LevelDo =
   /** 刷兵：不看钱、不看产线，只看"这一格站不站得住"*/
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
   /**
+   * **把物品摆到地上**（2026-12-27 用户：关卡放物品做成通用动作，不要每关写特例）。
+   *
+   * 和 `spawn` 对称：不归谁所有、不看钱，只看坐标；落到 `state.drops`（`item:<id>`），
+   * 谁走过去谁就能捡（普通对局已有拾取入口）。`items` 的 id 必须是已知物品
+   * （`itemDefOf` 查得到；查不到校验直接报错）。
+   *
+   * 典型用法：开局在地上摆一把法棍、几瓶药；事件里定时"补给到了"。
+   */
+  | { kind: 'drop'; items: Array<{ id: string; x: number; y: number }> }
+  /**
    * **只进战报，不挡屏**（2026-12-06，取代原来的 `say`）。
    *
    * 用它的情况：这一句"看到更好、错过也不影响"——
@@ -4085,6 +4095,30 @@ function normalizeDo(
     const units = normUnits(a.units, `事件「${id}」刷的兵`, map, new Set(), errors);
     if (units.length === 0) return undefined;
     return { kind: 'spawn', owner, units };
+  }
+
+  if (kind === 'drop') {
+    if (!Array.isArray(a.items) || a.items.length === 0) {
+      errors.push(`事件「${id}」的 drop 要写 items（[{id, x, y}, …]）`);
+      return undefined;
+    }
+    const out: Array<{ id: string; x: number; y: number }> = [];
+    for (const raw of a.items as unknown[]) {
+      const it = (raw ?? {}) as Record<string, unknown>;
+      const iid = typeof it.id === 'string' ? it.id.trim() : '';
+      if (!iid || !itemDefOf(iid)) {
+        errors.push(`事件「${id}」的 drop 写了一个不认识的物品「${String(it.id)}」`);
+        return undefined;
+      }
+      const x = Number(it.x);
+      const y = Number(it.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= map.w || y >= map.h) {
+        errors.push(`事件「${id}」的 drop 物品「${iid}」坐标 (${String(it.x)}, ${String(it.y)}) 在棋盘外`);
+        return undefined;
+      }
+      out.push({ id: iid, x, y });
+    }
+    return { kind: 'drop', items: out };
   }
 
   /*

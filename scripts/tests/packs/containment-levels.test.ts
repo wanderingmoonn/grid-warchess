@@ -88,6 +88,15 @@ function run() {
     assert.ok(flat.includes('s'), '有浅滩渡口');
   });
 
+  test('关卡「放物品」是通用动作：事件 drop 把物品摆到地上，容-2 的法棍由它摆出（不是关卡特例）', () => {
+    /* 2026-12-27 用户：关卡放物品做成通用动作，不要每关写特例。 */
+    const lv = levelById('level:containment-02-wax');
+    assert.ok(lv!.events?.some((e) => e.do.some((a) => a.kind === 'drop')), '容-2 用 drop 事件摆法棍');
+    const s = fresh({ level: lv, expansionIds: ['containment'] });
+    assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette'), '法棍落在地上（drops）');
+    assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette' && d.x === 20 && d.y === 1), '法棍在东北角 (20,1)');
+  });
+
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
     const lv = levelById('level:containment-02-wax');
     const s = fresh({ level: lv, expansionIds: ['containment'] });

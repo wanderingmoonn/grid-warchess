@@ -7803,6 +7803,15 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
     s.aiAutoTurns = { ...(s.aiAutoTurns ?? {}), [act.seat]: act.turns };
     return;
   }
+  if (act.kind === 'drop') {
+    /* 2026-12-27：把物品摆到地上（通用关卡动作）。走 `state.drops`；`fromType: item:<id>` 的
+     * 东西靠近时能捡（普通对局的拾取入口已能读它）。不归谁、不看钱、不看产线。 */
+    s.drops = s.drops ?? [];
+    for (const it of act.items) {
+      s.drops.push({ x: it.x, y: it.y, fromType: `item:${it.id}` } as never);
+    }
+    return;
+  }
   if (act.kind === 'terrain') {
     applyTerrainEvent(s, act);
     return;

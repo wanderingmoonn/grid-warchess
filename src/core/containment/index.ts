@@ -42,8 +42,6 @@ import {
 import { SACRIFICE_POOL_MODULE, SACRIFICE_POOL_HOOKS } from './sacrifice-pool/index.ts';
 import { POTION_MODULE } from './potion/index.ts';
 import { BAGUETTE_MODULE } from './baguette/index.ts';
-import { BAGUETTE } from './baguette/data.ts';
-import { WAX_BAGUETTE_SPOT } from '../../levels/containment-02-wax.ts';
 import { CANDY_MODULE, settleCandyUpkeep } from './candy/index.ts';
 import {
   MASK_MODULE,
@@ -250,18 +248,6 @@ export const CONTAINMENT: Expansion = {
      * 每个收容物的 onTurnStart 都跑。
      * 以后哪个钩子被多个收容物共用，也照这个方式串起来（别用 `...A.hooks, ...B.hooks`）。
      */
-    /*
-     * 开局：容-2「蜡」在地上放一把法棍（东北角，离蜡像和玩家城都最远；要专门绕路去拿）。
-     * 只在这一关、且开着收容包时放（`onMatchStart` 只属于开局一次）。
-     */
-    onMatchStart: (c) => {
-      const lvId = c.state.config.level?.id;
-      if (lvId !== 'level:containment-02-wax') return;
-      if (c.state.drops?.some((d) => d.fromType === `item:${BAGUETTE}`)) return;
-      const s = c.state;
-      s.drops = s.drops ?? [];
-      s.drops.push({ x: WAX_BAGUETTE_SPOT.x, y: WAX_BAGUETTE_SPOT.y, fromType: `item:${BAGUETTE}` });
-    },
     onTurnStart: (c) => {
       /* 弹力球「物品落在地上 → 变成单位」：先把 drops 里的 item:bouncy-ball 转成球单位
        * （独立席位 @bouncy-ball 由 onUnitSpawned 认领；方向随机）。放在最前：

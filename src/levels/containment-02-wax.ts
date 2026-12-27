@@ -86,6 +86,18 @@ export const containment02Wax: LevelDef = {
       { type: 'wax-effigy', x: 16, y: 10, aiProfile: 'wax-spread', aiAutonomy: 1 },
     ],
   },
+  /*
+   * 法棍：通用「放物品」关卡动作（`drop`，2026-12-27 用户：关卡放物品做成通用动作）。
+   * 原来是在 `containment/index.ts` 的 onMatchStart 里按关卡 id 写特例塞进 drops 的——已删。
+   * 开局事件（turn at 1）把它摆到东北角 (20,1) 的地上，走近就能捡。
+   */
+  events: [
+    {
+      id: 'wax-baguette',
+      when: { kind: 'turn', at: 1 },
+      do: [{ kind: 'drop', items: [{ id: 'sharpest-baguette', x: WAX_BAGUETTE_SPOT.x, y: WAX_BAGUETTE_SPOT.y }] }],
+    },
+  ],
   goals: [{ kind: 'killTarget', seat: 'A', unitType: 'wax-effigy', label: '蜡像' }],
   challenges: [],
 };
