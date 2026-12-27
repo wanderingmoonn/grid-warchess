@@ -5,6 +5,7 @@ import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeS
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
+import { enterMemoScope, exitMemoScope } from '../../../src/core/memo.ts';
 import { nextUpgradeCost } from '../../../src/core/config.ts';
 // GameState 只在 nextTurn/unitOf 的签名里当类型用；@ts-nocheck 关掉了检查，
 // 但漏了真 import 的话，将来取消 nocheck 会一次冒出十几个报错。
@@ -1085,6 +1086,25 @@ export function run() {
       Math.round(13 * 1.1),
       '两个 +10% 仍然是 +10%——叠乘会让"多摆一座"变成乘法收益',
     );
+  });
+
+  test('批量寻路只复用减速来源，同兵不同落点、拆阵后的新局面都单独判距离', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const seal = place2(s, 'A', 'cultivation-seal-formation', 5, 5);
+    const foe = place2(s, 'B', 'militia', 7, 5);
+    const dismantled = { ...s, units: s.units.filter(u => u.id !== seal.id) };
+    enterMemoScope();
+    try {
+      assert.equal(movePower(s, foe), 1);
+      assert.equal(movePower(s, { ...foe, x: 9 }), 2);
+      assert.equal(movePower(dismantled, foe), 2);
+      assert.equal(movePower(s, foe), 1);
+    } finally {
+      exitMemoScope();
+    }
+    s.units = dismantled.units;
+    assert.equal(movePower(s, foe), 2);
   });
 
   test('封印阵：半径 3 内移动力减半向下取整，只剩 1 格会被完全封住', () => {

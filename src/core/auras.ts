@@ -403,6 +403,14 @@ export function allyAuraOf<K extends keyof AuraSpec>(
  * 留着（面板要显示"真元加成"这四个字）。
  */
 
+/** 多兵同时查路线时，施加迟缓、镇压的来源只找一次。距离仍按每个候选落点单独算。 */
+function movementAuraSources(s: GameState): Unit[] {
+  const cache = memoTable<Unit[]>('movement-aura-sources');
+  if (!cache) return s.units;
+  return memoByState(cache, s, () => s.units.filter(u =>
+    aurasOfUnit(s, u).some(a => a.foeMovePct !== undefined || a.foeMoveFlat !== undefined)));
+}
+
 /**
  * 盖在 unit 身上的**敌军移动力留存率**：取最小（最强的那个封锁），没有就是 1。
  *
@@ -410,7 +418,7 @@ export function allyAuraOf<K extends keyof AuraSpec>(
  */
 export function foeMovePctOf(s: GameState, unit: Unit): AuraSource {
   let best: AuraSource = { label: ATTR_LABELS.foeMovePct, value: 1, sourceId: '' };
-  for (const foe of s.units) {
+  for (const foe of movementAuraSources(s)) {
     if (foe.owner === unit.owner) continue;
     const gap = distBetweenUnits(s, foe, unit);
     for (const a of aurasOfUnit(s, foe)) {
@@ -434,7 +442,7 @@ export function foeMovePctOf(s: GameState, unit: Unit): AuraSource {
  */
 export function foeMoveFlatOf(s: GameState, unit: Unit): AuraSource {
   let best: AuraSource = { label: ATTR_LABELS.foeMoveFlat, value: 0, sourceId: '' };
-  for (const foe of s.units) {
+  for (const foe of movementAuraSources(s)) {
     if (foe.owner === unit.owner) continue;
     const gap = distBetweenUnits(s, foe, unit);
     for (const a of aurasOfUnit(s, foe)) {
