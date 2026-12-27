@@ -71,9 +71,10 @@ export const containment02Wax: LevelDef = {
   seats: { count: 2, ai: ['B'] },
   /* 兵种来自「收容」扩展包（蜡像 / 法棍）：关卡强制开这个包 */
   expansions: { require: ['containment'] },
-  setup: { startEra: 3, firstSide: 'A' },
+  /* 2026-12-28 用户：时代 3 起步打三星太难，改时代 4 起步 */
+  setup: { startEra: 4, firstSide: 'A' },
   deploy: {
-    /* A 城开局给几个兵（会自己造兵；时代 3 起步） */
+    /* A 城开局给几个兵（会自己造兵；时代 4 起步） */
     A: [
       { type: 'musketeer', x: 2, y: 6 },
       { type: 'musketeer', x: 2, y: 7 },

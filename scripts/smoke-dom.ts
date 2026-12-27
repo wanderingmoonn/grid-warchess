@@ -14629,6 +14629,44 @@ check('困难详情弹层里有「重新开始」：挑战失败时不用等打�
   assert.equal(info.querySelector('[data-act="restart-challenge"]'), null, '没有困难挑战就不该有「重新开始」');
 });
 
+await checkAsync('容-2「蜡」：轮到蜡像 AI 时，不必点任何格子它也会自己把这一手走完', async () => {
+  /*
+   * 2026-12-28 用户报：容-2 的蜡像 AI 每走一步都要玩家点一下格子才动（开 ?debug=1 反而正常）。
+   * 这条把它钉住：带历史回合的局面（蜡像已经增殖过）开机、轮到蜡像席，
+   * 不做任何点击，只等时间过去，AI 必须自己走完并把回合交回给玩家。
+   * 同时用 __aiLoopState 确认 AI 循环确实在跑并在合理时间内落回（没有半路消失）。
+   */
+  let st = createMatch(
+    { ...DEFAULT_CONFIG, level: levelById('level:containment-02-wax')!, expansionIds: ['containment'] }, 12345,
+  );
+  for (let i = 0; i < 13; i += 1) {
+    const r = applyAction(st, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    st = r.state;
+  }
+  assert.equal(st.current, '@wax-effigy', '走完 13 次行动后该轮到蜡像席');
+  assert.ok(st.units.filter((u) => u.type === 'wax-effigy').length >= 4, '蜡像已经增殖过');
+  const w = bootWith(st);
+  try {
+    const d = w.document;
+    let handedBack = false;
+    let sawRunning = false;
+    for (let i = 0; i < 160; i += 1) {
+      await wait(100);
+      const chip = d.querySelector('.turn-chip')?.textContent ?? '';
+      const loop = (w as unknown as { __aiLoopState?: () => { running: boolean } }).__aiLoopState?.();
+      if (loop?.running) sawRunning = true;
+      // 蜡像回合结束的标志：结束回合按钮重新可点（或轮次涨了一轮以上且按钮 enabled）
+      const endBtn = d.querySelector<HTMLButtonElement>('[data-act="end-turn"]');
+      if (i > 3 && endBtn && !endBtn.disabled && /第 \d+ 回合/.test(chip)) { handedBack = true; break; }
+    }
+    assert.equal(handedBack, true, '蜡像 AI 应该自己走完这一手、把回合交回玩家（不需要点格子）');
+    assert.equal(sawRunning, true, 'AI 循环应该真的跑起来');
+  } finally {
+    w.close();
+  }
+});
+
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
   click('[data-tab="editor"]');
   const ids = [...doc.querySelectorAll<HTMLElement>('[data-level]')].map((el) => el.dataset.level);

@@ -78,11 +78,11 @@ function run() {
     assert.notEqual(st.aiControl?.A, true, 'A 的 AI 托管被收回');
   });
 
-  test('第 2 关「蜡」：地图放大（22×16）、有河与浅滩渡口、时代 3 起步', () => {
+  test('第 2 关「蜡」：地图放大（22×16）、有河与浅滩渡口、时代 4 起步', () => {
     const lv = levelById('level:containment-02-wax');
     assert.equal(lv!.map.w, 22);
     assert.equal(lv!.map.h, 16);
-    assert.equal(lv!.setup?.startEra, 3);
+    assert.equal(lv!.setup?.startEra, 4);
     const flat = lv!.map.rows.join('');
     assert.ok(flat.includes('~'), '有河（水）');
     assert.ok(flat.includes('s'), '有浅滩渡口');

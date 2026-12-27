@@ -2024,6 +2024,7 @@ function renderDebugHud(): void {
     `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${roomSession.pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
+    `aiLoop running=${aiLoopState.running} token=${aiLoopState.token} settled=${aiLoopState.settledCount} since=${aiLoopState.startedAt ? Math.round((Date.now() - aiLoopState.startedAt) / 1000) + 's' : '-'} aiTrace.len=${aiTrace.length}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
     `快照=${lastSnapUpdated ? `${Math.round((Date.now() - Date.parse(lastSnapUpdated)) / 1000)}秒前` : '-'}` +
       ` 拉取=${lastSnapAt ? `${Math.round((Date.now() - lastSnapAt) / 1000)}秒前` : '-'} 远端=${lastSnapHead || '-'}`,
@@ -7280,6 +7281,17 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 /** 测试服调试开关：冻结敌方 AI，开启后轮到 AI 席位时自动秒过回合（正式服恒为 false）。 */
 let betaAiFrozen = false;
 
+/*
+ * 2026-12-28 用户报：容-2「蜡」轮到蜡像 AI 时，每一步都要点一下格子才会动（开 ?debug=1 反而正常）。
+ * 这类只在真实浏览器里出现的"停一步"最难查，所以在循环旁边留一个只读的活状态：
+ * 最近一次 runAiLoop 的 token、是否在跑、以及它的 Promise 有没有 settled。
+ * `?aitrace=1` 时写进 debug-hud，方便截图；`__aiLoopState` 给回归测试读。
+ */
+let aiLoopState: { token: number; running: boolean; settledCount: number; startedAt: number } = {
+  token: 0, running: false, settledCount: 0, startedAt: 0,
+};
+(window as unknown as { __aiLoopState?: () => typeof aiLoopState }).__aiLoopState = () => ({ ...aiLoopState });
+
 async function runAiLoop(): Promise<void> {
   if (replay) return;
   if (room) {
@@ -7289,6 +7301,21 @@ async function runAiLoop(): Promise<void> {
   const token = invalidateAiRun();
   aiLog(`loop+ token=${token} cur=${state.current}`);
   clearSelection();
+  /* 活状态（见上方注释）：先记上，函数无论怎么 return 都在 finally 里落回 */
+  const loopInfo = aiLoopState;
+  loopInfo.token = token;
+  loopInfo.running = true;
+  loopInfo.startedAt = Date.now();
+  try {
+    await runAiLoopInner(token);
+  } finally {
+    if (loopInfo.token === token) loopInfo.running = false;
+    loopInfo.settledCount += 1;
+    aiLog(`loop-settled token=${token}/${aiToken} running=${loopInfo.running} cur=${state.current}`);
+  }
+}
+
+async function runAiLoopInner(token: number): Promise<void> {
 
   /*
    * 观战位**不在本地跑 AI**（2026-11-16）。
@@ -7424,8 +7451,16 @@ async function runAiTurn(
     ...overrides,
   };
   const delay = delayOverride ?? AI_SPEED_MS[aiSpeed] ?? 70;
-  const alive = () =>
-    token === aiToken && !aiPaused && !state.winner && state.current === player;
+  /*
+   * 排查 AI 卡住用的临时日志：`?aitrace=1` 才写控制台（2026-12-28）。
+   * 记下每一步的等待、以及异步回来后 alive() 为什么不算数。
+   */
+  const traceOn = typeof location !== 'undefined' && new URLSearchParams(location.search).has('aitrace');
+  const alive = () => {
+    const ok = token === aiToken && !aiPaused && !state.winner && state.current === player;
+    if (!ok && traceOn) console.log(`[aitrace] exit token=${token}/${aiToken} paused=${aiPaused} winner=${state.winner ?? '-'} current=${state.current} player=${player}`);
+    return ok;
+  };
   /*
    * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出来）：
    * 这个函数里每一处「alive() 不成立就 return」以前都是静默的——玩家只看到
@@ -7658,6 +7693,7 @@ async function runAiTurn(
 
     // 关键：即使 0ms 也要 await。同步跑完一整回合会把主线程占死，
     // 那段时间里按钮点不动、暂停按不下去——"AI 一快，界面就死了"。
+    if (traceOn) console.log(`[aitrace] step ${stepsRun} applied=${applied} delay=${delay} attackMs=${attackMs} action=${action.type} wait=${Math.max(delay, attackMs)}`);
     await sleep(Math.max(delay, attackMs));
   }
 
