@@ -10,7 +10,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from './support.ts';
-import { visionLineCells } from '../../src/core/sight.ts';
+import { visionCircleCells, visionLineCells } from '../../src/core/sight.ts';
 import { boardOf, EARTH, idxOn } from '../../src/core/board.ts';
 import { visibleTilesOn, canSeeTile, tileVisibleTo, refreshMemory, applyAction, attackableTargets } from '../../src/core/rules.ts';
 
@@ -157,6 +157,21 @@ export function run() {
     assert.equal(visible(s, 5, 6), true, '别的地方不受影响');
   });
 
+  test('侦察新格等于完整视野扣除已见格，已见的遮挡物仍能挡住后方', () => {
+    const s = flatScene();
+    place2(s, 'B', 'tower', 5, 4);
+    place2(s, 'A', 'militia', 4, 5);
+    at(s, 6, 5).terrain = 'hill';
+    const seen = new Set([idxOn(s, EARTH, 5, 4), idxOn(s, EARTH, 5, 5), idxOn(s, EARTH, 4, 5)]);
+    const blockers = s.units.filter(u => s.unitTypes[u.type].blocksVision);
+    const source = { board: EARTH, x: 5, y: 5, r: 3 };
+    for (const [air, sense] of [[false, false], [true, false], [false, true]]) {
+      const full = visionCircleCells(s, source, air, sense);
+      const fresh = visionCircleCells(s, source, air, sense, { seen, blockers });
+      assert.deepEqual(fresh, full.filter(p => !seen.has(idxOn(s, EARTH, p.x, p.y))));
+      assert.equal(fresh.some(p => p.x === 5 && p.y === 3), air || sense);
+    }
+  });
   test('没写 blocksVision 的单位不挡视线', () => {
     const s = flatScene();
     place2(s, 'B', 'scout', 5, 4);

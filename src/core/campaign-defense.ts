@@ -6,7 +6,7 @@ import {
   attacksPerTurn, canSiegeAt, cityTiles, damageToCity, incomeOf, isActiveCity, isArmed,
   rebuildCost, rebuiltCityHp, sameTeam, underConstruction,
 } from './rules.ts';
-import type { City, GameState, PlayerId } from './types.ts';
+import type { City, GameState, PlayerId, Unit } from './types.ts';
 
 export interface CityBudget {
   label: string;
@@ -73,6 +73,29 @@ export function cityBudget(view: PlayerView, me: PlayerId, preferred?: City, upg
   return { ...common, ruined: false, income, loss: incomeOf(before, me) - income, balance: gold + income - cost };
 }
 
+/** 玩家提示和电脑掩护用同一份视野、同一套城墙占地及单发伤害规则。 */
+export function visibleCityFire(
+  view: PlayerView, me: PlayerId, site: City,
+  seen: ReadonlySet<number> = new Set(view.visibleByBoard[EARTH]),
+): { unit: Unit; damage: number }[] {
+  const s = view.state;
+  const hp = rebuiltCityHp(s, site, me);
+  const city = { ...site, owner: me, ruined: false, hp, formerOwner: undefined };
+  const ready = { ...s, cities: s.cities.map(c => c.id === site.id ? city : c) };
+  const tiles = cityTiles(city);
+  const fire: { unit: Unit; damage: number }[] = [];
+  for (const u of s.units) {
+    if (u.hp <= 0 || boardIdOf(u) !== EARTH || sameTeam(s, me, u.owner) ||
+        (s.fog && !seen.has(idxOn(s, EARTH, u.x, u.y))) || underConstruction(u) || !isArmed(s, u)) continue;
+    const attacker = { ...u, acted: false, moved: false, attacksLeft: attacksPerTurn(s, u) };
+    if (!attacker.attacksLeft || !tiles.some(t => canSiegeAt(ready, attacker, city, t.x, t.y))) continue;
+    const damage = damageToCity(attacker, city, ready);
+    if (damage <= 0) continue;
+    fire.push({ unit: u, damage });
+  }
+  return fire;
+}
+
 /** 只估算眼前敌人从当前格各打一次的直击伤害。上轮已出手不影响下轮覆盖。 */
 export function rebuildPreview(view: PlayerView, me: PlayerId, site: City): RebuildPreview | undefined {
   const s = view.state;
@@ -81,19 +104,9 @@ export function rebuildPreview(view: PlayerView, me: PlayerId, site: City): Rebu
   if (!knownSite(view, site, seen) || !site.ruined) return;
   const cost = rebuildCost(site);
   const hp = rebuiltCityHp(s, site, me);
-  const city = { ...site, owner: me, ruined: false, hp, formerOwner: undefined };
-  const ready = { ...s, cities: s.cities.map(c => c.id === site.id ? city : c) };
-  const tiles = cityTiles(city);
-  const fire: RebuildPreview['fire'] = [];
-  for (const u of s.units) {
-    if (u.hp <= 0 || boardIdOf(u) !== EARTH || sameTeam(s, me, u.owner) ||
-        (s.fog && !seen.has(idxOn(s, EARTH, u.x, u.y))) || underConstruction(u) || !isArmed(s, u)) continue;
-    const attacker = { ...u, acted: false, moved: false, attacksLeft: attacksPerTurn(s, u) };
-    if (!attacker.attacksLeft || !tiles.some(t => canSiegeAt(ready, attacker, city, t.x, t.y))) continue;
-    const damage = damageToCity(attacker, city, ready);
-    if (damage <= 0) continue;
-    fire.push({ x: u.x, y: u.y, label: s.unitTypes[u.type]!.name + ' ' + gridLabel(u.x, u.y), damage });
-  }
+  const fire = visibleCityFire(view, me, site, seen).map(({ unit: u, damage }) => ({
+    x: u.x, y: u.y, label: s.unitTypes[u.type]!.name + ' ' + gridLabel(u.x, u.y), damage,
+  }));
   fire.sort((a, b) => b.damage - a.damage);
   const fog = s.fog && seen.size < boardOf(s, EARTH).tiles.length;
   return { cost, balance: s.players[me].gold - cost, hp, maxHp: site.maxHp, fire, fog };

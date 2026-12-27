@@ -146,6 +146,7 @@ import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
+import { noteSurvey, prepareRebuild } from './ai-recovery.ts';
 import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
 import { skillDeclOf } from './skill-decl.ts';
 import {
@@ -9963,6 +9964,9 @@ function aiNextActionCoreInner(
    */
   // 开火闸门由 `DECISIVE_PLAN` 给（`holdFire`），不再是这里临时算的一个布尔
   const mayAttack = strategist.mayAttack(s, me) && !fields.holdFire;
+  const survey = depth === 0 && fields.checkMarch && hasCity && mayAttack
+    ? prepareRebuild(playerViewNow, fields.tactical, candidates, claimedIdleIds(view), rejected, mood.abandonedCityId)
+    : undefined;
   for (let i=candidates.length-1;i>=0;i--) {
     const action=candidates[i]!.action;
     if (!mayAttack && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
@@ -10114,6 +10118,7 @@ function aiNextActionCoreInner(
   if (depth === 0) {
     noteRetreat(s, view, fields.tactical, best.c.action);
     if (fields.checkMarch) noteMarch(s, best.c.action);
+    noteSurvey(s, survey, best.c.action);
   }
   return best.c.action;
 }

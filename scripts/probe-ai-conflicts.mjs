@@ -1,6 +1,7 @@
 /**
  * node --experimental-strip-types scripts/probe-ai-conflicts.mjs
  * 默认复跑 H11 和 F13。加 --all 复跑 24 个种子 × 两套规则 × 两种先手。
+ * --new-maps 单独检查另 12 个种子。--recovery 只跑第三阶段的四个重建案例。
  * 首座原城被原主收复后，等原主再次行动才计是否守住。终局或达到上限时单列。
  * 每个样本双方都用中级脚本。异常计数用于定位，不把战术性断桥、撤退自动判为错误。
  */
@@ -16,27 +17,48 @@ function inspect(seed, firstSide, river) {
     aiBrain: 'script', aiSeats: ['A', 'B'], firstSide, ...(river ? { campaignV2: true } : {}),
   };
   const actions = [];
-  finishGame(createMatch(config, seed), actions, 120, aiNextAction);
+  // 重放动作不会重建 AI 内部记忆。决策时标记侦察，在重放中只统计真正执行的动作。
+  const surveys = new Set();
+  finishGame(createMatch(config, seed), actions, 120, (state, budget, rejected) => {
+    const me = state.current;
+    const last = state.aiFocus?.[me]?.surveyed;
+    const count = last?.turn === state.turn ? last.sites.length : 0;
+    const action = aiNextAction(state, budget, rejected);
+    const now = state.aiFocus?.[me]?.surveyed;
+    // 上一次动作被拒时，下一个候选仍然占同一个序号。
+    surveys.delete(actions.length);
+    if (now?.turn === state.turn && now.sites.length > count) {
+      assert.equal(action?.type, 'MOVE');
+      assert.equal(new Set(now.sites).size, now.sites.length);
+      surveys.add(actions.length);
+    }
+    return action;
+  });
   // 只按规则重放实际行动，避免读取后续决策改变过的记忆或依赖本地推演缓存。
   let s = createMatch(config, seed);
   const result = {
     seed, firstSide, river, orders: 0, builds: 0, destroy: 0, noMove: 0, deck: 0,
     back: 0, ping: 0, repeatedRebuild: 0, reversals: [],
-    fallen: 0, reclaimed: 0, held: 0, lostAgain: 0, unobserved: 0,
+    fallen: 0, reclaimed: 0, held: 0, heldThree: 0, lostAgain: 0, unobserved: 0, rebuilds: 0, surveys: 0,
   };
   let home;
   const bridges = new Map(), lastMove = new Map(), repairs = new Map();
   let moves = 0;
-  for (const { by, ...a } of actions) {
+  for (const [index, { by, ...a }] of actions.entries()) {
     assert.equal(s.current, by);
     const step = applyAction(s, a);
     assert.ok(step.ok, step.reason);
     const next = step.state;
     // 在下一次行动开始时读城防。先记录再操作，避免把第二次抢回误当成一直守住。
-    if (result.unobserved && by === home.owner && s.round > home.rebuilt) {
+    if (home && by === home.owner && s.round === home.watch) {
       const held = s.cities.some(c => c.id === home.id && c.owner === home.owner && !c.ruined);
-      result[held ? 'held' : 'lostAgain']++;
-      result.unobserved = 0;
+      if (result.unobserved) {
+        result[held ? 'held' : 'lostAgain']++;
+        result.unobserved = 0;
+      }
+      // 中途再次失守即停止计数，不能把重新夺回的城算成连续持有。
+      if (held && s.round === home.rebuilt + 3) result.heldThree++;
+      home.watch = held && !result.heldThree ? s.round + 1 : undefined;
     }
     if (!home) {
       const lost = s.cities.find(c => c.owner && c.owner === c.originOwner && !c.ruined &&
@@ -67,8 +89,10 @@ function inspect(seed, firstSide, river) {
       }
     }
     if (a.type === 'REBUILD') {
+      result.rebuilds++;
       if (!result.reclaimed && home?.id === a.cityId && home.owner === by) {
         home.rebuilt = s.round;
+        home.watch = s.round + 1;
         result.reclaimed++;
         result.unobserved++;
       }
@@ -77,6 +101,7 @@ function inspect(seed, firstSide, river) {
       repairs.set(city, s.round);
     }
     if (a.type === 'MOVE') {
+      if (surveys.has(index)) result.surveys++;
       moves++;
       const u = s.units.find((x) => x.id === a.unitId);
       const v = next.units.find((x) => x.id === a.unitId);
@@ -96,12 +121,17 @@ function inspect(seed, firstSide, river) {
     s = next;
   }
   assert.equal(result.held + result.lostAgain + result.unobserved, result.reclaimed);
+  assert.ok(result.heldThree <= result.held);
   return result;
 }
 
-const cases = process.argv.includes('--all')
-  ? Array.from({ length: 24 }, (_, i) => 122701 + i).flatMap((seed) =>
-    ['A', 'B'].flatMap((side) => [false, true].map((river) => [seed, side, river])))
+function series(start, length) {
+  return Array.from({ length }, (_, i) => start + i).flatMap((seed) =>
+    ['A', 'B'].flatMap((side) => [false, true].map((river) => [seed, side, river])));
+}
+const cases = process.argv.includes('--all') ? series(122701, 24)
+  : process.argv.includes('--new-maps') ? series(123101, 12)
+  : process.argv.includes('--recovery') ? [[122716, 'A', false], [122721, 'A', true], [122723, 'B', true], [122701, 'A', true]]
   : [[122710, 'B', true], [122720, 'B', false]];
 const totals = {};
 for (const args of cases) {

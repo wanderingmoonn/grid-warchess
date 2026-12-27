@@ -2514,6 +2514,8 @@ export interface AiFocus {
     /** 撤退时看见的射手格号，旧档只有 id。 */
     origins?: Record<string, number>;
   }>;
+  /** 每个城址一轮最多主动派出一支侦察队。未选中的候选不占用名额。 */
+  surveyed?: { turn: number; sites: string[] };
   /** 上一次下达付费重建的时间。以城址为键，同一城反复失守时只保留最近一次。 */
   rebuilds?: Record<string, { turn: number; round: number }>;
   /** 本轮已决定的换兵。仅在旧兵确实离场后兑现，跨回合失效。 */
