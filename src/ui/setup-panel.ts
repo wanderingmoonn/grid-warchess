@@ -486,6 +486,13 @@ export function openSetupPanel(
     mask.className = 'modal-mask';
     mask.dataset.bgmOverlay = 'setup';
 
+    const onBetaProgressChanged = () => {
+      if (!alive) return;
+      if (tab === 'expedition' && unmountExpedition) return;
+      paint();
+    };
+    window.addEventListener('warchess:beta-progress-changed', onBetaProgressChanged);
+
     const close = (result: SetupChoice) => {
       /*
        * 记住"从哪一栏开出来的"（2026-12-06）。
@@ -495,6 +502,7 @@ export function openSetupPanel(
        */
       if (result && typeof result !== 'string') saveLastTab(tab);
       alive = false;
+      window.removeEventListener('warchess:beta-progress-changed', onBetaProgressChanged);
       unmountExpedition?.();
       unmountExpedition = null;
       mask.remove();

@@ -8,6 +8,7 @@
 import { openingObjective } from './core/level-objective.ts';
 import { installBetaStorageIsolation } from './core/beta-storage.ts';
 import { isBetaChannel } from './core/channel.ts';
+import { notifyBetaDevtools, registerMainBetaBridge } from './ui/beta-devtools-bridge.ts';
 installBetaStorageIsolation();
 if (isBetaChannel() && typeof document !== 'undefined') {
   document.title = '【测试服】时代与回旋镖 · 内部预览';
@@ -28,9 +29,9 @@ import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.
 
 import { holdOf } from './core/carry.ts';
 import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
-import { coversTile, skillsOf } from './core/query.ts';
+import { coversTile, skillsOf, underConstruction } from './core/query.ts';
 import { isProducer } from './core/produce.ts';
-import { activeExpansions, isKnownRuleId } from './core/expansions.ts';
+import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
 import {
@@ -46,7 +47,9 @@ import {
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
-import { CITY, CONFIG, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
+import { CITY, CONFIG, eraDef, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
+import { GOLD, RESOURCES, resourceName } from './core/resources.ts';
+import { devicesOf, isArmorFrame, patchArmorState } from './core/armor.ts';
 import { allLevels, applyLevelToConfig, levelById, validateLevel } from './core/level.ts';
 import { loadUserLevels } from './core/userLevels.ts';
 import {
@@ -54,7 +57,7 @@ import {
   restartRun,
   type RunState,
 } from './core/roguelike/run-state.ts';
-import { initRunner, keepPlaying, updateActiveRaid, deployRosterAtCity, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
+import { initRunner, keepPlaying, MIN_EVAC_TURN, updateActiveRaid, deployRosterAtCity, onPlayerEndTurn, settleStage, type RunnerSnapshot } from './core/roguelike/runner.ts';
 import { pickUpItemDrops, pickUpFloorItemAt, isItemDrop } from './core/item-actions.ts';
 import { discardUnitGearSlot, pickupFloorDrop, tickRaidEscalation, evacReadiness, type RaidLootEvent } from './core/roguelike/runner.ts';
 import { SLICE_STAGES, stageAt } from './core/roguelike/stages.ts';
@@ -109,6 +112,7 @@ import {
   canMove,
   cityAt,
   cityById,
+  cityDefenseAfterUpgrade,
   citiesOf,
   cityTiles,
   cityName,
@@ -118,6 +122,7 @@ import {
   eggSpots,
   heroBlocked,
   activeSkillsOf,
+  maxHpOf,
   hasQuit,
   incomeOf,
   unitLayer,
@@ -2590,6 +2595,7 @@ function render(): void {
    */
   if (!replay && !watching() && !closeTitle && !tutorial.tutorialOn() &&
       !campaignBriefingOverlay.isOpen()) maybeShowStoryCard();
+  if (isBetaChannel()) notifyBetaDevtools();
 }
 
 /**
@@ -6960,6 +6966,9 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
  * 双 AI 观战时 A 走完接 B、B 走完接 A，所以必须是循环而不是"走一方就收工"。
  * 每一轮都检查令牌：玩家点了"收回操作权"，旧循环必须在下一步之前认出自己已经作废。
  */
+/** 测试服调试开关：冻结敌方 AI，开启后轮到 AI 席位时自动秒过回合（正式服恒为 false）。 */
+let betaAiFrozen = false;
+
 async function runAiLoop(): Promise<void> {
   if (replay) return;
   if (room) {
@@ -6995,11 +7004,23 @@ async function runAiLoop(): Promise<void> {
   let loops = 0;
   while (token === aiToken && !state.winner && !aiPaused && isAiSide(state, state.current)) {
     loops += 1;
+    if (betaAiFrozen && isBetaChannel() && !room) {
+      const prev = state;
+      const skipped = applyAction(state, { type: 'END_TURN' });
+      if (!skipped.ok) break;
+      state = skipped.state;
+      cachedView = null;
+      refreshMemory(state);
+      if (activeRogueStage()) {
+        rogueAfterAction(prev, state);
+      }
+      continue;
+    }
     await runAiTurn(token);
   }
 
   if (token !== aiToken) return;
-  if (!state.winner && activity() === before) {
+  if (!state.winner && !betaAiFrozen && activity() === before) {
     const aiSideSeat = (state.config.aiSeats ?? []).find((p) =>
       state.units.some((u) => u.owner === p),
     ) ?? state.current;
@@ -7996,7 +8017,13 @@ function expeditionSession(profile: RogueProfile) {
     expected = JSON.stringify(fresh.profile);
     return fresh.profile;
   }
-  return { current, change };
+  function reload() {
+    const fresh = readRogueProgress();
+    if (!fresh || fresh.run) return null;
+    expected = JSON.stringify(fresh.profile);
+    return fresh.profile;
+  }
+  return { current, change, reload };
 }
 
 function openExpeditionBase(
@@ -8008,7 +8035,7 @@ function openExpeditionBase(
     if (ok) embedded?.entered();
     return ok;
   }
-  const { current, change } = expeditionSession(profile);
+  const { current, change, reload } = expeditionSession(profile);
   return openBase({
     host: embedded?.host,
     configure: embedded?.configure,
@@ -8016,6 +8043,7 @@ function openExpeditionBase(
     onHardReset: () => leaveOnSuccess(!!current() && hardResetRogue()),
     profile,
     change,
+    reload,
     start: (id, squad) => leaveOnSuccess(!!current() && startZoneRaid(id, squad)),
     exportCode: () => exportRogueCode(loadRogueProgress(localStorage)),
     replace(target) {
@@ -11988,6 +12016,353 @@ if (new URLSearchParams(location.search).has('admin')) {
     if (!pageSignal.aborted) openAdminPanel({ onPlay: playtestLevel });
   }).catch(() => {
     if (!pageSignal.aborted) toast('审核台加载失败，请重试');
+  });
+}
+
+/*
+ * 测试服专属调试台（仅 `__APP_CHANNEL__ === 'beta'` 编译期保留）。
+ * 正式服构建时 Vite 将 `__APP_CHANNEL__` 替换为 `"prod"`，Rollup 彻底剔除整个分支与异步分片。
+ */
+if (typeof __APP_CHANNEL__ === 'string' && __APP_CHANNEL__ === 'beta') {
+  const seatForCheat = (): PlayerId => me() ?? state.current;
+  const commitBetaMutation = (): void => {
+    cachedView = null;
+    refreshMemory(state);
+    refreshSelection();
+    boardViewport.markBoardDirty();
+    if (!room) persistMatch();
+    render();
+  };
+  const guardLocal = (): string | null => {
+    if (room) return '联机房间内已禁止局内修改';
+    if (replay) return '复盘模式下无法修改局面';
+    return null;
+  };
+
+  const activeExtraResourceIds = (): Array<{ id: string; name: string }> => {
+    const ids = new Set<string>();
+    for (const exp of activeExpansions(state)) {
+      for (const def of exp.resources ?? []) {
+        if (def.id !== GOLD) ids.add(def.id);
+      }
+    }
+    const p = state.players[seatForCheat()];
+    for (const k of Object.keys(p?.res ?? {})) {
+      if (k !== GOLD) ids.add(k);
+    }
+    for (const r of RESOURCES) {
+      if (r.id !== GOLD && (p?.res?.[r.id] ?? 0) !== 0) ids.add(r.id);
+    }
+    return [...ids].map((id) => ({ id, name: resourceName(id) }));
+  };
+
+  registerMainBetaBridge({
+    snapshot: () => {
+      const seat = seatForCheat();
+      const player = state.players[seat];
+      const extraRes = activeExtraResourceIds().map((r) => ({
+        id: r.id,
+        name: r.name,
+        value: player?.res?.[r.id] ?? 0,
+      }));
+      const sel = selectedUnit(state);
+      const selDef = sel ? state.unitTypes[sel.type] : undefined;
+      const ownCities = state.cities.filter((c) => c.owner === seat && !c.ruined);
+      const ownCityMaxEra = ownCities.reduce((m, c) => Math.max(m, c.era), 0);
+      const expStage = activeRogueStage() !== null;
+      const evac = expStage ? evacReadiness(state, rogueCtx().playerSeat) : null;
+      return {
+        turn: state.turn,
+        round: state.round ?? Math.ceil(state.turn / Math.max(1, seatsOf(state).length)),
+        current: state.current,
+        me: me(),
+        winner: state.winner ?? null,
+        fog: state.fog,
+        gold: player?.gold ?? 0,
+        resources: extraRes,
+        selectedUnit: sel && selDef
+          ? {
+              id: sel.id,
+              name: selDef.name,
+              owner: sel.owner,
+              hp: sel.hp,
+              maxHp: maxHpOf(state, sel),
+              underConstruction: underConstruction(sel),
+              isCultivator: isCultivatorDef(selDef),
+              rank: isCultivatorDef(selDef) ? getRank(sel) : 0,
+              isArmor: isArmorFrame(selDef),
+            }
+          : null,
+        ownCityMaxEra,
+        eraCeiling: eraCeilingOf(state),
+        onlineRoom: room !== null,
+        replay: replay !== null,
+        aiFrozen: betaAiFrozen,
+        expeditionStage: expStage,
+        chestsLeft: (state.chests ?? []).length,
+        evacReady: evac?.ok ?? false,
+        evacReason: evac?.reason ?? '',
+        titleVisible: Boolean(document.querySelector('.title-screen')),
+        expeditionBaseOpen: Boolean(document.querySelector('.rogue-base')),
+      };
+    },
+    addGold: (delta) => {
+      const err = guardLocal();
+      if (err) return err;
+      const seat = seatForCheat();
+      const cur = state.players[seat];
+      if (!cur) return '未找到当前席位';
+      cur.gold = Math.max(0, cur.gold + Math.floor(delta));
+      commitBetaMutation();
+      return `${cur.name}金币 ${delta >= 0 ? '+' : ''}${Math.floor(delta)}（当前 ${cur.gold}）`;
+    },
+    setGold: (value) => {
+      const err = guardLocal();
+      if (err) return err;
+      const seat = seatForCheat();
+      const cur = state.players[seat];
+      if (!cur) return '未找到当前席位';
+      cur.gold = Math.max(0, Math.floor(value));
+      commitBetaMutation();
+      return `${cur.name}金币已设为 ${cur.gold}`;
+    },
+    addAllResources: (delta) => {
+      const err = guardLocal();
+      if (err) return err;
+      const seat = seatForCheat();
+      const cur = state.players[seat];
+      if (!cur) return '未找到当前席位';
+      const ids = activeExtraResourceIds();
+      if (ids.length === 0) return '本局未启用额外扩展资源';
+      cur.res = { ...(cur.res ?? {}) };
+      for (const r of ids) cur.res[r.id] = Math.max(0, (cur.res[r.id] ?? 0) + Math.floor(delta));
+      commitBetaMutation();
+      return `已为 ${ids.map((r) => r.name).join('、')} 各 +${Math.floor(delta)}`;
+    },
+    skipEnemyTurn: () => {
+      const err = guardLocal();
+      if (err) return err;
+      if (state.winner) return '本局已结束';
+      invalidateAiRun();
+      aiPaused = false;
+      const prevState = state;
+      if (!isAiSide(state, state.current)) {
+        const endMine = applyAction(state, { type: 'END_TURN' });
+        if (!endMine.ok) return endMine.reason ?? '当前无法结束回合';
+        state = endMine.state;
+      }
+      let skipped = 0;
+      const maxSteps = seatsOf(state).length + 2;
+      while (!state.winner && isAiSide(state, state.current) && skipped < maxSteps) {
+        const res = applyAction(state, { type: 'END_TURN' });
+        if (!res.ok) break;
+        state = res.state;
+        skipped += 1;
+      }
+      if (activeRogueStage()) rogueAfterAction(prevState, state);
+      commitBetaMutation();
+      return `已跳过 ${skipped} 个敌方/AI 回合（当前第 ${state.turn} 手 · ${state.current} 席）`;
+    },
+    setAiFrozen: (on) => {
+      const err = guardLocal();
+      if (err) return err;
+      betaAiFrozen = on;
+      if (on && isAiSide(state, state.current) && !state.winner) {
+        invalidateAiRun();
+        void runAiLoop();
+      }
+      notifyBetaDevtools();
+      return on ? '已冻结敌方 AI（敌方回合将自动跳过）' : '已解除敌方 AI 冻结';
+    },
+    refreshAllOwnUnits: () => {
+      const err = guardLocal();
+      if (err) return err;
+      const seat = seatForCheat();
+      let count = 0;
+      for (const u of state.units) {
+        if (u.owner !== seat) continue;
+        count += 1;
+        u.moved = false;
+        u.acted = false;
+        delete u.attacksLeft;
+        delete u.skillCd;
+        delete u.skillCharge;
+        delete u.skillTurn;
+        if (isArmorFrame(state.unitTypes[u.type])) {
+          const charges: Record<string, number> = {};
+          for (const d of devicesOf(u)) {
+            if (typeof d.m.charges === 'number') charges[d.id] = d.m.charges;
+          }
+          patchArmorState(u, { weaponUse: {}, overheatTurn: undefined, ...(Object.keys(charges).length ? { charges } : {}) });
+        }
+      }
+      commitBetaMutation();
+      return `已刷新我方 ${count} 个单位的移动/攻击与技能/装甲冷却`;
+    },
+    toggleFog: () => {
+      const err = guardLocal();
+      if (err) return err;
+      state.fog = !state.fog;
+      commitBetaMutation();
+      return state.fog ? '已恢复战争迷雾' : '已开启全图透视（关闭战争迷雾）';
+    },
+    setOwnCitiesEra: (era) => {
+      const err = guardLocal();
+      if (err) return err;
+      const seat = seatForCheat();
+      const targetEra = Math.max(1, Math.min(eraCeilingOf(state), Math.floor(era)));
+      const targetDef = eraDef(targetEra);
+      const cities = state.cities.filter((c) => c.owner === seat && !c.ruined);
+      if (cities.length === 0) return '我方当前没有可调整时代的城市';
+      for (const c of cities) {
+        const next = cityDefenseAfterUpgrade(c, targetDef);
+        c.era = next.era;
+        c.maxHp = next.maxHp;
+        c.hp = next.maxHp;
+        c.armor = next.armor;
+      }
+      commitBetaMutation();
+      return `已将我方 ${cities.length} 座城市设为 E${targetEra}（${targetDef.name}）并回满城血`;
+    },
+    modifySelectedUnit: (action, rank) => {
+      const err = guardLocal();
+      if (err) return err;
+      const u = selectedUnit(state);
+      if (!u) return '请先在棋盘上选中一个单位';
+      const def = state.unitTypes[u.type];
+      if (action === 'heal') {
+        u.hp = maxHpOf(state, u);
+        commitBetaMutation();
+        return `「${def?.name ?? u.type}」已回满生命（${u.hp}）`;
+      }
+      if (action === 'onehp') {
+        u.hp = 1;
+        commitBetaMutation();
+        return `「${def?.name ?? u.type}」生命已设为 1`;
+      }
+      if (action === 'finish-build') {
+        if (!underConstruction(u)) return '该单位当前不在建造中';
+        delete u.buildDone;
+        delete u.buildNeed;
+        delete u.buildRate;
+        delete u.buildLeft;
+        u.hp = maxHpOf(state, u);
+        commitBetaMutation();
+        return `「${def?.name ?? u.type}」已立即完工`;
+      }
+      if (action === 'reset-armor') {
+        if (!isArmorFrame(def)) return '该单位不是装甲素体';
+        const charges: Record<string, number> = {};
+        for (const d of devicesOf(u)) {
+          if (typeof d.m.charges === 'number') charges[d.id] = d.m.charges;
+        }
+        patchArmorState(u, { weaponUse: {}, overheatTurn: undefined, ...(Object.keys(charges).length ? { charges } : {}) });
+        u.moved = false;
+        u.acted = false;
+        delete u.attacksLeft;
+        commitBetaMutation();
+        return `「${def?.name ?? u.type}」已清空武器冷却、过热并补满装置充能`;
+      }
+      if (action === 'set-rank') {
+        if (!isCultivatorDef(def)) return '该单位不是修士';
+        const targetRank = Math.max(0, Math.min(MAX_RANK, Math.floor(rank ?? 0)));
+        setCultivationRank(u, state, targetRank);
+        commitBetaMutation();
+        return `「${def?.name ?? u.type}」境界已设为 ${REALMS[targetRank] ?? targetRank}`;
+      }
+      return '未知单位修改指令';
+    },
+    forceOutcome: (outcome) => {
+      const err = guardLocal();
+      if (err) return err;
+      invalidateAiRun();
+      const seat = seatForCheat();
+      state.config = { ...state.config, holdWinner: false };
+      if (outcome === 'win') {
+        state.winner = seat;
+      } else {
+        const foe = seatsOf(state).find((p) => p !== seat) ?? 'B';
+        state.winner = foe;
+      }
+      commitBetaMutation();
+      return outcome === 'win' ? '已触发我方立即胜利结算' : '已触发我方立即失败结算';
+    },
+    expeditionUnlockEvac: () => {
+      const err = guardLocal();
+      if (err) return err;
+      if (!activeRogueStage()) return '当前不在远征搜掠战局中';
+      if (state.turn < MIN_EVAC_TURN) state.turn = MIN_EVAC_TURN;
+      syncRogueHud();
+      commitBetaMutation();
+      return `已跳至第 ${state.turn} 手，解除撤离最低回合限制`;
+    },
+    expeditionCollectAllChests: () => {
+      const err = guardLocal();
+      if (err) return err;
+      const stage = activeRogueStage();
+      if (!stage) return '当前不在远征搜掠战局中';
+      const chests = state.chests ?? [];
+      if (chests.length === 0) return '地图上已无未开启的宝箱';
+      const seat = rogueCtx().playerSeat;
+      const bearers = state.units.filter((u) => u.owner === seat && u.hp > 0 && !u.summoned);
+      if (bearers.length === 0) return '场上没有可收取战利品的己方单位';
+      const prev = { ...state, units: state.units.slice(), chests: chests.slice() };
+      const picked = [...(state.picked ?? [])];
+      chests.forEach((c, idx) => {
+        const carrier = bearers[idx % bearers.length]!;
+        picked.push({ unitId: carrier.id, fromType: `chest:${c.tier}` });
+      });
+      state.picked = picked;
+      state.chests = [];
+      const events: RaidLootEvent[] = [];
+      stage.run.activeRaid = updateActiveRaid(prev, state, stage.snap, rogueCtx(), events);
+      announceRaidLoot(events);
+      if (events.length) playSfx('chest-open');
+      syncRogueHud();
+      commitBetaMutation();
+      return `已开启全图 ${chests.length} 个宝箱（入包 ${events.length} 件，溢出留待撤离结算）`;
+    },
+    expeditionEvacNow: () => {
+      const err = guardLocal();
+      if (err) return err;
+      if (!activeRogueStage()) return '当前不在远征搜掠战局中';
+      const seat = rogueCtx().playerSeat;
+      if (state.turn < MIN_EVAC_TURN) state.turn = MIN_EVAC_TURN;
+      const ownCity = state.cities.find((c) => c.owner === seat && !c.ruined);
+      if (ownCity) {
+        const spots = cityTiles(ownCity);
+        const insideSet = new Set(spots.map((p) => `${p.x},${p.y}`));
+        // 清走闯入我方城内的敌人，并将城外己方队员安全挪回城内
+        state.units = state.units.filter((u) => !(u.owner !== seat && insideSet.has(`${u.x},${u.y}`)));
+        const used = new Set(
+          state.units.filter((u) => u.owner === seat && insideSet.has(`${u.x},${u.y}`)).map((u) => `${u.x},${u.y}`),
+        );
+        for (const u of state.units) {
+          if (u.owner !== seat || u.hp <= 0 || u.summoned || insideSet.has(`${u.x},${u.y}`)) continue;
+          const free = spots.find((p) => !used.has(`${p.x},${p.y}`)) ?? spots[0];
+          if (free) {
+            u.x = free.x;
+            u.y = free.y;
+            used.add(`${free.x},${free.y}`);
+          }
+        }
+      }
+      finishRogueStage();
+      return '已将全员安全回城并完成远征撤离结算';
+    },
+    openRogue2: () => {
+      void import('./roguelike/mount.ts').then(({ openRogue2 }) => openRogue2());
+    },
+    refreshAfterProgressChange: () => {
+      refreshTitlePreview();
+    },
+  });
+
+  void import('./ui/beta-devtools-entry.ts').then(({ mountBetaDevtools }) => {
+    if (!pageSignal.aborted) {
+      const unmount = mountBetaDevtools();
+      pageSignal.addEventListener('abort', unmount, { once: true });
+    }
   });
 }
 

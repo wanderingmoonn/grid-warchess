@@ -79,6 +79,8 @@ import type { Action, ActionResult, GameState, Unit } from '../core/types.ts';
 import { buildBattle, baseTypeOf, outcomeOf, resultOf, spawnWave } from './battle.ts';
 import type { BattleInit, BattleResult } from './types.ts';
 import { growthOf, unitName } from './data.ts';
+import { isBetaChannel } from '../core/channel.ts';
+import { notifyBetaDevtools, type Rogue2BattleBetaHooks } from '../ui/beta-devtools-bridge.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 /** 撤回上限：一回合里走不到这么多步，够用又不会把内存拖大 */
@@ -96,6 +98,7 @@ const ZOOM_STEPS = [1, 1.35, 1.8, 2.4] as const;
 
 interface BattleHandlers {
   onDone: (result: BattleResult) => void;
+  onBetaHooks?: (hooks: Rogue2BattleBetaHooks | null) => void;
 }
 
 export function mountBattle(host: HTMLElement, init: BattleInit, handlers: BattleHandlers): () => void {
@@ -121,6 +124,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   let finished = false;
   let disposed = false;
   let paused = false;
+  let aiFrozen = false;
+  let skipRequested = false;
   let speedIdx = 1;
   let boardZoom = 1;
   let activeView: string | null = null;
@@ -971,6 +976,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
         try {
           for (let i = 0; i < AI_MAX_STEPS; i += 1) {
             await waitWhilePaused();
+            if (aiFrozen || skipRequested) break;
             if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
             const action = engine.aiNextAction(state, budget, rejected);
             if (!action || action.type === 'END_TURN') break;
@@ -999,6 +1005,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           finishAiTurn();
         }
       }
+      skipRequested = false;
     } catch (error) {
       aiError = error instanceof Error ? error.message : String(error);
       console.error('[肉鸽 2.0] 无法交回行动权', { seat: state.current, turn: state.turn, error });
@@ -1528,10 +1535,100 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   }
   // 让根节点拿到焦点，Ctrl+Z / Esc 才能用
   window.setTimeout(() => rootEl.focus(), 0);
+  if (handlers.onBetaHooks && isBetaChannel()) {
+    handlers.onBetaHooks({
+      snapshot: () => ({ turn: state.turn, current: state.current, aiFrozen }),
+      skipEnemyTurn: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        if (busy) {
+          skipRequested = true;
+          return '已请求中断敌方本回合行动';
+        }
+        if (state.current === 'A') {
+          const endRes = applyAction(state, { type: 'END_TURN' });
+          if (endRes.ok) state = endRes.state;
+        }
+        let guard = 0;
+        while (!finished && state.current !== 'A' && !outcomeOf(state, init) && guard < 8) {
+          guard += 1;
+          finishAiTurn();
+        }
+        if (state.current === 'A') arrivalWaves();
+        checkEnd();
+        render();
+        notifyBetaDevtools();
+        return `已跳过敌方回合（当前手 ${state.turn} · ${state.current} 席）`;
+      },
+      setAiFrozen: (on: boolean) => {
+        aiFrozen = on;
+        if (on && busy) skipRequested = true;
+        notifyBetaDevtools();
+        return on ? '已冻结肉鸽敌方 AI（敌方回合自动秒过）' : '已解除肉鸽敌方 AI 冻结';
+      },
+      refreshOwnUnits: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner !== 'A') return u;
+            count += 1;
+            const next = { ...u, moved: false, acted: false };
+            delete next.attacksLeft;
+            delete next.skillCd;
+            delete next.skillCharge;
+            delete next.skillTurn;
+            return next;
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已刷新我方 ${count} 个单位的移动/攻击与技能冷却`;
+      },
+      healOwnUnits: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner !== 'A') return u;
+            count += 1;
+            return { ...u, hp: maxHpOf(state, u) };
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已将我方 ${count} 个单位回满生命`;
+      },
+      weakenEnemies: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        let count = 0;
+        state = {
+          ...state,
+          units: state.units.map((u) => {
+            if (u.owner === 'A' || (init.allyCity && u.owner === 'B')) return u;
+            count += 1;
+            return { ...u, hp: 1 };
+          }),
+        };
+        render();
+        notifyBetaDevtools();
+        return `已将 ${count} 个敌方单位设为 1 血`;
+      },
+      instantWin: () => {
+        if (finished || disposed) return '本场战斗已结束';
+        finished = true;
+        handlers.onBetaHooks?.(null);
+        handlers.onDone(resultOf(state, true));
+        return '已直接判胜本场战斗';
+      },
+    });
+  }
   if (state.current !== 'A') void runAi();
 
   return () => {
     disposed = true;
+    handlers.onBetaHooks?.(null);
     settingsDialog?.close();
     clearActionFeedback();
     angleEvents.abort();

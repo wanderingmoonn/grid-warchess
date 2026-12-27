@@ -81,6 +81,8 @@ interface BaseControls {
   onHardReset(): boolean;
   onClose(): void;
   change(action: BaseAction): RogueProfile | null;
+  /** 可选：外部（如测试服调试台）写入远征档后同步刷新内存会话与界面 */
+  reload?: () => RogueProfile | null;
   start(zoneId: string, squad: string[]): boolean;
   exportCode(): string;
   replace(progress: RogueProgress | 'backup'): boolean;
@@ -597,11 +599,28 @@ export function openBase(base: BaseControls): (() => void) | void {
     if (act === 'refresh-contract') message('已刷新委托。');
     if (act === 'heal-all' && p.barracks.some(u => health(u).cost)) message('金币不足，部分伤员尚未治疗。');
   });
+  const onBetaSync = () => {
+    if (!mask.isConnected) {
+      window.removeEventListener('warchess:beta-expedition-sync', onBetaSync);
+      return;
+    }
+    const fresh = base.reload?.();
+    if (!fresh) return;
+    p = fresh;
+    syncSelected();
+    focus = undefined;
+    draw();
+  };
+  if (base.reload) window.addEventListener('warchess:beta-expedition-sync', onBetaSync);
+
   draw();
   if (embedded) {
     base.host!.innerHTML = '';
     base.host!.appendChild(mask);
-    return () => mask.remove();
+    return () => {
+      window.removeEventListener('warchess:beta-expedition-sync', onBetaSync);
+      mask.remove();
+    };
   }
   document.body.appendChild(mask);
 }
