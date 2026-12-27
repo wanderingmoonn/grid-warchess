@@ -6,12 +6,13 @@ import { DEFAULT_BUDGET, aiActionKey, aiStallGuard, aiStepCap, aiProgressFingerp
 import { buildMatchReport } from '../../src/core/report.ts';
 import assert from 'node:assert/strict';
 
-export function finishGame(s, actions, lastTurn = 200) {
+// 既有战役实验默认跑高级。显式传入档位对应的决策函数，可原样复用执行和换手规则。
+export function finishGame(s, actions, lastTurn = 200, chooseAction = aiNextAction) {
   while (!s.winner && s.turn <= lastTurn) {
     const budget = { ...DEFAULT_BUDGET }, rejected = new Set(), stall = aiStallGuard();
     const cap = aiStepCap(s);
     for (let n = 0; n < cap && !s.winner; n++) {
-      const a = aiNextAction(s, budget, rejected);
+      const a = chooseAction(s, budget, rejected);
       if (!a || a.type === 'END_TURN') break;
       const r = applyAction(s, a);
       if (!r.ok) { rejected.add(aiActionKey(a)); continue; }

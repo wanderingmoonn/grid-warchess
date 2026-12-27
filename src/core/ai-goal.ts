@@ -266,6 +266,33 @@ export function goalStepsInPlay(c: AiGoalCtx): Array<{
   return out;
 }
 
+/**
+ * 工匠出发选址和实际开工共用本次决策的建设额度。攒钱时保留桥和当前目标
+ * 自己要盖的建筑，其他项目等额度够了再动身。紧急状态仍按原计划放开。
+ * 单次决策里同种建筑只判一次。下一个动作会根据剩余金币重新计算。
+ */
+export function buildBudgetFor(
+  plan: { savingFor: string | null; urgent: boolean; buildAllowance: number; targetGoalId: string | null; targetStepId: string | null },
+  price: (def: UnitTypeDef) => number,
+  context: () => AiGoalCtx,
+): (def: UnitTypeDef) => boolean {
+  if (!plan.savingFor || plan.urgent) return () => true;
+  const allowed = new Map<string, boolean>();
+  let goals: ReturnType<typeof goalStepsInPlay> | undefined;
+  return (def) => {
+    const known = allowed.get(def.id);
+    if (known !== undefined) return known;
+    let ok = !!def.bridges || price(def) <= plan.buildAllowance;
+    if (!ok && plan.savingFor === 'goal') {
+      goals ??= goalStepsInPlay(context());
+      ok = goals.some(({ goal, step }) => goal.id === plan.targetGoalId &&
+        step.id === plan.targetStepId && step.claimsBuild?.(def));
+    }
+    allowed.set(def.id, ok);
+    return ok;
+  };
+}
+
 /* ══════════════════════════════════════════════════════════════════
  * 承诺：进去容易、出来难
  *

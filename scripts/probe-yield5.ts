@@ -5,48 +5,35 @@ import { DEFAULT_BUDGET } from '../src/core/ai.ts';
 import { aiNextAction } from '../src/core/ai-v3.ts';
 
 const me = 'A';
-let s = createMatch({ ...DEFAULT_CONFIG, size: 10, startEra: 2, mapSymmetry: 'fair' }, 30);
+let s = createMatch({ ...DEFAULT_CONFIG, size: 10, startEra: 2, mapSymmetry: 'fair', aiRecruitCap: 0 }, 30);
 const city = s.cities.find((c) => c.owner === me)!;
 console.log('原城', city.id, city.x, city.y, 'size', city.size);
 
 // 把城挪到左上角，并把 5×5 区域改成平地（排除新城格）
 s = structuredClone(s);
-// 清掉所有单位（双方）；敌城挪到右下角，避免和 5×5 区域重叠
+// 两边各留一座城。敌方保留一名静止守军，否则第一次 MOVE 就触发歼灭胜利。
 s.units = [];
-for (const c of s.cities) {
-  if (c.owner === me) continue;
-  c.x = 8;
-  c.y = 8;
-  for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-    const t = s.tiles[(8 + dy) * s.w + (8 + dx)];
-    if (t) { t.terrain = 'city'; t.cityId = c.id; }
-  }
-}
-const ocx = city.x;
-const ocy = city.y;
 const c2 = s.cities.find((c) => c.id === city.id)!;
-c2.x = 0;
-c2.y = 0;
-// 整张图先改成平地，保证 5×5 外有可站空地（否则 BFS 找不到目标）
-for (let y = 0; y < s.h; y++) {
-  for (let x = 0; x < s.w; x++) {
-    const t = s.tiles[y * s.w + x]!;
-    t.terrain = 'plain';
-    (t as { cityId?: string }).cityId = undefined;
+const foe = s.cities.find((c) => c.owner === 'B')!;
+s.cities = [c2, foe];
+c2.x = c2.y = 0;
+foe.x = s.w - foe.size;
+foe.y = s.h - foe.size;
+for (const tile of s.tiles) {
+  tile.terrain = 'plain';
+  tile.cityId = null;
+  delete tile.bridge;
+}
+for (const c of s.cities) {
+  for (let y = c.y; y < c.y + c.size; y++) for (let x = c.x; x < c.x + c.size; x++) {
+    const tile = s.tiles[y * s.w + x]!;
+    tile.terrain = 'city';
+    tile.cityId = c.id;
   }
 }
-for (let y = 0; y < 2; y++) {
-  for (let x = 0; x < 2; x++) {
-    const t = s.tiles[y * s.w + x]!;
-    t.terrain = 'city';
-    t.cityId = c2.id;
-  }
-}
-// 原城格恢复平地
-for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-  const t = s.tiles[(ocy + dy) * s.w + (ocx + dx)];
-  if (t && t.terrain === 'city') t.terrain = 'plain';
-}
+const guard = placeUnit(s, 'B', 'militia', foe.x, foe.y);
+if (!guard.ok) throw new Error(guard.reason);
+s = guard.state;
 
 let n = 0;
 for (let y = 0; y < 5; y++) {
@@ -62,29 +49,31 @@ const startPos = new Map<string, { x: number; y: number }>();
 for (const u of s.units.filter((z) => z.owner === me)) startPos.set(u.id, { x: u.x, y: u.y });
 const moveCount = new Map<string, number>();
 
-const budget = { ...DEFAULT_BUDGET };
-// 3 个回合，每回合最多 12 步，看几回合把产兵格恢复满
+// 只观察我方连续三回合的让位，对方过回合，禁止招兵把刚腾出的格子填回去。
 for (let round = 1; round <= 3; round++) {
+  const budget = { ...DEFAULT_BUDGET, maxRecruit: 0, maxUpgrade: 0 };
+  if (s.current !== me || s.winner) throw new Error('测试局提前结束');
   const rejected = new Set<string>();
   let moves = 0;
   for (let i = 0; i < 60; i++) {
     const a = aiNextAction(s, budget, rejected);
     if (!a) break;
     const r = applyAction(s, a);
-    if (!r.ok) { if (a.type !== 'MOVE') { rejected.add('x'); break; } continue; }
+    if (!r.ok) throw new Error(r.reason);
     s = r.state;
     if (a.type === 'MOVE') {
       moves += 1;
       const uid = 'unitId' in a ? String((a as { unitId?: string }).unitId ?? '') : '';
       moveCount.set(uid, (moveCount.get(uid) ?? 0) + 1);
     }
-    if (a.type === 'RECRUIT') budget.recruited += 1;
   }
   console.log(`回合 ${round}：MOVE ${moves} 次，产兵格 ${recruitSpawnCells(s, c2.id, undefined, 'farmer').length}`);
-  if (s.winner) break;
-  const e = applyAction(s, { type: 'END_TURN' });
-  if (!e.ok) break;
-  s = e.state;
+  if (round === 3) break;
+  for (let i = 0; i < 2; i++) {
+    const e = applyAction(s, { type: 'END_TURN' });
+    if (!e.ok) throw new Error(e.reason);
+    s = e.state;
+  }
 }
 for (let y = 0; y < 5; y++) {
   let row = '';

@@ -468,6 +468,10 @@ function hooksOfUnit(s: GameState, u: Unit): AbilityHooks[] {
 function stagedOfUnit<C>(s: GameState, u: Unit, key: StagedKey): Staged<C>[] {
   return stagedFor<C>(utype(s, u.type), key, abilitiesOf(s, u));
 }
+/** 即便净伤害为零也会执行 onStrike。onHit 只在实际造成伤害时触发。 */
+export function hasStrikeEffect(s: GameState, u: Unit): boolean {
+  return stagedOfUnit<StrikeCtx>(s, u, 'onStrike').length > 0;
+}
 function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(utype(s, u.type), id, abilitiesOf(s, u));
 }

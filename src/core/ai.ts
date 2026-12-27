@@ -1,3 +1,4 @@
+import { bridgeCount, ineffectiveBridgeShot, seenEnemyBridges, shouldCutCrossing, yieldBridgeApproach } from './ai-crossings.ts';
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
@@ -40,6 +41,7 @@ import {
   buildSiteError,
   canAttack,
   cityAt,
+  cityCaptureProblem,
   cityById,
   cityTiles,
   citiesOf,
@@ -103,7 +105,9 @@ import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
-import { economicYield, tacticalMap, unitValue } from './ai-tactics.ts';
+import {
+  deferRebuild, economicYield, guardMoveScore, ineffectiveBasicHit, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue,
+} from './ai-tactics.ts';
 import { terrainArmorOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
@@ -123,6 +127,7 @@ import {
   DEFAULT_GOAL_BUILD_SCORE,
   DEFAULT_GOAL_UNIT_SCORE,
   DEFAULT_GOAL_SAVE_SCORE,
+  buildBudgetFor,
   goalStepsInPlay,
   registerCoreGoal,
   resolveCommit,
@@ -1154,6 +1159,7 @@ function scoreAttack(s: GameState, attacker: Unit, target: Unit, all: Fields): n
   const selfDef = utype(s, attacker.type);
 
   // 桥走自己那本账：它既不算击杀，也不吃"击杀 = 120"那一套（见 scoreBridgeAttack）
+  if (ineffectiveBasicHit(s, selfDef, attacker, preview)) return -999;
   if (targetDef.bridges) return scoreBridgeAttack(s, attacker, target, all);
 
   const kill = preview.toDefender >= target.hp;
@@ -1455,7 +1461,7 @@ function distanceFields(
 ): Map<string, number[]> {
   const out = new Map<string, number[]>();
   for (const c of s.cities) {
-    if (c.owner === me) continue;
+    if (sameTeam(s, c.owner, me)) continue;
     out.set(c.id, cityDistanceField(s, c, mode));
   }
   /*
@@ -1583,6 +1589,7 @@ function pickFocusTarget(s: GameState, me: PlayerId): string | null {
 }
 
 interface Fields {
+  enemyBridges: ReadonlySet<string>;
   tactical: TacticalMap;
   land: Map<string, number[]>;
   wade: Map<string, number[]>;
@@ -1730,13 +1737,22 @@ interface Fields {
  * 走不过去，桥就是唯一的通路，全军的行动目标都得换。
  */
 function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
-  const foe = s.cities.filter((c) => c.owner !== owner);
+  const foe = s.cities.filter((c) => !sameTeam(s, c.formerOwner ?? c.owner, owner));
   if (foe.length === 0) return true;
 
   const seen = new Set<number>();
   const queue: number[] = [];
+  // 对岸的飞机、舰艇或孤立设施不代表陆军能从产兵点过去。
+  for (const c of citiesOf(s, owner)) {
+    if (c.ruined || boardIdOf(c) !== EARTH) continue;
+    const i = c.y * boardOf(s, EARTH).w + c.x;
+    seen.add(i);
+    queue.push(i);
+  }
   for (const u of unitsOf(s, owner)) {
-    if (utype(s, u.type).domain === 'water') continue;
+    const def = utype(s, u.type);
+    if (boardIdOf(u) !== EARTH || def.category === 'building' || def.domain === 'water' ||
+        unitLayer(s, u) !== 'ground' || crossesWater(def)) continue;
     const i = u.y * boardOf(s, EARTH).w + u.x;
     if (seen.has(i)) continue;
     seen.add(i);
@@ -1760,7 +1776,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
       // 敌城格不可通行，但"摸到它旁边"上面已经判过了
       if (t.cityId) {
         const c = cityById(s, t.cityId);
-        if (c && c.owner !== owner) continue;
+        if (c && !c.ruined && !sameTeam(s, c.owner, owner)) continue;
       }
       seen.add(j);
       queue.push(j);
@@ -1923,8 +1939,7 @@ function advanceDistance(
    * 注意这里**先判有没有敌城**，而不是复用下面的 `ignoreFoes`——
    * 那个开关的语义是"优势期不必绕开敌人"，和"压根没有目标"是两件事。
    */
-  const hasFoeCity = s.cities.some((c) => c.owner !== owner);
-  if (!hasFoeCity) {
+  if (fields.has(VIRTUAL_FOE_FIELD)) {
     const field = fields.get(VIRTUAL_FOE_FIELD);
     const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d !== undefined && Number.isFinite(d)) return d * 0.32;
@@ -1936,7 +1951,6 @@ function advanceDistance(
 
   let best = Infinity;
   for (const c of s.cities) {
-    if (c.owner === owner) continue;
     const field = fields.get(c.id);
     const d = field?.[y * boardOf(s, EARTH).w + x];
     if (d === undefined || !Number.isFinite(d)) continue;
@@ -2013,7 +2027,7 @@ function nearestEnemyPort(
 ): number {
   let best = Infinity;
   for (const c of s.cities) {
-    if (c.owner === owner || c.ruined) continue;
+    if (c.ruined || sameTeam(s, c.owner, owner)) continue;
     // 这座城市有没有临水格：有才值得把船开过去
     let hasPort = false;
     for (let dy = -1; dy <= c.size && !hasPort; dy += 1) {
@@ -2040,7 +2054,7 @@ function nearestEnemyPort(
 function blockadeCount(s: GameState, at: { x: number; y: number }, owner: PlayerId): number {
   let n = 0;
   for (const c of s.cities) {
-    if (c.owner === owner || c.ruined) continue;
+    if (c.ruined || sameTeam(s, c.owner, owner)) continue;
     if (cityGap(c, at) <= 1) n += 1;
   }
   return Math.min(3, n);
@@ -2198,7 +2212,9 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    * 老写法是全兵种共用一个数，于是"树人站丘陵（6 甲 +3 林地之主 +2 丘陵 = 9 甲）"
    * 和"民兵站丘陵（2+2）"在决策层是同一个分数——AI 自然学不会把树人放进林子里。
    */
-  score += tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, x, y)!)) * 1.5 - 1;
+  // 站在高地上的护甲已经有了，不能每回合在两格等价地形之间重复领分。
+  const defenseNow = tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, unit.x, unit.y)!));
+  score += (tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, x, y)!)) - defenseNow) * 1.5 - 1;
 
   /*
    * ── 间隔：别挨着站 ──
@@ -2266,11 +2282,12 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
 
   if (all.needBridge && all.bridgeSite) score += (distance(unit,all.bridgeSite)-distance(moved,all.bridgeSite))*4;
   for (const city of s.cities) {
-    if (!city.ruined || city.id === all.mood.abandonedCityId) continue;
+    if (!city.ruined || city.id === all.mood.abandonedCityId ||
+        deferRebuild(s, unit.owner, city) || cityCaptureProblem(s, unit, city)) continue;
     const affordable = s.players[unit.owner].gold >= rebuildCost(city, s.config.freeRebuild === true);
     const a = distToCity(unit,city), b = distToCity(moved,city);
     score += (a-b)*(affordable ? 35 : 4);
-    if (b===0) score += affordable ? (city.owner===unit.owner ? 150 : 220) : -200;
+    if (a > 0 && b === 0) score += affordable ? ((city.formerOwner ?? city.owner) === unit.owner ? 150 : 220) : -200;
   }
   if (w.harass > 0 && def.category === 'combat') {
     const prey = enemyUnitsOf(s, unit.owner).filter(e => {
@@ -2287,8 +2304,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   if (all.guardCityId) {
     const city = cityById(s,all.guardCityId);
     if (city && !unitsOf(s,unit.owner).some(u => u.id!==unit.id && distToCity(u,city)===0)) {
-      score += (distToCity(unit,city)-distToCity(moved,city))*4;
-      if (distToCity(moved,city)===0 && distToCity(unit,city)>0) score += 16;
+      score += guardMoveScore(distToCity(unit, city), distToCity(moved, city), 4, 16);
     }
   }
   // 海军的推进目标：**最近的临水敌城**，不是焦点城。
@@ -2393,11 +2409,12 @@ function scoreMoveInner(
     let score: number;
     if ((def.builds ?? []).some((id) => s.unitTypes[id]?.bridges)) {
       const site = all.bridgeSite;
-      const mine = unitsOf(s, unit.owner).filter((u) => utype(s, u.type).bridges).length;
-      if (site && mine < 6) {
+      const mine = bridgeCount(s, unit.owner, boardIdOf(unit));
+      if (site && (mine < 6 || all.needBridge)) {
         const step = distance(unit, site) - distance({ x, y }, site);
         // 过河阶段：往桥头走就是当前最重要的任务，给一个压过"顺手盖个磨坊"的底分
-        score = (all.needBridge ? 42 : 0) + step * 6;
+        // 没有靠近渡口就没有赶工收益，尤其不能奖励离开已到达的桥头。
+        score = (all.needBridge && step > 0 ? 42 : 0) + step * 6;
       } else {
         score = 0;
       }
@@ -2405,7 +2422,8 @@ function scoreMoveInner(
       score = 0;
     }
 
-    if (score === 0) {
+    // 过河时没有靠近河岸的走法就等友军让位，不能因回城分数耗掉工兵行动。
+    if (score === 0 && !(all.needBridge && all.bridgeSite && def.builds?.some((id) => s.unitTypes[id]?.bridges))) {
       const own = citiesOf(s, unit.owner);
       if (own.length === 0) return -999;
       const before = Math.min(...own.map((c) => distToCity(unit, c)));
@@ -2491,7 +2509,8 @@ function scoreMoveInner(
   }
 
   // 站高地：按"这个兵站上去能多多少甲"算（空中单位在 tileDefenseValue 里已是 0）
-  score += tileDefenseValue(utype(s, unit.type), surfaceTerrain(tile)) * 2;
+  const defenseNow = tileDefenseValue(def, surfaceTerrain(tileAtOn(s, EARTH, unit.x, unit.y)!));
+  score += (tileDefenseValue(def, surfaceTerrain(tile)) - defenseNow) * 2;
 
   // 挪过去就能打到人 → 很值（这就是"接敌"的全部意义）。
   // 已经接上火的就不再给这份奖励，否则"往敌人方向平移一格"永远比开火划算。
@@ -2516,7 +2535,7 @@ function scoreMoveInner(
   // 集结等钱，而不是散到地图另一头。这条是配合 buildPlan 的 'rebuild' 计划用的——
   // 钱在攒、人却走了，等于白攒。
   for (const rc of s.cities) {
-    if (!rc.ruined) continue;
+    if (!rc.ruined || deferRebuild(s, unit.owner, rc) || cityCaptureProblem(s, unit, rc)) continue;
     // 已经决定放弃的城不往回搬：弃城的全部意义就是"别在这儿花钱、别在这儿死人"，
     // 重建它等于把这几个回合攒的东西又埋回去。
     if (rc.id === all.mood.abandonedCityId) continue;
@@ -2536,8 +2555,9 @@ function scoreMoveInner(
   // 给的分比"破城"（260）略低：破城是打赢，接管是收尾；但比任何野战都高得多，
   // 因为废墟不收，前面那几十回合全是白打。自己的废墟同理——那是产线断了，得赶紧修。
   const destCity = cityAt(s, x, y);
-  if (!neutralFacilities(s.config) && destCity?.ruined) {
-    const price = rebuildCost(destCity);
+  if (!neutralFacilities(s.config) && destCity?.ruined && !cityCaptureProblem(s, unit, destCity) &&
+      distToCity(unit, destCity) > 0) {
+    const price = rebuildCost(destCity, s.config.freeRebuild === true);
     if (s.players[unit.owner].gold >= price) score += destCity.owner === unit.owner ? 150 : 220;
     // 钱不够就**别走进去**：doMove 会拒绝，AI 这一回合就卡死在这一步上
     else score -= 90;
@@ -2662,18 +2682,10 @@ function scoreMoveInner(
   if (all.guardCityId && def.category === 'combat' && def.domain !== 'water' && unitLayer(s, unit) === 'ground') {
     const gc = cityById(s, all.guardCityId);
     if (gc) {
-      const tiles = cityTiles(gc);
-      const onTile = tiles.some((t) => t.x === x && t.y === y);
-      const sitting = tiles.some((t) => t.x === unit.x && t.y === unit.y);
       const mates = cityGarrison(s, gc).filter(a => a.id !== unit.id).length;
       const want = gc.hp < gc.maxHp * 0.9 ? 2 : 1;
       if (mates < want) {
-        const before = distToCity(unit, gc);
-        const after = distToCity({ x, y }, gc);
-        score += (before - after) * 7;
-        // 已经站进去了就别再挪：这一格既回血又加护甲，比往前顶一格值钱
-        if (onTile && !sitting) score += 30;
-        if (onTile && sitting) score += 12;
+        score += guardMoveScore(distToCity(unit, gc), distToCity({ x, y }, gc), 7, 30);
       }
     }
   }
@@ -3358,6 +3370,7 @@ function rawBuildScore(
   scarce: ReadonlySet<string> = new Set(),
   /** 这一势力正在追的产业链（Fields.goalCommit） */
   goalCommit: AiCommit | null = null,
+  plannedCrossing = false,
 ): number {
   const def = s.unitTypes[buildId];
   if (!def) return -999;
@@ -3421,7 +3434,7 @@ function rawBuildScore(
     // 不是在沿河刷桥。上一条硬上限如果不放这一格，三格宽的河永远差最后一块。
     const back = tileAtOn(s, EARTH, spot.x - gap.dir[0], spot.y - gap.dir[1]);
     const chain = bridgeAt(back) ? 1 : 0;
-    if (near >= 5 && !chain) return -999;
+    if (near >= 5 && !chain && !plannedCrossing) return -999;
 
     /*
      * 全局桥数上限：每城 3 座，最多 10 座。
@@ -3437,8 +3450,8 @@ function rawBuildScore(
      */
     {
       const cities = Math.max(1, citiesOf(s, unit.owner).length);
-      const total = unitsOf(s, unit.owner).filter((u) => utype(s, u.type).bridges).length;
-      if (total >= Math.min(10, cities * 3)) return -999;
+      // 预算只限制可选捷径。远处的中立桥不能耗尽唯一渡口的额度。
+      if (!chain && !plannedCrossing && bridgeCount(s, unit.owner, boardIdOf(unit)) >= Math.min(10, cities * 3)) return -999;
     }
     // 少铺几座优先；对岸越靠近敌方城市越值。
     // 档位加成：钢桥 120 耐久 / 6 护甲，被打塌要磨很久——同样一个建造回合，
@@ -3492,7 +3505,7 @@ function rawBuildScore(
     // 城市的位置是已知的（迷雾只藏单位和地形），拿它估纵深足够用。
     if (!Number.isFinite(nearFoe)) {
       for (const c of s.cities) {
-        if (c.owner === unit.owner || c.ruined) continue;
+        if (c.ruined || sameTeam(s, c.owner, unit.owner)) continue;
         nearFoe = Math.min(nearFoe, distance(spot, c));
       }
     }
@@ -3599,9 +3612,12 @@ function scoreBuild(
   spot: { x: number; y: number; terrain: Terrain },
   all: Fields,
 ): number {
+  if (s.unitTypes[buildId]?.bridges &&
+      shouldCutCrossing(s, unit.owner, boardIdOf(unit), spot, all.needBridge ? all.bridgeSite : null)) return -999;
   const raw = rawBuildScore(
     s, unit, buildId, spot, all.land, all.mood, all.sea, all.era,
     all.urgent, all.threat, all.scarce, all.goalCommit,
+    all.needBridge && all.bridgeSite !== null && distance(spot, all.bridgeSite) <= 3,
   );
   if (raw <= -900) return raw;
 
@@ -3675,7 +3691,7 @@ function goalApproachCandidate(
   buildDef: UnitTypeDef,
   all: Fields,
 ): Candidate | null {
-  const ctx = goalCtxOf(s, unit.owner, all.era, all.urgent, all.threat, all.goalCommit);
+  const ctx = goalCtxOf(s, unit.owner, all.era, all.urgent, all.threat, all.goalCommit, all.scarce);
   const steps = goalStepsInPlay(ctx).filter((x) => x.step.claimsBuild?.(buildDef));
   if (steps.length === 0) return null;
 
@@ -3727,10 +3743,10 @@ function goalApproachCandidate(
       }
     }
   }
-  if (!best) return null;
-
-  // 已经能盖了（有合法位置）就别再走——交给 BUILD 候选
-  if (buildSpots(s, unit, buildDef).length > 0) return null;
+  // 调用处已经排除了就地施工。建筑额度、数量上限和实际开工时的判断也须一致。
+  if (!best || scoreBuild(s, unit, buildId, {
+    ...best, terrain: tileAtOn(s, EARTH, best.x, best.y)!.terrain,
+  }, all) <= 0) return null;
 
   /*
    * 找一个"站上去就能盖"的可达格：目标格周围 buildRange 以内、且从那儿
@@ -3758,7 +3774,7 @@ function goalApproachCandidate(
     }
   }
   const goTo = stand ?? nearest;
-  if (!goTo) return null;
+  if (!goTo || (!stand && nearestDist >= distance(unit, target))) return null;
   return {
     action: { type: 'MOVE', unitId: unit.id, x: goTo.x, y: goTo.y },
     score: Math.max(18, Math.min(64, best.score * 0.7)),
@@ -3769,6 +3785,7 @@ function unitCandidates(
   s: GameState,
   unit: Unit,
   all: Fields,
+  mayBuild: (def: UnitTypeDef) => boolean,
   traits: AiTraits,
   rejected: ReadonlySet<string>,
 ): Candidate[] {
@@ -3796,6 +3813,8 @@ function unitCandidates(
     }
     for (const site of bridgePositions(s, boardIdOf(unit))) {
       if (site.bridge.source !== 'built') continue;
+      if (!shouldCutCrossing(s, unit.owner, boardIdOf(unit), site,
+          all.needBridge ? all.bridgeSite : null, all.enemyBridges.has(site.bridge.id))) continue;
       const score = scoreBridgeAttack(s, unit, site, all);
       if (score <= 0) continue;
       const action = bridgeAttackAt(s, unit, site.x, site.y);
@@ -3814,7 +3833,7 @@ function unitCandidates(
     if (def.builds && def.builds.length > 0) {
       for (const buildId of def.builds) {
         const buildDef = s.unitTypes[buildId];
-        if (!buildDef) continue;
+        if (!buildDef || !mayBuild(buildDef)) continue;
         // 钱和编制都要够：以前没查，AI 会一直提"金币不足"的建造，
         // 而执行方遇到非法动作就中断整回合。
         if (!canPay(s.players[s.current], recruitResCost(s, s.current, buildDef))) continue;
@@ -3836,7 +3855,7 @@ function unitCandidates(
          * 核心不知道"藏经阁要贴着宗门"，也没必要知道：`buildScore` 返回
          * `null` 的格子自动被跳过，能给出高分的格子自然就是规则允许的。
          */
-        if (spots.length === 0) {
+        if (!unit.moved && spots.length === 0) {
           const go = goalApproachCandidate(s, unit, buildId, buildDef, all);
           if (go) out.push(go);
         }
@@ -3854,6 +3873,7 @@ function unitCandidates(
       // 空地废墟走进去要付重建费。掏不起就换个落点——
       // rules 的 doMove 会拒绝，AI 提出来又是一次整回合中断。
       const destCity = cityAt(s, x, y);
+      if (!destCity && riskyReturn(s, unit, x, y, all.tactical)) continue;
       if (!neutralFacilities(s.config) && destCity?.ruined &&
           s.players[me].gold < rebuildCost(destCity, s.config.freeRebuild === true)) continue;
       let score = scoreMove(s, unit, x, y, all, traits);
@@ -3897,7 +3917,7 @@ function enemySideScore(s: GameState, me: PlayerId, x: number, y: number): numbe
   let foe = Infinity;
   for (const c of s.cities) {
     const d = distToCity({ x, y }, c);
-    if (c.owner === me) own = Math.min(own, d);
+    if (sameTeam(s, c.owner, me)) own = Math.min(own, d);
     else foe = Math.min(foe, d);
   }
   if (!Number.isFinite(own) && !Number.isFinite(foe)) return 0;
@@ -4283,7 +4303,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
  * 两个条件会打架——躲到地图另一头最安全，可这个英雄要重跑十回合才回得来。
  * 所以用"威胁距离封顶 6 格"折算，再拿离自家城市的距离去扣。
  */
-function eggPlacement(view: GameState, me: PlayerId): { x: number; y: number } | null {
+function eggPlacement(view: GameState, me: PlayerId, rejected: ReadonlySet<string>): { x: number; y: number } | null {
   const spots = eggSpots(view);
   if (spots.length === 0) return null;
   const foes = enemyUnitsOf(view, me).filter((f) => utype(view, f.type).category === 'combat');
@@ -4292,6 +4312,7 @@ function eggPlacement(view: GameState, me: PlayerId): { x: number; y: number } |
   let best: { x: number; y: number } | null = null;
   let bestScore = -Infinity;
   for (const p of spots) {
+    if (rejected.has(aiActionKey({ type: 'PLACE_EGG', x: p.x, y: p.y }))) continue;
     let threat = 6;
     for (const f of foes) threat = Math.min(threat, distance(f, p));
     const home =
@@ -4599,8 +4620,8 @@ function reviveIntent(
   }
   if (it.goal === 'rebuild') {
     const ruin = it.cityId ? cityById(s, it.cityId) : null;
-    if (!ruin || !ruin.ruined || ruin.owner === me) return null;
-    const cost = rebuildCost(ruin);
+    if (!ruin || !ruin.ruined || sameTeam(s, ruin.formerOwner ?? ruin.owner, me)) return null;
+    const cost = rebuildCost(ruin, s.config.freeRebuild === true);
     if (ctx.gold >= cost) return null;
     return { cost, cityId: ruin.id, note: '重建这座废墟（接着攒）' };
   }
@@ -4738,8 +4759,8 @@ function buildPlan(
   // 之间还隔着一笔巨款——而这笔钱如果每回合都被拿去补兵，就永远攒不出来。
   // 实测 80 局里三成打到回合上限，一半以上是"城都砸烂了，两边谁都掏不起重建费"。
   // 所以这一条不是"更聪明的经济"，是把平局变成胜局的那一步。
-  const foeCities = s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me);
-  const foeRuins = s.cities.filter((c) => c.ruined && (c.formerOwner ?? c.owner) !== me);
+  const foeCities = s.cities.filter((c) => !c.ruined && !sameTeam(s, c.owner, me));
+  const foeRuins = s.cities.filter((c) => c.ruined && !sameTeam(s, c.formerOwner ?? c.owner, me));
   // 对面只剩这一座（还成了废墟）：收回来就直接结束对局，这时候攒多久都值得
   const winningReclaim = foeRuins.length > 0 && foeCities.length <= 1;
 
@@ -4793,7 +4814,7 @@ function buildPlan(
   // 收废墟的可执行性：隔壁没兵走过去，攒的是别人的战利品。
   const nearbyRuin = foeRuins
     .filter((c) =>
-      my.some((u) => !u.moved && distToCity(u, c) <= Math.max(2, utype(s, u.type).move + 1)),
+      my.some((u) => !u.moved && distToCity(u, c) <= Math.max(2, utype(s, u.type).move + 1) && !cityCaptureProblem(s, u, c)),
     )
     .sort((a, b) => rebuildCost(a) - rebuildCost(b))[0];
 
@@ -4869,7 +4890,7 @@ function buildPlan(
     const bestPerGold = makeablePool.reduce((m, d) => Math.max(m, perGoldOf(d)), 0);
     const foeEra = Math.max(
       0,
-      ...s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me).map((c) => c.era),
+      ...s.cities.filter((c) => !c.ruined && !sameTeam(s, c.owner, me)).map((c) => c.era),
     );
 
     const goals: SaveGoal[] = [];
@@ -4883,8 +4904,8 @@ function buildPlan(
       : abandonMode
         ? undefined
         : nearbyRuin;
-    if (ruinTarget && reach(rebuildCost(ruinTarget), winningReclaim ? 14 : 8)) {
-      const cost = rebuildCost(ruinTarget);
+    if (ruinTarget && reach(rebuildCost(ruinTarget, s.config.freeRebuild === true), winningReclaim ? 14 : 8)) {
+      const cost = rebuildCost(ruinTarget, s.config.freeRebuild === true);
       const perCityInc = inc / Math.max(1, myCities.length);
       const gain = perCityInc * INVEST_HORIZON * bestPerGold;
       goals.push({
@@ -5917,7 +5938,7 @@ export function flankSplit(
   const army = unitsOf(s, me).filter((u) => utype(s, u.type).category === 'combat');
   if (army.length < 6) return none;
 
-  const others = s.cities.filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me && c.id !== focusCityId);
+  const others = s.cities.filter((c) => !c.ruined && !sameTeam(s, c.owner, me) && c.id !== focusCityId);
   if (others.length === 0) return none;
   // 佯攻目标：离主攻方向最远的那座（两翼要真的分开，隔壁那座不算另一翼）
   const far = others.sort(
@@ -5963,8 +5984,7 @@ export function flankSplit(
  *      编制是一个萝卜一个坑，来回换只赚个差价，钱却真的花掉了。
  *   2. **只换后方的**：离敌人 5 格以内的不换——那是正在顶线的人，
  *      把他解散掉，当回合城墙就少一个人守，这个洞比升级的收益大得多。
- *      顺带挡住"刚造出来就解散"的抖动：新兵一般出在城里，城里离前线通常更远，
- *      但真正挡住抖动的是第 1 条（新兵不会比它自己好 1.35 倍）。
+ *      新兵、扩展接管的单位和同型兵也不拿来换，以免因低血量反复买回同一种兵。
  *   3. **只在没有急事时换**（`plan.urgent` / 家门口有敌兵都不换）：
  *      这一手是"有余力时整理编成"，不该和救城抢那个动作位。
  *
@@ -5979,7 +5999,8 @@ function swapOutCandidate(
   plan: AiPlan,
   mood: AiMood,
   seaDemandNow: number,
-): Candidate | null {
+  rejected: ReadonlySet<string>,
+): { retire: Extract<Action, { type: 'DISBAND' }>; buy: Extract<Action, { type: 'RECRUIT' }> } | null {
   const bail = (why: string): null => {
     if (aiTrace.on) aiTrace.swapWhy.set(why, (aiTrace.swapWhy.get(why) ?? 0) + 1);
     return null;
@@ -6000,7 +6021,7 @@ function swapOutCandidate(
   // ① 问采购：如果有一个空位，这一回合它会买谁
   let want: Candidate | null = null;
   for (const city of citiesOf(s, me)) {
-    if (city.ruined || city.capturedTurn === s.turn) continue;
+    if (city.ruined || city.capturedTurn === s.turn || city.id === mood.abandonedCityId) continue;
     const c = recruitCandidate(
       s,
       { kind: 'city', id: city.id, x: city.x, y: city.y, era: city.era },
@@ -6011,7 +6032,7 @@ function swapOutCandidate(
       seaDemandNow,
       true,
     );
-    if (c && (!want || c.score > want.score)) want = c;
+    if (c && !rejected.has(aiActionKey(c.action)) && (!want || c.score > want.score)) want = c;
   }
   if (!want || want.action.type !== 'RECRUIT') return bail('没有想买的兵');
   const targetDef = utype(s, want.action.unitType);
@@ -6019,7 +6040,10 @@ function swapOutCandidate(
   if (targetDef.category !== 'combat' || hasHold(targetDef)) return bail('想买的不是战斗力');
 
   // ② 找最该被换掉的那个：身价最低、还站在后面
+  const claimed = claimedIdleIds(s);
   const pool = unitsOf(s, me).filter((u) => {
+    if (u.type === targetDef.id || u.bornTurn === s.turn || claimed.has(u.id)) return false;
+    if (rejected.has(aiActionKey({ type: 'DISBAND', unitId: u.id }))) return false;
     const d = utype(s, u.type);
     if (d.category !== 'combat') return false;
     if (d.hero === true) return false;
@@ -6055,7 +6079,7 @@ function swapOutCandidate(
   const refund = disbandRefundOf(s, worst);
   if (s.players[me].gold + refund < recruitPriceOf(s, me, targetDef).gold) return bail('钱不够');
 
-  return { action: { type: 'DISBAND', unitId: worst.id }, score: 1 };
+  return { retire: { type: 'DISBAND', unitId: worst.id }, buy: want.action };
 }
 
 function upgradeCandidate(s: GameState, city: City, mood?: AiMood, plan?: AiPlan): Candidate | null {
@@ -6553,7 +6577,9 @@ function aiNextActionCore(
 ): Action | null {
   const owner = enterMemoScope();
   try {
-    return aiNextActionCoreInner(s, budget, rejected, depth, strategist);
+    const action = aiNextActionCoreInner(s, budget, rejected, depth, strategist);
+    if (depth === 0 && action?.type === 'REBUILD') noteRebuild(s, action.cityId);
+    return action;
   } finally {
     if (owner) exitMemoScope();
   }
@@ -6605,7 +6631,8 @@ function aiNextActionCoreInner(
   //      的选择，AI 替他把序列填满就等于替他做决定。
   if (commander && head === '' && isAiSide(s, me)) {
     const plan = planOrders(view, me);
-    if (plan.length > 0) return { type: 'SET_ORDERS', queue: plan };
+    const action: Action = { type: 'SET_ORDERS', queue: plan };
+    if (plan.length > 0 && !rejected.has(aiActionKey(action))) return action;
   }
   /** 这一回合点名的兵种（不在指挥官模式下就是调用方给的临时指令） */
   /**
@@ -6628,11 +6655,22 @@ function aiNextActionCoreInner(
     ? !idleHead && head !== '' && head !== ORDER_UPGRADE && budget.recruited < 1
     : budget.recruited < budget.maxRecruit;
   const mayUpgrade = commander ? head === ORDER_UPGRADE && budget.upgraded < 1 : budget.upgraded < budget.maxUpgrade;
+  const maySwap = mayRecruit && !commander && !order && !orderSite && budget.recruited === 0;
+  const replacement = focusOf(s, me).replacement;
+  if (replacement) {
+    // 玩家改令、上次客户端执行失败或中途结束回合，都不续买。清理时保留其他计划。
+    const { replacement: _, ...rest } = focusOf(s, me);
+    setFocus(s, me, rest);
+    if (view !== s) setFocus(view, me, rest);
+    const { buy, turn, retiredId } = replacement;
+    if (maySwap && turn === s.turn && !s.units.some((u) => u.id === retiredId) &&
+        buy.type === 'RECRUIT' && !rejected.has(aiActionKey(buy)) && applyAction(s, buy).ok) return buy;
+  }
 
   // 蛋还等着落位：先处理掉。不处理的话这一方会一直卡在"等你选蛋"上，
   // 而 rules 层虽然会在结束回合时兜底，但那是"最后手段"，位置是随机凑合的。
   if (s.pendingEgg && s.pendingEgg.owner === me) {
-    const spot = eggPlacement(view, me);
+    const spot = eggPlacement(view, me, rejected);
     if (spot) return { type: 'PLACE_EGG', x: spot.x, y: spot.y };
   }
 
@@ -6675,6 +6713,7 @@ function aiNextActionCoreInner(
   }
 
   const fields: Fields = {
+    enemyBridges: seenEnemyBridges(s, me),
     tactical: tacticalMap(view, me),
     land,
     wade,
@@ -6739,6 +6778,7 @@ function aiNextActionCoreInner(
     const action = rebuildActionFor(view, city);
     if (!action || rejected.has(aiActionKey(action))) continue;
     if (!hasCity) return action;
+    if (deferRebuild(view, me, city)) continue;
     if (city.id === mood.abandonedCityId || cityTiles(city).some(({ x, y }) => inDanger(view, me, x, y))) continue;
     candidates.push({ action, score: city.formerOwner === me ? 150 : 220 });
   }
@@ -6748,7 +6788,7 @@ function aiNextActionCoreInner(
    *
    * `buildPlan` 是在雾图副本上跑的（它和别的判断一样只能看得见的东西），
    * 但记忆必须落在真状态上，否则下次调用再从真状态切一份新副本，记忆就丢了。
-   * 这是 aiNextAction 里唯一一处写状态的地方——它不改变任何合法动作，
+   * 保存计划和换兵预订都不会改变合法动作，
    * 只影响"这一回合要不要停手攒钱"，所以不会让回放/联机出现分歧。
    */
   {
@@ -6775,7 +6815,7 @@ function aiNextActionCoreInner(
     fields.commit = true;
     fields.guardCityId = null;
     const soft = view.cities
-      .filter((c) => !c.ruined && (c.formerOwner ?? c.owner) !== me)
+      .filter((c) => !c.ruined && !sameTeam(view, c.owner, me))
       .sort((a, b) => a.hp - b.hp || a.id.localeCompare(b.id))[0];
     if (soft) fields.focusCityId = soft.id;
   }
@@ -6798,7 +6838,7 @@ function aiNextActionCoreInner(
    * 而压的对象根本不存在——走位候选因此只剩一两条、分数还是负的，
    * 实测两支军队在雾里站了五百多步。压城的前提是**有城可压**。
    */
-  const foeCityCount = view.cities.filter((c) => c.owner !== me && !c.ruined).length;
+  const foeCityCount = view.cities.filter((c) => !c.ruined && !sameTeam(view, c.owner, me)).length;
   fields.commit = foeCityCount > 0 && myVal > 0 && myVal >= foeVal * commitAt;
 
   /*
@@ -6832,9 +6872,15 @@ function aiNextActionCoreInner(
     if (aiTrace.on) aiTrace.staleCalls += 1;
   }
 
+  const mayBuild = buildBudgetFor(plan, (def) => recruitCost(view, me, def),
+    () => goalCtxOf(view, me, fields.era, fields.urgent, fields.threat, fields.goalCommit, fields.scarce));
   const myUnitsNow = unitsOf(view, me);
+  if (fields.needBridge && fields.bridgeSite) {
+    const clear = yieldBridgeApproach(view, myUnitsNow, fields.bridgeSite, fields.tactical, claimedIdleIds(view));
+    if (clear) candidates.push({ action: clear, score: 75 });
+  }
   for (const u of myUnitsNow) {
-    const own = unitCandidates(view, u, fields, traits, rejected);
+    const own = unitCandidates(view, u, fields, mayBuild, traits, rejected);
     const skill = skillCandidate(view, u);
 
     /*
@@ -6882,21 +6928,19 @@ function aiNextActionCoreInner(
   // 这一回合"要不要养海军"：整回合只算一次（里面有一次全图 flood fill），
   // 别让它跟着每个产兵点、每个候选兵种重算。
   const seaDemandNow = seaDemand(view, me);
-
-  /*
-   * 换血排在这里，**不进候选表**。
-   *
-   * 它不是"和别的动作比一比"的一手：编制满的时候"造不出更好的兵"是硬状态，
-   * 换血是解开这个状态的唯一办法。放进候选表反而会被一批四十分的走位压住
-   * （满编后期每回合都有二三十个兵能动），这个机制就永远不触发。
-   *
-   * "一回合最多换一次"是**自限的**：解散之后 armySize 掉到 23，
-   * 下一次进来第一条就不成立了。
-   */
-  const swapOut = swapOutCandidate(view, me, traits, plan, mood, seaDemandNow);
-  if (swapOut) {
-    if (aiTrace.on) aiTrace.swap += 1;
-    return swapOut.action;
+  // 换兵是成对的动作。确认有名额、产地和资源，并在真实局面试走两步，
+  // 通过后再退旧兵。保证不会为另一条采购、升级或修城计划白白腾出编制。
+  if (maySwap && !candidates.some((c) => c.action.type === 'REBUILD')) {
+    const swap = swapOutCandidate(view, me, traits, plan, mood, seaDemandNow, rejected);
+    if (swap) {
+      const retired = applyAction(s, swap.retire);
+      if (retired.ok && !retired.state.winner && applyAction(retired.state, swap.buy).ok) {
+        setFocus(s, me, { ...focusOf(s, me),
+          replacement: { turn: s.turn, retiredId: swap.retire.unitId, buy: swap.buy } });
+        if (aiTrace.on) aiTrace.swap += 1;
+        return swap.retire;
+      }
+    }
   }
 
   if (mayRecruit) {
@@ -6983,24 +7027,12 @@ function aiNextActionCoreInner(
      * 所以不算开图——AI 从中学不到任何关于敌人的信息，只是少提一个必被拒的动作。
      */
     if (action.type === 'BUILD') {
-      const occ = unitInLayerOn(s, EARTH, action.x, action.y);
-      const built = s.cities.some((c) => c.x === action.x && c.y === action.y);
-      if (occ || built) { candidates.splice(i, 1); continue; }
-    }
-    if (action.type==='BUILD' && plan.savingFor && !plan.urgent) {
-      const cost=recruitCost(view,me,utype(view,action.unitType));
-      /*
-       * 2026-11-20：产业链**自己那一步**的建筑不吃冻结。
-       *
-       * 建筑额度 `buildAllowance = 余额 − 目标价` 是二值的（见 AiPlan 里的注释：
-       * 放开过、结果 AI 把钱全铺成磨坊）。但这条对产业链是死结——"攒钱建宗门"
-       * 里，宗门既是攒钱的目标又是建筑，冻结它就等于永远建不了。
-       * 所以只放目标认领的那一种，磨坊照样冻结。
-       */
-      const forGoal = plan.savingFor === 'goal' && goalClaimsBuildOf(
-        view, me, action.unitType, fields.era, fields.urgent, fields.threat, fields.goalCommit, fields.scarce,
-      );
-      if (cost>plan.buildAllowance && !utype(view,action.unitType).bridges && !forGoal) candidates.splice(i,1);
+      // 扩展也能直接提 BUILD。与普通工匠共用预算，并复核雾中可能被占用的工地。
+      const builder = s.units.find((u) => u.id === action.unitId);
+      const def = view.unitTypes[action.unitType];
+      if (!builder || !def || !mayBuild(def) || buildSiteError(s, def, builder, action.x, action.y)) {
+        candidates.splice(i, 1);
+      }
     }
   }
   if (candidates.length === 0) return null;
@@ -7052,7 +7084,7 @@ function aiNextActionCoreInner(
     if (shortlist.length >= K) break;
     if (!moveOkInReal(c.action)) continue;
     const applied = applyAction(view, c.action);
-    if (!applied.ok) continue;
+    if (!applied.ok || ineffectiveBridgeShot(view, applied.state, c.action)) continue;
     let v = c.score;
     // 剧本动作 / 演出招式不吃这一刀（见 Candidate.ignoreRisk 的说明）
     if (lookahead && !c.ignoreRisk) v -= LOOKAHEAD_W * Math.max(0, foeOutput(applied.state, me) - reply0);
@@ -7138,8 +7170,9 @@ function aiNextActionCoreInner(
   const tied = shortlist.filter((e) => e.v > 0 && best.v - e.v <= band);
   if (tied.length > 1) {
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
-    if (pick) return pick.c.action;
+    if (pick) best = pick;
   }
+  if (depth === 0) noteRetreat(s, view, fields.tactical, best.c.action);
   return best.c.action;
 }
 
@@ -7160,6 +7193,7 @@ function isOffensive(s: GameState, me: PlayerId, a: Action): boolean {
     myCities.some((c) => Math.abs(c.x - x) + Math.abs(c.y - y) <= HOLD_RADIUS);
   if (a.type === 'MOVE') return !nearHome(a.x, a.y);
   if (a.type === 'ATTACK') {
+    if (a.x !== undefined && a.y !== undefined) return !nearHome(a.x, a.y);
     const t = s.units.find((u) => u.id === a.targetId);
     return !!t && !nearHome(t.x, t.y);
   }
@@ -7193,7 +7227,7 @@ function isOffensive(s: GameState, me: PlayerId, a: Action): boolean {
  * 所以普通对局一个字都不变。挑的是"能走、且离最近的敌城更近"的格子——
  * 不评估威胁、不看队形，就是要它们压过去。
  */
-function pressureAdvance(s: GameState): Action | null {
+function pressureAdvance(s: GameState, rejected: ReadonlySet<string>): Action | null {
   const me = s.current;
   const foeCities = enemyCitiesOf(s, me).filter((c) => !c.ruined);
   if (foeCities.length === 0) return null;
@@ -7223,7 +7257,9 @@ function pressureAdvance(s: GameState): Action | null {
       const d = nearest(x, y);
       if (d >= now) continue;
       const gain = now - d;
-      if (!picked || gain > picked.gain) picked = { action: { type: 'MOVE', unitId: u.id, x, y }, gain };
+      const action: Action = { type: 'MOVE', unitId: u.id, x, y };
+      if (rejected.has(aiActionKey(action))) continue;
+      if (!picked || gain > picked.gain) picked = { action, gain };
     }
   }
   return picked?.action ?? null;
@@ -7264,13 +7300,13 @@ export function aiNextAction(
       (s.config.level?.ai?.pressure ?? 0) > 0 &&
       citiesOf(s, me).length === 0
     ) {
-      return pressureAdvance(s);
+      return pressureAdvance(s, rejected);
     }
     return a;
   }
   const blocked = new Set(rejected);
   for (let i = 0; i < 24; i++) {
-    const a = aiNextActionCore(s, budget, blocked, depth);
+    const a = aiNextActionCore(s, budget, blocked, depth, strategist);
     if (!a) return null;
     if (a.type === 'END_TURN' || !isOffensive(s, me, a)) return a;
     blocked.add(aiActionKey(a));

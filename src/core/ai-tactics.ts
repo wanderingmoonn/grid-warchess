@@ -1,9 +1,84 @@
 /** Tactical estimates use the same movement and damage rules as the game. */
-import { canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, reachableTiles, underConstruction, utype } from './rules.ts';
+import {
+  attackableTargets, canStrike, computeDamage, distance, effectiveRange, effectiveRangeAgainst, hasStrikeEffect,
+  reachableTiles, siegeTargets, underConstruction, utype,
+} from './rules.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
-import { boardOf, EARTH } from './board.ts';
-import { idxOn, inBoundsOn, xyOn } from './query.ts';
-import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import { boardIdOf, boardOf, EARTH } from './board.ts';
+import { idxOn, inBoundsOn, sameTeam, xyOn } from './query.ts';
+import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+
+/**
+ * 补防只奖励净进展。只算入城奖励会让同一名守军靠出城推进拿一次分，
+ * 再回到空出的城格拿一次分，哪怕敌情和防守目标完全没变。
+ */
+export function guardMoveScore(before: number, after: number, step: number, occupy: number): number {
+  return (before - after) * step + (Number(after === 0) - Number(before === 0)) * occupy;
+}
+
+/** 只记真实决策。城市的 capturedTurn 在城破时会改写，不能同时用它表示上次修城时间。 */
+export function noteRebuild(s: GameState, cityId: string): void {
+  if (s.config.freeRebuild) return;
+  const me = s.current;
+  const focus = s.aiFocus?.[me];
+  const rebuilds = { ...focus?.rebuilds, [cityId]: { turn: s.turn, round: s.round ?? s.turn } };
+  s.aiFocus = { ...s.aiFocus, [me]: { ...focus, rebuilds } };
+}
+
+/**
+ * 远程火力可能已退回迷雾。刚花钱修好的城随即失守，先让援军争取两轮。
+ * 必须确认这次城破晚于修城，单纯下令失败不触发。最后一城和免费重建照常。
+ */
+export function deferRebuild(s: GameState, me: PlayerId, city: City): boolean {
+  if (!city.ruined || city.formerOwner !== me || s.config.freeRebuild) return false;
+  const last = s.aiFocus?.[me]?.rebuilds?.[city.id];
+  return !!last && city.capturedTurn !== undefined && city.capturedTurn > last.turn &&
+    (s.round ?? s.turn) - last.round <= 2 && s.cities.some((c) => c.owner === me && !c.ruined);
+}
+
+/** 纯普攻没有伤害或溅射就无需出手。武器模组和出手钩子可能施加状态，仍由原逻辑判断。 */
+export function ineffectiveBasicHit(
+  s: GameState, def: UnitTypeDef, attacker: Unit, preview: { toDefender: number; toSplash: number },
+): boolean {
+  return preview.toDefender <= 0 && preview.toSplash <= 0 && !def.armorFrame &&
+    !hasStrikeEffect(s, attacker);
+}
+
+/** 和高级 AI 的兵力估计使用相同的情报有效期，按 KnownUnit.seenAt 的行动序号计。 */
+export const MEMORY_MAX_AGE = 8;
+
+/** 只在确定要走的那一步记险，不把推演中的走法写回实局。 */
+export function noteRetreat(s: GameState, view: GameState, map: TacticalMap, action: Action): void {
+  if (action.type !== 'MOVE' || (!view.fog && view.config.aiVision === false)) return;
+  const me = s.current;
+  const u = view.units.find((v) => v.id === action.unitId);
+  if (!u) return;
+  const threats = map.exposure(u).lethalBy;
+  if (!threats?.length || map.exposure({ ...u, x: action.x, y: action.y, moved: true }).lethal) return;
+  const focus = s.aiFocus?.[me];
+  const board = boardIdOf(u);
+  const retreats = Object.fromEntries(
+    Object.entries(focus?.retreats ?? {}).filter(([, r]) => s.turn - r.turn <= MEMORY_MAX_AGE),
+  );
+  retreats[u.id] = {
+    turn: s.turn, board, from: idxOn(view, board, u.x, u.y), to: idxOn(view, board, action.x, action.y),
+    threats,
+  };
+  s.aiFocus = { ...s.aiFocus, [me]: { ...focus, retreats } };
+}
+
+/** 撤退会让敌人重新隐入迷雾。情报尚未过期时，不因看不见敌军就沿原路返回。 */
+export function riskyReturn(view: GameState, u: Unit, x: number, y: number, map: TacticalMap): boolean {
+  const last = view.aiFocus?.[u.owner]?.retreats?.[u.id];
+  if (!last || view.turn <= last.turn || view.turn - last.turn > MEMORY_MAX_AGE || boardIdOf(u) !== last.board ||
+      idxOn(view, last.board, x, y) !== last.from || idxOn(view, last.board, u.x, u.y) !== last.to) return false;
+  // 当下也要避险、射手已被清掉或重新可见，交回实时战术判断。
+  if (map.exposure(u).damage > 0 || !last.threats.some((id) =>
+    view.memory[u.owner]?.known.some((k) => k.id === id && k.seenAt <= last.turn &&
+      view.turn - k.seenAt <= MEMORY_MAX_AGE) && !view.units.some((e) => e.id === id))) return false;
+  const moved = { ...u, x, y, moved: true };
+  return !attackableTargets(view, moved).length && !siegeTargets(view, moved).length;
+}
 
 export function economicYield(def: UnitTypeDef): number {
   return Math.max(def.income ?? 0, ...Object.values(def.incomeByTerrain ?? {}).map(n => n ?? 0), 0)
@@ -15,7 +90,7 @@ export function unitValue(s: GameState, unit: Unit): number {
   return Math.max(20, def.cost + (def.hero ? (def.unlockCost ?? 0) * 0.4 : 0) + economicYield(def) * 5);
 }
 
-export interface Exposure { damage: number; count: number; lethal: boolean }
+export interface Exposure { damage: number; count: number; lethal: boolean; lethalBy?: string[] }
 export interface TacticalMap {
   exposure: (unit: Unit, excludedEnemy?: string) => Exposure;
   /**
@@ -69,7 +144,7 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
   /** 能开火的敌人：`soon()` 要用同一批人，别在两处各筛一遍 */
   const shooters: Unit[] = [];
   for (const enemy of s.units) {
-    if (enemy.owner === owner || underConstruction(enemy)) continue;
+    if (sameTeam(s, enemy.owner, owner) || underConstruction(enemy)) continue;
     const def = utype(s, enemy.type);
     if (def.atk + magicAtkOfDef(def) <= 0) continue;
     shooters.push(enemy);
@@ -109,6 +184,8 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
     const found = cache.get(key);
     if (found) return found;
     const hits: number[] = [];
+    // 只为尚未移动的部队记下真正能打出伤害的射手，路过的候选格无需分配。
+    const shooters = unit.moved ? undefined : [] as string[];
     for (const [enemyId,origins] of grid[idxOn(s, EARTH,unit.x,unit.y)] ?? []) {
       if (enemyId === excludedEnemy) continue;
       let hit=0;
@@ -117,12 +194,15 @@ export function tacticalMap(s: GameState, owner: PlayerId): TacticalMap {
         const def = utype(s,attacker.type);
         hit=Math.max(hit,computeDamage(s,attacker,unit)*Math.max(1,def.burst ?? 1));
       }
-      if (hit > 0) hits.push(hit);
+      if (hit > 0) {
+        hits.push(hit);
+        shooters?.push(enemyId);
+      }
     }
     hits.sort((a,b) => b-a);
     // The first attackers can focus fire; distant followers may be blocked by them.
     const damage = hits.reduce((n,d,i) => n+d*(i < 2 ? 1 : 0.55),0);
-    const result = { damage, count: hits.length, lethal: damage >= unit.hp };
+    const result = { damage, count: hits.length, lethal: damage >= unit.hp, lethalBy: damage >= unit.hp ? shooters : undefined };
     cache.set(key,result);
     return result;
   };

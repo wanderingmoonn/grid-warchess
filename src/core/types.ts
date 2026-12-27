@@ -2506,6 +2506,12 @@ export interface AiCommit {
  * 要做那一步，得先决定"链的下一步"和"买英雄"谁优先——那是个需要实测的选择。
  */
 export interface AiFocus {
+  /** 脱离致命火力的起终点。只记己方看到的射手，不记录雾内位置。 */
+  retreats?: Record<string, { turn: number; board: BoardId; from: number; to: number; threats: string[] }>;
+  /** 上一次下达付费重建的时间。以城址为键，同一城反复失守时只保留最近一次。 */
+  rebuilds?: Record<string, { turn: number; round: number }>;
+  /** 本轮已决定的换兵。仅在旧兵确实离场后兑现，跨回合失效。 */
+  replacement?: { turn: number; retiredId: string; buy: Extract<Action, { type: 'RECRUIT' }> };
   /** 攒钱目标（形状沿用 `AiIntent`） */
   save?: AiIntent | null;
   /** 产业链承诺（形状沿用 `AiCommit`） */
