@@ -227,8 +227,10 @@ export function run() {
      */
     const at = src.indexOf('const before = state;');
     assert.ok(at > 0, '主循环里应该还有 `const before = state;`');
-    const applyAt = src.indexOf('applyAction(state, action)', at);
-    assert.ok(applyAt > at, '这之后应该是 applyAction');
+    // 允许结算显式传入操作者及本次表现记录，仍然要求在旧盘面上执行同一条指令。
+    const call = src.slice(at).match(/const result = applyAction\(state, action(?:, actor(?:, trace)?)?\);/);
+    assert.ok(call?.index, '这之后应该是 applyAction');
+    const applyAt = at + call.index;
     const replaceAt = src.indexOf('state = result.state', applyAt);
     const noteAt = src.indexOf('tutorialNote(action, before)', at);
     assert.ok(noteAt > applyAt && noteAt < replaceAt, '成功后应使用旧盘面记录本次动作');

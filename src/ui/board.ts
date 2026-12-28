@@ -7,6 +7,7 @@ import type { createAngledBoard } from './angled-board.ts';
 import { renderBoardFallback } from './board-fallback.ts';
 import { combatCuesHtml } from './combat-feedback.ts';
 import type { CombatMotion } from './combat-motion.ts';
+import type { VolleyMotion } from './combat-volley.ts';
 import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
@@ -132,6 +133,7 @@ export interface BoardUi {
    */
   impacts?: ReadonlyMap<string, number>;
   combat?: CombatMotion;
+  volley?: VolleyMotion;
   /**
    * 这一次动作里**真的掉了血**的单位：id → 掉血前的血量比例（0~1）。
    *

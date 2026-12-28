@@ -827,6 +827,37 @@ export interface DamageEvent {
 
 let damageLedger: DamageEvent[] | null = null;
 
+/** 单次本地结算的表现信息。可选，既不写入局面也不随房间快照发送。 */
+export interface ActionTrace {
+  weapon?: string;
+  countered?: boolean;
+  volleys?: Array<{
+    sourceId: string;
+    targetId: string;
+    board: BoardId;
+    x: number;
+    y: number;
+    splash: boolean;
+    defeated: boolean;
+  }>;
+}
+
+// 绑定正在结算的副本，把嵌套模拟、预览及其他对局隔开。常规 AI 搜索和服务端不订阅。
+const actionTraces = new WeakMap<GameState, ActionTrace>();
+
+function recordVolley(trace: ActionTrace, source: Unit, target: Unit, splash: boolean): void {
+  (trace.volleys ??= []).push({
+    sourceId: source.id,
+    targetId: target.id,
+    board: boardIdOf(target),
+    x: target.x,
+    y: target.y,
+    splash,
+    defeated: target.hp <= 0,
+  });
+}
+
+
 /** 开始记伤害流水（跑批脚本在开局前调一次） */
 export function startDamageLedger(): void {
   damageLedger = [];
@@ -6133,6 +6164,7 @@ function buildingShots(s: GameState, b: Unit): number {
 function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
   let shots = buildingShots(s, b);
   if (shots <= 0) return 0;
+  const trace = actionTraces.get(s);
   const def = utype(s, b.type);
 
   let hits = 0;
@@ -6174,7 +6206,11 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
 
     const dmg = computeDamage(s, b, target);
     // `kind: 'react'`：跑批按这个标签把反应射击的输出单独记一笔
-    hurtUnit(s, target, dmg, { source: b, kind: 'react' });
+    const primary = hurtUnit(s, target, dmg, { source: b, kind: 'react' });
+    if (trace) {
+      recordVolley(trace, b, target, false);
+      if (primary.victim !== target) recordVolley(trace, b, primary.victim, true);
+    }
     totalDmg += dmg;
     hits += 1;
     shots -= 1;
@@ -6202,7 +6238,8 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
         splashNames.add(cityName(v.unit as unknown as City));
         continue;
       }
-      hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
+      const hit = hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
+      if (trace) recordVolley(trace, b, hit.victim, true);
       splashNames.add(utype(s, v.unit.type).name);
       noteVictim(v.unit, v.dmg);
       if (v.unit.hp > 0) runSplashHooks(s, b, v.unit, v.dmg);
@@ -7214,7 +7251,7 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
   };
 }
 
-export function simulateCombat(s: GameState, action: Extract<Action, { type: 'ATTACK' | 'SIEGE' }>): ActionResult {
+export function simulateCombat(s: GameState, action: Extract<Action, { type: 'ATTACK' | 'SIEGE' }>, trace?: ActionTrace): ActionResult {
   const ledger = damageLedger;
   damageLedger = null;
   try {
@@ -7224,14 +7261,14 @@ export function simulateCombat(s: GameState, action: Extract<Action, { type: 'AT
         ...s.config,
         level: s.config.level ? { ...s.config.level, events: [] } : undefined,
       },
-    }, action);
+    }, action, undefined, trace);
   } finally {
     damageLedger = ledger;
   }
 }
 
-export function applyAction(s: GameState, action: Action, actor?: PlayerId): ActionResult {
-  return applyActionRaw(s, action, actor);
+export function applyAction(s: GameState, action: Action, actor?: PlayerId, trace?: ActionTrace): ActionResult {
+  return applyActionRaw(s, action, actor, trace);
 }
 
 /**
@@ -7241,12 +7278,17 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
  * （`@statue` 等，controller=ai），玩家本来就不能指挥它们——不再需要单独的入口。
  * 这个函数保留成 `applyAction(s, action, s.current)` 的别名（AI 主循环仍走它）。
  */
-export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
-  return applyActionRaw(s, action, s.current);
+export function applyUnitAiAction(s: GameState, action: Action, trace?: ActionTrace): ActionResult {
+  return applyActionRaw(s, action, s.current, trace);
 }
 
 /** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
-function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionResult {
+function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, trace?: ActionTrace): ActionResult {
+  if (trace) {
+    delete trace.weapon;
+    delete trace.countered;
+    delete trace.volleys;
+  }
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -7281,6 +7323,7 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
 
   const blocked = commandBlockedBy(next, action);
   if (blocked) return { ok: false, reason: blocked };
+  if (trace) actionTraces.set(next, trace);
 
   const result: ActionResult = (() => {
     switch (action.type) {
@@ -7462,6 +7505,7 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
     fireUnitSpawnedForNew(result.state);
   }
 
+  if (trace) actionTraces.delete(next);
   return result;
 }
 
@@ -7709,6 +7753,10 @@ function strikeReadiness(s: GameState, attacker: Unit): string | null {
 /** 普攻和攻城共用每次开火的资源与行动结算。 */
 function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, moduleId?: string | null): void {
   const def = utype(s, attacker.type);
+  if (def.armorFrame && weapon) {
+    const trace = actionTraces.get(s);
+    if (trace) trace.weapon = moduleId ?? 'ram';
+  }
   const name = def.name;
   if (typeof def.ammo === 'number') {
     setAmmoLeft(s, attacker, ammoLeftOf(s, attacker) - 1);
@@ -7950,6 +7998,8 @@ function doAttack(
     if (counterDmg > 0 && attacker.hp <= 0 && isMusouPlayer(s, defender.owner)) counterKiller = defender;
     
     // 消耗一次反击机会
+    const trace = actionTraces.get(s);
+    if (trace) trace.countered = true;
     defender.countersLeft -= 1; 
   }
 

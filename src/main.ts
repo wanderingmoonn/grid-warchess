@@ -206,7 +206,9 @@ import {
 } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
+import type { ActionTrace } from './core/rules.ts';
 import { combatMotion, type CombatMotion } from './ui/combat-motion.ts';
+import { volleyMotion, type VolleyMotion } from './ui/combat-volley.ts';
 import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
@@ -997,6 +999,12 @@ let settledNotified = false;
  * 分开记，才不会因为改动了其中一个把另一个带坏。
  */
 let autoCardShown = false;
+let autoCardTimer = 0;
+
+function cancelAutoCard(): void {
+  if (autoCardTimer) window.clearTimeout(autoCardTimer);
+  autoCardTimer = 0;
+}
 /**
  * 这一局有没有人动过（2026-12-05 步 7）。
  *
@@ -1051,6 +1059,7 @@ let actionFilter = '';
 const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
+let pendingVolley: { view: PlayerView; motion: VolleyMotion } | undefined;
 
 const {
   reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -1223,6 +1232,7 @@ function invalidateAiRun(): number {
 
 /** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
 function replaceMatchState(next: GameState): void {
+  cancelAutoCard();
   closeOrderMenu();
   unitOrders.reset();
   if (tutorial.tutorialOn()) tutorial.tutorialExit();
@@ -2370,6 +2380,7 @@ function render(): void {
     impacts,
     hpDrops,
     combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
+    volley: pendingVolley?.view === view && pendingVolley.motion.board === activeBoardId ? pendingVolley.motion : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -2396,6 +2407,7 @@ function render(): void {
   const scopedUi = boardUiFor(boardUi, activeBoardId);
 
   pendingCombat = undefined;
+  pendingVolley = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -2656,10 +2668,21 @@ function render(): void {
       !autoCardShown
     ) {
       autoCardShown = true;
-      openBattleCardFlow();
+      // 通关和存档照常立即落地。只推迟自动打开的战报，避免挡住最后一击。
+      const tail = room ? 0 : Math.max(boardUi.combat?.durationMs ?? 0, boardUi.volley?.durationMs ?? 0);
+      if (tail > 0) {
+        const finished = state;
+        autoCardTimer = window.setTimeout(() => {
+          autoCardTimer = 0;
+          if (state === finished && state.winner && !replay && !closeTitle && !tutorial.tutorialOn()) openBattleCardFlow();
+        }, tail);
+      } else {
+        openBattleCardFlow();
+      }
     }
   } else if (!replay && !state.winner) {
     // 换局 / 读档 / 撤销回到中局：标志要跟着回去，否则下一局打完了不再提示
+    cancelAutoCard();
     settledNotified = false;
     autoCardShown = false;
   }
@@ -4321,29 +4344,42 @@ function actionFeedbackView(action?: Action): PlayerView | null {
 /** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
 function recordActionOutcome(
   before: GameState,
-  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats },
+  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats; trace?: ActionTrace },
   ai?: { before?: PlayerView; delay: number },
 ): number {
   const visible = ai?.before ?? step?.feedbackBefore;
   pendingCombat = undefined;
-  if (visible && step && isCombatAction(step.action) && uiMotionAllowed(boardEl) &&
-      boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+  pendingVolley = undefined;
+  if (visible && step && (isCombatAction(step.action) || step.trace?.volleys?.length) &&
+      uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
     const view = viewNow();
-    const motion = combatMotion(visible, view, step.action, activeBoardId, step.combatDefeats, ai?.delay);
-    if (motion) pendingCombat = { view, motion };
+    if (isCombatAction(step.action)) {
+      const motion = combatMotion(visible, view, step.action, activeBoardId, step.combatDefeats, ai?.delay, step.trace);
+      if (motion) pendingCombat = { view, motion };
+    }
+    if (step.trace?.volleys?.length) {
+      const moving = step.action.type === 'MOVE';
+      const toAi = step.action.type === 'END_TURN' && !room && !state.winner && isAiSide(state, state.current);
+      const volley = volleyMotion(visible, view, step.action, step.trace, activeBoardId,
+        moving ? pendingMovePath ?? undefined : undefined, me() ?? undefined, moving ? moveBudgetMs : undefined,
+        ai?.delay ?? (toAi ? AI_SPEED_MS[aiSpeed] : undefined), pendingCombat?.motion);
+      if (volley) pendingVolley = { view, motion: volley };
+    }
   }
   if (step?.feedbackBefore) {
     const after = viewNow();
-    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats);
+    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats, step.trace);
     if (message) {
       const cues = isCombatAction(step.action)
-        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats) : [];
+        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats, step.trace) : [];
       showActionFeedback(message, cues);
       // 数字在命中时出现。重选、撤销会直接替换节点，不留延迟回调。
       const impactMs = pendingCombat?.motion.impactMs;
       if (impactMs) {
+        const reply = pendingCombat?.motion.reply;
+        const returned = reply ? reply.startMs + reply.motion.impactMs : impactMs;
         boardEl.querySelectorAll<HTMLElement>('.combat-cues[data-phase="result"] .combat-cue').forEach(node =>
-          node.animate?.([{ opacity: 0 }, { opacity: 0 }], impactMs));
+          node.animate?.([{ opacity: 0 }, { opacity: 0 }], node.dataset.side === 'self' ? returned : impactMs));
       }
     }
   }
@@ -4357,6 +4393,7 @@ function recordActionOutcome(
         : undefined;
     playActionSfx(before, state, step.action, {
       motion: pendingCombat?.motion,
+      volley: pendingVolley?.motion,
       defeats: step.combatDefeats,
       aiDelay: ai?.delay,
       moveSteps,
@@ -4526,7 +4563,8 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
    *
    * 确认动作成功后用 before 记录，既保留开火时的地形，也不奖励被规则拒绝的操作。
    */
-  const result = applyAction(state, action);
+  const trace: ActionTrace = {};
+  const result = applyAction(state, action, actor, trace);
   if (!result.ok) {
     pendingMovePath = null;
     playSfx('ui-deny');
@@ -4571,6 +4609,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
       undoLogMarks.shift();
     }
   }
+  const visualBefore = feedbackBefore ?? (trace.volleys?.length ? viewNow() : undefined);
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
@@ -4581,7 +4620,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   }
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
-  recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
+  recordActionOutcome(before, { action, actor, feedbackBefore: visualBefore, combatDefeats: result.combatDefeats, trace });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -4604,6 +4643,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     undoStack = [];
     undoLogMarks = [];
     clearSelection();
+    const openingShotMs = pendingVolley && pendingVolley.view === viewNow() ? pendingVolley.motion.durationMs : 0;
     render();
     if (!state.winner) {
       /*
@@ -4625,7 +4665,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
       }
       // 轮到 AI 就让它接着走（双 AI 时会一直走回人类或分出胜负）
       if (isAiSide(state, state.current)) {
-        void runAiLoop();
+        void runAiLoop(openingShotMs);
       } else if (!anyAiSide(state) && !tutorial.tutorialOn()) {
         // 只有两边都是人，才需要"把设备交给对方"。
         // 教程局也不弹：那一局的对面板由教程自己代按结束回合（见 ui/tutorial.ts），
@@ -5734,6 +5774,7 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'combat-aim': {
       boardOperation.combatInspectMode = !boardOperation.combatInspectMode;
       clearCombatPreview();
+      if (boardOperation.combatInspectMode) sideDrawer.collapseDrawer();
       render();
       if (boardOperation.combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
       return;
@@ -6590,6 +6631,7 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
 
     case 'battle-card':
+      cancelAutoCard();
       openBattleCardFlow();
       return;
 
@@ -7069,7 +7111,7 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 /** 测试服调试开关：冻结敌方 AI，开启后轮到 AI 席位时自动秒过回合（正式服恒为 false）。 */
 let betaAiFrozen = false;
 
-async function runAiLoop(): Promise<void> {
+async function runAiLoop(openingShotMs = 0): Promise<void> {
   if (replay) return;
   if (room) {
     if (onlineComputerReady()) await writeOnline((seat, revision) => autoRoomTurn(seat, revision, false));
@@ -7095,6 +7137,11 @@ async function runAiLoop(): Promise<void> {
    * 不是卡死，是每回合空过。这里用"单位的 moved/acted 有没有变"来判断，
    * 变了就是真做了事，没变就是空转。
    */
+  // 换手齐射和第一条 AI 指令会争用同一帧。只有看得见开火时才留一拍。
+  if (openingShotMs > 0) {
+    await sleep(openingShotMs);
+    if (token !== aiToken || aiPaused || state.winner) return;
+  }
   const activity = (): string =>
     state.units
       .map((u) => `${u.id}:${u.moved ? 1 : 0}${u.acted ? 1 : 0}:${u.hp}:${u.x},${u.y}`)
@@ -7344,8 +7391,9 @@ async function runAiTurn(
      * 2026-12-19：`uncontrolled` 删掉后，收容物各占独立席位（`@statue` 等，controller=ai），
      * 玩家本来就指挥不了它们；AI 替它们执行单兵 AI 动作时不需要再分叉——两种入口等价。
      */
-    const combatBefore = delay > 0 && isCombatAction(action) ? viewNow() : undefined;
-    const result = applyUnitAiAction(state, action);
+    const trace: ActionTrace | undefined = delay > 0 && !document.hidden ? {} : undefined;
+    const result = applyUnitAiAction(state, action, trace);
+    const combatBefore = trace && (isCombatAction(action) || trace.volleys?.length) ? viewNow() : undefined;
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。
@@ -7390,7 +7438,7 @@ async function runAiTurn(
       }
     }
     rogueAfterAction(before, state);
-    const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats },
+    const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats, trace },
       { before: combatBefore, delay });
     persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
@@ -7453,7 +7501,9 @@ async function runAiTurn(
    */
   const endActor = state.current;
   const beforeEnd = state;
-  const end = applyAction(state, { type: 'END_TURN' });
+  const endTrace: ActionTrace | undefined = delay > 0 && !document.hidden ? {} : undefined;
+  const end = applyAction(state, { type: 'END_TURN' }, endActor, endTrace);
+  const endView = endTrace?.volleys?.length ? viewNow() : undefined;
   if (end.ok) {
     state = end.state;
     /*
@@ -7461,9 +7511,14 @@ async function runAiTurn(
      * 而"轮到玩家"恰好就是这一次结束回合造成的（2026-11-19 修）。
      */
     rogueAfterAction(beforeEnd, state);
-    noteStep(endActor, { type: 'END_TURN' }, beforeEnd);
+    if (endView) {
+      recordActionOutcome(beforeEnd, { action: { type: 'END_TURN' }, actor: endActor, trace: endTrace },
+        { before: endView, delay });
+    } else {
+      noteStep(endActor, { type: 'END_TURN' }, beforeEnd);
+      noteTurnEnd();
+    }
   }
-  if (end.ok) noteTurnEnd();
   persistMatch();
   render();
   await sleep(delay);
@@ -7481,6 +7536,7 @@ let closeTitle: (() => void) | null = null;
 let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
+  cancelAutoCard();
   hideContextTip();
   removeModeCoach();
   document.getElementById('musou-guide-btn')?.remove();

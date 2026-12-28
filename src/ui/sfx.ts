@@ -15,6 +15,7 @@ import type { Action, CombatDefeats, GameState, Terrain, Unit, UnitTypeDef } fro
 import { hasHoverModule, LANCE_KIND, MODULES, resolveArmorWeapon } from '../core/armor.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import type { CombatMotion } from './combat-motion.ts';
+import type { VolleyMotion } from './combat-volley.ts';
 
 const SFX_VOLUME_KEY = 'warchess:sfx:v1';
 const DEFAULT_SFX_VOLUME = 0.7;
@@ -1369,6 +1370,8 @@ export function playCombatSfx(opts: {
   fatal?: boolean;
   counterMs?: number;
   counterFatal?: boolean;
+  reply?: CombatMotion['reply'];
+  startMs?: number;
   aiFast?: boolean;
 }): void {
   const family = classifyWeaponSfx(opts.attackerType, opts.attackerDef, opts.motionKind, opts.weaponId);
@@ -1376,7 +1379,7 @@ export function playCombatSfx(opts: {
   const bus = ensureAudio();
   if (!bus) return;
 
-  const t0 = bus.ctx.currentTime + 0.006;
+  const t0 = bus.ctx.currentTime + 0.006 + (opts.startMs ?? 0) / 1000;
   const g = opts.aiFast ? 0.72 : 1;
   const impactSec = Math.max(0.03, Math.min(0.95, (opts.impactMs ?? defaultImpactMs(family)) / 1000));
   const tHit = t0 + impactSec;
@@ -1393,8 +1396,16 @@ export function playCombatSfx(opts: {
     synthDefeatDrop(bus, tHit + 0.055, g);
   }
 
-  // 4. 反击受击音（若存在）
-  if (opts.counterMs && opts.counterMs > 0) {
+  // 还击跟随防守方自己的武器与命中帧。单纯反伤只响受击音。
+  if (opts.reply) {
+    const { motion, startMs } = opts.reply;
+    const tLaunch = t0 + startMs / 1000;
+    const tCounter = tLaunch + motion.impactMs / 1000;
+    const reply = classifyWeaponSfx(motion.attacker.type, opts.targetDef, motion.kind, motion.weapon);
+    synthWeaponLaunch(bus, tLaunch, reply, g * 0.75);
+    synthWeaponImpact(bus, tCounter, reply, classifyImpactSurface(opts.attackerDef), g * 0.8);
+    if (opts.counterFatal) synthDefeatDrop(bus, tCounter + 0.05, 0.8 * g);
+  } else if (opts.counterMs && opts.counterMs > 0) {
     const tCounter = t0 + Math.min(1.5, opts.counterMs / 1000);
     synthSurfaceHit(bus, tCounter, 'armor', 0.68 * g);
     if (opts.counterFatal) synthDefeatDrop(bus, tCounter + 0.05, 0.8 * g);
@@ -1733,6 +1744,7 @@ export function playActionSfx(
   action: Action,
   opts?: {
     motion?: CombatMotion;
+    volley?: VolleyMotion;
     defeats?: CombatDefeats;
     aiDelay?: number;
     moveSteps?: number;
@@ -1740,6 +1752,20 @@ export function playActionSfx(
 ): void {
   if (sfxVolume <= 0.001) return;
   const aiFast = opts?.aiDelay !== undefined && opts.aiDelay < 150;
+
+  // 齐射只取一条可见火线，避免大地图几十座塔同时叠音。
+  const shot = opts?.volley?.shots[0];
+  if (shot) {
+    const { motion, startMs } = shot;
+    playCombatSfx({
+      attackerType: motion.attacker.type,
+      attackerDef: before.unitTypes[motion.attacker.type],
+      targetDef: motion.target ? before.unitTypes[motion.target.type] : undefined,
+      motionKind: motion.kind,
+      startMs, impactMs: motion.impactMs, aiFast,
+      fatal: motion.target && opts?.volley?.victims.get(motion.target.id)?.injury.fatal,
+    });
+  }
 
   // 1. 破城/占城检测（优先级高，与战斗叠加营造厚重感）
   const capturedCity = after.cities.some((c) => {
@@ -1797,6 +1823,7 @@ export function playActionSfx(
       surface,
       impactMs: motion?.impactMs,
       fatal,
+      reply: motion?.reply,
       counterMs: motion?.counter?.start,
       counterFatal: Boolean(opts?.defeats?.attacker || motion?.counter?.fatal),
       aiFast,

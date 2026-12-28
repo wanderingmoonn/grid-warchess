@@ -4327,14 +4327,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const offset = submerged && unitInLayerOn(state, boardIdOf(unit), unit.x, unit.y);
     // 规则位置始终是终点，只对画面中的脚点插值。每帧按当前相机重新投影。
     let u = unit.x + center, v = unit.y + center;
-    let lift = heightAt(state, unit.x, unit.y) + (airborne ? 10 : 0);
+    const altitude = airborne ? 10 : 0;
+    let lift = heightAt(state, unit.x, unit.y) + altitude;
     let facing: 1 | -1 = unit.owner === 'B' || unit.owner === 'D' ? -1 : 1;
     let heading = 0;
     if (march) {
       const { from, to, fraction } = march;
       u = from.x + center + (to.x - from.x) * fraction;
       v = from.y + center + (to.y - from.y) * fraction;
-      const low = heightAt(state, from.x, from.y), high = heightAt(state, to.x, to.y);
+      const low = heightAt(state, from.x, from.y) + altitude, high = heightAt(state, to.x, to.y) + altitude;
       lift = low + (high - low) * fraction;
       const a = project(from.x + center, from.y + center, low);
       const b = project(to.x + center, to.y + center, high);
@@ -4792,6 +4793,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   let motionEffects: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'> | undefined;
   const effectDuration = 620;
   let combat: BoardUi['combat'];
+  let volley: BoardUi['volley'];
   let marching: March | undefined;
 
   function makeHeroProjector(): TileProjector {
@@ -4813,7 +4815,39 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   }
 
   function inMotion(id: string): boolean {
-    return marching?.id === id || (!!combat && ((combat.kind >= 0 && combat.attacker.id === id) || combat.target?.id === id || combat.splash.has(id)));
+    return marching?.id === id || !!volley?.shooters.has(id) || !!volley?.victims.has(id) ||
+      (!!combat && ((combat.kind >= 0 && combat.attacker.id === id) || combat.target?.id === id || combat.splash.has(id)));
+  }
+
+  function combatAnchor(terrain: GameState, x: number, y: number, size: number, unit?: Unit) {
+    const layer = unit && unitLayer(terrain, unit);
+    const offset = unit && layer === 'underwater' && unitInLayerOn(terrain, boardIdOf(unit), x, y);
+    const lift = heightAt(terrain, x, y) + (layer === 'air' ? 10 : 0);
+    const u = x + size / 2, v = y + size / 2;
+    const [px, py] = project(u, v, lift);
+    const scale = cam.topDown ? 0.88 : perspAt(u, v, lift);
+    return { x: px - (offset ? 9 * scale : 0), y: py + (offset ? 12 * scale : 0), scale };
+  }
+
+  function paintVolley(elapsed: number): void {
+    const plan = volley;
+    const terrain = paintedState;
+    if (!plan || !terrain) return;
+    for (const [id, { unit, injury, sourceX, sourceY }] of plan.victims) {
+      if (marching?.id === id && elapsed < marching.durationMs) continue;
+      const at = combatAnchor(terrain, unit.x, unit.y, terrain.unitTypes[unit.type].footprint ?? 1, unit);
+      const from = combatAnchor(terrain, sourceX, sourceY, 1);
+      const shown = elapsed < injury.start || injury.fatal ? unit : terrain.units.find(u => u.id === id);
+      if (!shown) continue;
+      paintUnit(ctx, shown, terrain, latest?.ui?.selectedId === id, false, latest?.ui?.me, false,
+        undefined, undefined, reactionAt(injury, elapsed, Math.sign(at.x - from.x) || 1));
+    }
+    for (const { motion, startMs } of plan.shots) {
+      const unit = motion.attacker;
+      const target = combatAnchor(terrain, motion.x, motion.y, motion.size, motion.target);
+      paintUnit(ctx, unit, terrain, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false,
+        { motion, elapsed: Math.max(0, elapsed - startMs), target, defeated: false });
+    }
   }
 
   function paintCombat(now: number): void {
@@ -4821,12 +4855,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const terrain = paintedState;
     if (!m || !terrain) return;
     const elapsed = Math.max(0, now - effectStart);
-    const anchor = (x: number, y: number, size: number, unit?: Unit) => {
-      const lift = heightAt(terrain, x, y) + (unit && unitLayer(terrain, unit) === 'air' ? 10 : 0);
-      const u = x + size / 2, v = y + size / 2;
-      const [px, py] = project(u, v, lift);
-      return { x: px, y: py, scale: cam.topDown ? 0.88 : perspAt(u, v, lift) };
-    };
+    const anchor = (x: number, y: number, size: number, unit?: Unit) => combatAnchor(terrain, x, y, size, unit);
     const a = m.attacker;
     const source = anchor(a.x, a.y, terrain.unitTypes[a.type]?.footprint ?? 1, a);
     const dest = anchor(m.x, m.y, m.size, m.target);
@@ -4838,11 +4867,14 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (target && terrain.unitTypes[target.type]) {
         const dir = Math.sign(dest.x - source.x) || (previous.owner === 'B' || previous.owner === 'D' ? 1 : -1);
         const reaction = reactionAt(m.wound, elapsed, dir);
-        const recoil = !m.wound && age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
+        const replying = m.reply && elapsed >= m.reply.startMs;
+        const recoil = !replying && !m.wound && age > 0 && age < .35 ? 2.6 * Math.sin(age * Math.PI / .35) : 0;
         ctx.save();
         ctx.translate(recoil * dir, -recoil * .5);
         paintUnit(ctx, target, terrain, latest?.ui?.selectedId === target.id, false, latest?.ui?.me, false,
-          undefined, undefined, reaction);
+          replying && m.reply ? {
+            motion: m.reply.motion, elapsed: elapsed - m.reply.startMs, target: source, defeated: false,
+          } : undefined, undefined, reaction);
         ctx.restore();
       }
     }
@@ -4860,12 +4892,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (terrain.unitTypes[shown.type]) {
       // 攻击画笔中的局部正向指向目标，反击的冲量向后。
       paintUnit(ctx, shown, terrain, latest?.ui?.selectedId === a.id, false, latest?.ui?.me, false,
-        { motion: m, elapsed, target: dest, defeated: !attacker }, undefined, reactionAt(m.counter, elapsed, -1));
+        { motion: m, elapsed, target: dest, defeated: !attacker }, undefined, reactionAt(m.counter, elapsed, Math.sign(source.x - dest.x) || -1));
     }
   }
 
   function hasMotionEffects(now: number): boolean {
-    return (!!marching || !!combat || heroFx.isActive(now) || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
+    return (!!marching || !!combat || !!volley || heroFx.isActive(now) || (!!motionEffects && now - effectStart < effectDuration)) && uiMotionAllowed(canvas);
   }
 
   let sceneAnimated = false;
@@ -4883,9 +4915,11 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     if (staticCtx && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden) {
       heroFx.capture(effectView, view, now, combatHint);
     }
-    marching = staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
+    volley = staticCtx && ui?.volley?.board === view.board && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
+      ? ui.volley : undefined;
+    marching = volley?.march ?? (staticCtx && ui?.movePath && !ui.combat && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden
       ? planMarch(effectView, view, ui.movePath, ui.me, ui.moveBudgetMs)
-      : undefined;
+      : undefined);
     effectView = view;
     effectStart = now;
     combat = staticCtx && ui?.combat?.board === view.board && uiMotionAllowed(canvas) ? ui.combat : undefined;
@@ -4897,7 +4931,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function paintMotionEffects(ctx: CanvasRenderingContext2D): void {
     const now = performance.now();
     if (!paintedState || !hasMotionEffects(now) || !motionEffects) return;
-    const age = now - effectStart - (combat?.impactMs ?? 0);
+    const age = now - effectStart - (combat?.impactMs ?? volley?.impactMs ?? 0);
     if (age < 0 || age >= effectDuration) return;
     const fade = 1 - age / effectDuration;
     const ground = (x: number, y: number) => project(x + 0.5, y + 0.5, heightAt(paintedState!, x, y));
@@ -5176,10 +5210,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         return;
       }
       // 战斗两端暂时不烘进底图。结束后只重建一次，恢复正常遮挡、血条和选中层。
-      const duration = combat?.durationMs ?? marching?.durationMs;
+      const duration = volley
+        ? Math.max(volley.durationMs, combat?.durationMs ?? 0, marching?.durationMs ?? 0)
+        : combat?.durationMs ?? marching?.durationMs;
       if (duration !== undefined && latest && (now - effectStart >= duration || !uiMotionAllowed(canvas))) {
         marching = undefined;
         combat = undefined;
+        volley = undefined;
         motionEffects = undefined;
         sceneCache = undefined;
         draw(latest.view, latest.ui);
@@ -5196,7 +5233,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const heroRunning = heroFx.isActive(now) && uiMotionAllowed(canvas);
       const active = water || living || hasMotionEffects(now);
       const animating = active || (idleBounds.length > 0 && uiMotionAllowed(canvas));
-      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || marching || heroRunning ? 15 : active ? 32 : 60))) {
+      if (!canvas.ownerDocument.hidden && (frameRequested || !animating || now - lastFrameAt >= (combat || volley || marching || heroRunning ? 15 : active ? 32 : 60))) {
         const area = stillWater && latest?.ui?.boardZoom !== 1 && !frameRequested && !effectOnCanvas && !hasMotionEffects(now)
           ? viewportBounds(BASE_SCALE) : undefined;
         frameRequested = false;
@@ -5547,14 +5584,17 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       paint(ctx);
     }
     paintHoverOverlay(ctx);
+    const elapsed = performance.now() - effectStart;
     if (marching && paintedState) {
-      const unit = paintedState.units.find(u => u.id === marching?.id);
-      if (unit) {
-        const frame = marchFrame(marching, performance.now() - effectStart);
+      const arriving = volley?.victims.get(marching.id)?.unit;
+      const unit = arriving ?? paintedState.units.find(u => u.id === marching?.id);
+      if (unit && (!arriving || elapsed < marching.durationMs)) {
+        const frame = marchFrame(marching, elapsed);
         paintUnit(ctx, unit, paintedState, latest?.ui?.selectedId === unit.id, false, latest?.ui?.me, false, undefined, frame);
       }
     }
     if (combat) paintCombat(performance.now());
+    if (volley) paintVolley(elapsed);
     paintMotionEffects(ctx);
   }
 
@@ -6564,6 +6604,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       marching = undefined;
       motionEffects = undefined;
       combat = undefined;
+      volley = undefined;
       sceneCache = undefined;
       elevationCache = undefined;
       terrainCache = undefined;
