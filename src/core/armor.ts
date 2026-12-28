@@ -1,5 +1,6 @@
 import { terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
+import { allOwnedUnits } from './stowed-units.ts';
 import { boardIdOf, EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
 /**
@@ -961,12 +962,11 @@ export interface EnergyReport {
   headroom: number;
 }
 
-/** 某方此刻的供电 / 需求 / 余量 */
+/** 某方此刻的供电 / 需求 / 余量（含货舱、货箱、在途与烂柯棋局里的装甲素体，防止装车绕过供电上限） */
 export function energyReport(s: GameState, player: PlayerId): EnergyReport {
   let supply = 0;
   let demand = 0;
-  for (const u of s.units) {
-    if (u.owner !== player || u.hp <= 0) continue;
+  for (const u of allOwnedUnits(s, player, { includeTimeGap: true })) {
     const def = s.unitTypes[u.type];
     if (!def) continue;
     if (def.armorPower) supply += def.armorPower;
@@ -1081,8 +1081,7 @@ export function energyBreakdown(s: GameState, player: PlayerId): {
   let demand = 0;
   let plants = 0;
   let frames = 0;
-  for (const u of s.units) {
-    if (u.owner !== player || u.hp <= 0) continue;
+  for (const u of allOwnedUnits(s, player, { includeTimeGap: true })) {
     const def = s.unitTypes[u.type];
     if (!def) continue;
     if (def.armorPower) {
@@ -1628,9 +1627,9 @@ function teleportTo(s: GameState, u: Unit, target: DeviceTarget | undefined, max
   return null;
 }
 
-/** 召唤无人机：一次最多 want 架，场上同一型号合计不超过 DRONE_CAP */
+/** 召唤无人机：一次最多 want 架，场上+载具内同一型号合计不超过 DRONE_CAP */
 function spawnDrones(s: GameState, u: Unit, type: string, want: number): number {
-  const alive = s.units.filter((d) => d.owner === u.owner && d.type === type && d.hp > 0).length;
+  const alive = allOwnedUnits(s, u.owner, { includeTimeGap: true }).filter((d) => d.type === type).length;
   const room = Math.max(0, DRONE_CAP - alive);
   if (room === 0) return 0;
   const hostAir = deviceLayer(s, u) === 'air';

@@ -112,6 +112,7 @@ import {
   effectiveRange,
   effectiveStats,
   elementOf,
+  heroBlocked,
   maxHpOf, 
   hasQuit,
   isEliminated,
@@ -3184,7 +3185,8 @@ function recruitButton(
   // 看到 300 金的按钮却扣了 450，玩家只会觉得算错了。
   const unlockFee =
     def.hero === true && !(s.unlocked?.[me] ?? []).includes(def.id) ? (def.unlockCost ?? 0) : 0;
-  const aliveHere = def.hero === true && s.units.some((u) => u.owner === me && u.type === def.id);
+  const heroReason = heroBlocked(s, me, def);
+  const aliveHere = heroReason !== null;
   const payCost = unlockFee > 0 ? { ...price, gold: (price.gold ?? 0) + unlockFee } : price;
   // 下单模式下不看"现在够不够钱"：钱是 AI 执行那一回合才花的，
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
@@ -3197,7 +3199,7 @@ function recruitButton(
       resource === 'gold' ? s.players[me].gold : s.players[me].res?.[resource] ?? 0
     ))]).filter(([, amount]) => Number(amount) > 0),
   );
-  const reason = !blocked ? '' : aliveHere ? '场上已有该英雄'
+  const reason = !blocked ? '' : aliveHere ? (heroReason ?? '场上已有该英雄')
     : disabled ? disabledReason || extra.replace(/^ · /, '') || '当前无法生产'
     : `还缺 ${costLabel(missing)}`;
   const tag = aliveHere ? ' · 场上已有' : unlockFee > 0 ? ` · 解锁 ${unlockFee}` : '';

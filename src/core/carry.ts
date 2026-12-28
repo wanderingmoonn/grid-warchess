@@ -117,6 +117,8 @@ export function canHold(carrier: UnitTypeDef, pax: UnitTypeDef): CarryVerdict {
   const hold = holdOf(carrier);
   if (!hold) return { ok: false, reason: '这个单位没有货舱' };
   if (hold.max <= 0) return { ok: false, reason: '货舱容量为 0' };
+  // 禁止载具套娃（例如运输机装运输机、运输机装航母）
+  if (isCarrier(pax)) return { ok: false, reason: '载具不能装进另一个载具的货舱' };
 
   const allow = hold.allow ?? DEFAULT_HOLD_ALLOW;
   if (allow.except?.includes(pax.id)) {

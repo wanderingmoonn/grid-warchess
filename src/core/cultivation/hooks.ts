@@ -1,4 +1,5 @@
 import { earthW, earthH, earthTiles, idxOn, inBoundsOn } from '../query.ts';
+import { recordStowedLoss, stowedEntries } from '../stowed-units.ts';
 import { EARTH } from '../board.ts';
 import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
@@ -1505,6 +1506,153 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
          */
       }
 		}
+
+		/*
+		 * ── 载具 / 太空货箱 / 在途火箭内的单位（烂柯棋局时间静止除外）──
+		 *
+		 * 运输机、运输船、发射井、货箱与在途航道里的单位时间照常流逝：
+		 *   · 修士照常计算寿元（age 已由核心 +1）、超龄警告、油尽灯枯后在载具中坐化；
+		 *   · 灵力基础回复、基础打坐（不吃宗门传承 / 灵气场 / 众妙之门）与消化历练照常进行；
+		 *   · 胎中之谜、血脉侵蚀、斩仙飞刀、平等图腾覆盖照常推进，不可靠上载具永久冻结。
+		 */
+		for (const entry of stowedEntries(state)) {
+			const u = entry.unit;
+			if (u.hp <= 0) continue;
+
+			// 1. 斩仙飞刀（按施法者回合推进；若载具已带离记录点 > 1 格或正在星际航道中则落空）
+			const mark = knifeMarkOf(u);
+			if (mark && mark.by === player) {
+				if (mark.turns > 1) {
+					u.custom = { ...(u.custom ?? {}), feiDao: { ...mark, turns: mark.turns - 1 } };
+				} else {
+					const rest = { ...(u.custom ?? {}) };
+					delete rest['feiDao'];
+					u.custom = rest;
+					const cx = entry.carrier?.x ?? u.x;
+					const cy = entry.carrier?.y ?? u.y;
+					const moved = entry.source === 'transit' ? Infinity : Math.abs(cx - mark.x) + Math.abs(cy - mark.y);
+					if (moved > 1) {
+						api.pushLog(state, player, `斩仙飞刀落空：${unitNameOf(state, u)} 已经不在记录的位置`);
+					} else {
+						u.hp = Math.max(0, u.hp - mark.dmg);
+						api.pushLog(state, player, `斩仙飞刀落下：${unitNameOf(state, u)} 在载具中受到 ${mark.dmg} 点伤害`);
+						if (u.hp <= 0) {
+							entry.remove();
+							recordStowedLoss(state, u);
+							continue;
+						}
+					}
+				}
+			}
+
+			if (u.owner !== player) continue;
+
+			// 2. 胎中之谜：到期在载具旁现身倒戈（无空地则在载具内叛变失踪）
+			const convertIn = u.custom?.['convertIn'] as { turns: number; to: string } | undefined;
+			if (convertIn) {
+				if (convertIn.turns <= 1) {
+					const rest = { ...(u.custom ?? {}) };
+					delete rest['convertIn'];
+					u.custom = rest;
+					const host = entry.carrier;
+					let ejected = false;
+					if (host) {
+						const board = boardIdOf(host);
+						for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) {
+							const nx = host.x + dx;
+							const ny = host.y + dy;
+							if (!api.canStandAt(state, board, nx, ny, u.type)) continue;
+							entry.remove();
+							u.x = nx;
+							u.y = ny;
+							if (host.board !== undefined) u.board = host.board;
+							else delete u.board;
+							state.units.push(u);
+							api.convert(state, u, convertIn.to as never, `胎中之谜解开：${unitNameOf(state, u)} 从载具中现身倒戈`);
+							ejected = true;
+							break;
+						}
+					}
+					if (!ejected) {
+						entry.remove();
+						recordStowedLoss(state, u);
+						state.log.push({
+							turn: state.turn,
+							player,
+							text: `胎中之谜解开：${unitNameOf(state, u)} 在载具中倒戈失踪`,
+							open: true,
+						});
+					}
+					continue;
+				}
+				u.custom = { ...(u.custom ?? {}), convertIn: { ...convertIn, turns: convertIn.turns - 1 } };
+			}
+
+			// 3. 血脉侵蚀
+			const erode = u.custom?.['erode'] as { pct: number; to: string } | undefined;
+			if (erode) {
+				const dmg = Math.max(1, Math.round(api.maxHpOf(state, u) * erode.pct));
+				u.hp = Math.max(0, u.hp - dmg);
+				if (u.hp <= 0) {
+					entry.remove();
+					recordStowedLoss(state, u);
+					state.log.push({
+						turn: state.turn,
+						player,
+						text: `${unitNameOf(state, u)} 在载具中血脉侵蚀而亡`,
+						open: true,
+					});
+					continue;
+				}
+			}
+
+			// 4. 平等图腾在货舱内无视野，不维持高阶覆盖；清理失效蓄力
+			const eqOn = ((u.status?.[EQUALITY_STATUS] ?? 0) as number) > 0;
+			if (!eqOn) {
+				if (u.custom && u.custom['rankOverride'] !== undefined) {
+					const rest = { ...u.custom };
+					delete rest['rankOverride'];
+					u.custom = rest;
+				}
+			} else {
+				u.custom = { ...(u.custom ?? {}), rankOverride: 0 };
+			}
+			if (u.custom?.['suoDi'] || u.custom?.['feiXianCharge']) {
+				const rest = { ...u.custom };
+				delete rest['suoDi'];
+				delete rest['feiXianCharge'];
+				u.custom = rest;
+			}
+
+			if (!isCultivatorUnit(state, u)) continue;
+
+			// 5. 修士寿元判定与基础成长
+			regenMana(u);
+			const age = u.age ?? 0;
+			const lifespan = ensureLifespan(u);
+			if (isDoomed(u)) {
+				u.hp = 0;
+				entry.remove();
+				recordStowedLoss(state, u);
+				state.log.push({
+					turn: state.turn,
+					player,
+					text: `${state.unitTypes[u.type].name}在载具中寿元耗尽，坐化而逝。`,
+					open: true,
+				});
+				continue;
+			}
+			if (age === lifespan + 1) {
+				state.log.push({
+					turn: state.turn,
+					player,
+					text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。`,
+				});
+			}
+			addExp(u, state, getExpGrowth(u));
+			const digested = digestDrill(u);
+			if (digested.gain > 0) addExp(u, state, digested.gain);
+		}
 	},
 
 	// ── 回合结束：熄灭别人的异象 ──────────────────
@@ -1533,6 +1681,22 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			}
 			log(player, `${state.unitTypes[u.type]?.name ?? '化身'}的化身消散了`);
 			hurt(u, u.hp);
+		}
+		// 载具/货箱/在途火箭内的化身分神照常倒计时并消散，不可靠上载具永久存续
+		for (const entry of stowedEntries(state)) {
+			const u = entry.unit;
+			if (u.owner !== player || u.hp <= 0) continue;
+			const turns = Number(u.custom?.['cloneTurns'] ?? 0);
+			if (!turns) continue;
+			const left = turns - 1;
+			if (left > 0) {
+				u.custom = { ...(u.custom ?? {}), cloneTurns: left };
+				continue;
+			}
+			u.hp = 0;
+			entry.remove();
+			recordStowedLoss(state, u);
+			log(player, `${state.unitTypes[u.type]?.name ?? '化身'}的化身在载具中消散了`);
 		}
 	},
 

@@ -29,6 +29,7 @@
  */
 
 import { earthW, earthH, earthTiles } from '../query.ts';
+import { allOwnedUnits } from '../stowed-units.ts';
 import { boardIdOf } from '../board.ts';
 import './skills.ts';
 import { BURN_MAX_LAYERS, applyFantasySkillBuffHit } from './hit.ts';
@@ -1180,8 +1181,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
              * "同时最多 2"。四元素还都不是 summonedOnly，等于把 24 编制吃掉三分之一。
              */
             const outputs = spec.random && spec.random.length > 0 ? spec.random : [type];
-            const alive = c.state.units.filter(
-              (u) => u.owner === c.owner && outputs.includes(u.type),
+            const alive = allOwnedUnits(c.state, c.owner, { includeTimeGap: true }).filter(
+              (u) => outputs.includes(u.type),
             ).length;
             if (alive >= spec.max) return;
             if (!c.api.spawnNear(c.state, c.owner, type, c.self)) return;
