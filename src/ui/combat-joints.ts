@@ -16,7 +16,14 @@ export type Missile =
   | 'axe'
   | 'torpedo'
   | 'bomb'
-  | 'qi';
+  | 'qi'
+  | 'railgun'
+  | 'laser'
+  | 'plasma'
+  | 'emp'
+  | 'micromissile'
+  | 'cryomissile'
+  | 'fusionpulse';
 export interface JointMove {
   id: string;
   reach: number;

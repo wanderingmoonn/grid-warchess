@@ -220,14 +220,30 @@ function groundShadow(
   ctx.fill();
 }
 
-function strideOf(opts: AngledUnitPaintOpts): { swing: number; bob: number; recoil: number; phase: number } {
-  const phase = opts.march?.front.phase ?? 0;
+function strideOf(opts: AngledUnitPaintOpts): {
+  swing: number;
+  bob: number;
+  recoil: number;
+  windup: number;
+  phase: number;
+  breathY: number;
+  marchLean: number;
+  flameBoost: number;
+  liveAnim: boolean;
+} {
+  const marchPhase = opts.march?.front.phase ?? 0;
   const weight = opts.march?.front.weight ?? 0;
-  const swing = Math.sin(phase) * weight;
-  const bob = opts.march ? Math.abs(Math.cos(phase)) * weight * -0.85 : 0;
+  const swing = Math.sin(marchPhase) * weight;
+  const bob = opts.march ? Math.abs(Math.cos(marchPhase)) * weight * -0.95 : 0;
   const recoil = opts.pose?.joints?.front.strike ?? 0;
-  const idleT = opts.idle ? opts.idle.breath * 6.283 : 0;
-  return { swing, bob, recoil, phase: idleT };
+  const windup = opts.pose?.joints?.front.load ?? 0;
+  const liveAnim = Boolean(opts.idle || opts.march || opts.pose);
+  // 连续相位（告别 `idle.breath * 6.283` 的来回折返抖动！）
+  const phase = opts.idle ? opts.idle.wheel * 2.4 : opts.march ? marchPhase * 1.2 : 0;
+  const breathY = opts.idle && !opts.march ? opts.idle.breath * 0.42 : 0;
+  const marchLean = weight * 0.055 + (opts.pose?.joints?.front.lean ?? 0) * 0.35;
+  const flameBoost = liveAnim ? 0.92 + 0.16 * Math.sin(phase * 3.8) + weight * 0.35 + recoil * 0.32 : 1;
+  return { swing, bob, recoil, windup, phase, breathY, marchLean, flameBoost, liveAnim };
 }
 
 /* ============================================================================
@@ -476,6 +492,8 @@ function drawPackLayer(
   anchorX: number,
   anchorY: number,
   frameId: 'hawk' | 'anvil' | 'forge',
+  flameBoost = 1,
+  animPhase = 0,
 ): void {
   const pack = packs[0];
   ctx.save();
@@ -510,11 +528,12 @@ function drawPackLayer(
     poly(ctx, [[-8.6, -3.4], [-13.4, -4.6], [-12.6, -2.8], [-8.0, -1.8]], pal.lit);
     if (live) {
       seg(ctx, -6.0, -0.4, -15.6, -2.6, p.cyan, 0.5);
-      // 双涵道喷口高能青蓝悬停尾焰
-      poly(ctx, [[-4.6, 4.0], [-2.6, 4.0], [-4.2, 7.6]], p.cyanSoft);
-      poly(ctx, [[-4.1, 4.0], [-3.0, 4.0], [-3.9, 6.0]], p.cyan);
-      poly(ctx, [[-0.8, 4.0], [1.2, 4.0], [-0.2, 7.2]], p.cyanSoft);
-      poly(ctx, [[-0.3, 4.0], [0.7, 4.0], [0.0, 5.8]], p.cyan);
+      // 双涵道喷口高能青蓝悬停尾焰（随待机/行军推力动态脉动！）
+      const fLen = 3.6 * flameBoost;
+      poly(ctx, [[-4.6, 4.0], [-2.6, 4.0], [-4.2, 4.0 + fLen]], p.cyanSoft);
+      poly(ctx, [[-4.1, 4.0], [-3.0, 4.0], [-3.9, 4.0 + fLen * 0.56]], p.cyan);
+      poly(ctx, [[-0.8, 4.0], [1.2, 4.0], [-0.2, 4.0 + fLen * 0.89]], p.cyanSoft);
+      poly(ctx, [[-0.3, 4.0], [0.7, 4.0], [0.0, 4.0 + fLen * 0.5]], p.cyan);
     }
   } else if (pack.id === 'booster' || pack.id === 'vector' || pack.id === 'sprint') {
     // 高耸背部重型矢量双推进烟囱 + 卧式金属供弹圆鼓（清晰高出「砧」满甲双肩，②→③ 剪影变化一眼可见！）
@@ -540,19 +559,26 @@ function drawPackLayer(
     poly(ctx, [[-8.6, -2.0], [-5.4, -2.0], [-6.6, 1.4], [-9.6, 1.2]], p.gunDark, p.edge, 0.34);
     poly(ctx, [[4.6, -2.4], [7.8, -2.4], [8.4, 0.8], [5.2, 0.8]], p.gunDark, p.edge, 0.34);
     if (live) {
-      poly(ctx, [[-9.2, 1.2], [-6.8, 1.4], [-8.8, 5.2]], p.flameMid);
-      poly(ctx, [[-8.6, 1.3], [-7.4, 1.4], [-8.4, 3.8]], p.flameLit);
-      poly(ctx, [[5.4, 0.8], [8.0, 0.8], [7.2, 4.4]], p.flameMid);
-      poly(ctx, [[6.0, 0.8], [7.4, 0.8], [6.9, 3.2]], p.flameLit);
+      const f1 = 4.0 * flameBoost;
+      const f2 = 3.6 * flameBoost;
+      poly(ctx, [[-9.2, 1.2], [-6.8, 1.4], [-8.8, 1.2 + f1]], p.flameMid);
+      poly(ctx, [[-8.6, 1.3], [-7.4, 1.4], [-8.4, 1.3 + f1 * 0.62]], p.flameLit);
+      poly(ctx, [[5.4, 0.8], [8.0, 0.8], [7.2, 0.8 + f2]], p.flameMid);
+      poly(ctx, [[6.0, 0.8], [7.4, 0.8], [6.9, 0.8 + f2 * 0.66]], p.flameLit);
     }
   } else if (pack.id === 'radarpack' || pack.id === 'antigrav') {
     // 折叠相控阵雷达背箱 + 右侧高耸散热电容鳍塔（「炉」重工电子战标志性高耸不对称剪影）
     const hLift = frameId === 'forge' ? 1.4 : 0;
+    const radarPan = animPhase ? Math.sin(animPhase * 0.85) * 0.08 : 0;
     plateGrad(ctx, [[-6.2, -4.2], [4.8, -4.8], [5.0, 3.2], [-5.8, 3.0]], p.topLit, p.shade, p.edge, 0.38);
     drawHazardBand(ctx, [[-5.2, 0.8], [3.4, 0.4], [3.4, 2.0], [-5.0, 2.2]], p, 1.55);
 
-    // 左侧斜立八角相控阵雷达主翼板
+    // 左侧斜立八角相控阵雷达主翼板（带微幅扫描摆动！）
     seg(ctx, -3.4, -4.2, -4.8, -12.0 - hLift, p.gunLit, 1.2);
+    ctx.save();
+    ctx.translate(-4.8, -9.6 - hLift);
+    ctx.rotate(radarPan);
+    ctx.translate(4.8, 9.6 + hLift);
     plateGrad(
       ctx,
       [[-10.4, -10.8 - hLift], [-8.8, -12.2 - hLift], [-1.0, -13.6 - hLift], [0.4, -12.4 - hLift], [0.8, -8.2 - hLift], [-0.8, -6.8 - hLift], [-8.4, -5.6 - hLift], [-9.8, -6.8 - hLift]],
@@ -570,6 +596,7 @@ function drawPackLayer(
       seg(ctx, -8.2, -9.4 - hLift, -1.6, -11.0 - hLift, p.cyan, 0.42);
       seg(ctx, -7.8, -7.8 - hLift, -1.2, -9.4 - hLift, p.cyan, 0.42);
     }
+    ctx.restore();
     // 右侧高耸双层散热电容鳍塔 + 单根垂直信号桅杆（平衡整机背部轮廓）
     plateGrad(ctx, [[1.8, -10.4 - hLift * 0.6], [6.0, -9.8 - hLift * 0.6], [6.4, -4.2], [2.0, -4.4]], p.lit, p.deep, p.edge, 0.36);
     seg(ctx, 2.6, -8.8 - hLift * 0.6, 5.4, -8.4 - hLift * 0.6, p.gunDeep, 0.5);
@@ -577,9 +604,10 @@ function drawPackLayer(
     if (live) seg(ctx, 2.8, -5.6, 5.2, -5.3, p.cyan, 0.42);
     seg(ctx, 4.4, -9.8 - hLift * 0.6, 4.8, -13.2 - hLift, p.steelHi, 0.48);
     if (live) {
+      const beaconR = animPhase ? 0.68 + 0.25 * (0.5 + 0.5 * Math.sin(animPhase * 2.4)) : 0.68;
       ctx.fillStyle = p.cyan;
       ctx.beginPath();
-      ctx.arc(4.8, -13.4 - hLift, 0.68, 0, Math.PI * 2);
+      ctx.arc(4.8, -13.4 - hLift, beaconR, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -747,11 +775,11 @@ function drawSystemGlowLayer(
 function paintE7Hawk(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE7Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, bob, recoil, phase } = strideOf(opts);
+  const { swing, bob, recoil, windup, phase, breathY, marchLean, flameBoost } = strideOf(opts);
   const hasPlate = mods.plate.length > 0;
   const hasWing = mods.pack.some((m) => m.id === 'wingpack' && !m.offline);
   const airborne = opts.airborne || hasWing;
-  const floatY = airborne ? -2.4 + Math.sin(phase) * 0.75 : bob;
+  const floatY = airborne ? -2.4 + Math.sin(phase) * 0.85 : bob + breathY * 0.6;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -760,15 +788,20 @@ function paintE7Hawk(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   if (airborne) {
     ctx.fillStyle = p.cyanSoft;
     ctx.beginPath();
-    ctx.ellipse(-0.6, 1.2, 5.8, 1.6, 0.04, 0, Math.PI * 2);
+    ctx.ellipse(-0.6, 1.2, 5.8 * (0.94 + 0.08 * Math.sin(phase * 2)), 1.6, 0.04, 0, Math.PI * 2);
     ctx.fill();
   }
 
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean) {
+    ctx.translate(0, -10);
+    ctx.rotate(airborne ? marchLean * 1.45 : marchLean * 0.75);
+    ctx.translate(0, 10);
+  }
 
   // ── 1. 背部推进背包（无包为轻薄背匣，装 wingpack 展开大展弦比喷射飞翼） ──
-  drawPackLayer(ctx, mods.pack, p, pal, -2.0, -19.2, 'hawk');
+  drawPackLayer(ctx, mods.pack, p, pal, -2.0, -19.2, 'hawk', flameBoost, phase);
 
   // ── 2. 远侧左腿（宽步幅 3/4 英雄外八 A 字突进站姿 · 绝无内扣 X 腿！） ──
   const lLeg = -swing * 2.1;
@@ -900,8 +933,8 @@ function paintE7Hawk(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 
   // ── 7. 近侧右臂（外展留负空间）+ 专属重肩甲 + 主武器 (`main`) ──
   ctx.save();
-  ctx.translate(-5.4, -20.0);
-  ctx.rotate(swing * 0.12 - recoil * 0.22);
+  ctx.translate(-5.4, -20.0 + breathY * 0.4);
+  ctx.rotate(swing * 0.12 - recoil * 0.28 + windup * 0.22);
   // 裸机流线基础右肩甲
   plateGrad(ctx, [[-3.0, -2.0], [1.6, -2.2], [2.0, 1.4], [-3.2, 1.2]], p.hi, p.mid, p.edge, 0.38);
   if (hasPlate) {
@@ -942,11 +975,11 @@ function paintE7Hawk(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 function paintE7Anvil(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE7Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, bob, recoil, phase } = strideOf(opts);
+  const { swing, bob, recoil, windup, phase, breathY, marchLean, flameBoost } = strideOf(opts);
   const hasPlate = mods.plate.length > 0;
   const hasTracks = mods.plate.some((m) => m.id === 'tracks');
   const airborne = opts.airborne;
-  const floatY = airborne ? -2.0 : bob * 0.85;
+  const floatY = airborne ? -2.0 + Math.sin(phase) * 0.75 : bob * 0.85 + breathY * 0.55;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -954,9 +987,14 @@ function paintE7Anvil(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   groundShadow(ctx, 0.4, 1.0, hasPlate ? 14.0 : 12.2, 4.4, airborne);
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean) {
+    ctx.translate(0, -11);
+    ctx.rotate(marchLean * 0.65);
+    ctx.translate(0, 11);
+  }
 
   // ── 1. 背部重型弹鼓双喷口背包 ──
-  drawPackLayer(ctx, mods.pack, p, pal, -2.6, -19.0, 'anvil');
+  drawPackLayer(ctx, mods.pack, p, pal, -2.6, -19.0, 'anvil', flameBoost, phase);
 
   // ── 2. 远侧左腿（宽外八稳健重步站姿！） ──
   const lLeg = -swing * 1.7;
@@ -1090,8 +1128,8 @@ function paintE7Anvil(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 
   // ── 7. 近侧右臂（外展留负空间）+ 巨型重肩甲 + 重型主炮 ──
   ctx.save();
-  ctx.translate(-7.2, -19.6);
-  ctx.rotate(swing * 0.1 - recoil * 0.22);
+  ctx.translate(-7.2, -19.6 + breathY * 0.35);
+  ctx.rotate(swing * 0.1 - recoil * 0.28 + windup * 0.2);
   plateGrad(ctx, [[-3.6, -2.6], [2.2, -2.8], [2.6, 2.2], [-3.8, 2.0]], p.hi, p.mid, p.edge, 0.4);
   if (hasPlate) {
     // 【HWS 外甲套壳】④ 近侧超厚双层重装甲大肩块！
@@ -1137,10 +1175,10 @@ function paintE7Anvil(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 function paintE7Forge(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE7Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, bob, recoil, phase } = strideOf(opts);
+  const { swing, bob, recoil, windup, phase, breathY, marchLean, flameBoost } = strideOf(opts);
   const hasPlate = mods.plate.length > 0;
   const airborne = opts.airborne;
-  const floatY = airborne ? -1.8 : bob * 0.75;
+  const floatY = airborne ? -1.8 + Math.sin(phase) * 0.72 : bob * 0.75 + breathY * 0.5;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -1148,9 +1186,14 @@ function paintE7Forge(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   groundShadow(ctx, 0.2, 1.2, hasPlate ? 14.2 : 12.0, 4.4, airborne);
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean) {
+    ctx.translate(0, -11);
+    ctx.rotate(marchLean * 0.6);
+    ctx.translate(0, 11);
+  }
 
   // ── 1. 背部大型折叠相控阵雷达/护盾发生背箱 ──
-  drawPackLayer(ctx, mods.pack, p, pal, -2.4, -19.8, 'forge');
+  drawPackLayer(ctx, mods.pack, p, pal, -2.4, -19.8, 'forge', flameBoost, phase);
 
   // ── 2. 远侧重工反关节液压腿（宽外八稳重防后坐力站姿 · 裸机也带扎实轻甲壳） ──
   const lLeg = -swing * 1.5;
@@ -1265,8 +1308,8 @@ function paintE7Forge(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 
   // ── 6. 近侧右臂（外展留负空间）+ 斜切倒角重工大肩箱 + 主武器 ──
   ctx.save();
-  ctx.translate(-7.8, -19.2);
-  ctx.rotate(swing * 0.08 - recoil * 0.22);
+  ctx.translate(-7.8, -19.2 + breathY * 0.35);
+  ctx.rotate(swing * 0.08 - recoil * 0.26 + windup * 0.18);
   plateGrad(ctx, [[-3.6, -2.4], [2.2, -2.6], [2.6, 2.2], [-3.8, 2.0]], p.hi, p.mid, p.edge, 0.4);
   if (hasPlate) {
     // 【HWS 外甲套壳】④ 近侧超宽双层斜切倒角重工大肩箱（带顶角切斜+阵营标识，绝不方正死板！）

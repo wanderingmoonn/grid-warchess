@@ -15,7 +15,14 @@ import { navalMoves } from './combat-naval.ts';
 import { airMoves } from './combat-air.ts';
 import { spaceMoves } from './combat-space.ts';
 import { cultivationMoves } from './combat-cultivation.ts';
-import { armorE7Moves, armorE8Moves, cityWorksMoves, containmentMoves, darkTurmoilMoves } from './combat-expansions-extra.ts';
+import {
+  armorE7Moves,
+  armorE8Moves,
+  armorWeaponMoves,
+  cityWorksMoves,
+  containmentMoves,
+  darkTurmoilMoves,
+} from './combat-expansions-extra.ts';
 const jointMoves = [
   ...bronzeMoves,
   ...ironMoves,
@@ -33,6 +40,7 @@ const jointMoves = [
   ...darkTurmoilMoves,
   ...armorE7Moves,
   ...armorE8Moves,
+  ...armorWeaponMoves,
 ];
 const byJointId = new Map(jointMoves.map((m) => [m.id, m]));
 const fixedStructures = new Set([
@@ -82,7 +90,9 @@ const fixedStructures = new Set([
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
-const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo' | 'qi'>, number> = {
+type EnergyBeamMissile = 'railgun' | 'laser' | 'plasma' | 'emp' | 'fusionpulse';
+const energyMissiles = new Set<Missile>(['railgun', 'laser', 'plasma', 'emp', 'fusionpulse']);
+const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo' | 'qi' | EnergyBeamMissile>, number> = {
   arrow: 24,
   bolt: 4,
   ballista: 4,
@@ -94,8 +104,10 @@ const missileRise: Record<Exclude<Projectile, 'round' | 'ball' | 'torpedo' | 'qi
   rocket: 66,
   axe: 38,
   bomb: 14,
+  micromissile: 56,
+  cryomissile: 50,
 };
-const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade', 'torpedo', 'bomb']);
+const explosiveMissiles = new Set<Missile>(['ball', 'shell', 'rocket', 'grenade', 'torpedo', 'bomb', 'micromissile']);
 
 const models = [
   { id: 'anc_bronzesword', hit: 1.3, end: 2.34, scale: 0.3, fire: 1.16, interval: 0 },
@@ -589,6 +601,297 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
+  // ── 时代 7/8 装甲与聚变时代专属科幻弹道 / 能量光束 / 机甲近战命中特效 ──
+
+  /** 电磁轨道炮：超音速青白穿甲电磁光束 + 沿途螺旋马赫激波环 */
+  function railgunShot(x: number, y: number, dx: number, dy: number, u: number, z: number) {
+    if (u < 0 || u > 1.75) return;
+    const head = min(1, u * 1.45);
+    const fadeOut = u > 1 ? max(0, 1 - (u - 1) / 0.75) : 1;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    const ang = atan2(dy, dx);
+    const len = hypot(dx, dy);
+    save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = fadeOut * 0.96;
+    ln('#3bf0ff66', 18 * z * (0.65 + 0.35 * fadeOut), x, y, ex, ey);
+    ln('#5bf4ff', 8.5 * z * fadeOut, x, y, ex, ey);
+    ln('#f2ffff', 3.6 * z * fadeOut, x, y, ex, ey);
+    // 沿弹道扩散的 4 道倾斜马赫激波环
+    const ringCount = 4;
+    for (let i = 0; i < ringCount; i++) {
+      const frac = 0.16 + i * 0.22;
+      if (head < frac) continue;
+      const age = max(0, u - frac * 0.65);
+      const rp = clamp(age / 0.85);
+      const rx = x + dx * frac,
+        ry = y + dy * frac;
+      save(rx, ry, ang);
+      g.globalAlpha = fadeOut * (1 - rp) * 0.82;
+      oval(0, 0, (4 + rp * 11) * z, (12 + rp * 22) * z, null, i % 2 === 0 ? '#9cf8ff' : '#e8ffff', (2.6 - rp * 1.6) * z);
+      end();
+    }
+    // 枪口电磁弧光与超音速弹头
+    if (u < 0.75) {
+      save(x, y, ang, z);
+      g.globalAlpha = (1 - u / 0.75) * 0.92;
+      glow(0, 0, 34, '#3bf0ffcc');
+      end();
+    }
+    if (u < 1 && len > 4) {
+      save(ex, ey, ang, z);
+      glow(0, 0, 26, '#9cfaffdd');
+      poly('#ffffff', [-16, -2.5, 10, 0, -16, 2.5]);
+      end();
+    }
+    end();
+  }
+
+  function railgunHit(x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.56) return;
+    const p = age / 0.56;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.4;
+    glow(0, 0, 68 * (0.65 + 0.65 * p), '#3bf0ffcc');
+    oval(0, 0, 52 * out(p), 30 * out(p), null, '#b8fcff', 4.6 * (1 - p));
+    oval(0, 0, 34 * out(p), 20 * out(p), null, '#ffffff', 2.8 * (1 - p));
+    for (let i = 0; i < 12; i++) {
+      const a = (i * TAU) / 12 + rnd(seed + i) * 0.35;
+      const r = (14 + rnd(seed + i + 12) * 38) * out(p);
+      ln(i % 2 === 0 ? '#ffffff' : '#58f2ff', 3.0 * (1 - p * 0.6), r * cos(a), r * sin(a), (r + 18) * cos(a), (r + 18) * sin(a));
+    }
+    end();
+  }
+
+  /** 聚变激光阵列 / 近防激光：瞬间高能相干激光束 + 透镜闪耀 */
+  function laserShot(x: number, y: number, dx: number, dy: number, u: number, z: number) {
+    if (u < 0 || u > 1.35) return;
+    const head = min(1, u * 1.8);
+    const fadeOut = u > 0.72 ? max(0, 1 - (u - 0.72) / 0.63) : 1;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = fadeOut * 0.94;
+    ln('#3bf0ff55', 11.5 * z, x, y, ex, ey);
+    ln('#52f2ff', 5.2 * z, x, y, ex, ey);
+    ln('#ffffff', 2.1 * z, x, y, ex, ey);
+    if (u < 0.85) {
+      save(x, y, 0, z);
+      glow(0, 0, 20 * fadeOut, '#52f2ffbb');
+      end();
+    }
+    end();
+  }
+
+  function laserHit(x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.34) return;
+    const p = age / 0.34;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.5;
+    glow(0, 0, 36 * (0.6 + 0.5 * p), '#4cf2ffcc');
+    oval(0, 0, 22 * out(p), 22 * out(p), null, '#e8ffff', 2.4 * (1 - p));
+    for (let i = 0; i < 8; i++) {
+      const a = (i * TAU) / 8 + rnd(seed + i) * 0.5;
+      const r = (9 + rnd(seed + i + 8) * 20) * out(p);
+      ln(i % 2 ? '#ffd978' : '#e6ffff', 2.4 * (1 - p * 0.5), r * cos(a), r * sin(a), (r + 11) * cos(a), (r + 11) * sin(a));
+    }
+    end();
+  }
+
+  /** 重型等离子加农：炽热橙金/白核等离子球弹道 + 热浪爆裂 */
+  function plasmaShot(x: number, y: number, dx: number, dy: number, u: number, z: number) {
+    if (u < 0 || u > 1.28) return;
+    const head = min(1, u);
+    const tail = max(0, u - 0.42);
+    if (head <= tail) return;
+    const sx = x + dx * tail,
+      sy = y + dy * tail;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = u > 1 ? max(0, 1 - (u - 1) / 0.28) : 0.96;
+    ln('#ff7e1a77', 16 * z, sx, sy, ex, ey);
+    ln('#ffd452', 7.5 * z, sx + dx * (head - tail) * 0.22, sy + dy * (head - tail) * 0.22, ex, ey);
+    ln('#fffbe0', 3.4 * z, sx + dx * (head - tail) * 0.45, sy + dy * (head - tail) * 0.45, ex, ey);
+    if (u < 1) {
+      save(ex, ey, 0, z);
+      glow(0, 0, 32, '#ff8f1fdd');
+      circ(0, 0, 11.5, '#ffaa28');
+      circ(0, 0, 6.4, '#fffce0');
+      end();
+    }
+    end();
+  }
+
+  function plasmaHit(x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.58) return;
+    const p = age / 0.58;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.35;
+    glow(0, 0, 62 * (0.55 + 0.75 * p), '#ff8c18dd');
+    oval(0, 0, 52 * out(p), 32 * out(p), null, '#ffd25a', 4.4 * (1 - p));
+    oval(0, 0, 30 * out(p), 18 * out(p), null, '#fffce0', 2.8 * (1 - p));
+    for (let i = 0; i < 12; i++) {
+      const a = (i * TAU) / 12 + rnd(seed + i) * 0.45;
+      const r = (12 + rnd(seed + i + 12) * 34) * out(p);
+      ln(i % 2 === 0 ? '#fff6bd' : '#ff7b1c', 3.0 * (1 - p * 0.5), r * cos(a), r * sin(a), (r + 14) * cos(a), (r + 14) * sin(a));
+    }
+    end();
+  }
+
+  /** 电磁脉冲炮：跃动紫青折线电弧 + 广域干扰脉冲环 */
+  function empShot(x: number, y: number, dx: number, dy: number, u: number, z: number, seed: number) {
+    if (u < 0 || u > 1.32) return;
+    const head = min(1, u);
+    const tail = max(0, u - 0.52);
+    if (head <= tail) return;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    const ang = atan2(dy, dx);
+    const perpX = -sin(ang),
+      perpY = cos(ang);
+    save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = u > 1 ? max(0, 1 - (u - 1) / 0.32) : 0.95;
+    // 锯齿高频电弧线
+    const pts: number[] = [];
+    for (let i = 0; i <= 8; i++) {
+      const frac = tail + ((head - tail) * i) / 8;
+      const jag = i === 0 || i === 8 ? 0 : (rnd(seed + i * 17 + floor(u * 24)) - 0.5) * 14 * z;
+      pts.push(x + dx * frac + perpX * jag, y + dy * frac + perpY * jag);
+    }
+    poly(null, pts, '#b47aff', 5.2 * z, false);
+    poly(null, pts, '#d6f8ff', 2.1 * z, false);
+    if (u < 1) {
+      save(ex, ey, 0, z);
+      glow(0, 0, 28, '#b47affdd');
+      circ(0, 0, 8.5, '#b47aff');
+      circ(0, 0, 4.5, '#e8ffff');
+      end();
+    }
+    end();
+  }
+
+  function empHit(x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.56) return;
+    const p = age / 0.56;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.3;
+    glow(0, 0, 56 * (0.6 + 0.65 * p), '#a86cffcc');
+    oval(0, 0, 58 * out(p), 34 * out(p), null, '#c894ff', 4.0 * (1 - p));
+    oval(0, 0, 40 * out(p), 23 * out(p), null, '#64f4ff', 2.4 * (1 - p));
+    // 6 道扩散锯齿电流弧
+    for (let i = 0; i < 6; i++) {
+      const a = (i * TAU) / 6 + rnd(seed + i) * 0.4;
+      const r1 = (12 + 16 * out(p));
+      const r2 = r1 + 18 * out(p);
+      const midA = a + (rnd(seed + i + 30 + floor(age * 20)) - 0.5) * 0.45;
+      poly(
+        null,
+        [cos(a) * r1 * 0.4, sin(a) * r1 * 0.4, cos(midA) * r1, sin(midA) * r1, cos(a) * r2, sin(a) * r2],
+        i % 2 === 0 ? '#e6ffff' : '#c68eff',
+        2.2 * (1 - p * 0.5),
+        false,
+      );
+    }
+    end();
+  }
+
+  /** 重装无人机 / 聚变脉冲弹道：干脆高能青白脉冲束 */
+  function fusionPulseShot(x: number, y: number, dx: number, dy: number, u: number, z: number) {
+    if (u < 0 || u >= 1.12) return;
+    const head = min(1, u);
+    const tail = max(0, u - 0.36);
+    if (head <= tail) return;
+    const sx = x + dx * tail,
+      sy = y + dy * tail;
+    const ex = x + dx * head,
+      ey = y + dy * head;
+    save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = u > 1 ? max(0, 1 - (u - 1) / 0.12) : 0.94;
+    ln('#3bf0ff99', 8.5 * z, sx, sy, ex, ey);
+    ln('#ecffff', 3.4 * z, sx + dx * (head - tail) * 0.25, sy + dy * (head - tail) * 0.25, ex, ey);
+    if (u < 1) {
+      save(ex, ey, 0, z);
+      glow(0, 0, 16, '#58f2ffcc');
+      end();
+    }
+    end();
+  }
+
+  /** 缓速弹命中冰青定身冲击环 */
+  function cryoHit(x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.52) return;
+    const p = age / 0.52;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.4;
+    glow(0, 0, 48 * (0.6 + 0.6 * p), '#4ce8ffcc');
+    oval(0, 0, 46 * out(p), 28 * out(p), null, '#9ef8ff', 3.4 * (1 - p));
+    for (let i = 0; i < 6; i++) {
+      const a = (i * TAU) / 6;
+      const r = (10 + 26 * out(p));
+      ln('#e8ffff', 2.4 * (1 - p * 0.5), 0, 0, cos(a) * r, sin(a) * r * 0.68);
+      if (rnd(seed + i) > 0.2) circ(cos(a) * r, sin(a) * r * 0.68, 3.2 * (1 - p), '#b6faff');
+    }
+    end();
+  }
+
+  /** 时代 7/8 机甲近战武器专属命中特效（链锯火花 / 等离子刃弧斩 / 磁力锤电震 / 重力锤塌缩环） */
+  function mechaMeleeHit(weapon: string, x: number, y: number, age: number, seed: number, z: number) {
+    if (age >= 0.48) return;
+    const p = age / 0.48;
+    save(x, y, 0, z);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = (1 - p) ** 1.3;
+    if (weapon === 'plasmaedge') {
+      // 凌厉高能青白等离子新月大弧斩！
+      glow(0, 0, 48 * (1 - p * 0.4), '#3bf0ffcc');
+      g.strokeStyle = '#52f2ff';
+      g.lineWidth = 8.5 * (1 - p * 0.65);
+      g.beginPath();
+      g.arc(-10, 4, 34 + p * 12, -1.25 + p * 0.35, 1.05 + p * 0.35);
+      g.stroke();
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 3.4 * (1 - p * 0.6);
+      g.beginPath();
+      g.arc(-10, 4, 35 + p * 12, -1.15 + p * 0.35, 0.95 + p * 0.35);
+      g.stroke();
+    } else if (weapon === 'gravityhammer') {
+      // 重力锤紫黑塌缩再爆开冲击波！
+      const impl = p < 0.35 ? 1 - p / 0.35 : (p - 0.35) / 0.65;
+      glow(0, 0, 56 * (0.5 + 0.6 * impl), '#9c5cffcc');
+      oval(0, 0, (18 + 46 * impl) , (11 + 26 * impl), null, '#c98cff', 4.4 * (1 - p * 0.7));
+      oval(0, 0, (10 + 28 * impl), (6 + 16 * impl), null, '#ffffff', 2.4 * (1 - p * 0.7));
+    } else if (weapon === 'maghammer') {
+      // 磁力重锤：金青电磁重击震波
+      glow(0, 0, 48 * (0.6 + 0.5 * p), '#5cecffcc');
+      oval(0, 0, 44 * out(p), 25 * out(p), null, '#ffe072', 4.0 * (1 - p));
+      oval(0, 0, 28 * out(p), 16 * out(p), null, '#80f6ff', 2.5 * (1 - p));
+    } else if (weapon === 'chainsaw') {
+      // 链锯臂高速切割：喷涌炽烈橙白金属火星雨！
+      glow(0, 0, 34 * (1 - p * 0.5), '#ff9d28cc');
+      for (let i = 0; i < 14; i++) {
+        const a = -0.9 + rnd(seed + i * 7) * 2.2;
+        const r = (12 + rnd(seed + i * 13) * 38) * out(p);
+        ln(i % 2 === 0 ? '#fff6ba' : '#ff8c24', 2.8 * (1 - p * 0.6), r * cos(a), r * sin(a), (r + 14) * cos(a), (r + 14) * sin(a) + 6 * p);
+      }
+    } else {
+      // 破障铲 / 冲撞：硬核金属碰撞火花
+      glow(0, 0, 32 * (1 - p * 0.5), '#ffd068aa');
+      oval(0, 0, 32 * out(p), 18 * out(p), null, '#ffe49e', 3.0 * (1 - p));
+    }
+    end();
+  }
+
   function shot(
     id: number,
     a: { x: number; y: number },
@@ -596,19 +899,27 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     u: number,
     z: number,
     missile?: Projectile,
+    volleySpread = 0,
   ) {
     const dx = b.x - a.x,
       dy = b.y - a.y;
     if (missile === 'round' || missile === 'ball') return directShot(a.x, a.y, dx, dy, u, z, missile === 'round');
     if (missile === 'torpedo') return torpedoShot(a.x, a.y, dx, dy, u, z);
     if (missile === 'qi') return qiShot(a.x, a.y, dx, dy, u, z, models[idx].id);
-    const rise = (missile ? missileRise[missile] : id === 2 ? 24 : 92) * z;
+    if (missile === 'railgun') return railgunShot(a.x, a.y, dx, dy, u, z);
+    if (missile === 'laser') return laserShot(a.x, a.y, dx, dy, u, z);
+    if (missile === 'plasma') return plasmaShot(a.x, a.y, dx, dy, u, z);
+    if (missile === 'emp') return empShot(a.x, a.y, dx, dy, u, z, id * 19 + idx * 7);
+    if (missile === 'fusionpulse') return fusionPulseShot(a.x, a.y, dx, dy, u, z);
+    const isMicro = missile === 'micromissile' || missile === 'cryomissile';
+    const rise = ((missile ? missileRise[missile] : id === 2 ? 24 : 92) + volleySpread * 24) * z;
     const Y = (v: number) => a.y + dy * v - 4 * rise * v * (1 - v);
-    const pos = (v: number): number[] => [a.x + dx * v, Y(v)],
+    const sway = (v: number) => (isMicro ? volleySpread * 16 * z * sin(PI * v) : 0);
+    const pos = (v: number): number[] => [a.x + dx * v + sway(v), Y(v)],
       tangent = atan2(dy + 4 * rise * (2 * u - 1), dx);
     const ang = id === 2 ? mix(-0.15, tangent, s(0, 0.26, u)) : tangent;
     // 轨迹结束后尾迹还会向前推进，不再与武器相连。
-    const len = id === 5 ? 0.48 : 0.34;
+    const len = id === 5 || isMicro ? 0.46 : 0.34;
     {
       for (let i = 0; i < 32; i++) {
         const v = u - (i * len) / 32;
@@ -616,14 +927,28 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         const q = 1 - i / 32;
         const [x, y] = pos(v);
         save();
-        g.globalAlpha = q * (id === 5 ? 0.5 : 0.76);
-        if (id === 5 || id === 3) {
-          circ(x, y - 2 * rnd(i + 26), z * (3 + (1 - q) * 9), id === 5 ? '#f4f0de' : '#63564884');
-          if (id === 5 && i < 9) glow(x, y, 12 * z, '#ff902b');
+        g.globalAlpha = q * (id === 5 || isMicro ? 0.58 : 0.76);
+        if (id === 5 || id === 3 || isMicro) {
+          const smokeCol =
+            missile === 'cryomissile' ? '#9bf4ff' : isMicro ? '#e8f4fa' : id === 5 ? '#f4f0de' : '#63564884';
+          circ(x, y - 2 * rnd(i + 26), z * (isMicro ? 2.2 + (1 - q) * 5.2 : 3 + (1 - q) * 9), smokeCol);
+          if ((id === 5 || isMicro) && i < 8) glow(x, y, (isMicro ? 9 : 12) * z, missile === 'cryomissile' ? '#48ecff' : '#ff902b');
         }
         ln(
-          id === 2 ? '#fff7d0' : id === 3 ? '#ffbe52' : i < 7 ? '#fff9cf' : '#ffbf58',
-          q * z * 2.5,
+          missile === 'cryomissile'
+            ? '#b8fbff'
+            : isMicro
+              ? i < 7
+                ? '#fff9cf'
+                : '#ffae44'
+              : id === 2
+                ? '#fff7d0'
+                : id === 3
+                  ? '#ffbe52'
+                  : i < 7
+                    ? '#fff9cf'
+                    : '#ffbf58',
+          q * z * (isMicro ? 2.1 : 2.5),
           x,
           y,
           ...pos(max(0, v - len / 31)),
@@ -634,7 +959,14 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     if (u < 0 || u >= 1) return;
     const [x, y] = pos(u);
     save(x, y, ang, z);
-    if (missile === 'boulder') {
+    if (missile === 'micromissile' || missile === 'cryomissile') {
+      const cryo = missile === 'cryomissile';
+      poly(cryo ? '#56f2ff' : '#ff9d28', [-18, -3.2, -38 - 6 * sin(u * 130), 0, -18, 3.2]);
+      poly(cryo ? '#e8ffff' : '#fff8c8', [-18, -1.8, -30, 0, -18, 1.8]);
+      ln(ink, 6.2, -19, 0, -2, 0);
+      ln(cryo ? '#c6f4ff' : '#dce6ec', 3.6, -18, 0, -2, 0);
+      poly(cryo ? '#3bf0ff' : '#e04838', [-4, -3.2, 4.5, 0, -4, 3.2], ink);
+    } else if (missile === 'boulder') {
       circ(0, 0, 9, '#947758', ink, 1.6);
       poly('#d6bd8f', [-8, -2, -4, -8, 3, -7, 6, -3, -2, 0]);
     } else if (missile === 'bolt' || missile === 'ballista') {
@@ -740,7 +1072,12 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       pose.joints = action.pose;
       muzzles =
         move.id === 'commando' ? squadAim(pose, tx, ty, t, fire, offsets) : steamAim(move, pose, tx, ty, t, offsets);
-      const directMuzzle = move.id.startsWith('af_') || move.id === 'space_engineer' || move.id === 'space_trooper' || move.id === 'orbital_trooper';
+      const directMuzzle =
+        move.id.startsWith('af_') ||
+        move.id.startsWith('armor_') ||
+        move.id === 'space_engineer' ||
+        move.id === 'space_trooper' ||
+        move.id === 'orbital_trooper';
       if (!muzzles && move.missile === 'round' && !fixedStructures.has(move.id) && !directMuzzle)
         muzzles = aimMusket(move, action.pose, tx, ty);
       if (move.id === 'ind_trenchraider') {
@@ -860,21 +1197,36 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
       const explosive = move?.missile ? explosiveMissiles.has(move.missile) : !move && idx >= 3;
       if (move) {
         const origin = j && move.second ? move.second : move.origin;
+        // 时代 7/8 装甲武器挂点按素体尺寸微调（2×2 塔重炮炮口更前探、母舰更高）
+        const armorOrigin =
+          origin && move.id.startsWith('armor_w:')
+            ? ([
+                origin[0] + (opts.typeId === 'armor_tower' ? 7.5 : opts.typeId === 'armor_anvil' ? 1.5 : 0),
+                origin[1] + (opts.typeId === 'armor_tower' ? -2.2 : opts.typeId === 'armor_swarm' ? -1.4 : 0),
+              ] as [number, number])
+            : origin;
         if (move.missile === 'gas' || move.missile === 'flame') {
-          if (muzzles) spray(g, move.missile === 'gas', muzzles[j], b, dt, hit - fire);
+          const src = muzzles?.[j] ?? (armorOrigin ? { x: armorOrigin[0], y: armorOrigin[1] } : undefined);
+          if (src) spray(g, move.missile === 'gas', src, b, dt, hit - fire);
           continue;
         }
-        if (origin && dt >= 0) {
+        if (armorOrigin && dt >= 0) {
           const u = dt / (hit - fire);
-          if (u < 1.36 || dt < 0.86) {
+          if (u < 1.75 || dt < 0.86) {
             const { missile, id } = move;
-            const x = origin[0] * (id === 'watermill' || id === 'factory' ? dir : 1);
-            const directOrigin = id.startsWith('af_') || id === 'space_engineer' || id === 'space_trooper' || id === 'orbital_trooper';
-            const a = muzzles?.[j] ?? { x: move.missile === 'round' && !directOrigin ? x * dir : x, y: origin[1] };
+            const x = armorOrigin[0] * (id === 'watermill' || id === 'factory' ? dir : 1);
+            const directOrigin =
+              id.startsWith('af_') ||
+              id.startsWith('armor_') ||
+              id === 'space_engineer' ||
+              id === 'space_trooper' ||
+              id === 'orbital_trooper';
+            const a = muzzles?.[j] ?? { x: move.missile === 'round' && !directOrigin ? x * dir : x, y: armorOrigin[1] };
             if (id === 'battery') a.x += (dir - 1) * (j ? -1.2 : 2.4);
             if (id === 'camp3') a.x += (dir - 1) * 8.2;
-            const mode = missile === 'round' ? 4 : missile === 'rocket' ? 5 : explosive ? 3 : 2;
-            if (u < 1.5) shot(mode, a, b, u, z, missile);
+            const mode = missile === 'round' ? 4 : missile === 'rocket' || missile === 'micromissile' ? 5 : explosive ? 3 : 2;
+            const spread = count > 1 ? (j - (count - 1) / 2) * 0.72 : 0;
+            if (u < 1.75) shot(mode, a, b, u, z, missile, spread);
             if (missile === 'torpedo') {
               // 鱼雷入水发射气泡团（不画炮口火焰）
               if (dt < 0.45) {
@@ -896,6 +1248,27 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
                 g.globalCompositeOperation = 'lighter';
                 glow(0, 0, 22 * (0.7 + 0.5 * bp), pal.outer + 'cc');
                 oval(0, 0, 14 * out(bp), 14 * out(bp), null, pal.inner, 2.2 * (1 - bp));
+                end();
+              }
+            } else if (missile && energyMissiles.has(missile)) {
+              // 聚变/电磁武器炮口无火药黑烟，改为高能聚变闪环
+              if (dt < 0.28) {
+                const bp = dt / 0.28;
+                const col = missile === 'plasma' ? '#ffae38' : missile === 'emp' ? '#c28aff' : '#4cf4ff';
+                save(a.x, a.y, 0, z);
+                g.globalAlpha = (1 - bp) * 0.92;
+                g.globalCompositeOperation = 'lighter';
+                glow(0, 0, (missile === 'railgun' ? 30 : 20) * (0.7 + 0.45 * bp), col + 'cc');
+                oval(0, 0, (missile === 'railgun' ? 20 : 13) * out(bp), (missile === 'railgun' ? 14 : 10) * out(bp), null, '#ffffff', 2.2 * (1 - bp));
+                end();
+              }
+            } else if (missile === 'micromissile' || missile === 'cryomissile') {
+              // 微导弹舱发射尾烟爆发
+              if (dt < 0.25) {
+                const bp = dt / 0.25;
+                save(a.x, a.y, 0, z);
+                g.globalAlpha = (1 - bp) * 0.72;
+                circ(-4 * bp, -3 * bp, 5 + 7 * bp, missile === 'cryomissile' ? '#b8faff' : '#eef4f8');
                 end();
               }
             } else if (mode !== 2 && missile !== 'grenade' && missile !== 'bomb') {
@@ -929,6 +1302,30 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
         }
       }
       if (age >= 0) {
+        if (move && !move.missile && move.id.startsWith('armor_w:')) {
+          mechaMeleeHit(move.id.slice('armor_w:'.length), b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
+        if (move?.missile === 'railgun') {
+          railgunHit(b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
+        if (move?.missile === 'laser' || move?.missile === 'fusionpulse') {
+          laserHit(b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
+        if (move?.missile === 'plasma') {
+          plasmaHit(b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
+        if (move?.missile === 'emp') {
+          empHit(b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
+        if (move?.missile === 'cryomissile') {
+          cryoHit(b.x, b.y, age, j * 31 + 8, z);
+          continue;
+        }
         if (move?.missile === 'qi') {
           qiHit(b.x, b.y, age, j * 31 + 8, z, move.id);
           continue;
@@ -941,7 +1338,7 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
           } else bulletHit(b.x, b.y, age, j * 31 + 8, z);
           continue;
         }
-        save(b.x, b.y, 0, (move?.missile === 'boulder' ? 1.28 : 0.72) * z);
+        save(b.x, b.y, 0, (move?.missile === 'boulder' ? 1.28 : move?.missile === 'micromissile' ? 0.56 : 0.72) * z);
         burst(0, 0, age * 1.32, j * 31 + 8, explosive);
         if (motion.surface === 'water' || motion.surface === 'timber') {
           // 从水线扬起的飞沫和桥面飞屑都有重力下落，受击主体仍由棋盘层显示。

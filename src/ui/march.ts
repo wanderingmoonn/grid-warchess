@@ -380,8 +380,8 @@ export interface MarchFrame {
   /** 行军同步的上身起伏、摇摆、披风猎猎与颈部惯性，避免“只有腿在动、上半身僵直”。 */
   marchIdle?: IdlePose;
   gliding?: boolean;
-  /** 空军扩展飞行器专属高空气流/翼尖拉烟尾迹 */
-  airTrail?: 'jet' | 'prop' | 'heli';
+  /** 空军与聚变悬浮飞行器专属高空气流/离子拉烟尾迹 */
+  airTrail?: 'jet' | 'prop' | 'heli' | 'ion';
 }
 
 // 只消费规则返回的路径，不用终点反推路线。敌方刚出雾、掉入陷阱消失、跨图及跳跃都不补画。
@@ -463,24 +463,32 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
   const ride = m.kind === 'ride';
   const ship = m.kind === 'ship';
   const isMissile = m.type.startsWith('missile-');
+  const isIonHover =
+    m.type === 'armor_swarm' ||
+    m.type === 'armor_hunter' ||
+    m.type === 'armor_drone2';
   const isAir = m.type.startsWith('af_') || isMissile;
-  const airTrail: MarchFrame['airTrail'] = !isAir || m.type === 'af_balloon'
-    ? undefined
-    : isMissile
-      ? 'jet'
-      : m.type === 'af_heli'
-        ? 'heli'
-        : m.type === 'af_jet' ||
-            m.type === 'af_stealth' ||
-            m.type === 'af_attack_jet' ||
-            m.type === 'af_strategic' ||
-            m.type === 'af_awacs' ||
-            m.type === 'af_ew' ||
-            m.type === 'af_heavy_transport'
-          ? 'jet'
-          : 'prop';
+  const airTrail: MarchFrame['airTrail'] = isIonHover
+    ? 'ion'
+    : !isAir || m.type === 'af_balloon'
+      ? undefined
+      : isMissile
+        ? 'jet'
+        : m.type === 'af_heli'
+          ? 'heli'
+          : m.type === 'af_jet' ||
+              m.type === 'af_stealth' ||
+              m.type === 'af_attack_jet' ||
+              m.type === 'af_strategic' ||
+              m.type === 'af_awacs' ||
+              m.type === 'af_ew' ||
+              m.type === 'af_heavy_transport'
+            ? 'jet'
+            : 'prop';
   const gliding =
     isAir ||
+    isIonHover ||
+    m.type === 'armor_drone' ||
     m.type === 'mod_paratrooper' ||
     m.type === 'cnt_heli' ||
     m.type === 'cnt_uav' ||
@@ -659,7 +667,32 @@ export function paintTrail(ctx: CanvasRenderingContext2D, m: MarchFrame) {
     const { weight } = m.front;
     ctx.save();
     ctx.lineCap = 'round';
-    if (m.airTrail === 'heli') {
+    if (m.airTrail === 'ion') {
+      // 聚变悬浮母舰 / 猎手 / 重装无人机：青蓝反重力离子滑流 + 底部微脉冲光环
+      for (const side of [-1, 1]) {
+        const y0 = -12.5 + side * 4.8;
+        const grad = ctx.createLinearGradient(-6, y0, -34, y0 + side * 1.2);
+        grad.addColorStop(0, 'rgba(92, 244, 255, 0.78)');
+        grad.addColorStop(0.55, 'rgba(59, 240, 255, 0.34)');
+        grad.addColorStop(1, 'rgba(59, 240, 255, 0)');
+        ctx.globalAlpha = weight * 0.85;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 1.65;
+        ctx.beginPath();
+        ctx.moveTo(-6, y0);
+        ctx.lineTo(-34, y0 + side * 1.2);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 4; i++) {
+        const age = (m.travel * 0.055 + i * 0.25) % 1;
+        ctx.globalAlpha = 0.38 * weight * (1 - age);
+        ctx.strokeStyle = i % 2 === 0 ? '#5cf4ff' : '#d8ffff';
+        ctx.lineWidth = 1.2 - age * 0.6;
+        ctx.beginPath();
+        ctx.ellipse(-6 - age * 18, -1.5, 4.5 + age * 4.5, 1.5 + age * 1.5, 0, 0, tau);
+        ctx.stroke();
+      }
+    } else if (m.airTrail === 'heli') {
       // 武装直升机低空悬掠旋翼下洗气流波纹
       for (let i = 0; i < 4; i++) {
         const age = (m.travel * 0.05 + i * 0.25) % 1;

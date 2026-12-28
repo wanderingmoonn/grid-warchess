@@ -1,4 +1,5 @@
 import { injury, type Injury } from './combat-reaction.ts';
+import { resolveArmorWeapon } from '../core/armor.ts';
 import { boardIdOf, boardIds, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
 import type { PlayerView } from '../core/fog.ts';
@@ -8,9 +9,12 @@ import { baseUnitType } from '../core/unit-variant.ts';
 
 import { unitArtIdOf } from './unit-art-bridge.ts';
 import { combatModel } from './combat-art.ts';
+import { armorWeaponModelId } from './combat-expansions-extra.ts';
 
 export interface CombatMotion {
   kind: number;
+  /** 时代 7/8 装甲素体实际开火的武器模块 ID（无武器冲撞为 `'ram'`） */
+  weapon?: string;
   splash: Map<string, { unit: Unit; injury: Injury }>;
   wound?: Injury;
   counter?: Injury;
@@ -44,7 +48,16 @@ export function combatMotion(
   const art = unitArtIdOf(attacker.type, s.unitTypes[attacker.type]?.artId, attacker.custom);
   // 矮人王「投斧」状态发起攻击时改为原地远程掷斧，不整个人冲上去近身打
   const throwAxe = baseType === 'dwarf-king' && art === 'dwarf-king' && (attacker.status?.['hero-throw-axe'] ?? 0) > 0;
-  const model = native && combatModel(throwAxe ? 'dwarf-king-throw' : art);
+  // 时代 7/8 装甲素体按实际开火的模块动态挑选武器动画（轨道炮/激光/等离子/喷火/微导弹/链锯/等离子刃/冲撞等）
+  let armorWeapon: string | undefined;
+  if (s.unitTypes[attacker.type]?.armorFrame) {
+    const pick = resolveArmorWeapon(s, attacker, action.weapon, s.turn);
+    if (pick.kind === 'weapon') armorWeapon = pick.moduleId;
+    else if (pick.kind === 'ram') armorWeapon = 'ram';
+    else if (action.weapon) armorWeapon = action.weapon;
+  }
+  const weaponModelId = armorWeaponModelId(armorWeapon);
+  const model = native && combatModel(throwAxe ? 'dwarf-king-throw' : (weaponModelId ?? art));
   // 其他时代的攻击者没有对应出招时，仍可播放可见目标本身的受击。
   const { kind, hit, end, interval } = model ?? { kind: -1, hit: 0, end: 0, interval: 0 };
   const target = combatTargetOf(s, action) ?? bridgeCombatTarget(s, attacker, action)?.target;
@@ -104,6 +117,7 @@ export function combatMotion(
   );
   return {
     kind,
+    ...(armorWeapon ? { weapon: armorWeapon } : {}),
     wound,
     splash,
     counter,

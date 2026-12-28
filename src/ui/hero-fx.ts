@@ -13,6 +13,14 @@
 import type { Element, GameState, Unit } from '../core/types.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { elementOfUnitIn } from '../core/magic-fields.ts';
+import {
+  chargesLeft,
+  extraHpOf,
+  LANCE_KIND,
+  MINE_KIND,
+  modulesOf,
+  SMOKE_KIND,
+} from '../core/armor.ts';
 
 export type HeroElement = 'fire' | 'water' | 'nature' | 'dark';
 
@@ -182,6 +190,38 @@ interface FlameDiveTrailFx {
   durationMs: number;
 }
 
+interface TetherZipFx {
+  kind: 'tether-zip';
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  startMs: number;
+  durationMs: number;
+  style: 'grapnel' | 'phase' | 'drone-launch';
+  color: string;
+  accent: string;
+}
+
+interface ShieldDomeFx {
+  kind: 'shield-dome';
+  x: number;
+  y: number;
+  startMs: number;
+  durationMs: number;
+  color: string;
+  accent: string;
+}
+
+interface OrbitalLanceFx {
+  kind: 'orbital-lance';
+  x: number;
+  y: number;
+  startMs: number;
+  durationMs: number;
+  mode: 'lock' | 'strike';
+}
+
 type HeroBoardFx =
   | HolyBeamFx
   | RingWaveFx
@@ -190,7 +230,10 @@ type HeroBoardFx =
   | BurstMotesFx
   | WarRoarFx
   | PhoenixRebirthFx
-  | FlameDiveTrailFx;
+  | FlameDiveTrailFx
+  | TetherZipFx
+  | ShieldDomeFx
+  | OrbitalLanceFx;
 
 export interface HeroCombatHint {
   attackerId: string;
@@ -209,7 +252,7 @@ export interface UnitSpawnPose {
 interface UnitSpawnAnim {
   startMs: number;
   durationMs: number;
-  style: 'leap' | 'rebirth' | 'revive';
+  style: 'leap' | 'rebirth' | 'revive' | 'phase' | 'drone';
 }
 
 export interface TileProjector {
@@ -1040,6 +1083,342 @@ export function createHeroFxController(): HeroFxController {
         }
       }
     }
+
+    // 4. 时代 7 / 时代 8 装甲与聚变时代战术设备、轨道打击、无人机弹射与装配扫描演出
+    const prevMarks = prev.marks ?? [];
+    const nextMarks = next.marks ?? [];
+    const prevMarkKeys = new Set(prevMarks.map((m) => `${m.kind}:${m.owner}:${m.x},${m.y}`));
+    const nextMarkKeys = new Set(nextMarks.map((m) => `${m.kind}:${m.owner}:${m.x},${m.y}`));
+
+    // 4a. 轨道引导「锁定」与次回合「天基聚变光矛轰击」
+    for (const mk of nextMarks) {
+      if (mk.kind === LANCE_KIND && !prevMarkKeys.has(`${mk.kind}:${mk.owner}:${mk.x},${mk.y}`)) {
+        activeFx.push({
+          kind: 'orbital-lance',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs,
+          durationMs: 1180,
+          mode: 'lock',
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs,
+          durationMs: 1050,
+          maxRadiusTiles: 2.0,
+          color: '#ff4f42',
+          secondary: '#ffd25a',
+        });
+      }
+    }
+    for (const mk of prevMarks) {
+      if (mk.kind === LANCE_KIND && !nextMarkKeys.has(`${mk.kind}:${mk.owner}:${mk.x},${mk.y}`)) {
+        // 轨道打击落地轰击：通天聚变光矛 + 三重 3×3 震荡环 + 炽白等离子余烬！
+        activeFx.push({
+          kind: 'orbital-lance',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs,
+          durationMs: 1450,
+          mode: 'strike',
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs + 80,
+          durationMs: 1220,
+          maxRadiusTiles: 2.8,
+          color: '#3bf0ff',
+          secondary: '#ffd45a',
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs + 220,
+          durationMs: 960,
+          maxRadiusTiles: 2.1,
+          color: '#ffffff',
+          secondary: '#52f2ff',
+        });
+        activeFx.push({
+          kind: 'burst-motes',
+          x: mk.x,
+          y: mk.y,
+          startMs: nowMs + 90,
+          durationMs: 1100,
+          color: '#3bf0ff',
+          accent: '#fff9cc',
+          style: 'flame',
+        });
+      }
+    }
+
+    // 4b. 烟幕投射筒（新增或续满烟幕留痕 / 充能下降）
+    const newSmokeMarks = nextMarks.filter(
+      (mk) => mk.kind === SMOKE_KIND && !prevMarkKeys.has(`${mk.kind}:${mk.owner}:${mk.x},${mk.y}`),
+    );
+    const smokeCasters = next.units.filter((u) => {
+      const pu = prevUnits.get(u.id);
+      return pu && modulesOf(pu).includes('smoke') && chargesLeft(u, 'smoke') < chargesLeft(pu, 'smoke');
+    });
+    if (smokeCasters.length > 0 || newSmokeMarks.length >= 2) {
+      const centers =
+        smokeCasters.length > 0
+          ? smokeCasters.map((u) => ({ x: u.x, y: u.y }))
+          : [
+              {
+                x: Math.round(newSmokeMarks.reduce((s, m) => s + m.x, 0) / newSmokeMarks.length),
+                y: Math.round(newSmokeMarks.reduce((s, m) => s + m.y, 0) / newSmokeMarks.length),
+              },
+            ];
+      for (const c of centers) {
+        activeFx.push({
+          kind: 'ring-wave',
+          x: c.x,
+          y: c.y,
+          startMs: nowMs,
+          durationMs: 980,
+          maxRadiusTiles: 2.0,
+          color: '#9fb8c9',
+          secondary: '#d8ebf7',
+        });
+        activeFx.push({
+          kind: 'burst-motes',
+          x: c.x,
+          y: c.y,
+          startMs: nowMs,
+          durationMs: 1120,
+          color: '#88a1b2',
+          accent: '#d8eaf5',
+          style: 'smoke',
+        });
+      }
+      for (const sm of newSmokeMarks.slice(0, 9)) {
+        activeFx.push({
+          kind: 'burst-motes',
+          x: sm.x,
+          y: sm.y,
+          startMs: nowMs + 60,
+          durationMs: 950,
+          color: '#7c94a5',
+          accent: '#cfe2ee',
+          style: 'smoke',
+        });
+      }
+    }
+
+    // 4c. 战术布雷筒（新增地雷留痕）
+    const newMines = nextMarks.filter(
+      (mk) => mk.kind === MINE_KIND && !prevMarkKeys.has(`${mk.kind}:${mk.owner}:${mk.x},${mk.y}`),
+    );
+    for (const mine of newMines) {
+      const caster = next.units.find(
+        (u) => u.owner === mine.owner && Math.abs(u.x - mine.x) <= 1 && Math.abs(u.y - mine.y) <= 1 && modulesOf(u).includes('miner'),
+      );
+      if (caster) {
+        activeFx.push({
+          kind: 'tether-zip',
+          fromX: caster.x,
+          fromY: caster.y,
+          toX: mine.x,
+          toY: mine.y,
+          startMs: nowMs,
+          durationMs: 420,
+          style: 'drone-launch',
+          color: '#f1c75b',
+          accent: '#fff5c2',
+        });
+      }
+      activeFx.push({
+        kind: 'ring-wave',
+        x: mine.x,
+        y: mine.y,
+        startMs: nowMs + 160,
+        durationMs: 680,
+        maxRadiusTiles: 0.9,
+        color: '#f1c75b',
+        secondary: '#ff7048',
+      });
+    }
+
+    // 4d. 装甲素体逐台检测：钩索位移 / 相位穿越 / 整备臂 & 护盾投影 / 装配扫描
+    const shieldAwardedIds = new Set<string>();
+    for (const u of next.units) {
+      if (u.hp <= 0) continue;
+      const pu = prevUnits.get(u.id);
+
+      // 无人机新召唤（蜂群弹射 / 无人机蜂群 / 母舱被动）：从最近友军素体弹射飞出！
+      if (!pu && (u.type === 'armor_drone' || u.type === 'armor_drone2')) {
+        const carrier = next.units.find(
+          (c) =>
+            c.id !== u.id &&
+            c.owner === u.owner &&
+            c.hp > 0 &&
+            next.unitTypes[c.type]?.armorFrame &&
+            Math.abs(c.x - u.x) <= 2 &&
+            Math.abs(c.y - u.y) <= 2,
+        );
+        spawnAnims.set(u.id, { startMs: nowMs + 80, durationMs: 440, style: 'drone' });
+        highFpsUnits.set(u.id, nowMs + 600);
+        if (carrier) {
+          activeFx.push({
+            kind: 'tether-zip',
+            fromX: carrier.x,
+            fromY: carrier.y,
+            toX: u.x,
+            toY: u.y,
+            startMs: nowMs,
+            durationMs: 460,
+            style: 'drone-launch',
+            color: u.type === 'armor_drone2' ? '#3bf0ff' : '#f1c75b',
+            accent: '#ffffff',
+          });
+        }
+        activeFx.push({
+          kind: 'ring-wave',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs + 100,
+          durationMs: 560,
+          maxRadiusTiles: 0.95,
+          color: u.type === 'armor_drone2' ? '#3bf0ff' : '#f1c75b',
+          secondary: '#e8ffff',
+        });
+        continue;
+      }
+
+      if (!pu) continue;
+      const prevMods = modulesOf(pu);
+      const nextMods = modulesOf(u);
+
+      // 钩索瞬移（grapnel 充能减少 + 坐标跃迁）
+      if (prevMods.includes('grapnel') && chargesLeft(u, 'grapnel') < chargesLeft(pu, 'grapnel') && (u.x !== pu.x || u.y !== pu.y)) {
+        highFpsUnits.set(u.id, nowMs + 720);
+        activeFx.push({
+          kind: 'tether-zip',
+          fromX: pu.x,
+          fromY: pu.y,
+          toX: u.x,
+          toY: u.y,
+          startMs: nowMs,
+          durationMs: 540,
+          style: 'grapnel',
+          color: '#f1c75b',
+          accent: '#e2ecf2',
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs + 140,
+          durationMs: 620,
+          maxRadiusTiles: 1.2,
+          color: '#f1c75b',
+          secondary: '#ffffff',
+        });
+        activeFx.push({
+          kind: 'burst-motes',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs + 140,
+          durationMs: 620,
+          color: '#c9a66b',
+          accent: '#ffe8a8',
+          style: 'dust',
+        });
+      }
+
+      // 相位穿越（phasestep 充能减少 + 空间跃迁）
+      if (prevMods.includes('phasestep') && chargesLeft(u, 'phasestep') < chargesLeft(pu, 'phasestep') && (u.x !== pu.x || u.y !== pu.y)) {
+        highFpsUnits.set(u.id, nowMs + 820);
+        spawnAnims.set(u.id, { startMs: nowMs + 60, durationMs: 380, style: 'phase' });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: pu.x,
+          y: pu.y,
+          startMs: nowMs,
+          durationMs: 640,
+          maxRadiusTiles: 1.35,
+          color: '#b47aff',
+          secondary: '#52f2ff',
+        });
+        activeFx.push({
+          kind: 'tether-zip',
+          fromX: pu.x,
+          fromY: pu.y,
+          toX: u.x,
+          toY: u.y,
+          startMs: nowMs,
+          durationMs: 520,
+          style: 'phase',
+          color: '#b47aff',
+          accent: '#64f4ff',
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs + 80,
+          durationMs: 740,
+          maxRadiusTiles: 1.5,
+          color: '#52f2ff',
+          secondary: '#d8b4ff',
+          pillar: true,
+        });
+      }
+
+      // 护盾投影器释放范围波纹
+      if (prevMods.includes('shieldproj') && chargesLeft(u, 'shieldproj') < chargesLeft(pu, 'shieldproj')) {
+        activeFx.push({
+          kind: 'ring-wave',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs,
+          durationMs: 920,
+          maxRadiusTiles: 1.85,
+          color: '#3bf0ff',
+          secondary: '#ffffff',
+        });
+      }
+
+      // 侧挂整备臂 / 护盾投影器 / 装配坞整备导致的额外护盾值跃升 → 六边形科幻护盾穹顶！
+      const gainedShield = extraHpOf(u) - extraHpOf(pu);
+      if (gainedShield >= 15 && !shieldAwardedIds.has(u.id)) {
+        shieldAwardedIds.add(u.id);
+        const isE8 = (next.unitTypes[u.type]?.era ?? 7) >= 8 || nextMods.includes('shieldproj');
+        activeFx.push({
+          kind: 'shield-dome',
+          x: u.x,
+          y: u.y,
+          startMs: nowMs,
+          durationMs: 920,
+          color: isE8 ? '#3bf0ff' : '#64e6ff',
+          accent: isE8 ? '#e6ffff' : '#ffd86b',
+        });
+      }
+
+      // 模块装配/拆卸（模块列表变动）→ 科幻装配扫描环
+      if (
+        next.unitTypes[u.type]?.armorFrame &&
+        (prevMods.length !== nextMods.length || prevMods.some((id, idx) => nextMods[idx] !== id))
+      ) {
+        if (!shieldAwardedIds.has(u.id)) {
+          activeFx.push({
+            kind: 'shield-dome',
+            x: u.x,
+            y: u.y,
+            startMs: nowMs,
+            durationMs: 760,
+            color: '#f1c75b',
+            accent: '#5cecff',
+          });
+        }
+      }
+    }
   }
 
   function isActive(nowMs: number): boolean {
@@ -1098,6 +1477,26 @@ export function createHeroFxController(): HeroFxController {
         scaleX: 0.45 + 0.55 * e,
         scaleY: 0.45 + 0.55 * e,
         offsetY: (1 - easeOutCubic(u)) * 12,
+      };
+    }
+    if (anim.style === 'phase') {
+      // 相位穿越量子闪现凝实：水平压缩瞬展 + 高频相位闪烁
+      const e = easeOutCubic(u);
+      return {
+        alpha: Math.min(1, 0.25 + u * 1.1),
+        scaleX: 0.45 + 0.55 * easeOutBack(u),
+        scaleY: 1.24 - 0.24 * e,
+        offsetY: (1 - e) * -4,
+      };
+    }
+    if (anim.style === 'drone') {
+      // 蜂群无人机高速弹射展开
+      const e = easeOutBack(u);
+      return {
+        alpha: Math.min(1, u * 2.2),
+        scaleX: 0.35 + 0.65 * e,
+        scaleY: 0.35 + 0.65 * e,
+        offsetY: (1 - easeOutCubic(u)) * 9,
       };
     }
     // 暗夜死灵法师招魂复生：由幽冥召唤阵中缓缓凝实升起
@@ -1616,6 +2015,169 @@ export function createHeroFxController(): HeroFxController {
           ctx.beginPath();
           ctx.arc(ex, ey, (2.2 - t * 1.1) * s, 0, Math.PI * 2);
           ctx.fill();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'tether-zip') {
+        if (!proj.isVisible(fx.fromX, fx.fromY) && !proj.isVisible(fx.toX, fx.toY)) continue;
+        const a = proj.projectCell(fx.fromX, fx.fromY, fx.style === 'drone-launch' ? 14 : 10);
+        const b = proj.projectCell(fx.toX, fx.toY, fx.style === 'drone-launch' ? 12 : 10);
+        const s = (a.scale + b.scale) * 0.5;
+        const fade = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+        ctx.save();
+        if (fx.style === 'grapnel') {
+          // 弹射钩索：高速伸出的绷紧钢缆 + 警示黄锚钩闪光
+          const head = Math.min(1, t * 2.6);
+          const ex = a.x + (b.x - a.x) * head;
+          const ey = a.y + (b.y - a.y) * head;
+          ctx.globalAlpha = fade * 0.92;
+          ctx.strokeStyle = fx.accent;
+          ctx.lineWidth = 2.6 * s;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.strokeStyle = fx.color;
+          ctx.lineWidth = 1.2 * s;
+          ctx.stroke();
+          ctx.fillStyle = fx.color;
+          ctx.beginPath();
+          ctx.arc(ex, ey, 3.0 * s, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (fx.style === 'phase') {
+          // 相位穿越：三道交错紫青量子跃迁流光束！
+          ctx.globalCompositeOperation = 'lighter';
+          for (const offset of [-4, 0, 4]) {
+            ctx.globalAlpha = fade * (offset === 0 ? 0.95 : 0.58);
+            ctx.strokeStyle = offset === 0 ? fx.accent : fx.color;
+            ctx.lineWidth = (offset === 0 ? 3.8 : 1.9) * (1 - t * 0.45) * s;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y + offset * s);
+            ctx.lineTo(b.x, b.y + offset * s);
+            ctx.stroke();
+          }
+        } else {
+          // 无人机弹射 / 布雷发射抛物光弧
+          const px = a.x + (b.x - a.x) * t;
+          const py = a.y + (b.y - a.y) * t - Math.sin(t * Math.PI) * 18 * s;
+          ctx.globalAlpha = fade * 0.88;
+          ctx.strokeStyle = fx.color;
+          ctx.lineWidth = 2.4 * s;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo((a.x + b.x) * 0.5, Math.min(a.y, b.y) - 18 * s, px, py);
+          ctx.stroke();
+          ctx.fillStyle = fx.accent;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.8 * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (fx.kind === 'shield-dome') {
+        // 整备臂 / 护盾投影器 / 模块装配：六边形科幻能量穹顶 + 垂直扫描光环
+        if (!proj.isVisible(fx.x, fx.y)) continue;
+        const c = proj.projectCell(fx.x, fx.y, 6);
+        const s = c.scale;
+        const env = t < 0.16 ? t / 0.16 : 1 - (t - 0.16) / 0.84;
+        const r = (10 + easeOutCubic(Math.min(1, t * 1.6)) * 6.5) * s;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        // 半透明穹顶辉光
+        const domeG = ctx.createRadialGradient(c.x, c.y - 4 * s, r * 0.15, c.x, c.y - 2 * s, r);
+        domeG.addColorStop(0, 'rgba(255,255,255,0)');
+        domeG.addColorStop(0.68, fx.color + '44');
+        domeG.addColorStop(1, fx.color + '00');
+        ctx.globalAlpha = env * 0.9;
+        ctx.fillStyle = domeG;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y - 3 * s, r, 0, Math.PI * 2);
+        ctx.fill();
+        // 六边形科技力场框
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const ang = (i * Math.PI) / 3 - Math.PI / 6 + t * 0.45;
+          const hx = c.x + Math.cos(ang) * r * 0.86;
+          const hy = c.y - 3 * s + Math.sin(ang) * r * 0.72;
+          if (i === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        // 自下而上的扫描光环
+        const scanY = c.y + 4 * s - easeOutCubic(t) * 26 * s;
+        ctx.globalAlpha = env * 0.85;
+        ctx.strokeStyle = fx.accent;
+        ctx.lineWidth = 1.8 * s;
+        ctx.beginPath();
+        ctx.ellipse(c.x, scanY, r * 0.82, r * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'orbital-lance') {
+        if (!proj.isVisible(fx.x, fx.y)) continue;
+        const c = proj.projectCell(fx.x, fx.y, 1);
+        const s = c.scale;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        if (fx.mode === 'lock') {
+          // 轨道打击锁定标定：高空细锐红色激光标定线 + 旋转 3×3 轨道十字瞄准框
+          const env = t < 0.14 ? t / 0.14 : 1 - (t - 0.14) / 0.86;
+          const beamH = 120 * s;
+          ctx.globalAlpha = env * 0.88;
+          ctx.strokeStyle = '#ff4d42';
+          ctx.lineWidth = 2.4 * s;
+          ctx.beginPath();
+          ctx.moveTo(c.x, c.y - beamH);
+          ctx.lineTo(c.x, c.y);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffe588';
+          ctx.lineWidth = 0.9 * s;
+          ctx.stroke();
+          const rad = (0.55 + (1 - easeOutCubic(Math.min(1, t * 1.4))) * 1.35) * proj.tilePx * s;
+          ctx.strokeStyle = '#ff5c48';
+          ctx.lineWidth = 1.9 * s;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, rad, rad * 0.52, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2 + t * 2.2;
+            ctx.beginPath();
+            ctx.moveTo(c.x + Math.cos(ang) * rad * 0.65, c.y + Math.sin(ang) * rad * 0.34);
+            ctx.lineTo(c.x + Math.cos(ang) * rad * 1.15, c.y + Math.sin(ang) * rad * 0.6);
+            ctx.stroke();
+          }
+        } else {
+          // 天基聚变轨道光矛落地轰击：通天炽白-青蓝巨型激光天柱 + 焦灼地爆耀斑！
+          const impactU = Math.min(1, t / 0.12);
+          const env = t < 0.12 ? impactU : Math.max(0, 1 - (t - 0.12) / 0.88);
+          const beamH = 165 * s;
+          const beamW = (24 + Math.sin(Math.min(1, t * 2.2) * Math.PI) * 14) * s * (0.45 + 0.55 * env);
+          const topY = c.y - beamH;
+          const botY = c.y - (1 - impactU) * beamH;
+          const grad = ctx.createLinearGradient(c.x - beamW, c.y, c.x + beamW, c.y);
+          grad.addColorStop(0, 'rgba(59, 240, 255, 0)');
+          grad.addColorStop(0.28, 'rgba(59, 240, 255, 0.72)');
+          grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.98)');
+          grad.addColorStop(0.72, 'rgba(59, 240, 255, 0.72)');
+          grad.addColorStop(1, 'rgba(59, 240, 255, 0)');
+          ctx.globalAlpha = env * 0.96;
+          ctx.fillStyle = grad;
+          ctx.fillRect(c.x - beamW, topY, beamW * 2, botY - topY + 4 * s);
+          if (impactU >= 0.95) {
+            const flashR = (16 + easeOutCubic(t) * 44) * s;
+            const fg = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, flashR);
+            fg.addColorStop(0, 'rgba(255, 255, 240, 0.98)');
+            fg.addColorStop(0.35, 'rgba(82, 244, 255, 0.72)');
+            fg.addColorStop(0.7, 'rgba(255, 206, 86, 0.34)');
+            fg.addColorStop(1, 'rgba(59, 240, 255, 0)');
+            ctx.fillStyle = fg;
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, flashR, flashR * 0.56, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.restore();
       } else if (fx.kind === 'burst-motes') {
