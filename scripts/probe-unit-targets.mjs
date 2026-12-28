@@ -1,10 +1,15 @@
 /**
  * 在可共存的两套兵种表上核对目标判定。逐个尝试同格、贴身和射程内外，
  * 强制提交实际攻击，不用能否点选来替代结算。默认只跑代表目标，加 --all 检查全部组合。
- * node --experimental-strip-types scripts/probe-unit-targets.mjs [--all] [--trace] [--works] [分片号 总片数]
- * 每个攻击者输出一行 JSON。关闭迷雾，按已有兵种布阵，不代表每种组合能在标准地图上招募。
+ * node --experimental-strip-types scripts/probe-unit-targets.mjs [--all] [--trace] [--works] [--aim | --spotter] [分片号 总片数]
+ * 默认关闭迷雾，只传目标 ID，隔离射程与层级。--aim 附上点格坐标，包含目标格视野校验。
+ * --spotter 同时开雾并在目标格上方一格放己方斥候，验证获得侦察后按坐标开火。
+ * --overhead 独立检查同格。开雾，不放斥候，按实际兵种表筛选有武器的下方单位。
+ * 每组执行飞入、下方点格攻击、空中先攻三个独立场景。--works 仍可切换城建优先。
+ * 每个攻击者输出一行 JSON。按已有兵种布阵，不代表每种组合能在标准地图上招募。
  */
 import { strict as assert } from 'node:assert';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { EXPANSIONS } from '../src/core/expansions.ts';
 import { createMatch } from '../src/core/setup.ts';
 import { UNIT_TYPES } from '../src/core/config.ts';
@@ -23,7 +28,10 @@ import {
 } from '../src/core/rules.ts';
 import { configOf } from './probe-unit-tactics.mjs';
 
-const full = process.argv.includes('--all');
+const overhead = process.argv.includes('--overhead');
+const spotter = process.argv.includes('--spotter');
+const aim = spotter || process.argv.includes('--aim');
+const full = overhead || process.argv.includes('--all');
 const trace = process.argv.includes('--trace');
 const [part = 0, count = 1] = process.argv
   .slice(2)
@@ -39,7 +47,7 @@ const water = { terrain: 'water', cityId: null };
 function game(exclude) {
   const expansionIds = [...config.expansionIds, ...packs.map((p) => p.id)].filter((id) => !exclude.includes(id));
   const s = createMatch({ ...config, expansionIds: [...new Set(expansionIds)] }, 126601);
-  s.fog = false;
+  s.fog = overhead || spotter;
   s.turn = 15;
   s.round = 8;
   s.units = [];
@@ -66,6 +74,52 @@ const newCounts = () => ({ pairs: 0, attempted: 0, listed: 0, allowed: 0, counte
 const cityId = '__city__';
 const tests = defs.map((t) => t.id);
 assert.equal(new Set(tests).size, tests.length);
+
+// 初始单位均由手摆。独立阵营、回合充能等条件在普通战役中另算。
+// 让对手飞入、我方朝上打、对手朝下打各用新局面，不能复用已经扣血或易主的棋子。
+function checkOverhead(id) {
+  const cases = [];
+  for (const target of tests) {
+    const source = boards.find((s) => s.unitTypes[id] && s.unitTypes[target]);
+    if (!source) continue;
+    const def = source.unitTypes[id],
+      air = source.unitTypes[target];
+    const ground = piece(def, 'A', 8),
+      plane = piece(air, 'B', 8);
+    if (unitLayer(source, plane) !== 'air' || !isArmed(source, ground)) continue;
+    const s = { ...source, tiles: source.tiles.slice(), units: [ground, plane] };
+    if (def.domain === 'water') paint(s, ground, water);
+    const fire = (a, v) => ({ type: 'ATTACK', unitId: a.id, targetId: v.id, x: v.x, y: v.y });
+    const direct = applyAction(s, fire(ground, plane));
+    const defender = piece(def, 'B', ground.x),
+      above = piece(air, 'A', plane.x);
+    const reverse = { ...s, units: [above, defender] };
+    const arrival = { ...s, units: [{ ...above, x: above.x - 1 }, defender] };
+    const move = applyAction(arrival, { type: 'MOVE', unitId: above.id, x: above.x, y: above.y });
+    const arrived = move.ok && one(move.state, above.id);
+    const strike = isArmed(reverse, above) ? applyAction(reverse, fire(above, defender)) : null;
+    const alive = strike?.ok && one(strike.state, defender.id);
+    const budget = attacksPerTurn(reverse, defender);
+    cases.push({
+      target,
+      range: effectiveRange(s, ground),
+      budget,
+      listed: attackableTargets(s, ground).includes(plane),
+      direct: direct.ok,
+      reason: direct.ok ? undefined : direct.reason,
+      damage: direct.ok ? plane.hp - Math.max(0, one(direct.state, plane.id)?.hp ?? 0) : null,
+      arrived: !!arrived && arrived.x === ground.x && arrived.y === ground.y,
+      arrivalLoss: move.ok ? above.hp - (arrived?.hp ?? 0) : null,
+      airAttack: strike?.ok ?? null,
+      airReason: strike && !strike.ok ? strike.reason : undefined,
+      noCounter: hasFlag(air, 'noCounter'),
+      survives: strike?.ok ? !!alive : null,
+      counter: alive ? alive.countersLeft !== undefined && alive.countersLeft < budget : null,
+    });
+  }
+  if (cases.length) console.log(JSON.stringify({ id, cases }));
+}
+
 for (const [i, id] of tests.entries()) {
   if (i % count !== part) continue;
   const base = boards.find((s) => s.unitTypes[id]);
@@ -73,6 +127,10 @@ for (const [i, id] of tests.entries()) {
   const a = base.unitTypes[id];
   const primary = piece(a, 'A', 4);
   const layer = unitLayer(base, primary);
+  if (overhead) {
+    if (layer !== 'air') checkOverhead(id);
+    continue;
+  }
   const site = layer === 'ground' && a.domain === 'water' ? 'surface' : layer;
   const range = effectiveRange(base, primary);
   const row = {
@@ -132,6 +190,11 @@ for (const [i, id] of tests.entries()) {
       const action = city
         ? { type: 'SIEGE', unitId: pawn.id, cityId: v.id }
         : { type: 'ATTACK', unitId: pawn.id, targetId: v.id };
+      if (aim) Object.assign(action, { x: v.x, y: v.y });
+      if (spotter) {
+        const observer = piece(s.unitTypes.scout, 'A', v.x);
+        s.units.push({ ...observer, id: 'observer', y: v.y - 1, acted: true, moved: true });
+      }
       const reach = city ? canSiegeAt(s, pawn, v, v.x, v.y) : canStrike(s, pawn, v);
       const listed = city ? siegeTargets(s, pawn).includes(v) : attackableTargets(s, pawn).includes(v);
       const r = applyAction(s, action);

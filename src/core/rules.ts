@@ -2265,7 +2265,7 @@ export function effectiveRange(s: GameState, u: Unit): number {
 /**
  * 攻击距离：**地面打空中时 +1**。
  *
- * 站在地上的兵够不着头顶那一层，要"往上多伸一格"才够得着。所以：
+ * 同格上空占一格射程。地面近战能打正上方，移到相邻格的上空才够不着。
  *   · 射程 1 的步兵打不到**隔壁那格**的飞行单位；
  *   · 射程 2 的弓手只在"零到一格"内打得中，两格开外就够不着了；
  *   · 但飞行单位"压着打"（同一格）时距离算 0+1=1，脚下的兵还是能还手——
@@ -7791,10 +7791,8 @@ function doAttack(
     return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
   }
 
-  // 反击判定也要按"还手的那个人"来算距离：地面兵够不着头顶的飞行单位，
-  // 就不能在被飞行单位贴脸打的时候原地还手。这里必须换成
-  // strikeDistance(defender, attacker)——写成攻击方的距离，等于只限制了
-  // 进攻、放过了防守，这条规则就形同虚设。
+  // 反击按还手方的距离算。地面近战能还击同格上空的对手，相邻格上空才超距。
+  // 下方的 canStrike(s, defender, attacker) 会从防守方重新计算攻击距离。
   // 装甲素体走"武器分支"：射程、伤害、溅射全看选中的那一件。
   // 普通兵 `armorFrame` 是 undefined，`wpn` 恒为 null，下面每一处都退回老路径。
   const frameDef = utype(s, attacker.type);
