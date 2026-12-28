@@ -2494,6 +2494,21 @@ export interface AiCommit {
   valueAt: number;
 }
 
+export interface CampaignOrder {
+  turn: number;
+  round: number;
+  aim: 'cross' | 'guard' | 'expand' | 'tech' | 'march';
+  home: string;
+  main: string;
+  /** 走廊里的浅滩或桥面。地球格号。 */
+  ford?: number;
+  /** 首批招募和升代二选一时的优先顺序。只排名，不解锁兵种或产能。 */
+  buys?: string[];
+  /** 付完升代，还要能在下一次收款后买得起新兵和前线掩护。 */
+  reserve?: number;
+  wing?: { target: string; units: string[] };
+}
+
 /**
  * AI 的跨回合记忆：**一个对象装两件事**。
  *
@@ -2508,6 +2523,8 @@ export interface AiCommit {
  * 要做那一步，得先决定"链的下一步"和"买英雄"谁优先——那是个需要实测的选择。
  */
 export interface AiFocus {
+  /** 每席只存本轮分工。缺少时由下一次决策重新评估。 */
+  campaign?: CampaignOrder;
   /** 普通战役的自主行军，格号限地球。只和紧邻的下一轮核对，换血、交战后失效。 */
   marches?: Record<string, { round: number; from: number; to: number; hp: number }>;
   /** 脱离致命火力的起终点。只记己方看到的射手，不记录雾内位置。 */

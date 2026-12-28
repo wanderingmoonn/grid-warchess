@@ -7,7 +7,7 @@ import type { PlayerView } from './fog.ts';
 import { xyOn } from './query.ts';
 import {
   attackableTargets, attacksLeftOf, canAttack, canMove, canStrike, cityAt, cityCaptureProblem, cityGarrison,
-  distance, distToCity, effectiveRange, isAirborne, isArmed, movePower, previewAttack, reachableTiles, rebuildCost, sameTeam,
+  distance, distToCity, effectiveRange, isAirborne, isArmed, movePower, previewAttack, reachableTiles, rebuildCost, rebuildProblem, sameTeam,
   siegeTargets, underConstruction, visionOf,
 } from './rules.ts';
 import { visionCircleCells } from './sight.ts';
@@ -19,6 +19,13 @@ export interface Assignment { site: string; move: Move }
 // 搜索城郊的有限区域。射程和实际伤害始终由战斗规则计算。
 const SEARCH_RADIUS = 7;
 export type Contacts = Map<number, { x: number; y: number; range: number }>;
+
+/** 候选只在己方视图产生。大废墟的另一角可能被雾遮住，下令前只核对能否执行。 */
+export function canIssueRebuild(s: GameState, action: Extract<Action, { type: 'REBUILD' }>): boolean {
+  const unit = s.units.find(u => u.id === action.unitId);
+  const city = s.cities.find(c => c.id === action.cityId);
+  return !!unit && !!city && !rebuildProblem(s, unit, city);
+}
 
 /** 只在实际选择侦察移动时占用名额。推演、未选中的候选不会影响下一手。 */
 export function noteSurvey(s: GameState, order: Assignment | undefined, action: Action): void {

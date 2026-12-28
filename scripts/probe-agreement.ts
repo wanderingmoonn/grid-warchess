@@ -14,12 +14,13 @@
  *   · 一致率 90% 但胜率仍中性 → 改到了动作，但改的那些动作对结果不重要；
  *   · 一致率 90% 且胜率高/低 → 改到了要紧的地方。
  *
- * 用法（项目根，`--old` 相对 scripts/）：
+ * 用法（项目根，`--old`、`--new` 相对 scripts/，高级加 `--new ../src/core/ai-v3.ts`）：
  *   node --experimental-strip-types scripts/probe-agreement.ts \
  *        --seeds 24 --era 1 --level tactic --parallel 24 --old ./baselines/ai-cef2888.ts
  */
 
 import { spawn } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import os from 'node:os';
 
 const args = process.argv.slice(2);
@@ -34,6 +35,7 @@ const BASE_SEED = Number(argOf('seed', '900'));
 const LEVEL = argOf('level', 'tactic');
 const CAP = Number(argOf('cap', '160'));
 const OLD = argOf('old', './baselines/ai-cef2888.ts');
+const NEW_AI = argOf('new', '../src/core/ai.ts');
 const PARALLEL = Number(argOf('parallel', String(Math.min(24, os.cpus().length))));
 const WORKER = argOf('worker', '');
 /** 战术层增益（0 = 摘掉；1 = 原样；>1 = 补量级） */
@@ -52,22 +54,16 @@ interface Row {
 }
 
 async function runWorker(from: number, count: number): Promise<void> {
-  const { applyAction } = await import('../src/core/rules.ts');
+  const { applyAction, cloneState } = await import('../src/core/rules.ts');
   const { DEFAULT_CONFIG, createMatch } = await import('../src/core/setup.ts');
-  const { AI_MAX_STEPS, DEFAULT_BUDGET, aiNextAction, setDoctrineGain } = await import('../src/core/ai.ts');
+  const { aiStepCap, DEFAULT_BUDGET } = await import('../src/core/ai-meta.ts');
+  const { aiNextAction, setDoctrineGain } = await import(NEW_AI) as typeof import('../src/core/ai.ts');
   setDoctrineGain(GAIN);
   const oldMod = (await import(OLD)) as {
     aiNextAction: typeof aiNextAction;
     aiActiveMood: (s: never) => { lead?: string };
   };
   type State = ReturnType<typeof createMatch>;
-
-  /** 动作指纹：类型 + 目标 + 落点（同类型不同落点算不同动作） */
-  const key = (a: unknown): string => {
-    if (!a) return 'null';
-    const x = a as Record<string, unknown>;
-    return [x.type, x.unitId ?? x.unit ?? '', x.targetId ?? x.target ?? '', x.x ?? '', x.y ?? '', x.typeId ?? x.unitType ?? ''].join('|');
-  };
 
   const rows: Row[] = [];
   for (let i = 0; i < count; i++) {
@@ -77,13 +73,16 @@ async function runWorker(from: number, count: number): Promise<void> {
 
     while (!s.winner && s.turn <= CAP) {
       const budget = { ...DEFAULT_BUDGET };
-      for (let i = 0; i < AI_MAX_STEPS && !s.winner; i++) {
+      const limit = aiStepCap(s);
+      for (let i = 0; i < limit && !s.winner; i++) {
+        // 两套策略都会更新自己的记忆。先分开状态，不能用新策略的记忆改写旧策略的下一手。
+        const copy = cloneState(s);
         const oldAct = oldMod.aiNextAction(s as never, budget as never);
         if (!oldAct) break;
-        // 同一个状态给新策略：它会不会选同一手
-        const newAct = aiNextAction(s, { ...DEFAULT_BUDGET } as never);
+        const newAct = aiNextAction(copy, { ...budget });
         const lead = oldMod.aiActiveMood(s as never).lead ?? '';
-        const same = key(newAct) === key(oldAct);
+        // 同一种开支选了不同城市、同一攻击用了不同武器也算两种选择。
+        const same = isDeepStrictEqual(newAct, oldAct);
         row.all += 1;
         if (same) row.agree += 1;
         if (lead === 'harass') { row.harass += 1; if (same) row.harassAgree += 1; }
@@ -92,6 +91,8 @@ async function runWorker(from: number, count: number): Promise<void> {
 
         const r = applyAction(s, oldAct as never);
         if (!r.ok) break;
+        if (oldAct.type === 'RECRUIT') budget.recruited++;
+        if (oldAct.type === 'UPGRADE') budget.upgraded++;
         s = r.state;
       }
       if (s.winner) break;
@@ -127,7 +128,7 @@ if (WORKER) {
       new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'),
       '--worker', `${j.from},${j.count}`,
       '--era', String(ERA), '--seed', String(BASE_SEED),
-      '--level', LEVEL, '--cap', String(CAP), '--old', OLD, '--gain', String(GAIN),
+      '--level', LEVEL, '--cap', String(CAP), '--old', OLD, '--new', NEW_AI, '--gain', String(GAIN),
     ], { stdio: ['ignore', 'pipe', 'pipe'] });
     let buf = '';
     child.stdout.on('data', (d) => { buf += String(d); });
