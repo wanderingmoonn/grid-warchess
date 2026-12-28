@@ -1,3 +1,4 @@
+import { combinedAction, type Offer } from './ai-combined-arms.ts';
 import {
   autonomousCampaign, campaignOrder, formations, marchScore, needsExit, rankSpending, spending,
   type CampaignSpend, type March,
@@ -8021,6 +8022,7 @@ function recruitCandidate(
    * 等于把"相对偏好"放大成平方，越调越偏。
    */
   econWeight = 1,
+  offers?: Offer[],
 ): Candidate | null {
   // 没传就是"不带战术倾向"（指挥官模式排产草稿、单元测试都会走这条），
   // 权重全零时下面每一条加成都是 0，行为和改动前一模一样。
@@ -8682,6 +8684,9 @@ function recruitCandidate(
         : { type: 'RECRUIT', cityId: src.id, unitType: d.id };
 
     if (d.category === 'economy') score *= econWeight;
+    if (offers && d.category === 'combat') {
+      offers.push({ def: d, gold: quote.gold, spawn: slotsFor(d)[0]! });
+    }
     if (tracing) scored.push(d.id);
     if (ordered) {
       if (!tracing) return { action, score };
@@ -9933,6 +9938,8 @@ function aiNextActionCoreInner(
   // 这一回合"要不要养海军"：整回合只算一次（里面有一次全图 flood fill），
   // 别让它跟着每个产兵点、每个候选兵种重算。
   const seaDemandNow = seaDemand(view, me);
+  const answers = depth === 0 && checkMarch && autonomousCampaign(playerViewNow)
+    ? new Map<string, Offer[]>() : undefined;
 
   if (mayRecruit) {
     for (const city of citiesOf(view, me)) {
@@ -9947,6 +9954,7 @@ function aiNextActionCoreInner(
       // 已经决定放弃的城不再往里面出兵：兵出在门口就是给对面送的，
       // 而且这一档的钱要留着换时代/英雄。（只剩它一座时就照常造，别把自己憋死。）
       if (city.id === mood.abandonedCityId && citiesOf(view, me).length > 1) continue;
+      const offers: Offer[] | undefined = answers && !plan.savingFor && !plan.campaign ? [] : undefined;
       const c = recruitCandidate(
         view,
         { kind: 'city', id: city.id, x: city.x, y: city.y, era: city.era },
@@ -9962,7 +9970,9 @@ function aiNextActionCoreInner(
          * 而战斗单位带质量项能到 100 上下——不放大到 2~3 倍，经济永远排不上。
          */
         fields.weights.econ * (1 + 3 * fields.developBias),
+        offers,
       );
+      if (c && offers) answers!.set(city.id, offers);
       if (c) candidates.push(c);
     }
     // 产兵建筑：按自己的档位出兵（2026-11-08 删掉"军工供货"）。
@@ -10171,6 +10181,10 @@ function aiNextActionCoreInner(
   if (tied.length > 1) {
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
     if (pick) best = pick;
+  }
+  if (answers && !planned) {
+    const action = combinedAction(view, best.c, candidates, answers, rejected);
+    if (action !== best.c.action) best = { ...best, c: { ...best.c, action } };
   }
   if (depth === 0) {
     noteRetreat(s, view, fields.tactical, best.c.action);
