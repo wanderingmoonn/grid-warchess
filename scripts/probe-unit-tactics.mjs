@@ -67,7 +67,7 @@ export async function loadAi(level, core) {
   return ai.aiNextAction;
 }
 
-export async function play(spec, { oldCore, detail = false, onDecision } = {}) {
+export async function play(spec, { oldCore, detail = false, onDecision, planning = false } = {}) {
   const { level, rounds, era, seed } = spec;
   const aiNextAction = await loadAi(level, oldCore);
   const config = spec.base ? { ...DEFAULT_CONFIG, startEra: era, aiLevel: level } : configOf(spec);
@@ -121,7 +121,13 @@ export async function play(spec, { oldCore, detail = false, onDecision } = {}) {
         const ids = alternatives(s, a);
         for (const id of ids) inc(rec.available, id);
         inc(rec.purchased, a.unitType);
-        if (detail) rec.offers.push({ round: s.round, turn: s.turn, index: rec.actions.length, ids });
+        if (detail) {
+          // 仅行动指令不足以还原 AI 的驻防、攒钱和战术记忆。换购对照在这一手招募前恢复双方计划。
+          const orders = planning
+            ? structuredClone({ aiFocus: s.aiFocus, aiResMark: s.aiResMark, aiStale: s.aiStale })
+            : undefined;
+          rec.offers.push({ round: s.round, turn: s.turn, index: rec.actions.length, ids, ...(orders ? { orders } : {}) });
+        }
         rec.buys++;
         budget.recruited++;
       }
