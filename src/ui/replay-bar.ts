@@ -3,6 +3,13 @@ import type { ReplaySession } from '../core/replay-file.ts';
 import { earthH, earthW } from '../core/query.ts';
 import { teamNameOf } from '../core/rules.ts';
 import type { GameState } from '../core/types.ts';
+import {
+  formatShortcut,
+  getKeybinding,
+  isRecordingKeybinding,
+  matchesShortcut,
+  type ShortcutActionId,
+} from './keybindings.ts';
 
 /**
  * 复盘控制条。
@@ -109,25 +116,31 @@ export function bindReplayShortcuts(deps: {
    * 各有各的用处（比如空格是上帝模式的"结束回合"），不能全局抢。
    */
   window.addEventListener('keydown', (e, replay = getReplay()) => {
-    if (!replay) return;
+    if (!replay || isRecordingKeybinding()) return;
+    if (document.querySelector('.modal-mask')) return;
     const t = e.target as HTMLElement | null;
     if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
+    if (matchesShortcut(e, 'replayPrev')) {
+      e.preventDefault();
+      replayStepBy(-1);
+      return;
+    }
+    if (matchesShortcut(e, 'replayNext')) {
+      e.preventDefault();
+      replayStepBy(1);
+      return;
+    }
+    if (matchesShortcut(e, 'replayToggle')) {
+      const b = getKeybinding('replayToggle');
+      const isPlainSpace = b?.code === 'Space' && !b.ctrl && !b.alt && !b.shift;
+      // 焦点在按钮上时单独空格是"按这个按钮"，不是"播放"——那条规矩和上帝模式一致
+      if (isPlainSpace && t instanceof HTMLButtonElement) return;
+      e.preventDefault();
+      replayTogglePlay();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     switch (e.key) {
-      case 'ArrowLeft':
-        e.preventDefault();
-        replayStepBy(-1);
-        return;
-      case 'ArrowRight':
-        e.preventDefault();
-        replayStepBy(1);
-        return;
-      case ' ':
-      case 'Spacebar':
-        // 焦点在按钮上时空格是"按这个按钮"，不是"播放"——那条规矩和上帝模式一致
-        if (t instanceof HTMLButtonElement) return;
-        e.preventDefault();
-        replayTogglePlay();
-        return;
       case 'Home':
         e.preventDefault();
         replayStepBy(-replay.applied);
@@ -147,6 +160,13 @@ export function bindReplayShortcuts(deps: {
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+function replayTitleWithKey(label: string, id: ShortcutActionId): string {
+  const b = getKeybinding(id);
+  if (!b) return label;
+  const key = b.code === 'Space' && !b.ctrl && !b.alt && !b.shift ? '空格' : formatShortcut(id);
+  return `${label}（${key}）`;
+}
+
 /** 建外壳。只在进入复盘 / 换一份文件时调一次 */
 export function replayBarHtml(ui: ReplayUi): string {
   const names = { upgrade: '升级', siege: '攻城', loss: '失城', rebuild: '重建' };
@@ -165,9 +185,9 @@ export function replayBarHtml(ui: ReplayUi): string {
       <span class="rp-spacer"></span>
       <div class="rp-controls">
         <button class="btn btn-sm" data-act="rp-first" title="回到开局（Home）" data-ref="rp-first">⏮</button>
-        <button class="btn btn-sm" data-act="rp-prev" title="上一步（←）" data-ref="rp-prev">◀</button>
-        <button class="btn btn-sm btn-primary" data-act="rp-toggle" data-ref="rp-toggle" title="播放 / 暂停（空格）">播放</button>
-        <button class="btn btn-sm" data-act="rp-next" title="下一步（→）" data-ref="rp-next">▶</button>
+        <button class="btn btn-sm" data-act="rp-prev" title="${esc(replayTitleWithKey('上一步', 'replayPrev'))}" data-ref="rp-prev">◀</button>
+        <button class="btn btn-sm btn-primary" data-act="rp-toggle" data-ref="rp-toggle" title="${esc(replayTitleWithKey('播放 / 暂停', 'replayToggle'))}">播放</button>
+        <button class="btn btn-sm" data-act="rp-next" title="${esc(replayTitleWithKey('下一步', 'replayNext'))}" data-ref="rp-next">▶</button>
         <button class="btn btn-sm" data-act="rp-last" title="跳到终局（End）" data-ref="rp-last">⏭</button>
         ${[1, 2, 4]
           .map(
@@ -241,10 +261,15 @@ export function syncReplayBar(root: HTMLElement, ui: ReplayUi, seeking: boolean)
   setDisabled('rp-next', atEnd);
   setDisabled('rp-last', atEnd);
 
+  const prevBtn = q<HTMLButtonElement>('[data-ref="rp-prev"]');
+  if (prevBtn) prevBtn.title = replayTitleWithKey('上一步', 'replayPrev');
+  const nextBtn = q<HTMLButtonElement>('[data-ref="rp-next"]');
+  if (nextBtn) nextBtn.title = replayTitleWithKey('下一步', 'replayNext');
   const toggle = q<HTMLButtonElement>('[data-ref="rp-toggle"]');
   if (toggle) {
     const label = ui.playing ? '暂停' : '播放';
     if (toggle.textContent !== label) toggle.textContent = label;
+    toggle.title = replayTitleWithKey('播放 / 暂停', 'replayToggle');
   }
   for (const n of [1, 2, 4]) {
     const chip = q<HTMLElement>(`[data-ref="rp-speed-${n}"]`);

@@ -5,6 +5,7 @@ import { surfaceTerrain } from '../core/bridges.ts';
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { footprintOf } from '../core/rules.ts';
 import { angledBoardMarker, type BoardHit, type BoardUi } from './board.ts';
+import { isRecordingKeybinding, matchesShortcut } from './keybindings.ts';
 import { unitActivity } from './tactical-marks.ts';
 
 type Cell = Pick<BoardHit, 'x' | 'y'>;
@@ -145,16 +146,15 @@ export function bindBoardKeys(board: HTMLElement, signal: AbortSignal, hooks: {
       if (!cursor.hidden) show(false);
     },
     handle(e: KeyboardEvent): boolean {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || !view || !ui || !hooks.enabled()) return false;
+      if (e.defaultPrevented || e.isComposing || isRecordingKeybinding() || !view || !ui || !hooks.enabled()) return false;
       const target = e.target as HTMLElement | null;
       if (target?.isContentEditable || target?.closest?.('input,textarea,select,[role=textbox]')) return false;
-      const k = (e.key ?? '').toLowerCase();
-      if (k === 'p' && !e.shiftKey) {
+      if (matchesShortcut(e, 'focusPanel')) {
         usingKeys = true;
         commandPanel();
         return true;
       }
-      if (k === 'g' && !e.shiftKey) {
+      if (matchesShortcut(e, 'focusBoard')) {
         usingKeys = true;
         hooks.enter();
         cell ??= origin();
@@ -162,6 +162,7 @@ export function bindBoardKeys(board: HTMLElement, signal: AbortSignal, hooks: {
         show();
         return true;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (e.key === 'Escape' && usingKeys) {
         usingKeys = false;
         clear();

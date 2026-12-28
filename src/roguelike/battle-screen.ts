@@ -43,6 +43,7 @@ import {
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
 import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, refreshAngledBoardMotion, renderActiveBoard } from '../ui/board.ts';
+import { isRecordingKeybinding, matchesShortcut } from '../ui/keybindings.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
@@ -1260,7 +1261,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   /* ---------------------------------------------------------------- 面板/按钮 */
 
   rootEl!.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+    if (isRecordingKeybinding()) return;
+    if (matchesShortcut(e, 'undo')) {
       e.preventDefault();
       undo();
     }

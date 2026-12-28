@@ -1,6 +1,7 @@
 import { gridLabel } from '../core/grid-label.ts';
 import type { GameState, Unit } from '../core/types.ts';
 import { uiIcon } from './icons.ts';
+import { formatShortcut, getKeybinding } from './keybindings.ts';
 import { esc } from './level-html.ts';
 import { groups, type OrderSnapshot, type UnitGroup } from './unit-orders.ts';
 
@@ -25,6 +26,13 @@ export function unitOrderMenu(s: GameState, orders: OrderSnapshot, filter: UnitG
   });
   const held = picked && orders.held.some(u => u.id === picked.id);
   const canHold = picked && (held || orders.all.some(u => u.id === picked.id));
+  const nextKey = getKeybinding('nextIdle') ? formatShortcut('nextIdle') : null;
+  const prevKey = getKeybinding('prevIdle') ? formatShortcut('prevIdle') : null;
+  const keyHint = nextKey && prevKey
+    ? `点轮巡按钮或按 ${esc(nextKey)} 切到下一名，${esc(prevKey)} 返回上一名。`
+    : nextKey
+      ? `点轮巡按钮或按 ${esc(nextKey)} 切到下一名。`
+      : '点轮巡按钮切换待命单位（可在「设置 → 自定义快捷键」中绑定按键）。';
   return `<header><h2 id="idle-menu-title">部队轮巡</h2>
       <button type="button" class="btn btn-sm" data-act="idle-close" aria-label="关闭筛选">${uiIcon('close')}</button></header>
     <div class="idle-options">${rows.join('')}</div>
@@ -34,5 +42,5 @@ export function unitOrderMenu(s: GameState, orders: OrderSnapshot, filter: UnitG
       ${orders.held.length ? '<button type="button" class="btn btn-sm" data-act="idle-release">全部解除</button>' : ''}
     </div>` : ''}
     <p>留守兵受击或附近发现新敌军时会重新加入待命。换回合或读档后清除标记。</p>
-    <p>点轮巡按钮或按 Tab 切到下一名，Shift + Tab 返回上一名。</p>`;
+    <p>${keyHint}</p>`;
 }

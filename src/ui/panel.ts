@@ -1,4 +1,5 @@
 import type { OrderSnapshot } from './unit-orders.ts';
+import { formatBindingParts, formatShortcut, getKeybinding, type ShortcutActionId } from './keybindings.ts';
 import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
@@ -805,7 +806,7 @@ export function battleStatusShell(): string {
     <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
     <span class="battle-mine-count" data-ref="battle-mines" hidden></span>
   </div>
-  <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
+  <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合${getKeybinding('undo') ? `（${formatShortcut('undo')}）` : ''}" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
 }
 
 export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean, orders?: OrderSnapshot | null): void {
@@ -2540,7 +2541,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         ? input.opsHtml
         : input.replay
         ? `<div class="hint">
-      <kbd>←</kbd> <kbd>→</kbd> 逐步回放，<kbd>空格</kbd> 播放 / 暂停。<br />
+      ${(() => {
+        const renderKbd = (id: ShortcutActionId): string => {
+          const b = getKeybinding(id);
+          if (!b) return '<kbd>未绑定</kbd>';
+          if (b.code === 'Space' && !b.ctrl && !b.alt && !b.shift) return '<kbd>空格</kbd>';
+          return formatBindingParts(b).map((part) => `<kbd>${part}</kbd>`).join('+');
+        };
+        return `${renderKbd('replayPrev')} ${renderKbd('replayNext')} 逐步回放，${renderKbd('replayToggle')} 播放 / 暂停。`;
+      })()}<br />
       拖动进度条定位；<kbd>Home</kbd> / <kbd>End</kbd> 跳至首尾。<br />
       点单位或城市查看当时属性；「退出复盘」返回对局。
     </div>`

@@ -267,6 +267,13 @@ import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { openEncyclopedia } from './ui/encyclopedia.ts';
 import { hideContextTip, maybeShowContextTip } from './ui/context-tips.ts';
+import {
+  formatShortcut,
+  getKeybinding,
+  isRecordingKeybinding,
+  matchesShortcut,
+  subscribeKeybindings,
+} from './ui/keybindings.ts';
 import { loadManualDev, manualToolsAvailable, saveManualDev } from './ui/manual-dev.ts';
 import { autoReport } from './ui/diagnostics.ts';
 import { openFeedbackPanel } from './ui/feedback.ts';
@@ -2126,7 +2133,14 @@ function syncIdleUnitBadge(hasRecovery: boolean, orders: OrderSnapshot | null): 
     btn.hidden = !list?.length && !orders?.held.length;
     const label = btn.querySelector<HTMLElement>('[data-label]');
     if (label) label.textContent = list?.length ? `${mode} ${list.length}` : `留守 ${orders?.held.length ?? 0}`;
-    btn.title = list?.length ? `轮巡${groups[filter]}部队 · Tab 下一名，Shift + Tab 上一名` : '查看留守部队';
+    const nextKey = getKeybinding('nextIdle') ? formatShortcut('nextIdle') : null;
+    const prevKey = getKeybinding('prevIdle') ? formatShortcut('prevIdle') : null;
+    const keyDesc = nextKey && prevKey
+      ? ` · ${nextKey} 下一名，${prevKey} 上一名`
+      : nextKey
+        ? ` · ${nextKey} 下一名`
+        : '';
+    btn.title = list?.length ? `轮巡${groups[filter]}部队${keyDesc}` : '查看留守部队';
     if (top) top.title = btn.title;
   }
   const wake = unitOrders.takeWake();
@@ -11590,27 +11604,47 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (!godQuick || state.config.godMode !== true) return;
+  if (isRecordingKeybinding()) return;
   // 复盘里空格归复盘（播放/暂停）：这里再拦一道，否则放一段沙盒回放时空格会被
   // 这条抢去当"结束回合"——它 dispatch 不进去（闸门拦着），但 preventDefault 已经执行了。
   if (replay) return;
-  if (godRunning || godPassing) return;
-  if (e.key !== ' ' && e.code !== 'Space') return;
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
-  if (
+  const typing = !!(
     t &&
     (t instanceof HTMLInputElement ||
       t instanceof HTMLTextAreaElement ||
-      t instanceof HTMLButtonElement ||
+      t instanceof HTMLSelectElement ||
       t.isContentEditable)
-  ) {
+  );
+  if (typing) return;
+
+  // 自定义「结束当前回合」快捷键（默认未绑定；玩家主动设定后在普通对局与上帝模式均可一键结束回合）
+  const endTurnBinding = getKeybinding('endTurn');
+  if (endTurnBinding && matchesShortcut(e, 'endTurn')) {
+    const isPlainSpace = endTurnBinding.code === 'Space' && !endTurnBinding.ctrl && !endTurnBinding.alt && !endTurnBinding.shift;
+    if (isPlainSpace && t instanceof HTMLButtonElement) return;
+    if (document.querySelector('.modal-mask, .title-screen, .bc-mask, .draft-mask:not([hidden])')) return;
+    if (state.winner) return;
+    if (state.config.godMode === true) {
+      if (godRunning || godPassing || !godMyTurn()) return;
+    } else if (watching() || !myTurn() || state.config.commanderMode) {
+      return;
+    }
+    e.preventDefault();
+    dispatch({ type: 'END_TURN' });
     return;
   }
+
+  // 上帝模式「快捷模式」：未另绑结束回合键时仍保持按空格结束回合
+  if (!godQuick || state.config.godMode !== true) return;
+  if (godRunning || godPassing) return;
+  if (e.key !== ' ' && e.code !== 'Space') return;
+  if (t instanceof HTMLButtonElement) return;
   if (!godMyTurn() || state.winner) return;
   e.preventDefault();
   dispatch({ type: 'END_TURN' });
-});
+}, { signal: pageSignal });
 
 const pickReplayFile = bindReplayFileInput({
   appEl,
@@ -11640,12 +11674,11 @@ bindReplayShortcuts({
  * 设置面板是唯一例外：那颗「新对局」按钮本来就在里面，按快捷键等于点它。
  */
 window.addEventListener('keydown', (e) => {
-  if (!e.altKey || e.metaKey) return;
-  if (e.code !== 'KeyN' && (e.key ?? '').toLowerCase() !== 'n') return;
+  if (!matchesShortcut(e, 'newMatch')) return;
   if (document.querySelector('.bc-mask')) return;
   if (e.repeat) return;
   const t = e.target as HTMLElement | null;
-  if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) return;
+  if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;
   const openMask = document.querySelector('.modal-mask');
   if (openMask) {
     if (openMask !== settingsDialog?.mask) return;
@@ -11653,7 +11686,7 @@ window.addEventListener('keydown', (e) => {
   }
   e.preventDefault();
   handleAction('new-match', document.body);
-});
+}, { signal: pageSignal });
 
 replayPlayback.bindReplaySlider(replayEl);
 
@@ -11755,53 +11788,82 @@ boardWrapEl.addEventListener('mouseleave', () => {
   if (!boardOperation.combatAim?.pinned) clearCombatPreview();
 });
 
+function syncShortcutHints(): void {
+  const focusBoardKey = getKeybinding('focusBoard') ? formatShortcut('focusBoard') : null;
+  const focusPanelKey = getKeybinding('focusPanel') ? formatShortcut('focusPanel') : null;
+  const boardParts = [
+    '棋盘',
+    focusBoardKey ? `${focusBoardKey} 定位` : null,
+    '方向键选格',
+    '回车确认',
+    focusPanelKey ? `${focusPanelKey} 前往操作区` : null,
+  ].filter(Boolean);
+  boardEl.setAttribute('aria-label', boardParts.join('，'));
+  const ariaKeys = [focusBoardKey, focusPanelKey].filter(Boolean).join(' ');
+  if (ariaKeys) boardEl.setAttribute('aria-keyshortcuts', ariaKeys);
+  else boardEl.removeAttribute('aria-keyshortcuts');
+
+  const undoBtn = battleStatusEl.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]');
+  if (undoBtn) {
+    const undoKey = getKeybinding('undo') ? `（${formatShortcut('undo')}）` : '';
+    undoBtn.title = `撤回一步，仅本回合${undoKey}`;
+  }
+}
+syncShortcutHints();
+const unsubMainKeybindings = subscribeKeybindings(() => {
+  syncShortcutHints();
+  invalidatePanel(sideEl);
+  render();
+});
+pageSignal.addEventListener('abort', () => unsubMainKeybindings(), { once: true });
+
 window.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || document.querySelector('.bc-mask')) return;
+  if (event.defaultPrevented || isRecordingKeybinding() || document.querySelector('.bc-mask')) return;
   if (boardKeys.handle(event)) {
     event.preventDefault();
     return;
   }
-  if (event.key === 'F1') {
-    event.preventDefault();
-    const existing = document.querySelector('.wiki-mask');
-    if (existing) existing.remove();
-    else openManualFlow();
-    return;
+  const t = event.target as HTMLElement | null;
+  const typing = !!(t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable));
+  if (matchesShortcut(event, 'openManual')) {
+    const manualCode = getKeybinding('openManual')?.code ?? '';
+    const isFnKey = /^F([1-9]|1[0-2])$/.test(manualCode);
+    if (!typing || isFnKey) {
+      event.preventDefault();
+      const existing = document.querySelector('.wiki-mask');
+      if (existing) existing.remove();
+      else openManualFlow();
+      return;
+    }
   }
-  if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-    if (boardKeys.navigating || tutorial.tutorialOn()) return;
-    if (document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) return;
-    const t = event.target as HTMLElement | null;
-    if (t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable)) return;
-    if (!commandRoster()?.list(unitOrders.filter).length) return;
-    event.preventDefault();
-    focusNextIdleUnit(event.shiftKey ? -1 : 1);
-    return;
-  }
-  if (!event.altKey && !document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])')) {
-    const t = event.target as HTMLElement | null;
-    const typing = !!(t && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t.isContentEditable));
-    if (!typing) {
-      const k = (event.key ?? '').toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && k === 'z') {
-        if (!replay && !watching() && !state.winner && state.config.godMode !== true && myTurn() && undoStack.length > 0) {
-          event.preventDefault();
-          undoLast();
-          return;
-        }
-      } else if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        if (k === 'c') {
-          event.preventDefault();
-          focusCameraOnSelectionOrCapital();
-          return;
-        }
-        if (k === 'm' && tacticalMinimap.isVisible()) {
-          event.preventDefault();
-          tacticalMinimap.toggle();
-          playSfx('ui-panel');
-          return;
-        }
+  const hasOverlay = !!document.querySelector('.modal-mask, .title-screen, .draft-mask:not([hidden])');
+  if (!hasOverlay && !typing) {
+    const isPrevIdle = matchesShortcut(event, 'prevIdle');
+    const isNextIdle = !isPrevIdle && matchesShortcut(event, 'nextIdle');
+    if (isPrevIdle || isNextIdle) {
+      if (boardKeys.navigating || tutorial.tutorialOn()) return;
+      if (!commandRoster()?.list(unitOrders.filter).length) return;
+      event.preventDefault();
+      focusNextIdleUnit(isPrevIdle ? -1 : 1);
+      return;
+    }
+    if (matchesShortcut(event, 'undo')) {
+      if (!replay && !watching() && !state.winner && state.config.godMode !== true && myTurn() && undoStack.length > 0) {
+        event.preventDefault();
+        undoLast();
+        return;
       }
+    }
+    if (matchesShortcut(event, 'centerCamera')) {
+      event.preventDefault();
+      focusCameraOnSelectionOrCapital();
+      return;
+    }
+    if (matchesShortcut(event, 'toggleMinimap') && tacticalMinimap.isVisible()) {
+      event.preventDefault();
+      tacticalMinimap.toggle();
+      playSfx('ui-panel');
+      return;
     }
   }
   if (event.key !== 'Escape' || document.querySelector('.modal-mask, .title-screen')) return;
@@ -11809,7 +11871,7 @@ window.addEventListener('keydown', (event) => {
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
   render();
-});
+}, { signal: pageSignal });
 
 // 悬停可移动格时加深高亮
 boardEl.addEventListener('mouseover', (e) => {
