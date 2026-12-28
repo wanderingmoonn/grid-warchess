@@ -24,7 +24,7 @@
 
 import { earthW, earthH } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
-import { DAMAGE_STAGE } from './ability-hooks.ts';
+import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
@@ -59,16 +59,7 @@ const AIR_SUPERIORITY: AbilityDef = {
   summary: '对空中层目标造成 +12 伤害。战斗机的本职。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (!c.api.isAirborne(c.state, c.foe)) return;
-          c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.isAirborne(c.state, target))],
   },
 };
 
@@ -84,16 +75,7 @@ const GROUND_STRIKE: AbilityDef = {
   summary: '对地面层目标造成 +14 伤害。强击机与攻击机的本职。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.unitLayer(c.state, c.foe) !== 'ground') return;
-          c.damage += 14;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(14, (c, target) => c.api.unitLayer(c.state, target) === 'ground')],
   },
 };
 
@@ -109,16 +91,7 @@ const ANTI_SHIP: AbilityDef = {
   summary: '对水面单位造成 +12 伤害。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.utype(c.state, c.foe.type).domain !== 'water') return;
-          c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.utype(c.state, target.type).domain === 'water')],
   },
 };
 

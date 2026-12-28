@@ -1230,6 +1230,22 @@ export function runStaged<C>(
 }
 
 /**
+ * 按对手类型增加固定伤害。伤害阶段同时遍历攻守双方的能力，
+ * 只有这一击的出手方能获得加成。反击时出手方会随之交换。
+ */
+export function attackBonusAgainst(
+  amount: number,
+  matches: (c: HookCtx, target: Unit) => boolean,
+): Staged<HookCtx> {
+  return {
+    stage: DAMAGE_STAGE.attackFlat,
+    apply: (c) => {
+      if (c.side === 'attacker' && c.foe && matches(c, c.foe)) c.damage += amount;
+    },
+  };
+}
+
+/**
  * 光环的目标：自己 + 半径内的友军。
  *
  * 治疗光环、大小净化都要这一份名单，而且顺序有意义（先自己，后按棋盘顺序），

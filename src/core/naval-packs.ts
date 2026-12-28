@@ -37,7 +37,7 @@
 import { terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
-import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
+import { attackBonusAgainst, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
@@ -313,15 +313,7 @@ const AA_COVER: AbilityDef = {
   summary: '对空中层目标造成 +12 伤害。空军扩展上线后是舰队的伞。',
   group: 'defense',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.isAirborne(c.state, c.foe)) c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.isAirborne(c.state, target))],
   },
 };
 

@@ -1928,7 +1928,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                        .map((t) => terrainNameOf(t))
                        .join('/')}`
                    : b.autoAttack
-                     ? `反应射击 ${b.range} 格`
+                     ? `反应射击 · 基础射程 ${b.range} 格`
                      : b.incomeByTerrain || b.income || b.yield
                        ? `产出 ${yieldShort(b)}`
                        : '工事') + (siteNeed ? ` · ${siteNeed}` : '');
@@ -3429,9 +3429,8 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
     <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
     ${
-      // 不还手的产兵建筑（宗门大殿：枪口 0）就别写"1 格内每回合 0 点"了
-      def.atk > 0
-        ? `<div class="info-row"><span>反应射击</span><b>${def.range} 格内进入即打，每发 ${def.atk} 点</b></div>`
+      def.autoAttack
+        ? `<div class="info-row"><span>反应射击</span><b>基础射程 ${def.range} 格，按手动攻击判定</b></div>`
         : ''
     }
     <div class="info-row"><span>时代</span><b>${supplyLine}</b></div>

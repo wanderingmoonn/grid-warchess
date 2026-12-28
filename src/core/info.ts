@@ -373,7 +373,7 @@ export function describeUnit(
 
   if (def.autoAttack) {
     lines.push(
-      `反应射击：敌人踏入 ${def.range} 格射程时自动开火，与手动攻击共用开火次数。`,
+      `反应射击与手动攻击共用目标规则和次数。基础射程 ${def.range} 格，对空多算 1 格，正上方按 1 格算。`,
     );
   }
 
