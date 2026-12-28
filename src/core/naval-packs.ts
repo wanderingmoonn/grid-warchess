@@ -1576,7 +1576,8 @@ const SHIPYARDS: UnitTypeDef[] = [
     vision: 5,
     buildCost: 10,
     buildOn: ['shallow', 'water'],
-    // 二代的四条船。三代以后的不在这一档——想造大帆船得先把造船厂升起来。
+    // 两种火器时代战船在己方拥有相应时代的城市后加入原船坞的生产线。
+    cityEraUnlocks: ['nv_carrack', 'nv_treasure_ship'],
     produce: {
       units: ['nv_galley', 'nv_dromon', 'nv_carrack', 'nv_treasure_ship'],
       costScale: 0.95,

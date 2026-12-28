@@ -57,7 +57,7 @@ import { migrateRuins } from './city.ts';
 import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
-import { aliasExpansionIds } from './expansions.ts';
+import { aliasExpansionIds, expansionById } from './expansions.ts';
 import { addItem, itemTableFor, itemDefIn } from './items.ts';
 import { canonicalGearId } from './roguelike/items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
@@ -678,7 +678,7 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
 /** 继续玩时升级原装能力。带开局快照的战报沿用当时的武器，避免历史动作被新限制拦截。 */
 export type DecodeUse = 'play' | 'replay';
 
-function refreshFleetAndFlak(s: GameState, use: DecodeUse): void {
+function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
   // 续玩与复盘可能共用一份快照。仅在需升级时复制兵种表和改动项。
   let edits: GameState['unitTypes'] | undefined;
   const patch = (id: string, fields: Partial<GameState['unitTypes'][string]>) => {
@@ -706,6 +706,20 @@ function refreshFleetAndFlak(s: GameState, use: DecodeUse): void {
   }
   const flak = original('mod_flak', 'anti-air-2');
   if (flak) patch(flak.id, { abilities: ['flak-fire'] });
+  // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
+  if (use === 'play') {
+    for (const [pack, id] of [['armor-era7', 'armor_engineer'], ['naval', 'nv-dock']] as const) {
+      const old = s.unitTypes[id];
+      if (!old || old.id !== id || old.cityEraUnlocks !== undefined || s.config?.level?.units?.[id]) continue;
+      const stock = expansionById(pack)?.units?.find((d) => d.id === id);
+      if (!stock?.cityEraUnlocks || old.category !== stock.category || old.era !== stock.era || old.name !== stock.name) continue;
+      const list = (d: typeof stock) => d.builds ?? d.produce?.units;
+      const projects = list(stock);
+      const saved = list(old);
+      if (!projects || !saved || projects.length !== saved.length || projects.some((v, i) => saved[i] !== v)) continue;
+      patch(id, { cityEraUnlocks: [...stock.cityEraUnlocks] });
+    }
+  }
   if (edits) s.unitTypes = edits;
 }
 
@@ -728,7 +742,7 @@ export function finishDecode(s: GameState, use: DecodeUse = 'play'): GameState {
   normalizePlayerNames(s);
   if (s.unitTypes) {
     normalizeUnitTypes(s.unitTypes);
-    refreshFleetAndFlak(s, use);
+    refreshStockUnitRules(s, use);
   }
   if (Array.isArray(s.config?.expansionIds)) {
     /*

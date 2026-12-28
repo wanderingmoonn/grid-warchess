@@ -867,6 +867,8 @@ export interface UnitTypeDef {
    * 建筑不再凭空出现在地图上，必须由建造单位走过去盖。
    */
   builds?: string[];
+  /** 这些建造或生产项目可借用己方现有城市的时代。仍须列在原建造或生产名单内。 */
+  cityEraUnlocks?: string[];
   /** 特殊能力 id 列表，见 abilities.ts */
   abilities?: string[];
   /**

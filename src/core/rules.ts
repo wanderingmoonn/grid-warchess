@@ -175,6 +175,7 @@ import {
   produceOf,
   producePop,
   produceUsableCount,
+  productionEraFor,
   scaleCost,
 } from './produce.ts';
 import {
@@ -3772,6 +3773,18 @@ export function recruitPriceOf(
   const total: ResourceCost = { ...price };
   if (unlockFee > 0) total[GOLD] = (total[GOLD] ?? 0) + unlockFee;
   return { price, unlockFee, total, gold: total[GOLD] ?? 0 };
+}
+
+/** 面板和扣费使用同一份产地报价。延续原来的整笔折扣，合计只取整一次。 */
+export function productionQuote(s: GameState, player: PlayerId, def: UnitTypeDef, source?: ProduceSource) {
+  const quote = recruitPriceOf(s, player, def, source);
+  if (source?.kind !== 'camp') return quote;
+  const scale = produceCostScale(utype(s, source.camp.type));
+  if (scale === 1) return quote;
+  const price = scaleCost(quote.price, scale);
+  const total = scaleCost(quote.total, scale);
+  const gold = total[GOLD] ?? 0;
+  return { price, unlockFee: gold - (price[GOLD] ?? 0), total, gold };
 }
 
 /**
@@ -8655,11 +8668,13 @@ export function buildSiteError(
    * 于是"落成即废"那一关把它拒了。现在产兵建筑按**自己的时代**产出，
    * 二代修出来的造船厂直接能下四代的船，一步跨两个时代。所以必须显式拦。
    *
-   * 判据用**建造者自己的时代**而不是城市的时代：这样整条链只有"时代"一个概念
-   * （营按自己的时代出兵，工兵按自己的时代盖房），不重新引入对后方城市的依赖。
+   * 只对显式声明的跨代项目借用己方城市时代。上级造船厂等仍要求相应时代的工匠。
    */
   const builderDef = utype(s, builder.type);
-  if (def.era > builderDef.era) {
+  if (def.era > productionEraFor(builderDef, def.id, s, builder.owner)) {
+    if (builderDef.cityEraUnlocks?.includes(def.id)) {
+      return `${def.name}需要己方拥有「${eraDef(def.era).name}」或更高时代的城市`;
+    }
     return `${def.name}要「${eraDef(def.era).name}」的工匠才修得起来`;
   }
 
@@ -9199,7 +9214,9 @@ export function produceAt(
     return { ok: false, reason: `${target.name} 只能被召唤出来` };
   }
 
-  const era = source.kind === 'city' ? source.city.era : utype(s, source.camp.type).era;
+  const era = source.kind === 'city'
+    ? source.city.era
+    : productionEraFor(utype(s, source.camp.type), target.id, s, owner);
 
   if (source.kind === 'city') {
     if (!isActiveCity(source.city)) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
@@ -9344,8 +9361,6 @@ function doRecruit(
 
   /** 这个产兵点叫什么、能往哪些格子出兵 */
   let label = '';
-  /** 产兵点的造价倍率（produce.costScale）。城市永远是 1 */
-  let costScale = 1;
   let slots: Array<{ x: number; y: number }> = [];
   /**
    * 这次"从哪儿造"。往下传给 recruitPriceOf，扩展才能按产地定不同的价
@@ -9368,12 +9383,6 @@ function doRecruit(
     if (wait > 0) {
       return { ok: false, reason: `${campDef.name}刚产出一批，还要 ${wait} 回合才能再产` };
     }
-    costScale = produceCostScale(campDef);
-
-    // 产兵建筑按**自己的时代**出兵：想要新时代的兵，就在新地方再扎一座营，
-    // 或者直接把旧营拆了重盖。它不再跟随后方城市的时代（那是 2026-10-27 的
-    // "军工供货"设计，2026-11-08 删掉了——同一座营的产出能力不该被十几格外
-    // 某座城是否升级决定，玩家看不见这条因果）。
     label = campDef.name;
     priceSource = { kind: 'camp', camp };
 
@@ -9407,12 +9416,9 @@ function doRecruit(
   // 记在 state 里而不是兵种表里——兵种表是全局限定的，
   // 我解锁了天使不该等于对手也解锁了天使。
   //
-  // 这笔钱和兵价一起从 recruitPriceOf 出来：界面上的估价、AI 的采购判断
-  // 用的都是同一份口径，否则会出现"面板说够、执行时不够"的空转。
-  const quote = recruitPriceOf(s, s.current, def, priceSource);
-  // 造价倍率只作用在兵价上，不解锁费（英雄解锁是全局一次的事，不该被营打折）
-  const payCost = scaleCost(quote.total, costScale);
-  const unlockFee = quote.unlockFee;
+  // 产线折扣与英雄解锁只算一次，按钮、差额提示与实扣一致。
+  const quote = productionQuote(s, s.current, def, priceSource);
+  const { total: payCost, unlockFee } = quote;
 
   if (!canPay(player, payCost)) {
     const missing = missingLabel(player, payCost);

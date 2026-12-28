@@ -218,8 +218,9 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
     if (underConstruction(u)) continue;
     if (produceCooldownLeft(s, u, campDef) > 0) continue;
     const costScale = produceCostScale(campDef);
-    const campEra = campDef.era;
-    for (const def of typesUpTo(campEra)) {
+    // 有指定城池解锁项时保留候选，让 produceAt 按名单和己方城市实际时代裁决。
+    const candidates = campDef.cityEraUnlocks?.length ? allBaseTypes : typesUpTo(campDef.era);
+    for (const def of candidates) {
       // 白名单之外还有产地条件（炼器炉挨着森林才出木器），所以问 produceAt，
       // 不能只问 canProduce——后者回答不了"这座炉子现在能造什么"。
       if (!produceAt(s, { kind: 'camp', camp: u }, def).ok) continue;

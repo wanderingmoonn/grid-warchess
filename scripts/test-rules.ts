@@ -380,6 +380,7 @@ import {
   rebuildCost,
   recruitCost,
   recruitPriceOf,
+  productionQuote,
   recruitResCost,
   recruitSpawnCells,
   orderedStatuses,
@@ -27449,6 +27450,172 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   assert.equal(hpOf(coal.id), maxOf('armor_coal'), '范围外的自家电站不挨');
   assert.equal(hpOf(tower.id), maxOf('armor_tower') - LANCE_HIT, '不分敌我：自己站在里面也挨');
   assert.ok(!marksOf(r.state).some((m) => m.kind === 'armor-lance'), '标用一次就没了');
+});
+
+test('甲板回收保留本轮攻击和反击余量，己方下回合恢复，旧甲板也能放飞', () => {
+  const s = fresh({ expansionIds: ['naval', 'air'] });
+  flatten(s);
+  s.current = 'A';
+  s.fog = false;
+  s.units = [];
+  const carrier = spawn(s, 'nv_light_carrier', 'A', 5, 6);
+  const plane = spawn(s, 'af_naval_plane', 'A', 5, 5);
+  const foe = spawn(s, 'nv_fleet_carrier', 'B', 7, 5);
+  foe.hp *= 4;
+  plane.countersLeft = 0;
+  const launch = (state: GameState) => {
+    const r = applyAction(state, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r.ok);
+    const launched = r.state.units.find((u) => u.type === plane.type)!;
+    assert.ok(launched.moved);
+    return { state: r.state, launched };
+  };
+  const attack = { type: 'ATTACK', unitId: plane.id, targetId: foe.id } as const;
+  const shot = applyAction(s, attack);
+  assert.ok(shot.ok);
+  const used = shot.state.units.find((u) => u.id === plane.id)!;
+  const docked = applyAction(shot.state, { type: 'RECOVER', unitId: carrier.id, planeId: plane.id });
+  assert.ok(docked.ok);
+  const saved = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(docked.state))))!;
+  const again = launch(saved);
+  assert.equal(again.launched.acted, used.acted);
+  assert.equal(again.launched.attacksLeft, used.attacksLeft);
+  assert.equal(again.launched.countersLeft, used.countersLeft);
+  assert.equal(again.launched.hp, used.hp);
+  assert.ok(!applyAction(again.state, { ...attack, unitId: again.launched.id }).ok);
+
+  const enemy = applyAction(saved, { type: 'END_TURN' });
+  assert.ok(enemy.ok);
+  const own = applyAction(enemy.state, { type: 'END_TURN' });
+  assert.ok(own.ok);
+  const ready = launch(own.state);
+  assert.ok(!ready.launched.acted);
+  assert.ok(applyAction(ready.state, { ...attack, unitId: ready.launched.id }).ok);
+  const old = saved.units.find((u) => u.id === carrier.id)!;
+  delete deckOf(old)[0]!.sortie;
+  assert.ok(!launch(saved).launched.acted, '未记录本轮消耗的旧甲板可照常使用');
+});
+
+test('甲板只接收己方同图可上舰机型，未开火、还剩部分攻击和不同飞机互不串次数', () => {
+  const s = fresh({ expansionIds: ['naval', 'air'] });
+  s.current = 'A';
+  s.units = [];
+  const c = spawn(s, 'nv_fleet_carrier', 'A', 5, 5);
+  const a = spawn(s, 'af_naval_plane', 'A', 4, 5);
+  const b = spawn(s, 'af_naval_plane', 'A', 5, 6);
+  const enemy = spawn(s, 'af_naval_plane', 'B', 6, 5);
+  const balloon = spawn(s, 'af_balloon', 'A', 5, 4);
+  const recover = (st: GameState, plane: Unit) =>
+    applyAction(st, { type: 'RECOVER', unitId: c.id, planeId: plane.id });
+  assert.ok(!recover(s, enemy).ok);
+  assert.ok(!recover(s, balloon).ok);
+  a.board = 'moon';
+  assert.ok(!recover(s, a).ok);
+  delete a.board;
+  a.attacksLeft = 1;
+  a.countersLeft = 0;
+  b.acted = true;
+  b.attacksLeft = 0;
+  const r = recover(s, a);
+  assert.ok(r.ok);
+  const q = recover(r.state, b);
+  assert.ok(q.ok);
+  const one = applyAction(q.state, { type: 'LAUNCH', unitId: c.id });
+  assert.ok(one.ok);
+  const active = one.state.units.find((t) => t.owner === 'A' && t.type === a.type)!;
+  assert.ok(!active.acted);
+  assert.equal(active.attacksLeft, a.attacksLeft);
+  const two = applyAction(one.state, { type: 'LAUNCH', unitId: c.id });
+  assert.ok(two.ok);
+  assert.ok(two.state.units.find((t) => t.type === b.type && t.owner === 'A' && t.id !== active.id)?.acted);
+});
+
+test('续玩补齐原装跨代项目，复盘、改过的名单、明确关闭和原始快照不变', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8', 'naval'], startEra: 8 });
+  const units = ['nv-dock', 'armor_engineer'];
+  const old = JSON.parse(JSON.stringify(encodeGameState(s)));
+  for (const id of units) delete old.unitTypes[id].cityEraUnlocks;
+  const live = decodeGameState(old)!;
+  const replay = decodeGameState(old, 'neutral', 'replay')!;
+  for (const id of units) {
+    assert.ok(s.unitTypes[id]!.cityEraUnlocks?.length);
+    assert.deepEqual(live.unitTypes[id]!.cityEraUnlocks, s.unitTypes[id]!.cityEraUnlocks);
+    assert.equal(old.unitTypes[id].cityEraUnlocks, undefined);
+    assert.equal(replay.unitTypes[id]!.cityEraUnlocks, undefined);
+  }
+  old.unitTypes['nv-dock'].produce.units.pop();
+  old.unitTypes.armor_engineer.cityEraUnlocks = [];
+  const custom = decodeGameState(old)!;
+  assert.equal(custom.unitTypes['nv-dock']!.cityEraUnlocks, undefined);
+  assert.deepEqual(custom.unitTypes.armor_engineer!.cityEraUnlocks, []);
+  delete old.unitTypes.armor_engineer.cityEraUnlocks;
+  old.config.level = { units: { armor_engineer: old.unitTypes.armor_engineer } };
+  assert.equal(decodeGameState(old)!.unitTypes.armor_engineer!.cityEraUnlocks, undefined);
+});
+
+test('工程机组只凭己方完好城市解锁聚变设施，低代工人仍不能越级建船厂', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8', 'naval'], startEra: 7 });
+  s.current = 'A';
+  s.players.A.gold = 100000;
+  s.units = [];
+  flatten(s);
+  const worker = spawn(s, 'armor_engineer', 'A', 6, 6);
+  const lower = spawn(s, 'laborer', 'A', 6, 9);
+  spawn(s, 'militia', 'B', 12, 12);
+  const own = s.cities.find((c) => c.owner === 'A')!;
+  const foe = s.cities.find((c) => c.owner === 'B')!;
+  const menu = () => buildListOf(s.unitTypes[worker.type]!, {
+    context: { state: s, owner: worker.owner }, eraOf: (id) => s.unitTypes[id]?.era,
+  }).ids;
+  const build = (unitType: string) => applyAction(s, { type: 'BUILD', unitId: worker.id, unitType, x: 7, y: 6 });
+  const targets = ['armor_fusion', 'armor_yard', 'armor_cmd'];
+  foe.era = s.unitTypes.armor_fusion!.era;
+  assert.ok(build('armor_coal').ok);
+  for (const id of targets) assert.ok(!menu().includes(id) && !build(id).ok);
+  own.era = foe.era;
+  for (const id of targets) assert.ok(menu().includes(id) && build(id).ok);
+  setTile(s, 7, 9, 'water');
+  assert.ok(!applyAction(s, { type: 'BUILD', unitId: lower.id, unitType: 'nv-shipyard', x: 7, y: 9 }).ok);
+  own.ruined = true;
+  for (const id of targets) assert.ok(!menu().includes(id) && !build(id).ok);
+});
+
+test('船坞等己方城市解锁对应战船，保留原折扣、船型名单和产兵限制', () => {
+  const s = fresh({ expansionIds: ['naval'], startEra: 2 });
+  s.current = 'A';
+  s.players.A.gold = 100000;
+  s.units = [];
+  flatten(s, 'water');
+  const camp = spawn(s, 'nv-dock', 'A', 6, 6);
+  spawn(s, 'nv_dromon', 'B', 12, 12);
+  const source = { kind: 'camp', camp } as const;
+  const own = s.cities.find((c) => c.owner === 'A')!;
+  const foe = s.cities.find((c) => c.owner === 'B')!;
+  const recruit = (unitType: string) => applyAction(s, { type: 'RECRUIT', unitId: camp.id, unitType });
+  const targets = ['nv_carrack', 'nv_treasure_ship'];
+  foe.era = s.unitTypes.nv_carrack!.era;
+  assert.ok(recruit('nv_dromon').ok);
+  for (const id of targets) assert.ok(!produceAt(s, source, s.unitTypes[id]!).ok && !recruit(id).ok);
+  own.era = foe.era;
+  for (const id of targets) {
+    const def = s.unitTypes[id]!;
+    assert.ok(produceAt(s, source, def).ok);
+    const bought = recruit(id);
+    assert.ok(bought.ok);
+    const scale = s.unitTypes[camp.type]!.produce!.costScale!;
+    const quote = productionQuote(s, 'A', def, source);
+    assert.equal(quote.gold, Math.round(def.cost * scale));
+    assert.equal(s.players.A.gold - bought.state.players.A.gold, quote.gold);
+    const bank = s.players.A.gold;
+    s.players.A.gold = quote.gold - 1;
+    assert.ok(!recruit(id).ok);
+    s.players.A.gold++;
+    assert.ok(recruit(id).ok);
+    s.players.A.gold = bank;
+  }
+  assert.ok(!recruit('nv_galleon').ok);
+  own.ruined = true;
+  for (const id of targets) assert.ok(!recruit(id).ok);
 });
 
 test('航母：收和放都由玩家决定（不再自动回收，也不再自动放飞）', () => {

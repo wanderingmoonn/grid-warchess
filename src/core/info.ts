@@ -363,6 +363,7 @@ export function describeUnit(
     // 不知道是谁的兵（规则书 / 图鉴，没有 unit）时不按名单过滤——那种场合没有"这一局"。
     const seat = unit?.owner ?? owner;
     const { names } = buildListOf(def, {
+      context: seat ? { state: s, owner: seat } : undefined,
       nameOf,
       exists: (id) => !!s.unitTypes[id] && (!seat || canUseType(s, seat, id)),
       eraOf: (id) => s.unitTypes[id]?.era,

@@ -69,7 +69,7 @@ import {
   rechargeQuote,
   unitDraw,
 } from '../core/armor.ts';
-import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
+import { canProduce, isProducer, produceEveryTurns, productionEraFor } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
@@ -122,6 +122,7 @@ import {
   ordersOf,
   produceAt,
   recruitResCost,
+  productionQuote,
   recruitSpawnCells,
   rebuildCost,
   rebuiltCityHp,
@@ -3142,6 +3143,7 @@ function yieldShort(def: UnitTypeDef): string {
  */
 function buildListFor(s: GameState, def: UnitTypeDef, seat: PlayerId): BuildList {
   return buildListOf(def, {
+    context: { state: s, owner: seat },
     nameOf: (id) => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id,
     /*
      * 两层过滤，缺一个就会"看得到、点不动"：
@@ -3180,14 +3182,9 @@ function recruitButton(
   disabledReason = '',
   budget?: CityBudget,
 ): string {
-  const price = recruitResCost(s, me, def, source);
-  // 英雄的价钱是"造价 + 首次解锁费"，按钮上必须显示合计：
-  // 看到 300 金的按钮却扣了 450，玩家只会觉得算错了。
-  const unlockFee =
-    def.hero === true && !(s.unlocked?.[me] ?? []).includes(def.id) ? (def.unlockCost ?? 0) : 0;
+  const { total: payCost, unlockFee } = productionQuote(s, me, def, source);
   const heroReason = heroBlocked(s, me, def);
   const aliveHere = heroReason !== null;
-  const payCost = unlockFee > 0 ? { ...price, gold: (price.gold ?? 0) + unlockFee } : price;
   // 下单模式下不看"现在够不够钱"：钱是 AI 执行那一回合才花的，
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
   const blocked =
@@ -3323,7 +3320,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
       canProduce(def, d).ok &&
       // 档位与选卡：这一档本来就造不到的，不进"还造不出来"那一堆
       // （否则一座空白名单的军营会把整张兵种表都灰着列出来）
-      eraWindowOk(s, d, era) &&
+      eraWindowOk(s, d, productionEraFor(def, d.id, s, camp.owner)) &&
       canUseType(s, camp.owner, d.id),
   );
   const verdictOf = (d: UnitTypeDef) => produceAt(s, { kind: 'camp', camp }, d);
