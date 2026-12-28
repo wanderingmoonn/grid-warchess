@@ -28,6 +28,8 @@ const ERA = argOf('era', '3');
 const SEED = Number(argOf('seed', '900'));
 const PARALLEL = Number(argOf('parallel', String(Math.min(25, os.cpus().length))));
 const OLD = argOf('old', './baselines/ai-76f49ed.ts');
+// 档位只设置局面的参数。高级对决还需和单进程入口一样传 --new ../src/core/ai-v3.ts。
+const NEW_AI = argOf('new', '');
 const LEVEL = argOf('level', 'tactic');
 const CAP = argOf('cap', '160');
 /**
@@ -103,6 +105,7 @@ function run(slice: Slice): Promise<{ ok: boolean; win: number; lose: number; dr
         '--games', String(slice.seeds),
         '--seed', String(slice.seed),
         '--old', OLD,
+        ...(NEW_AI ? ['--new', NEW_AI] : []),
         '--level', LEVEL,
         '--cap', CAP,
         ...(POLICY ? ['--policy', POLICY] : []),

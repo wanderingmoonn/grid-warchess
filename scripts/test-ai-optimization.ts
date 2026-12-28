@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { aiDebugPlan as advancedPlan, aiNextAction as advancedAction } from '../src/core/ai-v3.ts';
+import { campaignOrder, formations, marchScore, needsExit, rankSpending, spending } from '../src/core/ai-campaign.ts';
 import { defendRebuiltCities, notePost, rebuiltFront } from '../src/core/ai-garrison.ts';
 import type { Choice } from '../src/core/ai-recovery.ts';
 import { visibleCityFire } from '../src/core/campaign-defense.ts';
@@ -11,7 +12,7 @@ import { strengthRatio } from '../src/core/ai-strength.ts';
 import { playerView } from '../src/core/fog.ts';
 import { emptyReturn, ineffectiveBasicHit, guardMoveScore, noteMarch, noteRebuild, validPosition, noteRetreat, riskyReturn, tacticalMap } from '../src/core/ai-tactics.ts';
 import { combatCore, effectiveHp, raidPremium, NEUTRAL_CONTEXT } from '../src/core/unit-value.ts';
-import { applyAction, canStrike, cityGarrison, distToCity, distance, reachableTiles, recruitSpawnCells, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
+import { upgradeCostOf, recruitPriceOf, rebuildActionFor, applyAction, canStrike, cityGarrison, distToCity, distance, reachableTiles, recruitSpawnCells, previewAttack, siegeTargets, threatTiles, idx, refreshMemory, utype } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
 
@@ -1436,6 +1437,217 @@ for (const [level, choose] of [['basic', aiNextAction], ['tactic', aiNextAction]
     assert.equal(choose(free, noShopping)?.type, 'REBUILD');
     s.round += 2; s.turn += 4;
     assert.equal(choose(s, noShopping)?.type, 'REBUILD');
+  });
+}
+
+// 同一张手摆地图只换一项条件，考察决策关系，允许兵种价格、名字和具体评分变化。
+function fronts() {
+  const s = arena();
+  s.turn = s.round = 1;
+  s.unitTypes = Object.fromEntries(Object.entries(s.unitTypes).map(([id, d]) => [id, { ...d }]));
+  s.config.startEra = 2;
+  for (const city of s.cities) city.era = s.config.startEra;
+  s.players.A.gold = 2 * upgradeCostOf(s, s.cities[0]!)!;
+  for (const [x,y] of [[3,1],[3,2],[2,3],[3,12],[3,13]] as const) unit(s, 'A', 'militia', x, y);
+  return s;
+}
+
+function readOrder(s: GameState) {
+  const v = playerView(s, s.current, false, s.config.aiVision !== false);
+  const fields = new Map(v.state.cities.filter(c => c.owner !== s.current)
+    .map(c => [c.id, cityDistanceField(v.state, c)]));
+  return { v, fields, op: campaignOrder(v, fields, cityDistanceField) };
+}
+
+test('城门有路、守军已出动或受命留守时不再让城外工人挪位，确实围死仍需开路', () => {
+  const s = fronts(), home = s.cities[0]!;
+  s.units = [];
+  const lead = unit(s, 'A', 'militia', home.x, home.y);
+  const nobody = new Set<string>();
+  assert(!needsExit(s, home, nobody));
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
+    if (x !== lead.x || y !== lead.y) unit(s, 'A', 'farmer', x, y);
+  }
+  assert(needsExit(s, home, nobody));
+  assert(!needsExit(s, home, new Set([lead.id])));
+  lead.moved = true;
+  assert(!needsExit(s, home, nobody));
+  lead.moved = false;
+  s.units = s.units.filter(u => u.x !== home.x - 1 || u.y !== home.y);
+  assert(!needsExit(s, home, nobody));
+});
+
+test('抢渡需要真实陆路，断开的水面和远离进攻路线的浅滩不能充当渡口', () => {
+  const s = fronts();
+  for (let y = 0; y < s.h; y++) s.tiles[y * s.w + 7]!.terrain = 'water';
+  assert.equal(readOrder(s).op, undefined);
+  s.tiles[s.w + 7]!.terrain = 'shallow';
+  const order = readOrder(s).op!;
+  assert.equal(order.aim, 'cross');
+  assert.equal(s.tiles[order.ford!]!.terrain, 'shallow');
+  for (let y = 0; y < s.h; y++) s.tiles[y * s.w + 7]!.terrain = 'plain';
+  s.tiles[7 * s.w + 7]!.terrain = 'shallow';
+  assert.notEqual(readOrder(s).op?.aim, 'cross');
+});
+
+test('在敌军到达前有可用的回本地才先投资，工人走不到的高产格不算', () => {
+  const s = fronts();
+  for (const d of Object.values(s.unitTypes)) {
+    if (d.category === 'economy') d.incomeByTerrain = { forest: d.cost, city: 0 };
+  }
+  s.tiles[7 * s.w + 7]!.terrain = 'forest';
+  assert.equal(readOrder(s).op?.aim, 'tech');
+  s.tiles[s.w]!.terrain = 'forest';
+  const found = readOrder(s).op!;
+  assert.equal(found.aim, 'expand');
+  assert.equal(s.unitTypes[found.buys![0]!]!.category, 'economy');
+  unit(s, 'A', 'militia', 0, 1);
+  assert.notEqual(readOrder(s).op?.aim, 'expand');
+});
+
+test('城边出现可见的火力就回防，视野外兵力和敌方存款不能改变战役部署', () => {
+  const s = fronts();
+  s.fog = true; s.config.aiVision = true;
+  const u = unit(s, 'B', 'archer', 12, 12);
+  const before = readOrder(s);
+  assert(!before.v.state.units.some(e => e.id === u.id));
+  u.x = 13; s.players.B.gold += s.players.A.gold;
+  assert.deepEqual(readOrder(s).op, before.op);
+  u.x = 3; u.y = 0;
+  const seen = readOrder(s);
+  assert(seen.v.state.units.some(e => e.id === u.id));
+  assert.equal(seen.op?.aim, 'guard');
+  assert.equal(seen.op?.home, s.cities[0]!.id);
+  assert(!seen.op.wing);
+});
+
+test('侧翼结伴行动，换轮保持同伴，兵力不足或目标易主后解除分兵', () => {
+  const s = fronts();
+  const { fields, op } = readOrder(s);
+  assert(op?.wing && op.wing.units.length >= 2 && op.main !== op.wing.target);
+  const march = formations(s, op, fields, new Set());
+  assert.equal(march.get(op.wing.units[0]!)?.target, op.wing.target);
+  const busy = new Set(op.wing.units.slice(1));
+  const thin = formations(s, op, fields, busy);
+  assert(![...thin.values()].some(t => t.target === op.wing!.target));
+  for (const id of busy) assert(!thin.has(id));
+  s.aiFocus = { A: { campaign: op } };
+  s.round!++; s.turn += 2;
+  assert.deepEqual(readOrder(s).op?.wing, op.wing);
+  s.cities.find(c => c.id === op.wing!.target)!.owner = 'A';
+  assert(!readOrder(s).op?.wing);
+});
+
+test('战役编队不覆盖玩家的指挥、独立玩法、旧矿区或隐藏的地形', () => {
+  const s = fronts();
+  const { fields, v } = readOrder(s);
+  assert(campaignOrder(v, fields, cityDistanceField));
+  assert(!campaignOrder({ ...v, terrainHidden: true }, fields, cityDistanceField));
+  s.orderDirectives = { A: { strategy: 'hold' } };
+  assert(!readOrder(s).op);
+  s.orderDirectives = { A: { strategy: 'auto', target: { seat: 'B' } } };
+  assert(!readOrder(s).op);
+  delete s.orderDirectives;
+  for (const options of [{ commanderMode: true }, { godMode: true }, { holdWinner: true },
+      { extractZoneId: 'zone' }, { examId: 'exam' }, { aiLevel: 'basic' }] as const) {
+    assert(!readOrder({ ...s, config: { ...s.config, ...options } } as GameState).op);
+  }
+  assert(!readOrder({ ...s, mineSites: [{ x: 7, y: 7 }] } as GameState).op);
+});
+
+test('已出动前队后留够掩护费用，额外收入足够才兼顾升代，攻击不参与开支排序', () => {
+  const s = fronts();
+  for (let y = 0; y < s.h; y++) s.tiles[y * s.w + 7]!.terrain = y === 1 ? 'shallow' : 'water';
+  const op = readOrder(s).op!;
+  const home = s.cities.find(c => c.id === op.home)!;
+  const lead = op.buys![0]!, escort = op.buys![1]!;
+  assert(lead && escort && lead !== escort);
+  const first = applyAction(s, { type: 'RECRUIT', cityId: home.id, unitType: lead });
+  assert(first.ok);
+  const after = first.state;
+  const price = upgradeCostOf(after, home)!;
+  after.players.A.gold = price;
+  const pending = spending(after, op)!;
+  assert.equal(pending.buy, escort);
+  const choices: Choice[] = [
+    { action: { type: 'UPGRADE', cityId: home.id }, score: 2 },
+    { action: { type: 'RECRUIT', unitType: escort, cityId: home.id }, score: 1 },
+    { action: { type: 'ATTACK', unitId: 'ally', targetId: 'enemy' }, score: 3 },
+  ];
+  const rich = structuredClone(choices);
+  const attack = structuredClone(choices[2]);
+  rankSpending(choices, pending);
+  assert(!choices.some(c => c.action.type === 'UPGRADE'));
+  assert.deepEqual(choices.find(c => c.action.type === 'ATTACK'), attack);
+  after.players.A.gold += (op.reserve ?? 0) + recruitPriceOf(after, 'A', after.unitTypes[escort]!).gold;
+  rankSpending(rich, spending(after, op)!);
+  assert(rich.some(c => c.action.type === 'UPGRADE'));
+  assert.deepEqual(rich.find(c => c.action.type === 'ATTACK'), attack);
+});
+
+test('孤军在渡口前等掩护，队友赶上后放行，不把过河的人叫回来', () => {
+  const s = fronts();
+  for (let y = 0; y < s.h; y++) s.tiles[y * s.w + 7]!.terrain = y === 1 ? 'shallow' : 'water';
+  const { fields, op } = readOrder(s);
+  assert(op && op.ford !== undefined);
+  const lead = s.units[0]!, cover = s.units[1]!;
+  lead.x = 6;
+  cover.moved = true; s.unitTypes[cover.type]!.range = 2;
+  const delta = (x: number) => {
+    const group = formations(s, op, fields, new Set()).get(lead.id)!;
+    return marchScore(s, lead, x, 1, group, tacticalMap(s, 'A'));
+  };
+  const exposed = delta(7);
+  cover.x = 6; cover.y = 2;
+
+  assert(exposed < 0 && delta(7) >= 0);
+  lead.x = 8;
+  assert.equal(delta(7), 0);
+});
+
+for (const [level, choose] of [['tactic', aiNextAction], ['advanced', advancedAction]] as const) {
+  test(`${level} 看不见废墟另一角的守军时，不下达注定失败的重建，也不记录为已重建`, () => {
+    const s = fronts();
+    s.config.aiLevel = level;
+    s.fog = s.config.aiVision = true;
+    s.units = [];
+    const site = s.cities[0]!;
+    site.ruined = true; site.owner = null; site.hp = 0; site.size = 3; site.formerOwner = 'A';
+    for (let y = site.y; y < site.y + site.size; y++) for (let x = site.x; x < site.x + site.size; x++) {
+      s.tiles[y * s.w + x] = { terrain: 'city', cityId: site.id };
+    }
+    const ally = unit(s, 'A', 'militia', site.x, site.y, { vision: 1 });
+    ally.moved = true;
+    const foe = unit(s, 'B', 'militia', site.x + site.size - 1, site.y + site.size - 1);
+    const v = playerView(s, 'A', false, true).state;
+    assert(!v.units.some(u => u.id === foe.id));
+    const visible = rebuildActionFor(v, v.cities.find(c => c.id === site.id)!)!;
+    assert(visible && !applyAction(s, visible).ok);
+    for (const last of [false, true]) {
+      const match = structuredClone(s);
+      if (last) match.cities = match.cities.filter(c => c.owner !== 'A');
+      const a = choose(match, noShopping);
+      assert.notEqual(a?.type, 'REBUILD');
+      assert(!match.aiFocus?.A?.rebuilds?.[site.id]);
+      if (a) assert(applyAction(match, a).ok);
+      match.units = match.units.filter(u => u.id !== foe.id);
+      assert.equal(choose(match, noShopping)?.type, 'REBUILD');
+    }
+  });
+
+  test(`${level} 的战役决策遵守招募和升代限额，点名操作不建立自主分工`, () => {
+    const s = fronts();
+    s.config.aiLevel = level;
+    const manual = structuredClone(s);
+    choose(manual, { ...DEFAULT_BUDGET, orderSite: s.cities[0]!.id });
+    assert(!manual.aiFocus?.A?.campaign);
+    const a = choose(s, { ...DEFAULT_BUDGET, recruited: s.w * s.h, upgraded: 1 });
+    assert(a?.type !== 'RECRUIT' && a?.type !== 'UPGRADE');
+    const before = s.aiFocus?.A?.campaign;
+    assert(before && before.turn === s.turn);
+    const loaded: GameState = JSON.parse(JSON.stringify(s));
+    assert.deepEqual(choose(loaded), choose(s));
+    assert.equal(s.aiFocus?.A?.campaign?.main, before.main);
   });
 }
 

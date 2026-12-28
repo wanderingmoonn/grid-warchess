@@ -1,3 +1,7 @@
+import {
+  autonomousCampaign, campaignOrder, formations, marchScore, needsExit, rankSpending, spending,
+  type CampaignSpend, type March,
+} from './ai-campaign.ts';
 import { bridgeCount, ineffectiveBridgeShot, seenEnemyBridges, shouldCutCrossing, yieldBridgeApproach } from './ai-crossings.ts';
 import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
@@ -146,7 +150,7 @@ import { NULL_STRATEGIST } from './ai-strategist.ts';
 import type { Strategist } from './ai-strategist.ts';
 import { DEFAULT_BUDGET, aiActionKey, aiLevelOf, isAiSide } from './ai-meta.ts';
 import { unitAiAddsOf, unitAiWarn } from './unit-ai.ts';
-import { noteSurvey, prepareRebuild } from './ai-recovery.ts';
+import { canIssueRebuild, noteSurvey, prepareRebuild } from './ai-recovery.ts';
 import { defendRebuiltCities, notePost, rebuiltFront } from './ai-garrison.ts';
 import { claimedIdleIds, nextClaimedAction, primeUnitClaims } from './unit-ai-turn.ts';
 import { skillDeclOf } from './skill-decl.ts';
@@ -972,8 +976,7 @@ function inDanger(s: GameState, owner: PlayerId, x: number, y: number): boolean 
  * 一格"必须腾出来"的位置。
  *
  * 2026-11-22 第 1 步（`docs/PLAN-YIELD-2026-11-22.md`）：把三类让位的关键格
- * 收敛到一处。`critical` **暂时没有消费者**——它是第 2 步洞搬迁求解器的入口，
- * 现在先立字段，不许顺手改任何评分。
+ * 收敛到一处。让位计划只在必要的产兵格和出城通道里选目标。
  */
 interface CriticalCell {
   /**
@@ -1798,6 +1801,7 @@ function pickFocusTarget(s: GameState, me: PlayerId, focusCityId: string | null 
 interface Fields {
   enemyBridges: ReadonlySet<string>;
   tactical: TacticalMap;
+  march?: March;
   /** 只处理普通战役的自主走位，不干预点名、指挥队列和旧矿区。 */
   checkMarch: boolean;
   visibleByBoard: PlayerView['visibleByBoard'];
@@ -1964,7 +1968,7 @@ interface Fields {
    * 本回合的让位关键格（2026-11-22 第 1 步）。
    *
    * 原来 `chokedCities` / `spawnStarved` / `bridgeClear` 各算各的，
-   * 现在都从这份表取；`critical` 留给第 2 步的洞搬迁，暂时没人读。
+   * 现在都从这份表取，`critical` 提供让位计划的起点。
    */
   slots: SlotPlan;
   /**
@@ -2725,8 +2729,24 @@ function buildYieldPlan(
   view: GameState,
   me: PlayerId,
   slots: SlotPlan,
+  checkExit: boolean,
 ): Array<{ id: string; x: number; y: number }> {
   if (slots.critical.length === 0) return [];
+  // 城内的产兵格照常腾空。只对城外的出口查一次可达性，以免工人在两个出口之间来回让路。
+  const targets = [...slots.critical];
+  if (checkExit) {
+    const blocked = new Map<string, boolean>();
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const t = targets[i]!;
+      if (t.kind !== 'exit') continue;
+      if (!blocked.has(t.cityId)) {
+        const c = view.cities.find(v => v.id === t.cityId);
+        blocked.set(t.cityId, !!c && needsExit(view, c, claimedIdleIds(view)));
+      }
+      if (!blocked.get(t.cityId)) targets.splice(i, 1);
+    }
+    if (!targets.length) return [];
+  }
 
   /*
    * 多源 BFS：种子是**所有能站的空格**（城格除外）。
@@ -2784,7 +2804,7 @@ function buildYieldPlan(
   // 同样紧急时先解开短链，更容易在本轮腾出完整的一格。
   const width = boardOf(view, EARTH).w;
   const steps = (c: CriticalCell) => dist.get(c.y * width + c.x) ?? Infinity;
-  const targets = [...slots.critical].sort((a, b) => b.urgency - a.urgency || steps(a) - steps(b));
+  targets.sort((a, b) => b.urgency - a.urgency || steps(a) - steps(b));
   /*
    * 每回合最多挪几个人（@tune）。
    *
@@ -4347,7 +4367,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
    */
   const squadObjective = all.squadTarget.get(unit.id) ?? null;
   const objective =
-    squadObjective ??
+    squadObjective ?? all.march?.get(unit.id)?.target ??
     (all.squadTarget.size > 0 && all.homeCityId
       ? all.homeCityId
       : all.flank.has(unit.id) && all.flankCityId
@@ -6392,6 +6412,8 @@ function unitCandidates(
         if (!attackableTargets(s, moved).length && !siegeTargets(s, moved).length) continue;
       }
       score = scoreMove(s, unit, x, y, all, traits);
+      const group = all.march?.get(unit.id);
+      if (group) score += marchScore(s, unit, x, y, group, all.tactical);
       /*
        * 空壳素体走向装配坞。
        *
@@ -6890,6 +6912,7 @@ function eggPlacement(view: GameState, me: PlayerId, rejected: ReadonlySet<strin
  * 钱是攒下来了，可对面在这六个回合里多出四个兵，城下就再也没站起来过。
  */
 export interface AiPlan {
+  campaign?: CampaignSpend;
   /**
    * `trade` = 换家：这一带守不住了，不守着城打，全军去过对面的经济与空城。
    * 见 buildPlan 里"换家"那一段的触发条件。
@@ -8261,6 +8284,7 @@ function recruitCandidate(
     plan.urgent && combatCount * 2 < foeCombatCount && combatCount < 8;
 
   let best: Candidate | null = null;
+  let requested: Candidate | null = null;
   const scored: string[] = [];
   for (const d of pool) {
     // 打到门口还缺兵：经济/建造单位这一回合一个都不买（见上面 desperate 的说明）
@@ -8310,7 +8334,8 @@ function recruitCandidate(
     // 计划要的份额，就该买。第一版写的是硬停采购（差额没凑齐就一个兵不造），
     // 实测胜率掉到 38.8%——钱是攒下来了，可对面在这几个回合里多出四五个兵，
     // 城下再也没站起来过。攒钱的意义是"为了一件大事忍一手"，不是"把自己饿死"。
-    if (plan.savingFor && !plan.urgent && !order) {
+    const ordered = plan.campaign?.buy === d.id && src.kind === 'city' && src.id === plan.campaign.home;
+    if (plan.savingFor && !plan.urgent && !order && !(ordered && plan.savingFor === 'era')) {
       // 目标本身就是它（攒英雄）：到店就买，别被自己的冻结额度挡住
       const isTarget =
         (plan.savingFor === 'hero' && d.hero) ||
@@ -8658,9 +8683,14 @@ function recruitCandidate(
 
     if (d.category === 'economy') score *= econWeight;
     if (tracing) scored.push(d.id);
+    if (ordered) {
+      if (!tracing) return { action, score };
+      requested = { action, score };
+    }
     if (!best || score > best.score) best = { action, score };
   }
 
+  if (requested) best = requested;
   if (tracing) {
     // 走到了评分这一步、但没被选中的，记成"分数偏低"——它和"被过滤器挡住"是两回事，
     // 混在一起看就会把"时代没解锁"和"够强但打不过同价位的选择"搞混。
@@ -9345,7 +9375,8 @@ function aiNextActionCoreInner(
   // 三套地形图（旱路 / 涉水 / 水路）算一次，本回合所有单位共用
   const wade = distanceFields(view, me, 'advance');
   const land = new Map<string, number[]>();
-  for (const [id, field] of distanceFields(view, me, 'land')) {
+  const dry = distanceFields(view, me, 'land');
+  for (const [id, field] of dry) {
     land.set(id, mergeAdvanceField(field, wade.get(id) ?? []));
   }
   // 战术倾向 + 主攻方向。
@@ -9426,7 +9457,7 @@ function aiNextActionCoreInner(
   const keepYield = (focusOf(s, me).plan?.keep ?? {}) as Record<string, unknown>;
   let yieldMoves = keepYield.yieldMoves as Array<{ id: string; x: number; y: number }> | undefined;
   if (!Array.isArray(yieldMoves) || Number(keepYield.yieldTurn ?? -1) !== view.turn) {
-    yieldMoves = buildYieldPlan(view, me, slots);
+    yieldMoves = buildYieldPlan(view, me, slots, !commander && !order && !orderSite && autonomousCampaign(playerViewNow));
   }
   yieldMoves = yieldMoves.filter((m) => {
     const u = view.units.find((x) => x.id === m.id);
@@ -9526,7 +9557,10 @@ function aiNextActionCoreInner(
   for (const city of view.cities) {
     const action = rebuildActionFor(view, city);
     if (!action || rejected.has(aiActionKey(action))) continue;
-    if (!hasCity) return action;
+    if (!hasCity) {
+      if (canIssueRebuild(s, action)) return action;
+      continue;
+    }
     if (deferRebuild(view, me, city)) continue;
     if (city.id === mood.abandonedCityId || cityTiles(city).some(({ x, y }) => inDanger(view, me, x, y))) continue;
     candidates.push({ action, score: city.formerOwner === me ? 150 : 220 });
@@ -9832,6 +9866,24 @@ function aiNextActionCoreInner(
     const clear = yieldBridgeApproach(view, myUnitsNow, fields.crossingSite, fields.tactical, claimedIdleIds(view));
     if (clear) candidates.push({ action: clear, score: 75 });
   }
+  if (depth === 0 && checkMarch && !front.length && plan.stance !== 'trade' && !mood.abandonedCityId) {
+    const operation = campaignOrder(playerViewNow, dry, cityDistanceField, fields.focusCityId);
+    if (operation) {
+      if (operation !== focusOf(s, me).campaign) setFocus(s, me, { ...focusOf(s, me), campaign: operation });
+      if (!plan.savingFor || plan.savingFor === 'era') plan.campaign = spending(view, operation);
+      if (operation.aim === 'guard' && !fields.guardCityId) {
+        fields.guardCityId = operation.home;
+      }
+      if (!fields.needBridge && !fields.holdFire && !fields.pullHome) {
+        const busy = new Set(claimedIdleIds(view));
+        for (const id of fields.squadTarget.keys()) busy.add(id);
+        if (fields.scout) busy.add(fields.scout.unitId);
+        if (fields.peek) busy.add(fields.peek.unitId);
+        for (const id of fields.crossingAlt?.unitIds ?? []) busy.add(id);
+        fields.march = formations(view, operation, dry, busy);
+      }
+    }
+  }
   for (const u of myUnitsNow) {
     const own = unitCandidates(view, u, fields, mayBuild, traits, rejected);
     const skill = skillCandidate(view, u);
@@ -9974,7 +10026,10 @@ function aiNextActionCoreInner(
       candidates.splice(i, 1);
       continue;
     }
-    if (rejected.has(aiActionKey(action))) { candidates.splice(i,1); continue; }
+    if (rejected.has(aiActionKey(action)) || (action.type === 'REBUILD' && !canIssueRebuild(s, action))) {
+      candidates.splice(i, 1);
+      continue;
+    }
     /*
      * **建造落点用真局再核一次**（2026-11-20，T3）。
      *
@@ -9995,6 +10050,7 @@ function aiNextActionCoreInner(
       }
     }
   }
+  if (plan.campaign) rankSpending(candidates, plan.campaign);
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.score - a.score);
 
