@@ -45,6 +45,7 @@
  * | `draft.ts` `pruneLegacyDraftPool` | 摘掉老选卡池里的磨坊 |
  * | `save.ts` `pruneUnknownUnits` | 摘掉已删除的兵种（弩手） |
  * | `customUnits.ts` `normalizeUnitTypes` | 整数抗性 → 倍率 |
+ * | `refreshFleetAndFlak` | 内嵌旧版原装潜艇、轻巡和高射炮的兵种表 |
  * | `bridges.ts` `migrateBridges` | 桥的老存法 → 单位 |
  * | `city.ts` `migrateRuins` | 废墟席位的归还资格 |
  *
@@ -613,6 +614,7 @@ function moveOneSkillFx(sk: Record<string, unknown>): boolean {
   return true;
 }
 
+// refreshFleetAndFlak 只更新现有能力与视野，没有改名或废弃存档字段。
 export const MIGRATED_FIELDS: readonly string[] = [
   ...LEGACY_UNIT_FIELDS,
   ...LEGACY_MAGIC_FIELDS,
@@ -673,6 +675,30 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
   return { state: cur, report };
 }
 
+/** 仅升级旧版自带的单一能力组合。保留关卡覆写、编辑过的能力和当前单位状态。 */
+function refreshFleetAndFlak(s: GameState): void {
+  const original = (id: string, ability: string) => {
+    const d = s.unitTypes[id];
+    if (s.config?.level?.units?.[id] || d?.id !== id) return;
+    if (d.abilities?.length === 1 && d.abilities[0] === ability) return d;
+  };
+  for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
+    const def = s.unitTypes[id];
+    if (!def?.abilities?.includes('nv-submerge')) continue;
+    def.layer ??= 'underwater';
+    if (def.layer === 'underwater' && original(id, 'nv-submerge')) {
+      def.abilities = ['nv-submerge', 'nv-surface-strike'];
+    }
+  }
+  const cruiser = original('nv_light_cruiser', 'armor-pierce');
+  if (cruiser?.vision === 6) {
+    cruiser.vision = 8;
+    cruiser.abilities = ['armor-pierce', 'nv-asw'];
+  }
+  const flak = original('mod_flak', 'anti-air-2');
+  if (flak) flak.abilities = ['flak-fire'];
+}
+
 /**
  * 读档的统一后处理：**所有入口都该走这里**。
  *
@@ -692,11 +718,7 @@ export function finishDecode(s: GameState): GameState {
   normalizePlayerNames(s);
   if (s.unitTypes) {
     normalizeUnitTypes(s.unitTypes);
-    // 旧对局内嵌整份兵种表。补齐原版潜艇层级，保留自定义覆盖。
-    for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
-      const def = s.unitTypes[id];
-      if (def?.abilities?.includes('nv-submerge')) def.layer ??= 'underwater';
-    }
+    refreshFleetAndFlak(s);
   }
   if (Array.isArray(s.config?.expansionIds)) {
     /*

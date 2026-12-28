@@ -4307,9 +4307,29 @@ export function threatTiles(
   return out;
 }
 
-/** 射程内的敌方单位 */
 /**
- * 这一下能不能打到：射程够就行。
+ * 选敌纪律只约束直接出手。武器的层级限制还要约束波及伤害。
+ * 按目标当前所在层判断，包含同格叠放、临时升空和装甲悬浮。
+ */
+function attackRestriction(s: GameState, attacker: Unit, target: Unit, kind: 'direct' | 'damage'): string | null {
+  for (const h of hooksOfUnit(s, attacker)) {
+    const blocked = h.blockedTargetLayers?.[unitLayer(s, target)];
+    if (blocked) return blocked;
+    if (kind === 'direct') {
+      const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
+      if (why) return why;
+    }
+  }
+  return null;
+}
+
+/** 主动攻击、反击和威胁判断共用同一组目标限制。 */
+export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
+  return !attackRestriction(s, attacker, target, 'direct') && inStrikeRange(s, attacker, target);
+}
+
+/**
+ * 只判武器和射程，选敌限制由调用方统一处理。
  *
  * 桥曾经是个例外——"拆桥必须贴到桥头"（隔着河放箭打不塌）。那条规则是为了治
  * 一个真实的毛病：两边各架七八座、隔着河互相对射桥头，打满 200 回合谁也过不去。
@@ -4320,15 +4340,7 @@ export function threatTiles(
  * 只是一发只算一半；贴着桥头打才是满伤。于是"隔着河拆桥"变成一个又慢又费的
  * 消耗动作——想真的断掉这条路，还是得把部队压到桥边。
  */
-export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
-  /*
-   * 被恐惧光环吓到的单位这回合不能攻击（含反击，2026-12-20 巨型海鳗）。
-   * 追击（主动）那头另有 canAttackTarget 钩子拦；反击不走那里，所以在这里兜一道。
-   */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
-    if (why) return false;
-  }
+function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
   /*
    * 不同图上的两个单位，哪怕坐标在纸上"挨着"，也是隔着一个天空的。
    *
@@ -4465,6 +4477,7 @@ export function computeDamage(
   const owner = target.owner;
   if (owner === null) return 0;
   const isCity = isCityUnit(target);
+  if (!isCity && attackRestriction(s, attacker, target, 'damage')) return 0;
   const city = isCity ? target : undefined;
   const defender = isCity ? cityHookView(target, owner) : target;
   const dt = city ? undefined : utype(s, defender.type);
@@ -4776,11 +4789,13 @@ export function previewAttack(
   toDefender: number;
   toAttacker: number;
   counter: boolean;
-  hits: number; // 保留字段防 UI 报错，但固定为 1
+  hits: number;
   toSplash: number;
 } {
-  // 单次伤害
   const toDefender = computeDamage(s, attacker, defender);
+  if (!toDefender && attackRestriction(s, attacker, defender, 'damage')) {
+    return { toDefender: 0, toAttacker: 0, counter: false, hits: 0, toSplash: 0 };
+  }
 
   const survives = defender.hp - toDefender > 0;
   // 这次打完还吃不吃得到反击：看防守方剩余的反击次数
@@ -6131,6 +6146,7 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
     boardIdOf(u) === boardIdOf(b) &&
     distance(b, u) > 0 &&
     distance(b, u) <= def.range &&
+    !attackRestriction(s, b, u, 'damage') &&
     unitInSightOf(s, b.owner, u);
 
   const targetOf = (): Unit | null => {
@@ -6253,6 +6269,7 @@ export function reactionFireOn(s: GameState, unit: Unit): void {
       boardIdOf(b) === board &&
       distance(b, unit) > 0 &&
       distance(b, unit) <= utype(s, b.type).range &&
+      !attackRestriction(s, b, unit, 'damage') &&
       unitInSightOf(s, b.owner, unit),
   );
   if (foes.length === 0) return;
@@ -7790,7 +7807,7 @@ function doAttack(
   const wpnId: string | null = picked && picked.kind === 'weapon' ? picked.moduleId : null;
   const isRam = picked?.kind === 'ram';
 
-  if (!frameDef.armorFrame && !canStrike(s, attacker, defender)) {
+  if (!frameDef.armorFrame && !inStrikeRange(s, attacker, defender)) {
     return {
       ok: false,
       // 桥现在不再是"必须贴到桥头"：这一条只在射程真的不够时才会走到。
@@ -7822,10 +7839,8 @@ function doAttack(
    * 放在射程判完之后：先确保"打得到"，再问"想不想打"——
    * 反过来的话，玩家会看到"不打"的理由盖住"够不着"，反而更糊涂。
    */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target: defender });
-    if (why) return { ok: false, reason: why };
-  }
+  const restricted = attackRestriction(s, attacker, defender, 'direct');
+  if (restricted) return { ok: false, reason: restricted };
 
   const atkDef = utype(s, attacker.type);
   const atName = atkDef.name;
@@ -7919,7 +7934,6 @@ function doAttack(
     !noCounter &&
     defender.hp > 0 &&
     defender.countersLeft > 0 &&
-    !hooksOfUnit(s, defender).some((h) => h.canAttackTarget?.({ state: s, unit: defender, target: attacker })) &&
     !underConstruction(defender) &&
     // 看不见的东西没法还手。挨了远程冷枪、连人影都没看见，不该凭空反击；
     // 潜行/潜航/隐身那一发之所以能白打，靠的正是这条。

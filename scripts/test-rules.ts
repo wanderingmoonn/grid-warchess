@@ -507,6 +507,7 @@ import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
+import { run as runTargetLayers } from './tests/packs/target-layers.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
@@ -28111,6 +28112,7 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // 太空扩展的用例在 `tests/packs/space.test.ts`：改那一包时单独跑
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
+runTargetLayers();
 runAngledSmoke();
 // 关卡主线路线图（章 / 节点 / 进度）：纯数据 + 纯函数，见 `tests/chapter.test.ts`
 runChapter();

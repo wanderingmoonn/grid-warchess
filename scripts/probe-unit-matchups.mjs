@@ -287,7 +287,7 @@ function sonar(viewer, boat, gap, exposed) {
 }
 const sight = [];
 for (const boat of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
-  for (const viewer of ['ironclad', 'nv_minesweeper', 'af_biplane']) {
+  for (const viewer of ['ironclad', 'nv_minesweeper', 'mod_destroyer', 'nv_light_cruiser', 'af_biplane']) {
     for (const gap of [0, 1, 2, 3])
       for (const exposed of [false, true]) {
         sight.push(sonar(viewer, boat, gap, exposed));

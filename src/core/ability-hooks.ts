@@ -486,7 +486,7 @@ export const DAMAGE_STAGE = {
   /*
    * 游骑之后、魔法之前。
    *
-   * **防空 / 对空**（`anti-air` / `anti-air-2`）挂在这里：
+   * **防空 / 对空**（`anti-air` / `anti-air-2` / `flak-fire` 的对空部分）挂在这里：
    * "先翻倍再减护甲"，所以要排在扣甲之前。
    *
    * 2026-12-05 删掉了 `postMagic: 650` / `postElement: 680` / `elementMul: 700`
@@ -1089,6 +1089,8 @@ export interface AbilityHooks {
    * 用来表达"这支兵不愿意打某类目标"这种纪律（比如仆从留食物给仙帝）。
    */
   canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit }) => string | null;
+  /** 武器无法命中的层及原因。与选敌纪律分开，反击和溅射也不能打到这一层。 */
+  blockedTargetLayers?: Partial<Record<UnitLayer, string>>;
   /**
    * 刚刚占下一座城（废墟重建完成、已经易手之后）。
    *

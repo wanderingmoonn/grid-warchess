@@ -288,6 +288,15 @@ const SUBMERGE: AbilityDef = {
   hooks: { hidden: (c) => !c.self.acted, noCounter: true },
 };
 
+/** 限制武器的目标层，与潜航、是否暴露、能否发现目标相互独立。 */
+const SURFACE_STRIKE: AbilityDef = {
+  id: 'nv-surface-strike',
+  name: '对地',
+  summary: '可以攻击陆上、水面、已发现的水下目标和城市。同格也不能攻击或反击空中单位。',
+  group: 'attack',
+  hooks: { blockedTargetLayers: { air: '对地武器不能攻击空中单位' } },
+};
+
 /**
  * 区域防空：对**空中层**目标多打 12 点。
  *
@@ -450,6 +459,7 @@ const FLEET_OILER: AbilityDef = {
 const FLEET_ABILITIES: AbilityDef[] = [
   SHORE_BOMBARD,
   SUBMERGE,
+  SURFACE_STRIKE,
   FLEET_REPAIR,
   SUB_TENDER,
   LAY_MINES,
@@ -777,7 +787,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     vision: 5,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     // 一战 U 艇：便宜、隐蔽、一发狠。它和第六时代的核潜艇是**同一条线**的两端，
     // 不是重复品——这里射程只有 3、甲 6，被逼出水面就是挨打。
     // V = 62+31.5+30+9+12.5+7.5 = 152 → 0.51
@@ -860,21 +870,10 @@ const FLEET_UNITS: UnitTypeDef[] = [
     armor: 11,
     maxHp: 100,
     range: 5,
-    vision: 6,
+    // 轻巡负责侦察护航。一般视野比同代驱逐舰远，探潜仍按反潜能力的近距判定。
+    vision: 8,
     domain: 'water',
-    abilities: ['armor-pierce'],
-    /*
-     * 轻巡（利安得 / 最上 / 布鲁克林）：6 吋炮、三万马力、能跟着驱逐舰跑。
-     *
-     * 它补的是"驱逐舰 360 → 重巡 480"之间那一格，但分工不靠数值靠**眼睛**：
-     * 视野 6 是全海军最高的（战列舰 5、航母之外没人比它看得远），
-     * 移动 6 跟得上驱逐舰队。它是舰队的侦察与护航——
-     * 迷雾局里"谁先看见谁"往往比"谁炮大"更决定胜负。
-     *
-     * 名字里带「轻」，但它不是"更弱的重巡"：重巡 480 是去换船的打手，
-     * 这条 430 是去发现对方、然后把战列舰叫过来的。
-     * V = 58+45+55+15+15+9 = 197 → 0.46
-     */
+    abilities: ['armor-pierce', 'nv-asw'],
   },
   {
     id: 'nv_fleet_sub',
@@ -891,7 +890,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     vision: 4,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     /*
      * U 艇 / 伊号：机械化那一代远洋潜艇，射程 3、甲 8、一发够狠。
      *
@@ -900,7 +899,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
      * 现在三者的关系是：E4 潜艇便宜但脆、E5 远洋潜艇能真的破交、
      * E6 核潜艇快且不用上浮。
      *
-     * 射程只有 3：它必须摸到船队跟前，而反潜的驱逐舰射程 5——
+     * 射程只有 3：它必须摸到船队跟前，而反潜的轻巡洋舰射程 5——
      * 被发现就是死，这正是 U 艇在 1943 年之后的处境。
      * V = 78+35.1+40+9+12.5+6 = 180.6 → 0.43
      */
@@ -1180,7 +1179,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     vision: 7,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     // 水下刺客：迷雾局里贴脸才现形，先手不被反击。
   },
   {
@@ -1198,7 +1197,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     vision: 6,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。
      * 适合守家门口的水道（移 5、血 72，被发现就危险）。
