@@ -249,7 +249,7 @@ export function buildReplay(report: ReplayReport, viewer?: PlayerId): ReplayBuil
    * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
    */
   if (report.initial) {
-    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy');
+    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy', 'replay');
     if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
     initial = saved;
   } else {

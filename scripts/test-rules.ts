@@ -12731,9 +12731,7 @@ test('上帝模式也造不出这一局升不到的城', () => {
 });
 
 test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
-  // 飞行单位绕开一切地形，而地面近战**够不着头顶**（strikeDistance 给地面打空中 +1）。
-  // 这是空中单位的卖点，但必须有个解法，否则就是"谁有飞机谁赢"。
-  // 解法就是防空导弹：它只对飞行目标加成，对地面照旧。
+  // 近战能对付正上方的敌人。防空导弹能隔格对空，专精只对飞行目标加成。
   const ids = ['pack-contemporary', 'pack-contemporary-war', 'pack-modern'];
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9904);
   s.units = [];
@@ -12781,8 +12779,8 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   assert.ok(airDmg > groundDmg, '对空必须比打同血同甲的地面目标更疼，否则这条能力等于没有');
 });
 
-test('地面近战够不着头顶的直升机', () => {
-  // 防空能力之所以必须存在：巡 1 的步兵打不到贴着它飞的直升机（strikeDistance +1）。
+test('地面近战打不到相邻格上空的无人机', () => {
+  // 平面距离 1，再加上对空高度 1。
   const ids = ['pack-contemporary', 'pack-contemporary-war'];
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9905);
   s.units = [];
@@ -12792,7 +12790,7 @@ test('地面近战够不着头顶的直升机', () => {
   s.current = 'A';
   refreshMemory(s);
   const r = applyAction(s, { type: 'ATTACK', unitId: foot.id, targetId: heli.id });
-  assert.equal(r.ok, false, '射程 1 的地面单位打不到空中目标');
+  assert.equal(r.ok, false, '射程 1 的地面单位打不到相邻格的空中目标');
 });
 
 console.log('\n编制 · 遣散');

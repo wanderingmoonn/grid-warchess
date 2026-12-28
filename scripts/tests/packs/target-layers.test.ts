@@ -2,6 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { assert, fresh, place, stats, test } from '../support.ts';
 import { decodeGameState, encodeGameState } from '../../../src/core/state-file.ts';
+import { buildReplay } from '../../../src/core/replay-file.ts';
 import {
   applyAction,
   attackableTargets,
@@ -119,6 +120,56 @@ export function run() {
         assert.ok(layer === 'air' ? hit > base : hit > 0 && hit < base);
       }
     }
+  });
+
+  test('跨层近战可以打正上方并反击，面对隔格空中目标则够不到', () => {
+    const s = coast();
+    s.tiles[idx(s, 4, 4)] = { terrain: 'plain', cityId: null };
+    const guard = place(s, 'A', 'militia', 4, 4);
+    const plane = place(s, 'B', 'af_biplane', guard.x + 1, guard.y);
+    s.unitTypes[guard.type] = { ...s.unitTypes[guard.type]!, range: 1 };
+    assert.ok(!canStrike(s, guard, plane));
+    // 给守军留足血量，以区分先被击杀和不能反击。
+    guard.hp += plane.hp * 10;
+    guard.countersLeft = 1;
+    s.current = 'B';
+    const moved = applyAction(s, { type: 'MOVE', unitId: plane.id, x: guard.x, y: guard.y });
+    assert.ok(moved.ok);
+    const struck = fire(moved.state, plane, guard);
+    assert.ok(struck.ok);
+    assert.equal(struck.state.units.find((u) => u.id === guard.id)?.countersLeft, 0);
+    moved.state.current = 'A';
+    const defender = moved.state.units.find((u) => u.id === guard.id)!;
+    assert.ok(attackableTargets(moved.state, defender).some((u) => u.id === plane.id));
+    assert.ok(fire(moved.state, defender, plane).ok);
+  });
+
+  test('同一份旧快照续玩时升级，复盘保留原武器，新战报仍受新规则约束', () => {
+    const s = coast();
+    const boat = place(s, 'A', 'nv_submarine', 5, 6);
+    const plane = place(s, 'B', 'af_biplane', 6, 6);
+    const file = structuredClone(encodeGameState(s));
+    file.unitTypes[boat.type]!.abilities = ['nv-submerge'];
+    const resumed = decodeGameState(file);
+    assert.ok(resumed);
+    assert.ok(!fire(resumed, boat, plane).ok);
+
+    const replay = (initial: unknown) =>
+      buildReplay({
+        v: 3,
+        seed: s.seed,
+        config: s.config,
+        initial,
+        actions: [{ type: 'ATTACK', unitId: boat.id, targetId: plane.id }],
+      });
+    const archive = replay(file);
+    assert.ok(archive.ok);
+    assert.equal(archive.session.applied, archive.session.actions.length);
+    assert.equal(archive.session.stopReason, null);
+    const current = replay(encodeGameState(resumed));
+    assert.ok(current.ok);
+    assert.equal(current.session.applied, 0);
+    assert.ok(current.session.stopReason);
   });
 
   test('旧兵种表读档同步原装能力，保留定制能力和残血，再读不叠加', () => {

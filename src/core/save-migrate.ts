@@ -675,28 +675,38 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
   return { state: cur, report };
 }
 
-/** 仅升级旧版自带的单一能力组合。保留关卡覆写、编辑过的能力和当前单位状态。 */
-function refreshFleetAndFlak(s: GameState): void {
+/** 继续玩时升级原装能力。带开局快照的战报沿用当时的武器，避免历史动作被新限制拦截。 */
+export type DecodeUse = 'play' | 'replay';
+
+function refreshFleetAndFlak(s: GameState, use: DecodeUse): void {
+  // 续玩与复盘可能共用一份快照。仅在需升级时复制兵种表和改动项。
+  let edits: GameState['unitTypes'] | undefined;
+  const patch = (id: string, fields: Partial<GameState['unitTypes'][string]>) => {
+    edits ??= { ...s.unitTypes };
+    edits[id] = { ...edits[id]!, ...fields };
+  };
   const original = (id: string, ability: string) => {
     const d = s.unitTypes[id];
-    if (s.config?.level?.units?.[id] || d?.id !== id) return;
+    if (use === 'replay' || s.config?.level?.units?.[id] || d?.id !== id) return;
     if (d.abilities?.length === 1 && d.abilities[0] === ability) return d;
   };
   for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
     const def = s.unitTypes[id];
     if (!def?.abilities?.includes('nv-submerge')) continue;
-    def.layer ??= 'underwater';
-    if (def.layer === 'underwater' && original(id, 'nv-submerge')) {
-      def.abilities = ['nv-submerge', 'nv-surface-strike'];
+    if (def.layer != null && def.layer !== 'underwater') continue;
+    if (original(id, 'nv-submerge')) {
+      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike'] });
+    } else if (def.layer == null) {
+      patch(id, { layer: 'underwater' });
     }
   }
   const cruiser = original('nv_light_cruiser', 'armor-pierce');
   if (cruiser?.vision === 6) {
-    cruiser.vision = 8;
-    cruiser.abilities = ['armor-pierce', 'nv-asw'];
+    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw'] });
   }
   const flak = original('mod_flak', 'anti-air-2');
-  if (flak) flak.abilities = ['flak-fire'];
+  if (flak) patch(flak.id, { abilities: ['flak-fire'] });
+  if (edits) s.unitTypes = edits;
 }
 
 /**
@@ -710,7 +720,7 @@ function refreshFleetAndFlak(s: GameState): void {
  * `decodeGameState` 里那几件"就地修"（地形名认不出 → 虚空、`pieces` 拆人城）
  * 留在那边，因为它们是**解码**的一部分：不修根本拼不出 `GameState`。
  */
-export function finishDecode(s: GameState): GameState {
+export function finishDecode(s: GameState, use: DecodeUse = 'play'): GameState {
   if (s.config?.campaignV2 && !s.config.campaignEconomy && s.mineSites?.length) {
     s.config.campaignEconomy = 'mines';
   }
@@ -718,7 +728,7 @@ export function finishDecode(s: GameState): GameState {
   normalizePlayerNames(s);
   if (s.unitTypes) {
     normalizeUnitTypes(s.unitTypes);
-    refreshFleetAndFlak(s);
+    refreshFleetAndFlak(s, use);
   }
   if (Array.isArray(s.config?.expansionIds)) {
     /*
