@@ -221,22 +221,10 @@ export function describeUnit(
   // 货舱/甲板（2026-12-29 能力化）：这两段手写说明删掉了——
   // 机制说明由能力「货舱」「甲板」的 summary 出（悬停能力词条可见），
   // 数值（上限 / 机位 / 起降半径）由能力的 valueLabel 现算、面板与规则书共用。
-  if (def.bridges) {
-    /*
-     * 文案从 `buildOn` 生成，不写死"水面"：桥现在也能架在沼泽上。
-     * 顺带改掉一句**错话**——这里以前写着"不能停留"，可桥面明明能站人
-     * （`rules.ts` 的 `if (d.bridges) return false` 就是给"谁都能站"放的行，
-     * 用例「架桥：水面变桥面，友军能过，也能停在桥上」也一直守着这条）。
-     * 属性卡上写反了，玩家会以为守桥、堵桥都做不到。
-     */
-    const on = (def.buildOn ?? ['water']).map((t) => TERRAIN_INFO[t].name).join('或');
-    lines.push(
-      `架于${on}：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为${on}。`,
-    );
-  }
+  // 2026-12-29 能力化：「架于…」这句删掉了，改由能力「架桥」的 summary 出。
   if (isProducer(def)) {
     const spec = produceOf(def) ?? {};
-    lines.push('军营类：兵从营门四邻的空地出来，按自己的时代等级出兵。');
+    // 2026-12-29 能力化：「军营类：…」这句改由能力「军营」的 summary 出，说明区不再重复。
     if (spec.units?.length) {
       lines.push(`产能：只造 ${spec.units.map(nameOf).join('、')}。`);
     }

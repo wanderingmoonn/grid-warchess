@@ -92,6 +92,15 @@ function rewriteOneUnitType(def: UnitTypeDef): UnitTypeDef | null {
     out.adjacent = { terrain: [...WATER_TERRAINS] };
   }
 
+  // 2026-12-29 能力化：翻译完的字段要挂上对应能力（老存档迁移链到 v20 时也会走这里）
+  const ab = new Set(out.abilities ?? []);
+  if (out.produce !== undefined) ab.add('camp');
+  if (out.adjacent || out.buildOn) ab.add('placement');
+  if (out.carry?.hold) ab.add('carry-hold');
+  if (out.carry?.deck) ab.add('carry-deck');
+  if (out.incomeByTerrain) ab.add('terrain-income');
+  if (ab.size > (out.abilities?.length ?? 0)) out.abilities = [...ab];
+
   // 四个老键一律删掉：已经翻成新写法了，留着只会让人以为还有用
   for (const k of LEGACY_UNIT_FIELDS) delete (out as unknown as Record<string, unknown>)[k];
   return out;

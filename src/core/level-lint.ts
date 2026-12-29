@@ -14,7 +14,7 @@ import {UNIT_TYPES} from './config.ts';
 import { terrainNameOf as terrainName, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { EXPANSIONS, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { airLayer } from './rules.ts';
-import { canLayBridgeDeck } from './bridges.ts';
+import { canLayBridgeDeck, isBridgeDef } from './bridges.ts';
 import { cityLookup } from './fixed-maps.ts';
 import { levelCityPoints, levelSeats } from './level-deployment.ts';
 import { loadCustomUnits } from './customUnits.ts';
@@ -54,7 +54,7 @@ function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
  */
 export function standState(def: UnitTypeDef | undefined, t: Terrain, built = false): 'ok' | 'warn' | 'bad' {
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
-  if (built && def.bridges) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
+  if (built && isBridgeDef(def)) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
   if (airLayer(def)) return 'ok';
   if (def.domain === 'water') return terrainNavigable(t) ? 'ok' : 'bad';
   if (!terrainPassable(t)) return t === 'mountain' ? 'bad' : 'warn';

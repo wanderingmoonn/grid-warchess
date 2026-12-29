@@ -14,7 +14,7 @@ import { budgetPanel, spendingHint, defenseCard } from './campaign-choices.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
-import { bridgeAt, surfaceTerrain } from '../core/bridges.ts';
+import { bridgeAt, surfaceTerrain, isBridgeDef } from '../core/bridges.ts';
 import { bridgeDisplayName } from './bridge-style.ts';
 /**
  * 侧栏面板。
@@ -1961,7 +1961,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                (id) => s.unitTypes[id]?.name ?? id,
              );
              const tag =
-               (b.bridges
+               (isBridgeDef(b)
                  ? `架在${(b.buildOn ?? ['water']).map((t) => terrainNameOf(t)).join('/')}上 · 双向通行`
                  : isProducer(b)
                    ? `能产兵${produceEveryTurns(b) > 1 ? `（${produceEveryTurns(b)} 回合一批）` : ''} · ${(

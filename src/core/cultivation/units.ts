@@ -109,7 +109,7 @@ export const BODY_CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
-  abilities: ['body-ward'],
+  abilities: ['body-ward', 'camp', 'placement'],
 };
 
 /**
@@ -346,6 +346,7 @@ export const SILENT_PAVILION: UnitTypeDef = {
   range: 1,
   vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
+  abilities: ['placement'],
 };
 
 // ── 炼丹炉（2026-11-08）────────────────────────────
@@ -412,6 +413,7 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   range: 1,
   vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
+  abilities: ['placement'],
 };
 
 // ── 宗门大殿（2026-11-08）──────────────────────────
@@ -452,6 +454,7 @@ export const SECT: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.QI_CULTIVATOR, UNIT_IDS.SWORD_CULTIVATOR, UNIT_IDS.BODY_CULTIVATOR, UNIT_IDS.BLOOD_CULTIVATOR],
   },
+  abilities: ['camp'],
 };
 
 // ── 灵泉（2026-11-08）──────────────────────────────
@@ -516,6 +519,7 @@ export const FORGE_1: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.ARTIFACT_WOOD, UNIT_IDS.ARTIFACT_STONE],
   },
+  abilities: ['camp', 'placement'],
 };
 
 export const FORGE_2: UnitTypeDef = {
@@ -538,6 +542,7 @@ export const FORGE_2: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.ARTIFACT_WOOD, UNIT_IDS.ARTIFACT_STONE, UNIT_IDS.ARTIFACT_WATER],
   },
+  abilities: ['camp', 'placement'],
 };
 
 export const FORGE_3: UnitTypeDef = {
@@ -564,6 +569,7 @@ export const FORGE_3: UnitTypeDef = {
       UNIT_IDS.ARTIFACT_FIRE,
     ],
   },
+  abilities: ['camp', 'placement'],
 };
 
 /*

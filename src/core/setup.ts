@@ -1,5 +1,5 @@
 import { terrainPassable } from './terrain-defs.ts';
-import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
@@ -1108,7 +1108,7 @@ export function createMatch(
       }
       const unit = makeDeployedUnit(state, p, def, d);
       state.units.push(unit);
-      if (d.built && def.bridges) deployedBridges.push(unit);
+      if (d.built && isBridgeDef(def)) deployedBridges.push(unit);
     }
   }
 
@@ -1437,7 +1437,7 @@ export function createMatch(
       }
       // 开局摆的桥是"桥单位 + 脚下桥面"（`def.bridges` 的兵）。桥面已经改浅流，
       // 桥单位跟着撤掉——不然场上还飘着一个"桥"对着浅流。
-      const bridges = state.units.filter((u) => state.unitTypes[u.type]?.bridges && u.hp > 0);
+      const bridges = state.units.filter((u) => isBridgeDef(state.unitTypes[u.type]) && u.hp > 0);
       if (bridges.length > 0) state.units = state.units.filter((u) => !bridges.includes(u));
       state.log.push({
         turn: 1,

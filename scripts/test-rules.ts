@@ -5955,7 +5955,7 @@ test('关键数值按方案落定', () => {
 
 test('桥分三档，越高级越抗拆', () => {
   const tiers = [UNIT_TYPES.bridge, UNIT_TYPES.bridge2, UNIT_TYPES.bridge3];
-  assert.ok(tiers.every((b) => b && b.bridges), '三档桥都要有 bridges 标记');
+  assert.ok(tiers.every((b) => b && (b.abilities ?? []).includes('bridge')), '三档桥都要有「架桥」能力');
   for (let i = 1; i < tiers.length; i++) {
     assert.ok(tiers[i]!.maxHp > tiers[i - 1]!.maxHp, '高一级的桥要更耐打');
     assert.ok(tiers[i]!.armor > tiers[i - 1]!.armor, '高一级的桥要更厚的甲');
@@ -8511,6 +8511,7 @@ test('选址：邻里要求可以是地形或建筑，占地整圈和脚下都�
       name: '试验炉',
       short: '炉',
       footprint: 1,
+      abilities: ['placement'],
       buildOn: ['plain', 'mountain'],
       requiresWater: undefined,
       adjacent: undefined,

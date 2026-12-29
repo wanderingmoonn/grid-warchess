@@ -1148,7 +1148,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 40,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   bridge2: {
@@ -1165,7 +1165,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 60,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   bridge3: {
@@ -1182,7 +1182,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 120,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   camp: {
@@ -1200,7 +1200,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 4,
     // 营里有哨兵，贴着营门的敌人每回合都会被敲一下
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 产兵能力：这座营能造什么、多快、多贵，全在这一行。
     // 空对象 = 不设白名单、当回合成型、原价——也就是 0.3.7 之前的行为。
     produce: {},
@@ -1224,7 +1224,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 42,
     range: 1,
     vision: 4,
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1243,7 +1243,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 52,
     range: 1,
     vision: 5,
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1262,7 +1262,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 64,
     range: 1,
     vision: 5,
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1281,7 +1281,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 78,
     range: 1,
     vision: 6,
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 整条营线里唯一做了"产能差异"的一档：它把兵工厂和补给站搬到了前线，
     // 在它这儿产兵便宜一成（0.3.7 之前五档营完全一样，差异只在攻/甲/血上）。
     // 想给某一档加白名单或冷却，也只需要改这一行——规则层不用动。

@@ -16,7 +16,7 @@
 import { earthW, earthH, earthTiles } from './query.ts';
 import { TERRAIN_DEFS, terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
-import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
+import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges, isBridgeDef } from './bridges.ts';
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
@@ -524,7 +524,7 @@ export function translateUnitsInRect(
     // 地形/层级合法性交给 canStandAt；它看的是"这一格能不能站这个兵"
     const def = next.unitTypes[u.type];
     const tile = next.tiles[ny * next.w + nx];
-    const suitable = def?.bridges
+    const suitable = isBridgeDef(def)
       ? !!tile && !bridgeAt(tile) && def.buildOn?.includes(tile.terrain)
       : canStandAt(next, nx, ny, u.type, { moving: u });
     if (!suitable) {

@@ -33,6 +33,7 @@
 
 import { earthTiles } from './query.ts';
 import { isProducer } from './produce.ts';
+import { isBridgeDef } from './bridges.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
 import { EXPANSIONS, resolveExpansionSelection, unitSourceIdOf } from './expansions.ts';
@@ -355,7 +356,7 @@ export function draftAlwaysAllowed(def: UnitTypeDef): boolean {
    */
   if (isEcoBuilding(def)) return true;
   // 军营＝生产性建筑；桥是地形设施，选卡不该决定"这条河过不过得去"
-  return def.category === 'building' && (isProducer(def) === true || def.bridges === true);
+  return def.category === 'building' && (isProducer(def) === true || isBridgeDef(def) === true);
 }
 
 /**

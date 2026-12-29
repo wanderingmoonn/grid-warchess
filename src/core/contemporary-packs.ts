@@ -294,7 +294,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 92,
     range: 2,
     vision: 8,
-    abilities: ['reaction-shot'],
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 现代的前线基地：沿用产兵点默认值（不设白名单、当回合成型、原价）
     produce: {},
     buildOn: ['plain', 'hill'],

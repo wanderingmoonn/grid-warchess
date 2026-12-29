@@ -4,11 +4,20 @@ import { hidesTerrainInFog } from './blackout.ts';
 import { neutralFacilities } from './city.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { underConstruction } from './query.ts';
+import { hasAbility } from './abilities.ts';
 import { seatsOf, type BoardId, type BridgeFacility, type BuiltBridge, type CombatAction, type GameState, type Terrain, type Tile, type Unit, type UnitTypeDef } from './types.ts';
 
 /** 从当前棋盘或玩家视图查完工后的桥面。 */
 export function bridgeAt(tile: Tile | null | undefined): BridgeFacility | undefined {
   return tile?.bridge;
+}
+
+/**
+ * 2026-12-29 能力化：这个兵种是不是桥（挂了能力 `bridge`）。
+ * 以前读 `def.bridges` 字段（66 处），统一改走这里。
+ */
+export function isBridgeDef(def: UnitTypeDef | undefined | null): boolean {
+  return !!def && hasAbility(def, 'bridge');
 }
 
 export function bridgePositions(s: GameState, board = EARTH): { x: number; y: number; bridge: BridgeFacility }[] {
@@ -40,13 +49,13 @@ export function surfaceTerrain(tile: Tile | null | undefined): Terrain | undefin
 
 /** 落点预检和实际铺桥使用同一个河床条件，已有桥面不可覆盖。 */
 export function canLayBridgeDeck(def: UnitTypeDef, tile: Pick<Tile, 'terrain' | 'bridge'>): boolean {
-  return !!def.bridges && !tile.bridge && !!def.buildOn?.includes(tile.terrain);
+  return !!isBridgeDef(def) && !tile.bridge && !!def.buildOn?.includes(tile.terrain);
 }
 
 export function layUnitBridge(s: GameState, unit: Unit): void {
   const def = s.unitTypes[unit.type];
   const id = boardIdOf(unit);
-  if (!def?.bridges || unit.hp <= 0 || underConstruction(unit) || !hasBoard(s, id)) return;
+  if (!isBridgeDef(def) || unit.hp <= 0 || underConstruction(unit) || !hasBoard(s, id)) return;
   const tile = tileAtOn(s, id, unit.x, unit.y);
   if (!tile || !canLayBridgeDeck(def, tile)) return;
   setBoardTile(boardOf(s, id), idxOn(s, id, unit.x, unit.y), { ...tile, bridge: { source: 'unit', unitId: unit.id } });
@@ -79,7 +88,7 @@ export function layUnitBridge(s: GameState, unit: Unit): void {
 export function stampBuiltDeck(s: GameState, unit: Unit): void {
   const def = s.unitTypes[unit.type];
   const board = boardIdOf(unit);
-  if (!def?.bridges || unit.hp <= 0 || !hasBoard(s, board)) return;
+  if (!isBridgeDef(def) || unit.hp <= 0 || !hasBoard(s, board)) return;
   const tile = tileAtOn(s, board, unit.x, unit.y);
   /* 只在**这座单位撑着的桥面**上写：别人的桥、地图桥都不许覆盖 */
   if (!tile || tile.bridge?.source !== 'unit' || tile.bridge.unitId !== unit.id) return;
@@ -121,7 +130,7 @@ export function settleCompletedBridges(s: GameState): Set<string> {
   if (!neutralFacilities(s.config)) return settled;
   for (const unit of s.units) {
     const def = s.unitTypes[unit.type];
-    if (!def?.bridges || unit.hp <= 0 || underConstruction(unit)) continue;
+    if (!isBridgeDef(def) || unit.hp <= 0 || underConstruction(unit)) continue;
     const board = boardIdOf(unit);
     if (!hasBoard(s, board)) continue;
     const tile = tileAtOn(s, board, unit.x, unit.y);
@@ -151,7 +160,7 @@ export function bridgeCombatTarget(s: GameState, attacker: Unit, action: CombatA
   const { x, y } = action;
   if (!hasBoard(s, boardIdOf(attacker))) return;
   const bridge = bridgeAt(tileAtOn(s, boardIdOf(attacker), x, y));
-  if (bridge?.source !== 'built' || bridge.id !== action.targetId || !s.unitTypes[bridge.type]?.bridges) return;
+  if (bridge?.source !== 'built' || bridge.id !== action.targetId || !isBridgeDef(s.unitTypes[bridge.type])) return;
   return { bridge, target: {
     type: bridge.type, owner: attacker.owner, x, y, board: attacker.board, id: bridge.id,
     hp: bridge.hp, armorBonus: bridge.armor - s.unitTypes[bridge.type].armor,
@@ -171,7 +180,7 @@ export function migrateBridges(s: GameState): GameState {
   const constructed = new Map<BoardId, Map<number, Unit>>();
   for (const u of s.units) {
     const id = boardIdOf(u);
-    if (!hasBoard(s, id) || !s.unitTypes[u.type]?.bridges || u.hp <= 0 || underConstruction(u)) continue;
+    if (!hasBoard(s, id) || !isBridgeDef(s.unitTypes[u.type]) || u.hp <= 0 || underConstruction(u)) continue;
     let cells = constructed.get(id);
     if (!cells) {
       cells = new Map();

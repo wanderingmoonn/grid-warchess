@@ -1105,6 +1105,7 @@ export const STATION_SOLAR: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1137,6 +1138,7 @@ export const STATION_LIFE: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1173,6 +1175,7 @@ export const STATION_REMOTE: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_LAB_GRAVITY: UnitTypeDef = {
@@ -1198,6 +1201,7 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_LAB_MATERIAL: UnitTypeDef = {
@@ -1223,6 +1227,7 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_COMM: UnitTypeDef = {
@@ -1248,6 +1253,7 @@ export const STATION_COMM: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_THRUSTER: UnitTypeDef = {
@@ -1273,6 +1279,7 @@ export const STATION_THRUSTER: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1308,6 +1315,7 @@ export const STATION_CANNON: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1340,6 +1348,7 @@ export const STATION_ARMOR: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1365,6 +1374,7 @@ export const STATION_HATCH: UnitTypeDef = {
   footprint: 1,
   summonedOnly: true,
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1446,7 +1456,7 @@ export const LANDING_PAD: UnitTypeDef = {
    * 玩家点它一个一个卸。这样"接驳站"才真的在接东西，
    * 而不只是"把落点挪到它旁边"。
    */
-  abilities: ['carry-hold'],
+  abilities: ['carry-hold', 'placement'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 

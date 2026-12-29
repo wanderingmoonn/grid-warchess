@@ -269,7 +269,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     from: 19,
-    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck 能力；incomeByTerrain 补 terrain-income 能力',
+    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack / bridges 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement',
     run: (s) => {
       migrateLegacyUnitMechanics(s);
       return s;
@@ -294,22 +294,29 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
   if (!types) return;
   for (const def of Object.values(types)) {
     if (!def) continue;
-    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown };
+    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean };
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;
     const hasCarryHold = !!legacy.carry?.hold;
     const hasCarryDeck = !!legacy.carry?.deck;
     const hasTerrainIncome = !!legacy.incomeByTerrain;
-    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome) continue;
+    const hasProduce = legacy.produce !== undefined;
+    const hasPlacement = !!(legacy.adjacent || legacy.buildOn);
+    const hasBridge = legacy.bridges === true;
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge) continue;
     const ab = new Set(def.abilities ?? []);
     if (hasBlocks) ab.add('blocks-vision');
     if (hasAuto) ab.add('reaction-shot');
     if (hasCarryHold) ab.add('carry-hold');
     if (hasCarryDeck) ab.add('carry-deck');
     if (hasTerrainIncome) ab.add('terrain-income');
+    if (hasProduce) ab.add('camp');
+    if (hasPlacement) ab.add('placement');
+    if (hasBridge) ab.add('bridge');
     def.abilities = [...ab];
     delete (def as unknown as { blocksVision?: boolean }).blocksVision;
     delete (def as unknown as { autoAttack?: boolean }).autoAttack;
+    delete (def as unknown as { bridges?: boolean }).bridges;
   }
 }
 
@@ -699,6 +706,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这两个字段 */
   'blocksVision',
   'autoAttack',
+  'bridges',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */

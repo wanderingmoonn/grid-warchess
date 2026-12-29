@@ -6,7 +6,7 @@ import {
   type CampaignSpend, type March,
 } from './ai-campaign.ts';
 import { bridgeCount, ineffectiveBridgeShot, seenEnemyBridges, shouldCutCrossing, yieldBridgeApproach } from './ai-crossings.ts';
-import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgePositions, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
@@ -1344,7 +1344,7 @@ function scoreAttack(s: GameState, attacker: Unit, target: Unit, all: Fields): n
 
   // 桥走自己那本账：它既不算击杀，也不吃"击杀 = 120"那一套（见 scoreBridgeAttack）
   if (ineffectiveBasicHit(s, selfDef, attacker, preview)) return -999;
-  if (targetDef.bridges) return scoreBridgeAttack(s, attacker, target, all);
+  if (isBridgeDef(targetDef)) return scoreBridgeAttack(s, attacker, target, all);
 
   const kill = preview.toDefender >= target.hp;
   let score = kill ? 120 + targetDef.cost * 0.12 : (preview.toDefender / targetDef.maxHp) * 60;
@@ -4690,7 +4690,7 @@ function scoreMoveInner(
   if (def.category === 'builder') {
     // 与建造评分共用已确定的渡口。bridgeSite 只是每步重选的水面，
     // 陆路已通时追逐它会让工人在两条河之间往返，实际却没有施工任务。
-    const site = def.builds?.some((id) => s.unitTypes[id]?.bridges) ? all.crossingSite : null;
+    const site = def.builds?.some((id) => isBridgeDef(s.unitTypes[id])) ? all.crossingSite : null;
     let score: number;
     if (site) {
       const step = distance(unit, site) - distance({ x, y }, site);
@@ -5125,7 +5125,7 @@ function buildSpots(
   if (!def) return out;
   // 桥要多往外找两格：工程队站在岸上够不到三格宽的河心，
   // 只能顺着已经铺好的桥面把下一段递出去（规则里的 bridgeChainOk 允许 +2）。
-  const reach = def.bridges ? CONFIG.buildRange + 2 : CONFIG.buildRange;
+  const reach = isBridgeDef(def) ? CONFIG.buildRange + 2 : CONFIG.buildRange;
   for (let dy = -reach; dy <= reach; dy++) {
     for (let dx = -reach; dx <= reach; dx++) {
       if (dx === 0 && dy === 0) continue;
@@ -5648,7 +5648,7 @@ function rawBuildScore(
    * 31 座建筑的局（id=54），产能全在盖房子，前线一个兵没有。
    * 这一层是**总闸**，不是替代上面那些细分上限。
    */
-  if (!def.bridges) {
+  if (!isBridgeDef(def)) {
     const cities = Math.max(1, citiesOf(s, unit.owner).length);
     const built = unitsOf(s, unit.owner).filter(
       (u) => utype(s, u.type).category === 'building',
@@ -5686,7 +5686,7 @@ function rawBuildScore(
    *
    * 这就是那三个补丁退休的方式——不是删掉它们的数字，是删掉它们存在的理由。
    */
-  if (def.bridges) {
+  if (isBridgeDef(def)) {
     if (crossingSite === null) return -999;
     const gap = bridgeGap(s, spot.x, spot.y, land);
     if (!gap) return -999;
@@ -5701,7 +5701,7 @@ function rawBuildScore(
     // 保证这三格是一条线铺过去的，不是沿河一排戳出来的。
     let near = bridgePositions(s, boardIdOf(unit)).filter((p) => p.bridge.source !== 'unit' && distance(p, spot) <= 7).length;
     for (const b of unitsOf(s, unit.owner)) {
-      if (!utype(s, b.type).bridges) continue;
+      if (!isBridgeDef(utype(s, b.type))) continue;
       if (distance(b, spot) > 7) continue;
       near += 1;
     }
@@ -5869,7 +5869,7 @@ function rawBuildScore(
   // 以前这类单位落到最后的 return 10，等于"永远排最后"：五个时代的城墙
   // 招募数全是 0，加了跟没加一样。现在的规则是"挨打才砌墙"，而且总量有上限，
   // 免得两边对着垒墙、把对局拖回那个谁也推不动的拉锯。
-  if (!hasFlag(def, 'reactionShot') && !isProducer(def) && !def.incomeByTerrain && !def.bridges) {
+  if (!hasFlag(def, 'reactionShot') && !isProducer(def) && !def.incomeByTerrain && !isBridgeDef(def)) {
     const mine = unitsOf(s, unit.owner).filter((u) => {
       const ud = utype(s, u.type);
       return ud.category === 'building' && !hasFlag(ud, 'reactionShot') && !isProducer(ud) && !ud.incomeByTerrain;
@@ -5906,7 +5906,7 @@ function scoreBuild(
   spot: { x: number; y: number; terrain: Terrain },
   all: Fields,
 ): number {
-  if (s.unitTypes[buildId]?.bridges &&
+  if (isBridgeDef(s.unitTypes[buildId]) &&
       shouldCutCrossing(s, unit.owner, boardIdOf(unit), spot, all.crossingSite)) return -999;
   const rawBuildScoreValue = rawBuildScore(
     s, unit, buildId, spot, all.land, all.mood, all.sea, all.era,
@@ -5924,9 +5924,9 @@ function scoreBuild(
   // 移动那边有个 42 分的常量（needBridge 时给），而桥的原始分只有三十几，
   // 于是工程队走到桥头就开始原地打转：每回合都能挪一格"离桥头一样近"的地方，
   // 分数比真的把桥架上去高。实测里两只工程队在河岸上转了八十回合，一座桥没架。
-  if (all.needBridge && s.unitTypes[buildId]?.bridges) return raw + 24;
+  if (all.needBridge && isBridgeDef(s.unitTypes[buildId])) return raw + 24;
 
-  if (all.needBridge && canBridge && !s.unitTypes[buildId]?.bridges) {
+  if (all.needBridge && canBridge && !isBridgeDef(s.unitTypes[buildId])) {
     /*
      * 过河阶段压别的建造，但不能一刀切：军营是"过了河立刻用得上"的东西，
      * 压满 45 分等于整条河岸一个产兵点都没有，兵只能从老家一趟趟往前线跑。
@@ -6404,7 +6404,7 @@ function unitCandidates(
       // 就重新堵住产兵格。疏散链、避险、渡河与明确的施工任务仍可进城。
       if (worker && destCity?.owner === me && !destCity.ruined) {
         const project = all.buildGuide?.unitIds.has(unit.id) ? all.buildGuide :
-          def.builds?.some((id) => s.unitTypes[id]?.bridges) ? all.crossingSite : null;
+          def.builds?.some((id) => isBridgeDef(s.unitTypes[id])) ? all.crossingSite : null;
         const advance = project && distance({ x, y }, project) < distance(unit, project);
         const danger = all.tactical.exposure(unit).damage;
         if (!advance && (danger <= 0 || all.tactical.exposure({ ...unit, x, y, moved: true }).damage >= danger)) continue;

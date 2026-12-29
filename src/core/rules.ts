@@ -239,7 +239,7 @@ import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, s
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installContainmentPlacement } from './containment/placement.ts';
 import { installReturnToOrbit } from './space/return-to-orbit.ts';
-import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgeCombatTarget, bridgeSupportedBy, canLayBridgeDeck, layUnitBridge, migrateBridges, removeUnitBridge, settleCompletedBridges, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { cityTiles, migrateRuins, neutralFacilities, placeCityUnit } from './city.ts';
 import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
@@ -344,6 +344,8 @@ export function adjacentToWater(
 export function adjacentRequirementOf(
   def: UnitTypeDef,
 ): NearSpec | null {
+  /* 2026-12-29 能力化：选址要求由能力 `placement` 表达（数据仍在 `def.adjacent`）。 */
+  if (!hasFlag(def, 'placement')) return null;
   if (!def.adjacent) return null;
   const terrain = def.adjacent.terrain ?? [];
   const unit = def.adjacent.unit ?? [];
@@ -612,7 +614,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -1844,7 +1846,7 @@ export function occupantAt(
   const layer = mover ? unitLayer(s, mover) : 'ground';
   return s.units.find(
     (u) => u.id !== excludeId && boardIdOf(u) === boardIdOf(mover) && coversTile(s, u, x, y) &&
-      unitLayer(s, u) === layer && !utype(s, u.type).bridges,
+      unitLayer(s, u) === layer && !isBridgeDef(utype(s, u.type)),
   );
 }
 
@@ -3677,7 +3679,7 @@ function tileStandsOk(
   const tile = tileAtOn(s, board, x, y);
   if (!tile || (opts.avoidCityId && tile.cityId === opts.avoidCityId)) return false;
   const layer = opts.moving ? unitLayer(s, opts.moving) : defLayer(def);
-  if (opts.bridging && def.bridges) {
+  if (opts.bridging && isBridgeDef(def)) {
     // 事件会搜索附近落点，成品桥只能落在可架桥的河床上。
     if (!canLayBridgeDeck(def, tile)) return false;
   } else if (layer !== 'air' && !terrainWalkableOn(def, tile, footprint)) {
@@ -3696,7 +3698,7 @@ function tileStandsOk(
   return !candidates.some((u) => {
     if (boardIdOf(u) !== board) return false;
     if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || unitLayer(s, u) !== layer) return false;
-    return !!def.bridges || !bridgeSupportedBy(tile, u);
+    return !!isBridgeDef(def) || !bridgeSupportedBy(tile, u);
   });
 }
 
@@ -5077,7 +5079,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         if (unitLayer(s, u) !== layer) return false;
         const d = utype(s, u.type);
         if (d.category !== 'building') return true;
-        if (d.bridges) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
+        if (isBridgeDef(d)) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
         if (d.obstacle) return true; // 墙：自己人也过不去
         return !sameTeam(s, u.owner, unit.owner); // 自家/友军设施能站，敌方的先打掉
       });
@@ -5678,7 +5680,7 @@ export function computeDamage(
     ctx.damage = Math.max(0, Math.round(ctx.damage * CONFIG.counterAttackRatio));
   }
 
-  if (dt?.bridges && ctx.distance > 1) {
+  if (isBridgeDef(dt) && ctx.distance > 1) {
     ctx.damage = Math.round(ctx.damage * CONFIG.bridgeRangedDamageRatio);
   }
 
@@ -7521,7 +7523,7 @@ function spawnFromEvent(s: GameState, owner: PlayerId, deployment: DeployUnit): 
   const spawned = makeDeployedUnit(s, owner, def, { ...deployment, x: spot.x, y: spot.y });
   applyChallengeUnitBuff(s, spawned);
   s.units.push(spawned);
-  if (built && def.bridges) finishDeployedBridge(s, spawned);
+  if (built && isBridgeDef(def)) finishDeployedBridge(s, spawned);
   return null;
 }
 
@@ -8127,7 +8129,7 @@ function settleTerrainOccupants(
       u.stranded = true;
       continue;
     }
-    if (def.bridges) {
+    if (isBridgeDef(def)) {
       gone.add(u.id);
       say(u, `${def.name}塌了`);
       continue;
@@ -8561,7 +8563,7 @@ function applyActionRaw(
 function syncBridges(s: GameState): void {
   const completed = new Map<string, Unit>();
   for (const u of s.units) {
-    if (u.hp > 0 && utype(s, u.type).bridges && !underConstruction(u)) completed.set(u.id, u);
+    if (u.hp > 0 && isBridgeDef(utype(s, u.type)) && !underConstruction(u)) completed.set(u.id, u);
   }
   for (const id of boardIds(s)) {
     const board = boardOf(s, id);
@@ -8985,7 +8987,7 @@ function doAttack(
       ok: false,
       // 桥现在不再是"必须贴到桥头"：这一条只在射程真的不够时才会走到。
       // 隔河能打、但只算半伤，见 computeDamage 收尾的拆桥折扣。
-      reason: utype(s, defender.type).bridges
+      reason: isBridgeDef(utype(s, defender.type))
         ? '射程不够，还够不着这座桥'
         : '目标超出射程',
     };
@@ -9803,7 +9805,7 @@ export function buildSiteIndices(s: GameState, def: UnitTypeDef, builder: Unit):
   const board = boardStateOf(s, builder);
   const size = footprintOf(board, def.id);
   const reach = def.buildRange ?? CONFIG.buildRange;
-  const overWater = Boolean(def.bridges);
+  const overWater = Boolean(isBridgeDef(def));
   const range = Math.max(0, reach, overWater ? BRIDGE_CHAIN_RANGE : 0);
   const radius = Number.isNaN(range) ? Infinity : range;
   const minX = Math.max(0, Math.ceil(builder.x - radius - size + 1));
@@ -9838,7 +9840,7 @@ export function buildSiteError(
   y: number,
 ): string | null {
   const n = footprintOf(s, def.id);
-  const overWater = !!def.bridges;
+  const overWater = !!isBridgeDef(def);
 
   /*
    * 盖房子也要看时代：二代的工匠修不了四代的造船厂。
@@ -9886,7 +9888,8 @@ export function buildSiteError(
       }
 
       // 地形要求写在数据里（buildOn）：军营要平地/丘陵，桥要水面
-      if (def.buildOn) {
+      // 2026-12-29 能力化：要有 `placement` 能力才算选址约束（数据仍在 buildOn）
+      if (def.buildOn && hasFlag(def, 'placement')) {
         if (!def.buildOn.includes(tile.terrain)) {
           const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
           return `${def.name} 只能建在${names}上`;
@@ -10127,7 +10130,7 @@ function doBuild(
   });
 
   // 桥建成才把那一格换成桥面：工地桥不许提前通车（船也要先绕）
-  if (def.bridges && !unfinished) {
+  if (isBridgeDef(def) && !unfinished) {
     const built = s.units[s.units.length - 1];
     if (built) layUnitBridge(s, built);
   }
@@ -11026,7 +11029,7 @@ function doDisband(s: GameState, unitId: string): ActionResult {
    * 所以先清桥面，再删单位。**顺序不能反**——`removeUnitBridge` 要按
    * `bridge.unitId` 找那一格。
    */
-  if (utype(s, u.type).bridges) removeUnitBridge(s, u);
+  if (isBridgeDef(utype(s, u.type))) removeUnitBridge(s, u);
   s.units = s.units.filter((x) => x.id !== unitId);
   return { ok: true, state: s };
 }
@@ -12451,7 +12454,7 @@ export function refreshMemory(s: GameState): void {
       return !vis || !vis.has(idxOn(s, id, k.x, k.y));
     });
 
-    const ownBridges = new Set(s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges).map((u) => u.id));
+    const ownBridges = new Set(s.units.filter((u) => u.owner === p && isBridgeDef(s.unitTypes[u.type])).map((u) => u.id));
     for (const id of ids) {
       const board = boardOf(s, id);
       const remembered = mem.bridgesByBoard?.[id] ?? {};

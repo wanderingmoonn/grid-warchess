@@ -35,6 +35,7 @@
  */
 
 import './../src/core/rules.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { computeDamage, occupantAt, abilityApi } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { elementMul, magicSegmentOf, magicAtkOfUnit, magicResOfUnit } from '../src/core/fantasy/magic.ts';
@@ -113,7 +114,7 @@ function pair(
    * 它不是要搬的东西，也不是 bug（是有意的"远距离打桥吃亏"）——
    * 但会让这一层的算式失真，所以标出来、按折减算期望值。
    */
-  const rangedBridge = s.unitTypes[defType]?.bridges === true && manhattan(a, b) > 1;
+  const rangedBridge = isBridgeDef(s.unitTypes[defType]) && manhattan(a, b) > 1;
 
   clear(s, a, b);
   return { core, phys, magicNew, rangedBridge };

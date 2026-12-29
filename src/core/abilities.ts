@@ -400,6 +400,38 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { terrainIncome: true },
   },
+  /*
+   * 军营 / 选址要求（2026-12-29 兵种机制能力化 · 剩余字段第 3 项）：
+   * 以前是兵种表上的 `produce`（产兵能力）与 `adjacent` + `buildOn`（选址要求）。
+   * 现在「是产兵点」「有选址要求」这两个开关由能力表达；数值/清单仍留在
+   * `def.produce` / `def.adjacent` / `def.buildOn`（能力参数）。
+   */
+  {
+    id: 'camp',
+    name: '军营',
+    summary: '每回合从营门四邻的空地出兵，按自己的时代等级出兵。',
+    group: 'support',
+    hooks: { camp: true },
+  },
+  {
+    id: 'placement',
+    name: '选址要求',
+    summary: '只能建在指定地形上，或必须紧邻指定地形/单位（见该建筑的建造说明）。',
+    group: 'support',
+    hooks: { placement: true },
+  },
+  /*
+   * 架桥（2026-12-29 兵种机制能力化 · 剩余字段第 4 项）：
+   * 以前是兵种表上的 `bridges: true` 字段（3 种桥：木桥/石桥/钢桥），规则/AI/界面 66 处引用。
+   * 现在「能不能架桥」由能力 `bridge` 表达；桥面地形清单仍留在 `def.buildOn`。
+   */
+  {
+    id: 'bridge',
+    name: '架桥',
+    summary: '架在水域或沼泽上：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为水域或沼泽。',
+    group: 'support',
+    hooks: { bridge: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

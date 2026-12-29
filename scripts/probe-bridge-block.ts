@@ -6,7 +6,7 @@
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { CONFIG } from '../src/core/config.ts';
-import { surfaceTerrain } from '../src/core/bridges.ts';
+import { isBridgeDef, surfaceTerrain } from '../src/core/bridges.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai.ts';
@@ -336,7 +336,7 @@ for (let round = 1; round <= ROUNDS; round++) {
     s = r.state;
     if (a.type === 'MOVE') moves += 1;
     // 完工桥会落成中立地块，原建筑已不在单位表里。必须追踪实际施工和通行。
-    if (a.type === 'BUILD' && s.unitTypes[a.unitType]?.bridges &&
+    if (a.type === 'BUILD' && isBridgeDef(s.unitTypes[a.unitType]) &&
         a.x === site.x && a.y === site.y && bridgeTiles() > 0) firstBuilt ||= round;
     if (firstBuilt && a.type === 'MOVE' && a.x === site.x && a.y === site.y &&
         surfaceTerrain(s.tiles[a.y * s.w + a.x]!) === 'bridge') firstUsed ||= round;

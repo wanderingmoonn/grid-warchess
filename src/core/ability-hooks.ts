@@ -1476,6 +1476,12 @@ export interface AbilityHooks {
   carryDeck?: boolean;
   /** 地形产金（2026-12-29 能力化）：有这条能力的单位按所站地形产金（数值在 `def.incomeByTerrain`）。 */
   terrainIncome?: boolean;
+  /** 军营（2026-12-29 能力化）：有这条能力的单位是产兵点（数值在 `def.produce`）。 */
+  camp?: boolean;
+  /** 选址要求（2026-12-29 能力化）：有这条能力的单位有 `adjacent` / `buildOn` 约束。 */
+  placement?: boolean;
+  /** 架桥（2026-12-29 能力化）：有这条能力的单位能架桥（桥面地形清单仍在 `def.buildOn`）。 */
+  bridge?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

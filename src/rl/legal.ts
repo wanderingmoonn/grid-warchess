@@ -60,6 +60,7 @@ import { CONFIG } from '../../src/core/config.ts';
 import { neutralFacilities } from '../../src/core/city.ts';
 import { canHold, holdOf, holdRoom } from '../../src/core/carry.ts';
 import { canUseType } from '../../src/core/draft.ts';
+import { isBridgeDef } from '../../src/core/bridges.ts';
 import { canPay } from '../../src/core/resources.ts';
 import {
   isProducer,
@@ -267,7 +268,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
        * 这里原来读的是 `def.bridges`（工兵的），于是桥永远只扫 2 格——
        * 实测剩下的 0.27% 跳过**全是桥**，769 步里没有例外。
        */
-      const reach = bdef.bridges ? CONFIG.buildRange + 2 : CONFIG.buildRange;
+      const reach = isBridgeDef(bdef) ? CONFIG.buildRange + 2 : CONFIG.buildRange;
       // doBuild 会先问一句"这个产兵点建起来有没有用"，没用直接拒
       // （提前修七代船坞 = 花 460 金买块石头）。
       // 2026-11-08 起产兵建筑按**自己的档位**出兵，不再看落点附近城市的时代，

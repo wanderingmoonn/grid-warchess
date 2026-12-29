@@ -29,7 +29,7 @@ import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
 import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
-import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
+import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
@@ -5455,7 +5455,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     canControlNow && !inPlan && coords && !coords.cityId
       ? stackHere.filter((u) => targets.includes(u.id))
       : [];
-  const nonBridgeTargetsHere = attackTargetsHere.filter((u) => !utype(state, u.type).bridges);
+  const nonBridgeTargetsHere = attackTargetsHere.filter((u) => !isBridgeDef(utype(state, u.type)));
   const canWalkHere =
     canControlNow &&
     !inPlan &&
@@ -5465,7 +5465,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   // 1.2) 点在**可达的桥面**上（且桥上没有可攻击的敌方非桥单位）：默认走上桥，拆桥按住 Shift 或强制攻击。
   const bridgeWalk =
     canWalkHere && !wantAttack && nonBridgeTargetsHere.length === 0
-      ? stackHere.find((u) => utype(state, u.type).bridges)
+      ? stackHere.find((u) => isBridgeDef(utype(state, u.type)))
       : undefined;
 
   // 这一格上真正要开火的敌方目标：包含与友军/自身同格叠放的敌人，不再要求切「强制攻击」
@@ -12462,10 +12462,10 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
     (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id) &&
-      (!walkBridgeOnly || !utype(known.state, unit.type).bridges)) ??
+      (!walkBridgeOnly || !isBridgeDef(utype(known.state, unit.type)))) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
         coversTile(known.state, unit, coords.x, coords.y) &&
-        (!walkBridgeOnly || !utype(known.state, unit.type).bridges)));
+        (!walkBridgeOnly || !isBridgeDef(utype(known.state, unit.type)))));
   const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     (coords.cityId ? entry.id === coords.cityId : coversTile(known.state, entry, coords.x, coords.y)));

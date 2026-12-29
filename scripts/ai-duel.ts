@@ -26,6 +26,7 @@
  */
 
 import { applyAction } from '../src/core/rules.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { armySize } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
@@ -304,7 +305,7 @@ function playOne(
  */
 /** 桥的数量（按兵种的 bridges 标记数，不看地形，避免升级/替换重复计数） */
 function bridgeCountOf(s: GameState, p: PlayerId): number {
-  return s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges === true).length;
+  return s.units.filter((u) => u.owner === p && isBridgeDef(s.unitTypes[u.type])).length;
 }
 
 /** 计划换手次数：一局里换了多少次当值计划（含变空），衡量判据稳不稳 */

@@ -94,7 +94,7 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'camp', 'placement'],
 };
 
 export const MISSILE_CRUISE: UnitTypeDef = {
@@ -207,6 +207,7 @@ export const MISSILE_SILO: UnitTypeDef = {
   // 拆成四座井只会让玩家到处找"哪个井能造哪个"
   produce: { units: ALL_MISSILES.map((d) => d.id) },
   requiresPack: MISSILE_REQUIRES_PACK,
+  abilities: ['camp', 'placement'],
 };
 
 /**

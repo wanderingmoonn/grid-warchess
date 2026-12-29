@@ -1310,7 +1310,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     range: 0,
     vision: 4,
     domain: 'water',
-    abilities: ['terrain-income'],
+    abilities: ['terrain-income', 'placement', 'camp'],
     incomeByTerrain: { deep: 50, water: 34, shallow: 20 },
     // 海上经济单位：**造出来就不动了**，收入看它站在什么水上。
     // 深水 50 / 水域 34 / 浅流 20——「深水」是这一版新加的地形，
@@ -1580,6 +1580,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     range: 0,
     vision: 5,
     buildCost: 10,
+  abilities: ['camp', 'placement'],
     buildOn: ['shallow', 'water'],
     // 两种火器时代战船在己方拥有相应时代的城市后加入原船坞的生产线。
     cityEraUnlocks: ['nv_carrack', 'nv_treasure_ship'],
@@ -1602,6 +1603,7 @@ const SHIPYARDS: UnitTypeDef[] = [
     range: 0,
     vision: 6,
     buildCost: 26,
+  abilities: ['camp', 'placement'],
     buildOn: ['shallow', 'water'],
     produce: {
       units: [
@@ -1644,6 +1646,7 @@ const MODERN_SHIPYARDS: UnitTypeDef[] = [
     range: 0,
     vision: 7,
     buildCost: 44,
+  abilities: ['camp', 'placement'],
     buildOn: ['shallow', 'water'],
     produce: {
       units: [
