@@ -2921,9 +2921,9 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       stars = 0;
     }
   }
-  // 第五章胜利时直接进入结语，避免把两条可选路线都写成“已达成”。
-  const objective = victory && levelId.startsWith('level:main-ch5-')
-    ? undefined : openingObjective(state.config.level, seat ?? 'A');
+  // 第五章胜利结语是旁白，章末还内含车长或录音的原话。不要再套上指挥官台词和目标复述。
+  const narration = victory && levelId.startsWith('level:main-ch5-');
+  const objective = narration ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
     chapterTitle: hit?.chapter.title ?? '战役',
@@ -2932,7 +2932,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     victory,
     newlyCleared: victory && lastClearNewlyCleared,
     stars,
-    commander: briefing?.commander ?? '前线指挥部',
+    commander: narration ? undefined : briefing?.commander ?? '前线指挥部',
     portraitSvg: portraitSvgOf(theme),
     epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
