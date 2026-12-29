@@ -14189,13 +14189,14 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
       CHAPTERS.map((c) => c.id));
     const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
-    assert.equal(slots.length, 5);
+    const nodes = CHAPTERS.find((c) => c.id === 'musou')!.nodes;
+    assert.equal(slots.length, nodes.length);
     assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
     assert.ok(slots.every((el, i) => !i ||
       parseFloat(el.style.left) > parseFloat(slots[i - 1]!.style.left)));
-    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), ['01', '02', '03', '04', '05']);
-    assert.equal(chapter().querySelectorAll('.chapter-wire').length, 4);
-    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, 4);
+    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), nodes.map(n => n.num));
+    assert.equal(chapter().querySelectorAll('.chapter-wire').length, nodes.length - 1);
+    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, nodes.length - 1);
     assert.match(slots[1]!.querySelector<HTMLElement>('.is-locked')!.title, /单枪匹马/);
     assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
     assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
@@ -14212,13 +14213,13 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     }));
     redraw();
     const head = chapter().querySelector('.lvl-fold')!.textContent ?? '';
-    assert.ok(head.includes('1/5 关') && head.includes('★ 1/15'));
+    assert.ok(head.includes(`1/${nodes.length} 关`) && head.includes(`★ 1/${nodes.length * 3}`));
     const done = chapter().querySelector<HTMLElement>('.is-done')!;
     assert.equal(done.dataset.level, fourth);
     assert.equal(done.querySelectorAll('.star.on').length, 1);
     assert.match(done.textContent ?? '', /38 回合/);
     assert.ok(chapter().querySelector('.is-open[data-level="level:musou-dragon-vale"]'));
-    assert.equal(chapter().querySelectorAll('.is-locked').length, 2, '早期缺关不补成绩');
+    assert.equal(chapter().querySelectorAll('.is-locked').length, nodes.length - 3, '仅首关、旧记录和它的下一关可进入');
     const scroll = (id: string) => doc.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`)!;
     scroll('main').scrollLeft = 530;
     scroll('musou').scrollLeft = 173;

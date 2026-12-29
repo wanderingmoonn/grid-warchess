@@ -117,7 +117,7 @@ function record(state: GameState, path: EvolutionBranch[], ids: string[], extens
 
 for (const level of sideLevels().filter((l) => l.musou && l.chapter === '无双')) {
   const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
-  const starts = s.units.filter((u) => u.owner === 'A').map((u) => u.type);
+  const starts = s.units.filter((u) => u.owner === 'A' && evolutionRoutes(s, u.type).some(path => path.length > 1)).map((u) => u.type);
   const info: LevelInfo = { name: level.name, gold: s.players.A.gold, starts };
   levels.push(info);
   for (const type of starts) {
@@ -170,7 +170,7 @@ function markdown(): string {
   for (const scope of [...levels.map((l) => l.name), generic.name]) {
     lines.push('', '## ' + scope, '');
     const level = levels.find((l) => l.name === scope);
-    if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '两名守军共用金币，分别选择自己的路线。' : ''}`, '');
+    if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '守军共用金币，分别选择自己的路线。' : ''}`, '');
     if (level?.hatch) {
       const { from, turns, cost } = level.hatch;
       const unit = units.get(scope + ':' + from)!;

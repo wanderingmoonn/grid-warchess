@@ -2819,6 +2819,23 @@ test('障碍类建筑谁都上不去，连自己人也不行', () => {
   assert.equal(applyAction(s, { type: 'MOVE', unitId: m.id, x: 6, y: 5 }).ok, false, '停在墙上应该被拒');
 });
 
+test('普通移动不能停在寻路排除的友军、敌军或雾中占用格，也不能借占用格越过移动力', () => {
+  const s = fresh({ fog: true });
+  const mover = findUnit(s, 'A', 'militia');
+  mover.x = 5;
+  mover.y = 5;
+  const ally = place2(s, 'A', 'militia', mover.x + 1, mover.y);
+  const foe = place2(s, 'B', 'militia', mover.x, mover.y + 1);
+  const distant = place2(s, 'B', 'militia', s.w - 2, s.h - 2);
+  const reachable = reachableTiles(s, mover);
+  for (const { x, y } of [ally, foe, distant]) {
+    assert.ok(!reachable.has(idx(s, x, y)));
+    assert.ok(!applyAction(s, { type: 'MOVE', unitId: mover.id, x, y }).ok);
+  }
+  const step = [...reachable.keys()][0]!;
+  assert.ok(applyAction(s, { type: 'MOVE', unitId: mover.id, x: step % s.w, y: Math.floor(step / s.w) }).ok);
+});
+
 test('敌方设施不能站，得先打掉', () => {
   const s = fresh();
   const built = applyAction(s, { type: 'BUILD', unitId: addLaborer(s).id, unitType: 'tower', x: 6, y: 5 });
@@ -23375,11 +23392,10 @@ function nextMusouWave(state: GameState, turn: number, count: number): GameState
   return s;
 }
 
-test('无双五关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
-  for (const [key, gold] of [
-    ['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55], ['stone-harbor', 113], ['dragon-vale', 145],
-  ] as const) {
-    const s = openMusouLevel(`level:musou-${key}`);
+test('无双只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
+  for (const level of sideLevels().filter((l) => l.musou)) {
+    const gold = level.setup!.gold!.A;
+    const s = openMusouLevel(level.id);
     assert.equal(s.players.A.gold, gold);
     assert.equal(s.players.B.gold, 0);
     assert.equal(incomeOf(s, 'A'), 0);
@@ -23532,12 +23548,12 @@ test('无双末将被击杀，保有城市且能支付双倍原价时可以等�
   }
 });
 
-test('无双五关只补阵亡的开局名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
+test('无双只补可进化的阵亡名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
   for (const level of sideLevels().filter((l) => l.musou)) {
     const s = openMusouLevel(level.id, true);
     s.players.A.gold = 9999;
     const city = s.cities[0]!;
-    const starters = s.units.filter((u) => u.owner === 'A');
+    const starters = s.units.filter((u) => u.owner === 'A' && evolutionsFrom(s, u).length > 0);
     assert.deepEqual(s.levelState?.musouRoster, starters.map((u) => ({ unitId: u.id, type: u.type })));
     for (const unit of starters) {
       const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: unit.type };

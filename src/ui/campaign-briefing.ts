@@ -313,7 +313,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '城门失守了。湖上又响了两声汽笛。',
   },
 
-  /* ── 无双章节（5 关） ── */
+  /* ── 无双章节 ── */
   'level:musou-lone-scout': {
     levelId: 'level:musou-lone-scout',
     theme: 'musou',
@@ -351,18 +351,45 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     commander: '骁骑校尉',
     quote: '石港重兵云集，后段还会有终末波次强攻。前中期稳住血线，留好余地迎战总攻。',
     tip: '为终末波次预留血量与卡位地形，靠高阶连斩迅速清场。',
-    victoryLine: '石港守军全线溃退，前方只剩最后一关龙谷。',
+    victoryLine: '石港守军全线溃退，前方就是龙谷。',
     defeatLine: '中段注意控血与站位，终末波次刷新前先退守易守地形。',
   },
   'level:musou-dragon-vale': {
     levelId: 'level:musou-dragon-vale',
     theme: 'musou',
-    code: '无双终章 · 05',
+    code: '无双战令 · 05',
     commander: '骁骑校尉',
     quote: '龙谷集结了精锐与巨龙。算清每回合进化与技能冷却，在终末波次前站稳阵脚。',
     tip: '合理衔接技能爆发与连斩收割，先清高威胁辅兵再集火巨龙。',
-    victoryLine: '龙谷告捷，无双五关全部通关。',
+    victoryLine: '龙谷告捷。循着山路，就能望见石关。',
     defeatLine: '合理分配每回合赏金与走位，避免在终末波次到来前陷入重围。',
+  },
+  'level:musou-stonefall': {
+    levelId: 'level:musou-stonefall',
+    theme: 'musou',
+    code: '无双战令 · 06',
+    commander: '守关校尉',
+    quote: '山上备了两堆滚石。等他们挤进来。',
+    victoryLine: '石关的尘土散了。山下有盏灯，正等着人来接。',
+    defeatLine: '落石只砸峡道中段。派一人留在城边接应。',
+  },
+  'level:musou-lantern': {
+    levelId: 'level:musou-lantern',
+    theme: 'musou',
+    code: '无双战令 · 07',
+    commander: '渡口船娘',
+    quote: '岸上认钟，海上认灯。天亮以前，别让这盏灯灭了。',
+    victoryLine: '东港亮了。山那边也传来钟声，听着却不对劲。',
+    defeatLine: '护航舰也能去敲钟，灯船可以走南线。',
+  },
+  'level:musou-eclipse': {
+    levelId: 'level:musou-eclipse',
+    theme: 'musou',
+    code: '无双战令 · 08',
+    commander: '守夜人',
+    quote: '北岭有两顶王冠。只落下一顶，钟就会把它唤回去。',
+    victoryLine: '两顶王冠并排躺在草里。这一次，天真的亮了。',
+    defeatLine: '先分头削弱双王，留好两次出手。',
   },
 
   /* ── 收容章节（2 关） ── */

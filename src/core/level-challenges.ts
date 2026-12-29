@@ -738,11 +738,14 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       // 指定回合才检查的事件（如咒塔召援）在触发前给出倒计时。
       const when = state.config.level?.events?.find((event) => event.id === check.eventId)?.when;
       const deadline = when && 'all' in when ? when.all.find((w) => 'kind' in w && w.kind === 'turn' && !w.op) : undefined;
-      const at = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline.at : undefined;
+      const timer = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline : undefined;
+      const time = timer?.clock === 'round' ? state.round ?? 1 : state.turn;
+      const safe = !!timer && time >= timer.at && !breached;
       return {
         id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
-        ...(at && state.turn < at ? { meter: { label: '剩', value: at - state.turn, goal: at - 1, remaining: true } } : {}),
-        progressText: breached ? check.progress?.[1] ?? '已越线' : check.progress?.[0] ?? '未越线',
+        ...(timer && time < timer.at ? { meter: { label: '剩', value: timer.at - time, goal: timer.at - 1, remaining: true } } : {}),
+        progressText: breached ? check.progress?.[1] ?? '已越线' : safe && timer.clock === 'round'
+          ? '已按时完成' : check.progress?.[0] ?? '未越线',
       };
     }
 

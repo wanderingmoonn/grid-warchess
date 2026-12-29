@@ -656,10 +656,11 @@ export function run() {
 
   test('无双独立成章，零星通关即可逐关开放，沿用旧进度键和原关序', () => {
     const chapter = chapterById('musou')!;
-    const ids = ['lone-scout', 'twin-crossings', 'desert-command', 'stone-harbor', 'dragon-vale']
+    const oldIds = ['lone-scout', 'twin-crossings', 'desert-command', 'stone-harbor', 'dragon-vale']
       .map((key) => 'level:musou-' + key);
+    const ids = sideLevels().filter((l) => l.musou).map((l) => l.id);
     assert.deepEqual(chapter.nodes.map((n) => n.levelId), ids);
-    assert.deepEqual(sideLevels().filter((l) => l.musou).map((l) => l.id), ids, '编入路线后不能遗漏旧关');
+    assert.deepEqual(ids.slice(0, oldIds.length), oldIds, '扩充路线时保留旧关的进度键和顺序');
     assert.equal(chapter.needsExpansion, undefined);
     let progress = markCleared({}, 'main-1');
     for (const [i, node] of chapter.nodes.entries()) {
@@ -673,7 +674,7 @@ export function run() {
       progress = markCleared(progress, node.id);
     }
     const done = viewChapter(chapter, clearedSet(progress));
-    assert.equal(done.done, 5);
+    assert.equal(done.done, ids.length);
     assert.equal(done.next, null);
     assert.deepEqual(Object.keys(clearChapter(progress, ids)), ['main-1']);
   });

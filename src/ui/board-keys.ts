@@ -7,6 +7,7 @@ import { footprintOf } from '../core/rules.ts';
 import { angledBoardMarker, type BoardHit, type BoardUi } from './board.ts';
 import { isRecordingKeybinding, matchesShortcut } from './keybindings.ts';
 import { unitActivity } from './tactical-marks.ts';
+import { inZone, zoneStyles } from './level-zones.ts';
 
 type Cell = Pick<BoardHit, 'x' | 'y'>;
 
@@ -49,6 +50,9 @@ export function cellDescription(view: PlayerView, ui: BoardUi, { x, y }: Cell): 
   else if (ui.threat.includes(i)) text.push('威胁范围');
   if (ui.placeable.includes(i)) text.push('可建造');
   if (ui.tutorialTiles?.includes(i)) text.push('提示格');
+  for (const { kind, label, zone } of ui.objectiveZones ?? []) {
+    if (inZone(zone, x, y)) text.push(zoneStyles[kind].title + '，' + label);
+  }
   return text.join('，');
 }
 

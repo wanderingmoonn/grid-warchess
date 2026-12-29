@@ -127,6 +127,7 @@ import {
   heroBlocked,
   activeSkillsOf,
   maxHpOf,
+  movePower,
   hasQuit,
   incomeOf,
   unitLayer,
@@ -243,7 +244,8 @@ import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
-import { levelGoalDisplay, levelObjectivePoints, rendezvousTiles } from './ui/level-goal-line.ts';
+import { levelGoalDisplay, levelObjectivePoints } from './ui/level-goal-line.ts';
+import { objectiveZones } from './ui/level-zones.ts';
 import { gridLabel } from './core/grid-label.ts';
 import { previousCampaignEvent } from './core/campaign-briefing.ts';
 import { campaignTime } from './core/campaign-time.ts';
@@ -2457,11 +2459,10 @@ function render(): void {
      * 新手教程的圈 / 剧情卡片的圈，都走这一层（2026-12-05 步 3.8 合的）。
      * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
      */
+    objectiveZones: activeBoardId === EARTH && state.config.level ? objectiveZones(state, me() ?? 'A') : undefined,
     ...(tutorial.tutorialOn() ? tutorialMarksOf()
       : activeBoardId === EARTH && objectivePin?.state === state
-        ? { tutorialTiles: [objectivePin.index, ...rendezvousTiles(state)] }
-      : activeBoardId === EARTH && state.config.level?.id === 'level:main-ch5-cross'
-        ? { tutorialTiles: rendezvousTiles(state) } : {}),
+        ? { tutorialTiles: [objectivePin.index] } : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -3308,6 +3309,7 @@ function syncMinimap(view: PlayerView): void {
   tacticalMinimap.update({
     view,
     boardId: activeBoardId,
+    objectiveZones: activeBoardId === EARTH && state.config.level ? objectiveZones(state, me() ?? 'A') : undefined,
     selectedUnitId: selectedUnitId(),
     viewport: boardViewport.viewportRect(),
     detailsOpen: !['idle', 'closed'].includes(drawerEl.dataset.context ?? 'idle'),
@@ -5721,8 +5723,13 @@ function onlineExploreAt(id: string, x: number, y: number): boolean {
   const unit = state.units.find((candidate) => candidate.id === id);
   if (!unit || unit.owner !== room.seat || boardIdOf(unit) !== activeBoardId || !canMove(unit)) return false;
   const board = boardOf(state, activeBoardId);
-  const cell = y * board.w + x;
-  return board.tiles[cell]?.terrain === 'void' && !roomVisibility[activeBoardId]?.includes(cell);
+  const cell = idxOn(state, activeBoardId, x, y);
+  if (board.tiles[cell]?.terrain !== 'void' || roomVisibility[activeBoardId]?.includes(cell)) return false;
+  // 只尝试移动力范围内的盲探，不推测迷雾下的地形和单位。实际路径由服务端判定。
+  const dx = Math.abs(x - unit.x), dy = Math.abs(y - unit.y);
+  const distance = 'wrap' in board && board.wrap === true
+    ? Math.min(dx, board.w - dx) + Math.min(dy, board.h - dy) : dx + dy;
+  return distance > 0 && distance <= movePower(state, unit);
 }
 
 /**

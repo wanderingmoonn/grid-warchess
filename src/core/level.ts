@@ -27,6 +27,7 @@
  */
 
 import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } from './fixed-maps.ts';
+import { gridRange } from './grid-label.ts';
 import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
 import { itemDefOf } from './items.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
@@ -53,6 +54,9 @@ import { musouTwinCrossings } from '../levels/musou-02-twin-crossings.ts';
 import { musouDesertCommand } from '../levels/musou-03-desert-command.ts';
 import { musouStoneHarbor } from '../levels/musou-04-stone-harbor.ts';
 import { musouDragonVale } from '../levels/musou-05-dragon-vale.ts';
+import { musouStonefall } from '../levels/musou-06-stonefall.ts';
+import { musouLantern } from '../levels/musou-07-lantern.ts';
+import { musouEclipse } from '../levels/musou-08-eclipse.ts';
 /* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
 import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
 import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
@@ -192,12 +196,12 @@ export type TurnOp = '>=' | '<=' | '=' | '>' | '<';
  */
 export type LevelWhenLeaf =
   /**
-   * 行动序号和 `at` 的关系（1 起）。注意这是"第几次行动"，不是"第几轮"。
+   * 默认比较行动序号（1 起）。clock 为 round 时比较完整轮次，空席被跳过也不推迟。
    *
    * `op` 不写＝`>=`。**别轻易用 `=`**：某次结算没跑到事件（动作被拒之类），
    * 这一刻就永久错过且不报错——`>=` 存在的理由就是这个。
    */
-  | { kind: 'turn'; at: number; op?: TurnOp }
+  | { kind: 'turn'; at: number; op?: TurnOp; clock?: 'round' }
   /** 某个单位死了。只写 owner 就是"这一家的任何一个兵死" */
   | { kind: 'unitDied'; owner?: PlayerId; type?: string }
   /** 某个单位从区域外走进区域内 */
@@ -596,8 +600,8 @@ export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
  * 普通对局完全不受影响。这是批次 4 敢动这块地基的前提。
  */
 export type LevelGoal =
-  /** 守到第 `untilTurn` 次行动时（守方还活着）算赢 */
-  | { kind: 'survive'; seat: PlayerId; untilTurn: number; group?: number }
+  /** 默认守到第 untilTurn 次行动；与按轮出兵的关卡共用 clock 时，守到该轮开始。 */
+  | { kind: 'survive'; seat: PlayerId; untilTurn: number; clock?: 'round'; group?: number }
   /** 这一席的任意一个兵（或指定兵种）走进区域算赢 */
   /**
    * 这一席的任意一个兵（或指定兵种）走进区域算赢。
@@ -719,6 +723,8 @@ export type LevelGoal =
  */
 export function goalText(goal: LevelGoal, me?: PlayerId): string {
   if (goal.kind === 'survive') {
+    if (goal.clock === 'round') return me && goal.seat !== me
+      ? `第 ${goal.untilTurn} 轮前解决对方` : `守到第 ${goal.untilTurn} 轮`;
     // 守方是别人、我要去打它的时候，说的是"在多少步内解决掉它"
     if (me && goal.seat !== me) return `${goal.untilTurn} 次行动内解决对方`;
     return `守住 ${goal.untilTurn} 次行动`;
@@ -731,8 +737,7 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
     return `手上攒到 ${goal.amount} 金币`;
   }
   if (goal.kind === 'escort') {
-    const { x0, y0, x1, y1 } = goal.zone;
-    const at = x0 === x1 && y0 === y1 ? `(${x0}, ${y0})` : `(${x0}, ${y0})–(${x1}, ${y1})`;
+    const at = gridRange(goal.zone);
     const who = goal.label
       ? `「${goal.label}」`
       : goal.unitType
@@ -1617,6 +1622,9 @@ export const LEVELS: LevelDef[] = [
   musouDesertCommand,
   musouStoneHarbor,
   musouDragonVale,
+  musouStonefall,
+  musouLantern,
+  musouEclipse,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',
@@ -3569,7 +3577,8 @@ function normalizeWhen(
       return undefined;
     }
     // 默认 >= 不写进数据：老关卡的 JSON 里本来就没有这个字段
-    return rawOp === '>=' ? { kind: 'turn', at } : { kind: 'turn', at, op: rawOp as TurnOp };
+    return { kind: 'turn', at, ...(rawOp === '>=' ? {} : { op: rawOp as TurnOp }),
+      ...(w.clock === 'round' ? { clock: 'round' } : {}) };
   }
 
   if (kind === 'cityEra' || kind === 'cityHp' || kind === 'gold') {
@@ -3942,7 +3951,8 @@ function normalizeGoals(
         errors.push(`胜利条件「守到第 N 次行动」的时限要在 1~999（现在 ${String(g.untilTurn)}）`);
         continue;
       }
-      out.push({ kind: 'survive', seat, untilTurn, ...groupOf(g.group, '守到第 N 次行动', errors) });
+      out.push({ kind: 'survive', seat, untilTurn, ...(g.clock === 'round' ? { clock: 'round' } : {}),
+        ...groupOf(g.group, '守到第 N 次行动', errors) });
       continue;
     }
 

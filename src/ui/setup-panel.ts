@@ -2876,7 +2876,7 @@ export function openSetupPanel(
                 ? `<section class="field">
               <div class="field-label">无双 · 常规进攻共 ${defense.total} 波${defense.bonus ? ' · 满级加一波' : ''}</div>
               <div class="level-goal-lines">
-                <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
+                <div class="is-mine"><b>胜利</b>${esc(defense.victory)}。</div>
                 <div><b>失败</b>${defense.defeat}。</div>
                 ${!preview && config.level?.musou?.evolution !== 'legacy' ? '<div><b>进化</b>选中守军可查看进化树。进化不占行动，每次分叉只能选一条路线。</div>' : ''}
                 ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}

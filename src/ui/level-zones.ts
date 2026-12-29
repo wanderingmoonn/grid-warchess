@@ -1,0 +1,116 @@
+import type { LevelWhen, LevelZone } from '../core/level.ts';
+import { activeChallengesOf } from '../core/level-challenges.ts';
+import { gridRange } from '../core/grid-label.ts';
+import { boardOf, EARTH } from '../core/board.ts';
+import type { GameState, PlayerId } from '../core/types.ts';
+
+/** 只画公开目标。不能把所有 enter 都画出来，护送途中的伏兵也用同一种触发条件。 */
+export const zoneStyles = {
+  arrive: { title: '我方抵达', color: '#006354', icon: '⚑' },
+  avoid: { title: '我方禁停', color: '#a33563', icon: '⊘' },
+  guard: { title: '拦截敌军', color: '#9a4c0b', icon: '⬟' },
+  switch: { title: '触发机关', color: '#5a439e', icon: '◆' },
+} as const;
+
+export interface ObjectiveZone {
+  kind: keyof typeof zoneStyles;
+  label: string;
+  zone: LevelZone;
+  detail?: string;
+}
+
+export function inZone({ x0, x1, y0, y1 }: LevelZone, x: number, y: number): boolean {
+  return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
+function entry(when: LevelWhen): Extract<LevelWhen, { kind: 'enter' }> | undefined {
+  if ('kind' in when) return when.kind === 'enter' ? when : undefined;
+  if ('all' in when) {
+    for (const w of when.all) {
+      const point = entry(w);
+      if (point) return point;
+    }
+  }
+}
+
+/** 读关卡快照里的坐标，不从文案反推。任务达成、错过或撤回时跟随当前局面。 */
+export function objectiveZones(s: GameState, me: PlayerId): ObjectiveZone[] {
+  const level = s.config.level;
+  if (!level || s.winner) return [];
+  const zones: ObjectiveZone[] = [];
+  const { w, h } = boardOf(s, EARTH);
+  const add = (kind: ObjectiveZone['kind'], label: string, zone: LevelZone, detail?: string) => {
+    const { x0, y0, x1, y1 } = zone;
+    if (![x0, y0, x1, y1].every(Number.isSafeInteger) || x0 < 0 || y0 < 0 ||
+      x1 >= w || y1 >= h || x1 < x0 || y1 < y0) return;
+    if (zones.some(z => z.kind === kind && z.zone.x0 === zone.x0 && z.zone.y0 === zone.y0 &&
+      z.zone.x1 === zone.x1 && z.zone.y1 === zone.y1)) return;
+    zones.push({ kind, label, zone, detail });
+  };
+  for (const goal of level.goals ?? []) {
+    if (goal.kind !== 'escort' || goal.seat !== me) continue;
+    const label = level.id === 'level:main-ch5-cross' ? '接线房'
+      : level.id === 'level:musou-lantern' ? '东港'
+      : level.id === 'level:containment-01-evac' ? '撤离区'
+      : (goal.label ?? s.unitTypes[goal.unitType ?? '']?.name ?? '') + '终点';
+    add('arrive', label, goal.zone);
+  }
+  if (!level.events?.length) return zones;
+  const fired = (id: string) => s.levelState?.fired.includes(id);
+  const active = activeChallengesOf(s);
+  for (const event of level.events) {
+    if (fired(event.id)) continue;
+    const enter = entry(event.when);
+    if (!enter) continue;
+    const challenge = active.find(c => c.check?.kind === 'avoidEvent' && c.check.eventId === event.id);
+    if (challenge && enter.owner) {
+      add(enter.owner === me ? 'avoid' : 'guard', challenge.title, enter.zone);
+    } else if (enter.owner && enter.owner !== me && event.do.some(d => d.kind === 'win' && d.seat === enter.owner)) {
+      add('guard', '逃脱口', enter.zone);
+    } else if (level.id === 'level:rear-guard' && event.id === 'crossed') {
+      add('guard', '桥头警戒', enter.zone);
+    } else if (enter.owner === me && level.id === 'level:musou-stonefall') {
+      const hit = event.do.find(d => d.kind === 'damage');
+      if (hit?.kind === 'damage') add('switch', event.id === 'stone-north' ? '北石台' : '南石台', enter.zone,
+        '敌军在 ' + gridRange(hit.zone) + ' 受 ' + hit.amount + ' 点伤害');
+    } else if (enter.owner === me && level.id === 'level:musou-lantern' &&
+      event.id === 'lantern-bell' && !fired('lantern-patrol')) {
+      add('switch', '北汊钟', enter.zone);
+    }
+  }
+  return zones;
+}
+
+/** 只遍历外框。边的顺序与棋盘地形顶面的北、东、南、西四段一致。 */
+export interface ZoneEdge {
+  zone: ObjectiveZone;
+  sides: number[];
+  badge: boolean;
+}
+
+export function objectiveEdges(zones: readonly ObjectiveZone[] | undefined, w: number): Map<number, ZoneEdge[]> {
+  const edges = new Map<number, ZoneEdge[]>();
+  for (const zone of zones ?? []) {
+    const { x0, y0, x1, y1 } = zone.zone;
+    const cell = (x: number, y: number) => {
+      const sides: number[] = [];
+      if (y === y0) sides.push(0);
+      if (x === x1) sides.push(1);
+      if (y === y1) sides.push(2);
+      if (x === x0) sides.push(3);
+      const key = y * w + x;
+      const list = edges.get(key) ?? [];
+      list.push({ zone, sides, badge: x === x0 && y === y0 });
+      edges.set(key, list);
+    };
+    for (let x = x0; x <= x1; x++) {
+      cell(x, y0);
+      if (y0 !== y1) cell(x, y1);
+    }
+    for (let y = y0 + 1; y < y1; y++) {
+      cell(x0, y);
+      if (x0 !== x1) cell(x1, y);
+    }
+  }
+  return edges;
+}
