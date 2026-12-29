@@ -1160,6 +1160,11 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     name: '召唤',
     summary: '每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。',
     group: 'support',
+    valueLabel: (def) => {
+      const spec = def.summon;
+      if (!spec) return null;
+      return `每 ${spec.every} 回合 · 上限 ${spec.max} 个`;
+    },
     hooks: {
       onTurnStart: [
         {

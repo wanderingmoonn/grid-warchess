@@ -169,14 +169,8 @@ export function describeUnit(
     );
   }
   if (def.ammo) lines.push(`弹药 ${def.ammo} 发：耗尽后魔法段归零、射程降为 1。`);
-  if (def.summon) {
-    const what = def.summon.random
-      ? '随机一种元素'
-      : (def.summon.type ? '随从' : '随从');
-    lines.push(
-      `召唤：每 ${def.summon.every} 个己方回合在相邻空格召唤 1 个${what}，上限 ${def.summon.max} 个。`,
-    );
-  }
+  // 2026-12-30 能力化（奇想 6b）：「召唤」这句手写说明删掉了——
+  // 由能力「召唤」（summoner）的 summary 出，数字（每 N 回合 / 上限）由 valueLabel 现算。
   if (cycleOfDef(def).length > 0) {
     lines.push(
       `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}（火=点燃、水=霜缚、自然=回血 10%、暗=魔法段 ×1.5）。`,
