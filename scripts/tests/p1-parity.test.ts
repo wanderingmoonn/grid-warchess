@@ -1,11 +1,13 @@
 /**
- * P1 全可见扩展美术/战斗/行军/建筑受击 100% 覆盖率 + 开局入口收敛/扩展快捷组合测试。
+ * P1 扩展美术动效（R4 收容单位专项）+ 建筑受击 + 开局入口收敛/扩展快捷组合测试。
+ *
+ * 2026-12-29 用户：**不再要求「所有可见兵种都必须有美术/战斗动画/行军步态」**——新单位一直在出，
+ * 不可能永远人人都有美术；那三条 100% 覆盖率检查已删（美术由别人负责）。
  */
 
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { UNIT_TYPES } from '../../src/core/config.ts';
-import { EXPANSIONS, availableExpansions } from '../../src/core/expansions.ts';
+import { availableExpansions } from '../../src/core/expansions.ts';
 import { DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { hasAngledUnitArt } from '../../src/ui/angled-units.ts';
 import { registerContainmentArt } from '../../src/ui/containment/index.ts';
@@ -46,25 +48,6 @@ async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> 
 
 console.log('\nP1 全扩展美术动效覆盖率与开局体验测试');
 
-// 雕像沿用原版贴图且无步态；蜡像运行时动态复用宿主单位贴图加蜡质滤镜
-const LEGACY_OR_COPY_ART = new Set(['__city__', 'statue', 'wax-effigy']);
-
-check('本体与全部可见扩展 100% 具备斜俯视 3D 兵种美术', () => {
-  const missing: string[] = [];
-  for (const u of Object.values(UNIT_TYPES)) {
-    if (LEGACY_OR_COPY_ART.has(u.id)) continue;
-    if (!hasAngledUnitArt(u.id)) missing.push(`core:${u.id}`);
-  }
-  for (const e of EXPANSIONS) {
-    if (e.hidden || !e.units?.length) continue;
-    for (const u of e.units) {
-      if (LEGACY_OR_COPY_ART.has(u.id)) continue;
-      if (!hasAngledUnitArt(u.id)) missing.push(`${e.id}:${u.id}`);
-    }
-  }
-  assert.deepEqual(missing, [], `存在缺少斜俯视美术的可见兵种: ${missing.join(', ')}`);
-});
-
 check('收容 R4 新增 5 个单位全部完成美术注册与动效接入', () => {
   for (const id of ['bouncy-ball', 'gel-lump', 'reality-anchor', 'reality-anchor-cart', 'reaper']) {
     assert.equal(hasAngledUnitArt(id), true, `缺少收容 R4 美术: ${id}`);
@@ -77,38 +60,6 @@ check('收容 R4 新增 5 个单位全部完成美术注册与动效接入', () 
   assert.equal(travelKind('reality-anchor-cart'), 'cart');
   assert.equal(travelKind('reaper'), 'cart');
   assert.equal(isEarlyStructure('reality-anchor'), true);
-});
-
-check('本体与全部可见扩展的攻击单位 100% 具备战斗动画模型', () => {
-  const missing: string[] = [];
-  for (const u of Object.values(UNIT_TYPES)) {
-    if (u.id === '__city__' || (u.atk ?? 0) <= 0) continue;
-    if (!combatModel(u.id)) missing.push(`core:${u.id}`);
-  }
-  for (const e of EXPANSIONS) {
-    if (e.hidden || !e.units?.length) continue;
-    for (const u of e.units) {
-      if ((u.atk ?? 0) <= 0) continue;
-      if (!combatModel(u.id)) missing.push(`${e.id}:${u.id}`);
-    }
-  }
-  assert.deepEqual(missing, [], `存在缺少战斗动画的可见兵种: ${missing.join(', ')}`);
-});
-
-check('本体与全部可见扩展的可移动单位（雕像除外）100% 具备行军步态', () => {
-  const missing: string[] = [];
-  for (const u of Object.values(UNIT_TYPES)) {
-    if (u.id === '__city__' || (u.move ?? 0) <= 0) continue;
-    if (!travelKind(u.id)) missing.push(`core:${u.id}`);
-  }
-  for (const e of EXPANSIONS) {
-    if (e.hidden || !e.units?.length) continue;
-    for (const u of e.units) {
-      if (u.id === 'statue' || (u.move ?? 0) <= 0) continue;
-      if (!travelKind(u.id)) missing.push(`${e.id}:${u.id}`);
-    }
-  }
-  assert.deepEqual(missing, [], `存在缺少行军步态的可见兵种: ${missing.join(', ')}`);
 });
 
 check('城郭/收容/黑暗动乱全部固定建筑均已接入建筑受击判定', () => {
