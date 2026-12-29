@@ -17892,19 +17892,19 @@ check('点关卡之后，路线图的横向位置会被搬回来', () => {
   assert.equal(after.scrollLeft, 420, '路线图的横向位置不该被重置到最左边');
 });
 
-check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 0~3 项星级要求并联动星标与开始按钮', () => {
+check('关卡困难模式：未通关也可勾选 0~3 项星级要求并联动星标与开始按钮', () => {
   const progKey = 'warchess:chapter-progress:v1';
   const prevRaw = window.localStorage.getItem(progKey);
   try {
-    // 1. 未通关状态：主线第 1 关「渡口」进简报应显示锁定提示，不可选困难项
+    // 1. 未通关状态：主线第 1 关「渡口」进简报直接可勾选困难项（不再要求先通关普通模式）
     window.localStorage.removeItem(progKey);
     click('[data-tab="levels"]');
     const fordOpen = doc.querySelector<HTMLElement>('[data-chapter="main"] .chapter-node[data-level="level:main-ford"]');
     assert.ok(fordOpen, '主线第 1 关「渡口」应在路线图上可见');
     fordOpen.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     click('[data-act="confirm-level"]');
-    assert.ok(doc.querySelector('[data-hard-mode="locked"]'), '未通关前简报应显示困难模式锁定提示');
-    assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 0, '未通关前不应出现可勾选困难项');
+    assert.equal(doc.querySelector('[data-hard-mode="locked"]'), null, '未通关前简报不再显示锁定提示');
+    assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 3, '未通关前简报也应展示 3 项困难通关要求');
     const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
     assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
     click('[data-act="brief-cancel"]');
@@ -17934,7 +17934,7 @@ check('关卡困难模式：未通关时简报锁定提示，通关后可勾选 
 
     fordDone.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     click('[data-act="confirm-level"]');
-    assert.ok(doc.querySelector('[data-hard-mode="open"]'), '通关后再次进入简报应解锁困难模式');
+    assert.ok(doc.querySelector('[data-hard-mode="open"]'), '通关后再次进入简报仍可勾选困难模式');
     const cards = [...doc.querySelectorAll<HTMLElement>('[data-challenge-id]')];
     assert.equal(cards.length, 3, '简报应展示 3 项困难通关要求');
     assert.equal(doc.querySelectorAll('.challenge-card.is-earned').length, 1, '已获星项应带 is-earned 标记');
