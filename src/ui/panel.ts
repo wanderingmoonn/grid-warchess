@@ -445,19 +445,6 @@ export interface PanelReport {
 interface PanelCard {
   key: string;
   html: string;
-  /**
-   * 排序用的小整数（不写 = 10）。**可选**：带 order 的卡片会被提到「不带 order 的卡片」
-   * 之前（稳定排序，同 order 相对顺序不变）。
-   *
-   * 用途只有一个（2026-12-29 用户：「右侧卡片上面有个莫名其妙的空白区域，去掉，把卡片往上挪」）：
-   * 肉鸽战斗屏会在侧栏最上面 prepend 一条「我军 / 敌军」徽章条，徽章条 + 详情卡 应该贴在一起；
-   * 但普通卡片（席位、战报、操作……）一旦多出/少了页面上的卡片（比如多了单位页签条），
-   * renderPanel 按「cards 数组序号」对位插 DOM，会把详情卡重新插到徽章条前面——
-   * 徽章条 + 详情卡 之间就空出一大片，详情被顶到下面。给详情卡/页签条/战报一个比普通卡片
-   * 小的 order（它们会排在普通卡片前面、紧跟在 prepend 的徽章条后面），这个问题就没了。
-   * 详情卡还是排在「详情页」的其它内容（页签条、战报）之前——和原来的相对顺序一致。
-   */
-  order?: number;
 }
 
 interface RenderedCard {
@@ -621,10 +608,7 @@ export function renderPanel(el: HTMLElement, input: PanelInput, footerHost?: HTM
    */
   const all = panelContent(input, !!footerHost).filter((card) => card.html);
   const footerCard = footerHost ? all.find((card) => card.key === 'footer') : undefined;
-  const cards = (() => {
-    const list = footerHost ? all.filter((card) => card.key !== 'footer') : all;
-    return [...list].sort((a, b) => (a.order ?? 10) - (b.order ?? 10));
-  })();
+  const cards = footerHost ? all.filter((card) => card.key !== 'footer') : all;
   if (footerHost && footerCard) renderFooterCard(footerHost, footerCard.html);
   if (previous?.size === cards.length && el.children.length === cards.length &&
       cards.every((card, i) => {
@@ -1080,7 +1064,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     .join('');
 
   const cards: PanelCard[] = [
-    { key: 'seats', order: 20, html: `<div class="card card-seats">
+    { key: 'seats', html: `<div class="card card-seats">
       <div class="battle-turn">
         ${turnBadge}
       </div>
@@ -1120,19 +1104,16 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${earthW(s)}×${earthH(s)}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
     </div>` },
-    { key: 'egg', order: 10, html: eggBanner },
+    { key: 'egg', html: eggBanner },
     { key: 'battle-card', html: input.battleCard
       ? `<div class="card">
            <div class="card-title">战报卡</div>
            <button class="btn btn-sm btn-primary" data-act="battle-card">生成战报卡</button>
          </div>`
       : '' },
-    { key: 'report', order: 8, html: renderReport(s, input.report) },
-    // 单位页签条（基础信息｜动作｜背包）要贴在详情卡下面：给它同一档顺序号（比详情卡大一点）
-    ...(unitTabRow ? [{ ...unitTabRow, order: 6 }] : []),
-    // 详情卡的顺序号：比普通卡片（10 起）靠前，这样选中对象时页面/外部 prepend 的
-    // 「我军/敌军条」这类卡片后面紧跟的就是详情卡，不会让后面那些卡把它挤下去。
-    { key: 'detail', order: 5, html: `<div class="card card-detail${
+    { key: 'report', html: renderReport(s, input.report) },
+    ...(unitTabRow ? [unitTabRow] : []),
+    { key: 'detail', html: `<div class="card card-detail${
       input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
         ? ' card-detail-live'
         : ''

@@ -1408,17 +1408,16 @@ check('侧栏：内容没变就不重写，变了必须重写', () => {
     });
 
   paint();
-  // 金币写在「席位卡」里（card-seats），盯它。
-  const card = host.querySelector('.card.card-seats');
-  assert.ok(card, '侧栏该有席位卡');
+  const card = host.querySelector('.card');
+  assert.ok(card, '侧栏该有顶卡');
   paint();
-  assert.equal(host.querySelector('.card.card-seats'), card, '内容一样时不该重建节点');
+  assert.equal(host.querySelector('.card'), card, '内容一样时不该重建节点');
 
   // 金币变了就是内容真的变了——漏掉这一条，玩家会看到"钱不动"
   const before = st.players.A.gold;
   st.players.A.gold = before + 7;
   paint();
-  assert.notEqual(host.querySelector('.card.card-seats'), card, '金币变了必须重写');
+  assert.notEqual(host.querySelector('.card'), card, '金币变了必须重写');
   assert.ok((host.textContent ?? '').includes(`金币 ${before + 7}`), '新金币要显示出来');
 });
 

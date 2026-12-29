@@ -2041,7 +2041,23 @@ function renderDebugHud(): void {
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
     `快照=${lastSnapUpdated ? `${Math.round((Date.now() - Date.parse(lastSnapUpdated)) / 1000)}秒前` : '-'}` +
       ` 拉取=${lastSnapAt ? `${Math.round((Date.now() - lastSnapAt) / 1000)}秒前` : '-'} 远端=${lastSnapHead || '-'}`,
+    // 布局读数（2026-12-29 用户：换浏览器右侧卡片与顶部的空白就没了——「坐标计算在不同浏览器不一样」）。
+    // 排查这类"只在某个浏览器出现的位置怪"：截图里能看到视口、顶栏高、drawer 的屏幕位置/样式，
+    // 和另一台浏览器一比就知道是 --chrome 没算对、还是 fixed 定位基准不同、还是 dvh 不同。
+    renderDebugHudLayout(),
   ].join('\n');
+}
+
+/** debug-hud 最后一行：给「位置怪、换浏览器就正常」类问题用的布局读数（只读，不改任何样式）。 */
+function renderDebugHudLayout(): string {
+  const drawer = document.getElementById('side-drawer');
+  if (!drawer) return 'layout: (无 #side-drawer)';
+  const header = drawer.ownerDocument.querySelector<HTMLElement>('.battle-header');
+  const r = drawer.getBoundingClientRect();
+  const hr = header?.getBoundingClientRect();
+  const cs = getComputedStyle(drawer);
+  const vv = window.visualViewport;
+  return `layout: vp=${innerWidth}x${innerHeight} vv=${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)}@${Math.round(vv.offsetTop)}` : '-'} dpr=${Math.round(devicePixelRatio * 100) / 100} header=${hr ? Math.round(hr.height) : '-'} chrome=${getComputedStyle(document.documentElement).getPropertyValue('--chrome') || '(无)'} drawer=(${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}) pos=${cs.position} top=${cs.top} maxH=${cs.maxHeight} ctx=${drawer.dataset.context ?? '-'} exp=${drawer.dataset.expanded ?? '-'}`;
 }
 
 /**
