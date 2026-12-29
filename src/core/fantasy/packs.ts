@@ -1970,7 +1970,7 @@ const BEASTS: Expansion = {
       era: 4,
       category: 'combat',
       cost: 235,
-      move: 3,
+      move: 4,
       // 攻击 25 配 50% 狂暴等于半血 37.5，一台 235 金的绞肉机。压到 22：
       // 满血它只是个厚实的肉盾，掉到一半才变成需要优先处理的麻烦。
       atk: 22,

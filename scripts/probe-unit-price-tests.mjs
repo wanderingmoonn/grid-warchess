@@ -12,7 +12,7 @@ import { inspect } from './probe-unit-arena.mjs';
 export const studies = [
   ['swordsman', 'anc_hoplite', 55, { atk: 18 }, '攻击 14 → 18', [100, 120, 165, 190, 220]],
   ['thief', 'scout', 85, { move: 4 }, '移动 3 → 4', [100, 140, 165, 200, 260]],
-  ['werewolf', 'vampire', 200, { move: 4 }, '移动 3 → 4', [300, 420, 480, 620, 740]],
+  ['werewolf', 'vampire', 200, { move: 3 }, '回看原移动 3', [300, 420, 480, 620, 740]],
   ['cataphract', 'royal-cavalry', 180, { maxHp: 82 }, '生命 67 → 82', [280, 380, 460, 560, 680]],
   ['rune-guardian', 'paladin', 145, { maxHp: 60 }, '生命 50 → 60', [240, 300, 360, 450, 500]],
   ['royal-guard', 'clockwork-golem', 235, { move: 3 }, '移动 2 → 3', [300, 480, 540, 690, 790]],

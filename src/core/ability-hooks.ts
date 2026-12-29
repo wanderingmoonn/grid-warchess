@@ -916,6 +916,8 @@ export interface AuraSpec {
   allyAtk?: number;
   allyArmor?: number;
   allyMove?: number;
+  /** 只约束移动加成的受益者。未声明时保留普通疾行光环的作用范围。 */
+  allyMoveTarget?: 'surfaceShip';
   /** 给相邻敌军 */
   foeAtk?: number;
   foeArmor?: number;

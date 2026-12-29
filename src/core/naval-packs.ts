@@ -44,7 +44,7 @@ import type { MarkKindDef } from './marks.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 import { boardIdOf } from './board.ts';
-import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
+import { distBetweenUnits, isActiveCity, isSurfaceShip, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
 import { airwingOps, CARRIER_LAUNCH_ABILITY_ID, CARRIER_SORTIE_STATUS_ID, deckLine, deckSpecOf } from './naval-carrier.ts';
 import { claimStatuses, registerStatus } from './statuses.ts';
@@ -327,7 +327,7 @@ const AA_COVER: AbilityDef = {
 const FLEET_REPAIR: AbilityDef = {
   id: 'nv-fleet-repair',
   name: '海上补给',
-  summary: '每回合开始时，相邻的友方水面单位回复 3 点生命。',
+  summary: '回合开始时，相邻的己方水面舰艇回复 3 点生命。潜艇由潜母维修。',
   group: 'support',
   hooks: {
     onTurnStart: [
@@ -337,8 +337,7 @@ const FLEET_REPAIR: AbilityDef = {
           let healed = 0;
           for (const u of c.state.units) {
             if (u.owner !== c.owner || u.id === c.self.id) continue;
-            if (c.api.utype(c.state, u.type).domain !== 'water') continue;
-            if (c.api.distance(u, c.self) > 1) continue;
+            if (!isSurfaceShip(c.state, u) || distBetweenUnits(c.state, u, c.self) > 1) continue;
             const max = c.api.utype(c.state, u.type).maxHp;
             if (u.hp >= max) continue;
             u.hp = Math.min(max, u.hp + 3);
@@ -435,9 +434,9 @@ const SUB_TENDER: AbilityDef = {
 const FLEET_OILER: AbilityDef = {
   id: 'nv-fleet-oiler',
   name: '远洋补给',
-  summary: '相邻的友方水面单位 +1 移动力。',
+  summary: '相邻的己方水面舰艇移动力 +1。不影响潜艇、飞机和岸上的部队。',
   group: 'support',
-  hooks: { aura: { allyMove: 1 } },
+  hooks: { aura: { label: '远洋补给', allyMove: 1, allyMoveTarget: 'surfaceShip' } },
 };
 
 /**

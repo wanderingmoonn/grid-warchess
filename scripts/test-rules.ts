@@ -308,7 +308,8 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
-import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
+import { ammoLeftOf, cloneState, setAmmoLeft } from '../src/core/rules.ts';
+import { enterMemoScope, exitMemoScope } from '../src/core/memo.ts';
 import {
   grantTempAbility,
   applyAction,
@@ -20511,6 +20512,48 @@ console.log('\n空军扩展');
 
 /** 空军两包 + 各自需要的前置，测试里反复要写 */
 const AIR_ALL = ['pack-contemporary', 'naval-fleet', 'naval-modern', 'air-corps', 'air-modern'];
+
+test('舰队支援只惠及相邻己方水面舰，潜艇留给潜母，移动面板和决策缓存一致', () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 20, startEra: 6, holdWinner: true, expansionIds: AIR_ALL,
+  }, 8448);
+  base.units = [];
+  for (let y = 7; y <= 11; y++) for (let x = 1; x <= 18; x++) putTerrain(base, x, y, 'water');
+  const cases: Array<[string, number, 'A' | 'B']> = [
+    ['nv_frigate', 1, 'A'], ['nv_frigate', 2, 'A'], ['nv_frigate', 1, 'B'],
+    ['nv_submarine', 1, 'A'], ['nv_fleet_sub', 1, 'A'], ['nv_attack_sub', 1, 'A'], ['nv_ssk', 1, 'A'],
+    ['militia', 1, 'A'], ['tank', 1, 'A'], ['farmer', 1, 'A'], ['af_fighter', 1, 'A'], ['nv_oil_platform', 1, 'A'],
+  ];
+  for (const [type, gap, owner] of cases) {
+    const s = cloneState(base);
+    if (['militia', 'tank', 'farmer'].includes(type)) putTerrain(s, 9, 9, 'plain');
+    const u = place(s, owner, type, 9, 9);
+    u.hp = Math.floor(u.hp / 2);
+    // 用同一单位不带两艘支援舰的结果作对照，排除自身恢复、地形等影响。
+    const expected = type === 'nv_frigate' && gap === 1 && owner === 'A';
+    const debug = [type, gap, owner].join('/');
+    const initial = movePower(s, u);
+    const reach = reachableTiles(s, u).size;
+    s.current = 'B';
+    const after = (state: GameState) => {
+      const r = applyAction(state, { type: 'END_TURN' });
+      assert.ok(r.ok, debug);
+      return r.state.units.find(t => t.id === u.id)!.hp;
+    };
+    const hp = after(s);
+    place(s, 'A', 'nv_oiler', 9 - gap, 9);
+    place(s, 'A', 'nv_repair_ship', 9 + gap, 9);
+    const verify = () => {
+      assert.equal(movePower(s, u) > initial, expected, debug);
+      assert.equal(effectiveStats(s, u).move, movePower(s, u), debug);
+      assert.equal(reachableTiles(s, u).size > reach, expected, debug);
+    };
+    verify();
+    enterMemoScope();
+    try { verify(); } finally { exitMemoScope(); }
+    assert.equal(after(s) > hp, expected, debug);
+  }
+});
 
 test('空军：两包都注册上，18 个兵种全在空气层', () => {
   const ids = new Set(allAbilities().map((a) => a.id));
