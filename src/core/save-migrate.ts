@@ -71,7 +71,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 19;
+export const CURRENT_VERSION = 20;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -267,7 +267,49 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 19,
+    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck 能力',
+    run: (s) => {
+      migrateLegacyUnitMechanics(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * v20（2026-12-29 兵种机制能力化）：
+ *
+ * 老存档的 `unitTypes` 里存的是**当时那份兵种表**，那时候「挡视野」是
+ * `blocksVision: true` 字段、「反应射击」是 `autoAttack: true` 字段、
+ * 「货舱/甲板」是 `carry: {...}` 数据。现在规则层改成查**能力**
+ * （`blocks-vision` / `reaction-shot` / `carry-hold` / `carry-deck`），
+ * 不迁移的话旧存档的塔会变成"既不挡视野也不反应射击"、渡船变成没货舱。
+ *
+ * 这里把旧字段翻译成能力（幂等：已挂能力的不重复挂；旧字段删掉不留双份）。
+ * `carry` 数据保留（它是能力的数值参数，不是开关）。
+ */
+export function migrateLegacyUnitMechanics(s: GameState): void {
+  const types = s.unitTypes;
+  if (!types) return;
+  for (const def of Object.values(types)) {
+    if (!def) continue;
+    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown } };
+    const hasBlocks = legacy.blocksVision === true;
+    const hasAuto = legacy.autoAttack === true;
+    const hasCarryHold = !!legacy.carry?.hold;
+    const hasCarryDeck = !!legacy.carry?.deck;
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck) continue;
+    const ab = new Set(def.abilities ?? []);
+    if (hasBlocks) ab.add('blocks-vision');
+    if (hasAuto) ab.add('reaction-shot');
+    if (hasCarryHold) ab.add('carry-hold');
+    if (hasCarryDeck) ab.add('carry-deck');
+    def.abilities = [...ab];
+    delete (def as unknown as { blocksVision?: boolean }).blocksVision;
+    delete (def as unknown as { autoAttack?: boolean }).autoAttack;
+  }
+}
 
 /**
  * 老存档里 `Board.kind` 写的旧名字 `'shadow'` → 新名字 `'space'`（2026-12-25，v19）。
@@ -652,6 +694,9 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'extraHpBonus',
   'overheatTurn',
   'ammoLeft',
+  /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这两个字段 */
+  'blocksVision',
+  'autoAttack',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
