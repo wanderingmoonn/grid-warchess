@@ -44,7 +44,7 @@ async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> 
 
 console.log('\n正式服 / 测试服渠道分流与隔离测试');
 
-check('正式服默认隐藏城郭与物料、装甲时代、聚变时代并关闭肉鸽 2.0', () => {
+check('正式服战役与远征开放装甲和聚变，城郭与物料及肉鸽 2.0 仍限测试服', () => {
   setChannelForTest('prod', '');
   try {
     assert.equal(appChannel(), 'prod');
@@ -53,16 +53,14 @@ check('正式服默认隐藏城郭与物料、装甲时代、聚变时代并关�
 
     const visibleIds = new Set(availableExpansions().map((e) => e.id));
     assert.equal(visibleIds.has('city-works'), false, '正式服应隐藏城郭与物料');
-    assert.equal(visibleIds.has('armor-era7'), false, '正式服应隐藏装甲时代');
-    assert.equal(visibleIds.has('armor-era8'), false, '正式服应隐藏聚变时代');
+    const expedition = new Set(expeditionPackCatalog().map(e => e.id));
+    for (const id of ['armor-era7', 'armor-era8']) {
+      assert.ok(visibleIds.has(id) && expedition.has(id) && isAllowedExpeditionPack(id), id);
+    }
     assert.equal(visibleIds.has('containment'), true, '正式服应保留收容扩展');
     assert.equal(visibleIds.has('dark-turmoil'), true, '正式服应保留黑暗动乱');
 
-    // 远征侧同样不露出测试服扩展
-    assert.equal(isAllowedExpeditionPack('armor-era7'), false);
-    assert.equal(isAllowedExpeditionPack('armor-era8'), false);
-    assert.equal(expeditionPackCatalog().some((e) => e.id === 'city-works'), false);
-    assert.equal(expeditionPackCatalog().some((e) => e.id === 'armor-era7'), false);
+    assert.equal(expedition.has('city-works'), false);
 
     // 引擎仍保留注册（保障旧存档/回放兼容）
     assert.ok(expansionById('city-works'));

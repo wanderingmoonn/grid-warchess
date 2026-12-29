@@ -955,7 +955,7 @@ test('远征扩展审计全覆盖：一期兵种/规则扩展、主题守军、E
   const catalog = expeditionPackCatalog();
   assert.deepEqual(
     catalog.filter(e => e.kind === 'unit').map(e => e.id).sort(),
-    ['air', 'cultivation', 'era-arms', 'fantasy', 'pack-contemporary'],
+    ['air', 'armor-era7', 'armor-era8', 'cultivation', 'era-arms', 'fantasy', 'pack-contemporary'],
   );
   assert.equal(hasEra6Expansion([]), false);
   assert.equal(extractZonesFor([]).length, 5);
@@ -1118,29 +1118,22 @@ test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与
   assert.equal(res.taken[0].exp, expForRank(3) + 5);
   assert.equal(res.taken[0].rank, 4);
 
-  // 2) 装甲 E7 & 聚变 E8 已隐藏：无法勾选，且 normalizeExpeditionPacks 自动剥离隐藏包、战区上限停在 E6
+  // 2) 单开聚变补齐整条时代链，三个战区都能出勤。关信息化后收回整条链。
   let ap = base(1);
   ap.gold = 5000;
   ap = toggleProfileExpansion(ap, 'armor-era8');
-  assert.deepEqual(ap.expansions, []);
-  ap = toggleProfileExpansion(ap, 'pack-contemporary');
-  assert.deepEqual(ap.expansions, ['pack-contemporary']);
-  assert.equal(maxEraForPacks(ap.expansions), 6);
-  assert.equal(extractZonesFor(ap.expansions).length, 6);
-  assert.equal(maxEraForPacks(['pack-contemporary', 'armor-era7', 'armor-era8']), 6);
-  assert.equal(extractZonesFor(['pack-contemporary', 'armor-era7', 'armor-era8']).length, 6);
-  // 隐藏的 E7/E8 战区不会出现在开放列表，但战区定义本身仍保留以便日后重新开放
-  assert.equal(ERA7_ZONE.era, 7);
-  assert.equal(ERA8_ZONE.era, 8);
-  const e6Lvl = validateLevel(buildZoneLevel(ERA6_ZONE, 21, ap.expansions));
-  assert.ok(e6Lvl.ok, 'zone-e6 建图应合法');
-  ap.selectedZoneId = 'zone-e6';
-  // 关闭前置「信息化」应把选中战区回退到 E5
+  assert.deepEqual(ap.expansions, ['pack-contemporary', 'armor-era7', 'armor-era8']);
+  assert.equal(maxEraForPacks(ap.expansions), ERA8_ZONE.era);
+  for (const zone of [ERA6_ZONE, ERA7_ZONE, ERA8_ZONE]) {
+    assert.ok(extractZonesFor(ap.expansions).some(z => z.id === zone.id));
+    assert.ok(validateLevel(buildZoneLevel(zone, 21, ap.expansions)).ok, zone.id);
+  }
+  ap.selectedZoneId = ERA8_ZONE.id;
   ap = toggleProfileExpansion(ap, 'pack-contemporary');
   assert.deepEqual(ap.expansions, []);
   assert.equal(ap.selectedZoneId, 'zone-e5');
 
-  // 3) 扩展专属装备：原版不掉、启用对应公开扩展可掉、图鉴按启用扩展动态扩容（隐藏装甲/聚变包的 2 件专属装不开放）
+  // 3) 图鉴和掉落池随启用的扩展变化。
   assert.equal(codexItemsFor([]).length, 36);
   assert.equal(codexItemsFor(['cultivation']).length, 38);
   assert.equal(codexItemsFor(['fantasy', 'cultivation', 'pack-contemporary']).length, 40);
@@ -1150,8 +1143,8 @@ test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与
     assert.equal(vanillaDrops.has(id), false, `未开扩展不应掉落专属装 ${id}`);
   }
   const allPackDrops = new Set(Array.from({ length: 200 }, (_, i) =>
-    lootForEra(6, i / 200, ['fantasy', 'cultivation', 'pack-contemporary'])));
-  for (const id of ['spirit_sword', 'jade_talisman', 'dragon_scale', 'arcane_focus']) {
+    lootForEra(ERA8_ZONE.era, i / 200, ['fantasy', 'cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8'])));
+  for (const id of ['spirit_sword', 'jade_talisman', 'dragon_scale', 'arcane_focus', 'reactive_frame', 'fusion_core']) {
     assert.ok(allPackDrops.has(id), `启用对应扩展后应可掉落专属装 ${id}`);
   }
 });

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { eggSpots, reachableTiles } from '../src/core/rules.ts';
 import { eggPlacement } from '../src/ui/egg-placement.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { modulesOf, setModulesOf } from '../src/core/armor.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
 import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
 import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
@@ -545,7 +546,25 @@ try {
     token: tokenA, revision, action: { type: 'PLACE_EGG', x: 7, y: 8 },
   });
   assert.ok(!reborn.state.pendingEgg && reborn.state.units.some(u => u.reborn && u.x === 7 && u.y === 8));
-  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡与雾中孵化。');
+  // 正式服从本地盘建房和再读房都须保留时代、机体与模块，不能触发历史退款。
+  const mech = createMatch({
+    ...DEFAULT_CONFIG, size: 14, startEra: 8, aiOpponent: false, aiAlly: false, aiSeats: [],
+    expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'],
+  }, 201);
+  const hawk = mech.units.find(u => u.owner === 'A')!;
+  hawk.type = 'armor_hawk';
+  setModulesOf(hawk, ['wingpack'], mech);
+  const mechRoom = await post<Opened>('/rooms', { mode: 'current', state: mech, token: tokenA });
+  const rejoined = await post<RoomSnapshot>('/rooms/' + mechRoom.snapshot.code + '/snapshot', { token: tokenA });
+  for (const { state } of [mechRoom.snapshot, rejoined]) {
+    assert.deepEqual(state.config.expansionIds, mech.config.expansionIds);
+    assert.equal(state.cities.find(c => c.owner === 'A')?.era, 8);
+    const restored = state.units.find(u => u.id === hawk.id);
+    assert.equal(restored?.type, hawk.type);
+    assert.deepEqual(modulesOf(restored!), ['wingpack']);
+    assert.equal(state.players.A.gold, mech.players.A.gold);
+  }
+  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化与聚变存盘建房。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   if (previousFolder === undefined) delete process.env.WARCHESS_DATA;
