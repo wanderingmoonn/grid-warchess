@@ -12933,6 +12933,36 @@ test('旁边只剩一个重伤的人，天使也会开「降临」', () => {
   assert.equal(a?.type === 'HERO_SKILL' ? a.skillId : '', 'descend');
 });
 
+test('不死鸟重生只让同层占位排除落点，选格不把雾中敌兵当作可见威胁', () => {
+  const s = arena(fresh({ expansionIds: FANTASY, godMode: true, aiVision: true }));
+  s.fog = true;
+  s.current = 'A';
+  s.pendingEgg = { owner: 'A', type: 'phoenix', x: 8, y: 8, radius: 2, hpRatio: 0.5 };
+  place2(s, 'A', 'militia', 0, 0);
+  place2(s, 'B', 'militia', 15, 15);
+  for (const next of [aiNextAction, aiNextActionV3]) {
+    const g = cloneState(s);
+    const a = next(cloneState(g), NO_ECONOMY);
+    assert.ok(a?.type === 'PLACE_EGG');
+    const ground = place2(g, 'B', 'militia', a.x, a.y);
+    assert.ok(!playerView(g, 'A', false, true).state.units.some(u => u.id === ground.id));
+    assert.deepEqual(next(cloneState(g), NO_ECONOMY), a, '未发现的地面兵不改变空中落点');
+    const air = place2(g, 'B', 'harpy', a.x, a.y);
+    assert.ok(!playerView(g, 'A', false, true).state.units.some(u => u.id === air.id));
+    assert.ok(!applyAction(g, a).ok);
+    const b = next(cloneState(g), NO_ECONOMY);
+    assert.ok(b?.type === 'PLACE_EGG' && applyAction(g, b).ok, '首次选格就能孵化');
+    const retry = next(cloneState(g), NO_ECONOMY, new Set([JSON.stringify(b)]));
+    assert.ok(retry?.type === 'PLACE_EGG' && applyAction(g, retry).ok);
+    assert.notDeepEqual(retry, b, '不重复使用已被拒绝的落点');
+    for (const p of eggSpots(g)) place2(g, 'B', 'harpy', p.x, p.y);
+    assert.equal(eggSpots(g).length, 0);
+    assert.notEqual(next(cloneState(g), NO_ECONOMY)?.type, 'PLACE_EGG', '没有空位时不提交非法选格');
+    const end = applyAction(g, { type: 'END_TURN' });
+    assert.ok(end.ok && !end.state.pendingEgg);
+  }
+});
+
 test('不死鸟倒下后，AI 会自己去孵蛋，孵出来的不会再复活', () => {
   const s = arena(fresh({ expansionIds: FANTASY, godMode: true }));
   const ph = place2(s, 'A', 'phoenix', 5, 5);

@@ -5,12 +5,37 @@ import {
   underConstruction, unitIncome, unitLayer, utype,
 } from './rules.ts';
 import { CONFIG } from './config.ts';
+import { aiActionKey } from './ai-meta.ts';
 import { bridgeAt } from './bridges.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, inBoundsOn, sameTeam, tileAtOn, xyOn } from './query.ts';
 import type { PlayerView } from './fog.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+
+/** 规则层提供与点选一致的合法落点。迷雾中的飞行单位可占格，不能参与威胁评分。 */
+export function chooseEggAction(
+  view: GameState, spots: readonly { x: number; y: number }[], rejected: ReadonlySet<string>,
+): Extract<Action, { type: 'PLACE_EGG' }> | undefined {
+  const me = view.current;
+  const foes = view.units.filter(f => !sameTeam(view, me, f.owner) && utype(view, f.type).category === 'combat');
+  const own = citiesOf(view, me);
+  let best: Extract<Action, { type: 'PLACE_EGG' }> | undefined;
+  let bestScore = -Infinity;
+  for (const p of spots) {
+    const action = { type: 'PLACE_EGG', x: p.x, y: p.y } as const;
+    if (rejected.has(aiActionKey(action))) continue;
+    let threat = 6;
+    for (const f of foes) threat = Math.min(threat, distance(f, p));
+    const home = own.length ? Math.min(...own.map(c => distance(c, p))) : 0;
+    const score = threat * 10 - home * 1.5;
+    if (score > bestScore) {
+      bestScore = score;
+      best = action;
+    }
+  }
+  return best;
+}
 
 /**
  * 补防只奖励净进展。只算入城奖励会让同一名守军靠出城推进拿一次分，

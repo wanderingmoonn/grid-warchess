@@ -113,7 +113,7 @@ import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
 import {
-  builderStandbyScore, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
+  builderStandbyScore, chooseEggAction, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
   noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
 import { terrainArmorOf } from './ability-registry.ts';
@@ -4340,36 +4340,6 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
   return null;
 }
 
-/**
- * 蛋放哪：离敌人越远越好，但别离家太远。
- *
- * 两个条件会打架——躲到地图另一头最安全，可这个英雄要重跑十回合才回得来。
- * 所以用"威胁距离封顶 6 格"折算，再拿离自家城市的距离去扣。
- */
-function eggPlacement(view: GameState, me: PlayerId, rejected: ReadonlySet<string>): { x: number; y: number } | null {
-  const spots = eggSpots(view);
-  if (spots.length === 0) return null;
-  const foes = enemyUnitsOf(view, me).filter((f) => utype(view, f.type).category === 'combat');
-  const own = citiesOf(view, me);
-
-  let best: { x: number; y: number } | null = null;
-  let bestScore = -Infinity;
-  for (const p of spots) {
-    if (rejected.has(aiActionKey({ type: 'PLACE_EGG', x: p.x, y: p.y }))) continue;
-    let threat = 6;
-    for (const f of foes) threat = Math.min(threat, distance(f, p));
-    const home =
-      own.length > 0
-        ? own.reduce((m, c) => Math.min(m, Math.abs(c.x - p.x) + Math.abs(c.y - p.y)), Infinity)
-        : 0;
-    const score = threat * 10 - home * 1.5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = p;
-    }
-  }
-  return best;
-}
 
 /**
  * 本回合的计划：钱要攒着干什么，队形要不要收缩。
@@ -6726,11 +6696,10 @@ function aiNextActionCoreInner(
         buy.type === 'RECRUIT' && !rejected.has(aiActionKey(buy)) && applyAction(s, buy).ok) return buy;
   }
 
-  // 蛋还等着落位：先处理掉。不处理的话这一方会一直卡在"等你选蛋"上，
-  // 而 rules 层虽然会在结束回合时兜底，但那是"最后手段"，位置是随机凑合的。
-  if (s.pendingEgg && s.pendingEgg.owner === me) {
-    const spot = eggPlacement(view, me, rejected);
-    if (spot) return { type: 'PLACE_EGG', x: spot.x, y: spot.y };
+  // 和玩家高亮共用合法格，威胁评分只读取己方视野。
+  if (s.pendingEgg?.owner === me) {
+    const hatch = chooseEggAction(view, eggSpots(s), rejected);
+    if (hatch) return hatch;
   }
 
   const candidates: Candidate[] = [];
