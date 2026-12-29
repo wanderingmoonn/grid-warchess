@@ -17956,6 +17956,33 @@ test('逐回合摘要：按回合采帧、按方计数、封顶之后抽稀', ()
   }
 });
 
+test('扩展/收容物席位（不在 A~F 里的动态席位）一行动，时间线记账不能崩、账要记在它自己名下', () => {
+  // 2026-12-29 排查「关卡读档」时发现：容-1/容-2 的收容物席（@statue / @wax-effigy）
+  // 不在 A~F 预置表里，以前 noteAction 一写 tl.acts['@statue'] 就是 undefined 而抛
+  // TypeError——AI 一行动就崩，整回合卡死。这条守的是「动态席位也能记账」。
+  const s = fresh();
+  const tl = newTimeline(1);
+  assert.doesNotThrow(() => noteAction(tl, '@statue', { type: 'MOVE', unitId: 'u1', x: 3, y: 4 }), '动态席位记行动不能抛');
+  assert.equal(tl.acts['@statue']?.MOVE, 1, '行动次数记在它自己名下');
+  noteAction(tl, '@wax-effigy', { type: 'RECRUIT', cityId: 'c1', unitType: 'militia' });
+  assert.equal(tl.made['@wax-effigy']?.militia, 1, '出兵次数也按动态席位记');
+  // 它打人 / 挨打：用一份带 @statue 单位的局面走一遍 noteDeaths，不能抛、不能把战损记到 A~F 头上
+  const baseUnit = s.units[0]!;
+  const stUnit = { ...baseUnit, id: 'st1', owner: '@statue' as PlayerId, hp: 5 };
+  s.units.push(stUnit);
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位在场时第一次记战损不能抛');
+  // 掉血（还活着）
+  stUnit.hp = 2;
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位掉血不能抛');
+  assert.ok(tl.takenByType['@statue'] && Object.values(tl.takenByType['@statue']).some((n) => n > 0), '挨的打要记在动态席位名下');
+  // 死掉（从单位表里消失 → 战损）
+  s.units = s.units.filter((u) => u.id !== 'st1');
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位死亡不能抛');
+  assert.equal(tl.lost['@statue']?.count, 1, '死掉的那只要记在动态席位的损失里');
+  // 预置的 A~F 桶还在，老报告的形状不变
+  assert.ok(tl.acts.A && tl.made.A && tl.lostByType.A && tl.takenByType.A && tl.dealtByType.A, 'A~F 的桶都还在');
+});
+
 test('逐回合摘要：进得了报告，仍然不带玩家名', () => {
   const s = fresh();
   s.players.A.name = '王五';

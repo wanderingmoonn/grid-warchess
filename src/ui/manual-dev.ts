@@ -14,10 +14,16 @@
 
 const MANUAL_DEV_KEY = 'warchess:manual-dev';
 
-/** 调试入口只影响当前页面。曾调过规则书的浏览器下次正常打开也按通关记录显示。 */
-export function manualToolsAvailable(win: Window): boolean {
-  const params = new URLSearchParams(win.location.search);
-  return params.get('manualdev') === '1' || params.has('debug');
+/**
+ * 调试入口只影响当前页面。曾调过规则书的浏览器下次正常打开也按通关记录显示。
+ *
+ * 2026-12-29 用户定：**观测永久开**（见 main.ts 里 examActionsWanted 的说明）。
+ * 规则书这条也一样：不再要求 `?debug` / `?manualdev=1`，开关一直在设置里。
+ * 但它只是「能打开开发版」这个入口，真的看不看开发版仍由本机偏好
+ * `manualDev`（localStorage）决定，默认关。
+ */
+export function manualToolsAvailable(_win: Window): boolean {
+  return true;
 }
 
 export function loadManualDev(win: Window): boolean {

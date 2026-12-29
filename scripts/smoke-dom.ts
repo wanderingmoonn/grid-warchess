@@ -8759,10 +8759,14 @@ check('规则书开发者模式：有涂黑内容的册子带开发版文件，�
   }
 });
 
-check('普通入口隐藏规则书调试开关，不沿用调试页的剧透设置', () => {
-  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => '1' } }) as unknown as Window;
-  assert.ok(!manualToolsAvailable(url('')) && !loadManualDev(url('')));
-  assert.ok(manualToolsAvailable(url('?manualdev=1')) && loadManualDev(url('?manualdev=1')));
+check('规则书调试开关不再靠 URL 参数（观测永久开），但开发版默认仍是关的', () => {
+  // 2026-12-29 用户定：观测永久开、只有「显示」才看 ?debug=1。规则书的开发者模式入口
+  // 也跟这条走：不带 ?manualdev 也算「能打开开发版」；但默认看不看开发版仍由本机偏好决定
+  // （localStorage 里存 1 才算开，所以下面 url('') 时 loadManualDev 因 getItem 返回 '1' 才是 true）。
+  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => null } }) as unknown as Window;
+  assert.ok(manualToolsAvailable(url('')), '规则书开发者模式入口一直在（不再要求手动带 ?manualdev=1）');
+  assert.ok(manualToolsAvailable(url('?manualdev=1')));
+  assert.ok(!loadManualDev(url('')), '默认没开过偏好 → 开发版仍是关的');
   assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('data-act="set-manual-dev"'));
 });
 
@@ -14732,6 +14736,66 @@ await checkAsync('AI 循环卡住时，看门狗必须能认出「循环没了 /
     assert.equal(finished, true, '被看门狗重新驱动之后，蜡像这一手应该能走完');
   } finally {
     w.close();
+  }
+});
+
+await checkAsync('关卡中途退出再进：自动存档（含增量）读回来还是那一局、同一回合、轮到同一方', async () => {
+  /*
+   * 2026-12-29 用户：「现在关卡无法从自动存档读档，导致关卡无法中途存档退出」。
+   * 排查时先修了 timeline 记账对动态席位（@wax-effigy 等）一行动就 TypeError 的问题。
+   * 这条守的是**关卡局**这条路：中途退出（局面已写进 0 号槽、带增量）→ 重新开页面 →
+   * 首页「继续」→ 还在同一回合、同一个人行动、关卡还在。
+   * 走真实读档：bootWith 带 ?home=1 把存档放进 0 号槽 + 点继续（= 刷新后首页那条路）。
+   */
+  let st = createMatch(
+    { ...DEFAULT_CONFIG, level: levelById('level:containment-02-wax')!, expansionIds: ['containment'] }, 424242,
+  );
+  for (let i = 0; i < 4; i += 1) {
+    const r = applyAction(st, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    st = r.state;
+  }
+  const wantRound = st.round ?? st.turn;
+  assert.equal(st.config.level?.id, 'level:containment-02-wax', '前置：这一局是关卡局');
+  // 第 1 次：停在首页（?home=1），认得出一个能继续的关卡局
+  const w = bootWith(st, '?home=1');
+  try {
+    const d = w.document;
+    const cont = d.querySelector<HTMLElement>('.title-screen [data-title="continue"]');
+    assert.ok(cont, '首页应有「继续」入口');
+    cont!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    await wait(40);
+    assert.equal(d.querySelector('.title-screen'), null, '点继续之后首页收起');
+    assert.equal(d.querySelector('[data-ref="turn"]')?.textContent, `第 ${wantRound} 回合`, '回到原来那一回合');
+    assert.equal(d.querySelector('[data-ref="who"]')?.textContent?.trim(), '红方', '轮到原来那一方');
+    assert.ok(w.localStorage.getItem(`${MATCH_KEY}:slot:0`) !== null, '0 号自动存档还在');
+  } finally {
+    w.close();
+  }
+  // 第 2 次：把读回来的这份存储（含第 1 次「继续」时写的增量）再放回 0 号槽，重开一次 —— 同样要能继续
+  const dump: Record<string, string> = {};
+  {
+    const tmp = bootWith(st, '?home=1');
+    try {
+      for (let i = 0; i < tmp.localStorage.length; i += 1) {
+        const k = tmp.localStorage.key(i)!;
+        dump[k] = tmp.localStorage.getItem(k)!;
+      }
+    } finally {
+      tmp.close();
+    }
+  }
+  const w2 = bootWith(JSON.parse(dump[`${MATCH_KEY}:slot:0`]!), '?home=1');
+  try {
+    for (const [k, v] of Object.entries(dump)) if (k !== `${MATCH_KEY}:slot:0`) w2.localStorage.setItem(k, v);
+    const cont = w2.document.querySelector<HTMLElement>('.title-screen [data-title="continue"]');
+    assert.ok(cont, '重新打开页面后首页仍应有「继续」入口');
+    cont!.dispatchEvent(new w2.MouseEvent('click', { bubbles: true }));
+    await wait(40);
+    assert.equal(w2.document.querySelector('[data-ref="turn"]')?.textContent, `第 ${wantRound} 回合`, '重新打开后还是原来那一回合');
+    assert.equal(w2.document.querySelector('[data-ref="who"]')?.textContent?.trim(), '红方', '重新打开后还是原来那一方');
+  } finally {
+    w2.close();
   }
 });
 

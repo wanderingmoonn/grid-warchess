@@ -2,7 +2,13 @@ import { aiEngines } from '../core/ai-loader.ts';
 import type { ReplaySession } from '../core/replay-file.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
 
-/** v4 的三层面板：`?ai=v4` 或 `?debug=v4` 时出现 */
+/**
+ * v4 的三层面板：`?ai=v4` 或 `?debug=v4` 时出现。
+ *
+ * 2026-12-29 用户定：**观测永久开、显示才看参数**。这块面板是「显示」不是「观测」，
+ * 所以仍然由 URL 参数控制（默认不显示，免得占画面）；观测本身（日志/记录）已在
+ * main.ts 里永久开着。
+ */
 function v4HudWanted(): boolean {
   const q = new URLSearchParams(location.search);
   return q.get('ai') === 'v4' || q.get('debug') === 'v4';

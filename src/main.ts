@@ -748,12 +748,17 @@ function v4Forced(): boolean {
 }
 
 function examActionsWanted(): boolean {
-  if (new URLSearchParams(location.search).has('debug')) return true;
-  /* 局面自己带的考卷标记：覆盖「导入对局」那条路（URL 上看不出来） */
-  if (state.config.examId) return true;
-  /* 关卡里试玩（从「编辑器」进来）：勾了「记录详细数据」就能导出，
-   * 那样作者不必特意去记 ?exam= 的链接。玩家正常打关卡不会勾这个。 */
-  return !!state.config.level && state.config.recordDetail === true;
+  /*
+   * 2026-12-29 用户定：**观测永久开**，不再看 URL 参数。
+   *
+   * 起因：容-2 的 AI「没开 ?debug=1 就每走一步要人点一下格子，开了就正常；
+   * 加 ?aitrace=1 或随便点一格也是同样效果」。这种「只要观测就没事」的毛病
+   * 不靠复现来找——**一直开着观测，让问题不再出现，同时也让后来人能看到日志**。
+   * 所以这里不再判 `?debug`：任何对局都按「观测中」处理，动作记录一直在记、
+   * 导出动作永远可用。只是「显示」仍由 `?debug=1` 控制（见 renderDebugHud），
+   * 观测本身不占屏幕。
+   */
+  return true;
 }
 /*
  * 题号有两种写法：内置关 `lone-city`（补成 `level:lone-city`）、
@@ -1997,7 +2002,15 @@ const renderV4Hud = createV4HudRenderer({ getState: () => state, hidden: () => !
  * 轮到的席位、AI 席位表、暂停标记、令牌、以及房间里的进度号。
  */
 function renderDebugHud(): void {
-  if (!new URLSearchParams(location.search).has('debug')) return;
+  /*
+   * 观测永久开（见 examActionsWanted 的说明）；**这里只决定显不显示浮层**：
+   * 地址栏带 `?debug=1` 才把观测到的东西打到屏幕上，不带就不显示、不占画面，
+   * 但观测和记录一直在跑。排查时加 `?debug=1` 就能看到这一屏内容。
+   */
+  if (!new URLSearchParams(location.search).has('debug')) {
+    document.getElementById('debug-hud')?.remove();
+    return;
+  }
   if (replaySeat) {
     document.getElementById('debug-hud')?.remove();
     return;
@@ -7500,10 +7513,14 @@ async function runAiTurn(
   };
   const delay = delayOverride ?? AI_SPEED_MS[aiSpeed] ?? 70;
   /*
-   * 排查 AI 卡住用的临时日志：`?aitrace=1` 才写控制台（2026-12-28）。
-   * 记下每一步的等待、以及异步回来后 alive() 为什么不算数。
+   * 排查 AI 卡住用的日志：记下每一步的等待、以及异步回来后 alive() 为什么不算数。
+   *
+   * 2026-12-29 用户定：**观测永久开**——「只要观测（加 ?debug=1 / ?aitrace=1 / 点一下格子）
+   * 就没有 AI 停一步的问题」，那就一直观测着，不再等 URL 参数；`?aitrace=1` 只是把这个
+   * 开关显式写出来，效果和默认一样。日志照写不放（控制台里看得到）；这只是观测，
+   * 不改变任何规则动作。它现在永远为真，别再加回「只有带参数才记」的门。
    */
-  const traceOn = typeof location !== 'undefined' && new URLSearchParams(location.search).has('aitrace');
+  const traceOn = true;
   const alive = () => {
     const ok = token === aiToken && !aiPaused && !state.winner && state.current === player;
     if (!ok && traceOn) console.log(`[aitrace] exit token=${token}/${aiToken} paused=${aiPaused} winner=${state.winner ?? '-'} current=${state.current} player=${player}`);
