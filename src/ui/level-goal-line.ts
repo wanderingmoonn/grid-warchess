@@ -1,4 +1,5 @@
-import { boardIdOf, boardOf, EARTH, xyOn } from '../core/board.ts';
+import { boardIdOf, boardOf, EARTH, idxOn, xyOn } from '../core/board.ts';
+import { baseUnitType } from '../core/unit-variant.ts';
 import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
@@ -52,6 +53,86 @@ export function fordPoints(s: GameState, me: PlayerId) {
   return points;
 }
 
+/** 沿用目标栏的地图定位。雾里的架线车只标简报已告知的固定坐标，不读取其他敌军的位置。 */
+export function levelObjectivePoints(s: GameState, me: PlayerId) {
+  const level = s.config.level;
+  if (me !== 'A' || s.winner || !level) return [];
+  if (level.id === 'level:main-ford') return fordPoints(s, me);
+  if (!level.id.startsWith('level:main-ch5-')) return [];
+  const points: { label: string; x: number; y: number }[] = [];
+  const mark = (label: string, { x, y }: { x: number; y: number }) => points.push({ label, x, y });
+  const target = (type: string) => {
+    for (const u of s.units) {
+      if (u.type === type && u.hp > 0 && boardIdOf(u) === EARTH)
+        mark(s.unitTypes[type]!.name, u);
+    }
+  };
+  const city = (owner: PlayerId, label: string) => {
+    const c = s.cities.find(c => c.owner === owner && !c.ruined);
+    if (c) mark(label, c);
+  };
+  switch (level.id) {
+    case 'level:main-ch5-valley':
+      for (const u of level.deploy?.B ?? []) {
+        if (u.type === 'line_truck' && s.units.some(t => t.type === u.type && t.x === u.x && t.y === u.y))
+          mark('架线车', u);
+      }
+      break;
+    case 'level:main-ch5-cross': {
+      const goal = level.goals?.find(g => g.kind === 'escort');
+      if (goal?.kind === 'escort') mark('接线房', { x: goal.zone.x0, y: goal.zone.y0 });
+      target('pilot_light');
+      break;
+    }
+    case 'level:main-ch5-watch':
+      city('A', '守城');
+      target('lead_car');
+      target('depot');
+      break;
+    case 'level:main-ch5-works':
+      city('B', '东城');
+      target('switch_room');
+      break;
+    case 'level:main-ch5-ring':
+      target('marshal');
+      target('command_tower');
+      city('A', '守城');
+      break;
+  }
+  return points;
+}
+
+/** 护送看的是下船后实际占据的格子。两个任务共享同一个终点区。 */
+export function rendezvousTiles(s: GameState): number[] {
+  const level = s.config.level;
+  if (level?.id !== 'level:main-ch5-cross' || s.winner) return [];
+  const goal = level.goals?.find(g => g.kind === 'escort');
+  if (goal?.kind !== 'escort') return [];
+  const { x0, x1, y0, y1 } = goal.zone;
+  const cells: number[] = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cells.push(idxOn(s, EARTH, x, y));
+  return cells;
+}
+
+function mechanizedProgress(s: GameState): string | undefined {
+  const remaining = (type: string) => s.units.filter(u => u.type === type && u.owner === 'B' && u.hp > 0).length;
+  const cityHp = (owner: PlayerId) => s.cities.find(c => c.owner === owner && !c.ruined)?.hp ?? 0;
+  switch (s.config.level?.id) {
+    case 'level:main-ch5-valley': return `架线车已毁 ${2 - remaining('line_truck')}/2 · N4、N10`;
+    case 'level:main-ch5-cross': {
+      if (s.winner === 'A') return '接线房 · 两队会合';
+      const cells = rendezvousTiles(s);
+      const arrived = new Set(s.units.filter(u => u.owner === 'A' && u.hp > 0 &&
+        boardIdOf(u) === EARTH && cells.includes(idxOn(s, EARTH, u.x, u.y))).map(u => baseUnitType(u.type)));
+      const missing = arrived.has('commando') ? '等工程师' : arrived.has('foreman') ? '等突击队' : '工程师＋突击队';
+      return 'K6–M7 · ' + missing;
+    }
+    case 'level:main-ch5-watch': return `守城 ${Math.min(s.round ?? Math.ceil(s.turn / 2), 6)}/6 轮 · 耐久 ${cityHp('A')}`;
+    case 'level:main-ch5-works': return `东城 ${cityHp('B')} · 配电房已拆 ${2 - remaining('switch_room')}/2`;
+    case 'level:main-ch5-ring': return `击毁督战车 或 拆塔 ${2 - remaining('command_tower')}/2`;
+  }
+}
+
 export function levelGoalLine(s: GameState, me: PlayerId = 'A'): string {
   return levelGoalDisplay(s, me).goalLine;
 }
@@ -91,6 +172,7 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     const capture = s.config.level?.guide === 'basics' ? captureStep(s, me) : null;
     segments.push(`目标：${capture?.instruction ?? objective}`);
     if (capture) goalSummary = capture.summary;
+    else if (s.config.level?.id.startsWith('level:main-ch5-')) goalSummary = mechanizedProgress(s);
     else if (s.config.level?.id === 'level:main-ford' || s.config.level?.guide === 'crossing') goalSummary = '全歼敌军 · 保住弓手';
     else if (s.config.level?.id === 'level:containment-02-wax') {
       const turns = s.aiAutoTurns?.[me];

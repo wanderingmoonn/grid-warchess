@@ -1,5 +1,5 @@
 /**
- * 战斗爽感（微顿帧/分级飘字）、战术小地图与全 28 关战役简报覆盖率单元测试。
+ * 战斗爽感（微顿帧/分级飘字）、战术小地图与全关卡战役简报覆盖率单元测试。
  */
 
 import assert from 'node:assert/strict';
@@ -55,13 +55,14 @@ check('大地图小地图阈值判定（<18 隐藏，>=18 显示）', () => {
   assert.equal(shouldShowMinimap(32, 32), true);
 });
 
-check('全 4 章 28 个战役关卡 100% 覆盖指挥官战前简报、肖像与胜负评语', () => {
-  let totalNodes = 0;
+check('所有章节节点都有对应的战前简报、肖像和胜负评语', () => {
+  const ids = new Set<string>();
   for (const ch of CHAPTERS) {
     for (const node of ch.nodes) {
-      totalNodes += 1;
+      ids.add(node.levelId);
       const b = briefingForLevel(node.levelId);
       assert.ok(b, `缺少关卡简报: ${ch.id}/${node.id} (${node.levelId})`);
+      assert.equal(b.levelId, node.levelId);
       assert.ok(b.commander.length >= 2, `缺少指挥官称谓: ${node.levelId}`);
       assert.ok(b.quote.length >= 12, `简报台词过短: ${node.levelId}`);
       assert.ok(b.tip.length >= 8, `战术提点过短: ${node.levelId}`);
@@ -71,8 +72,7 @@ check('全 4 章 28 个战役关卡 100% 覆盖指挥官战前简报、肖像与
       assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'), `肖像 SVG 非法: ${b.theme}`);
     }
   }
-  assert.equal(totalNodes, 28);
-  assert.equal(allCampaignBriefings().length, 28);
+  assert.deepEqual(allCampaignBriefings().map(b => b.levelId).sort(), [...ids].sort());
 });
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);

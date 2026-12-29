@@ -3607,6 +3607,8 @@ export interface GameState {
       defendedCity?: { id: string; owner: PlayerId; initial: number; lowest: number };
       /** 第一次交棒时的全场计数。 */
       waxAtHandover?: number;
+      /** 仅同回合挑战记录指定事件的首次触发。未触发时不存在。 */
+      challengeEvents?: Record<string, { turn: number; seat: PlayerId }>;
     };
   };
   /**

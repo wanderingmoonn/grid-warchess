@@ -70,6 +70,11 @@ import { mainCh4IronRiders } from '../levels/main-ch4-02a-iron-riders.ts';
 import { mainCh4HoldIron } from '../levels/main-ch4-02b-hold-iron.ts';
 import { mainCh4OilPort } from '../levels/main-ch4-03-oil-port.ts';
 import { mainCh4IronDock } from '../levels/main-ch4-04-iron-dock.ts';
+import { mainCh5Seventh } from '../levels/main-ch5-01-seventh.ts';
+import { mainCh5Ferry } from '../levels/main-ch5-02a-ferry.ts';
+import { mainCh5Relief } from '../levels/main-ch5-02b-relief.ts';
+import { mainCh5Works } from '../levels/main-ch5-03-works.ts';
+import { mainCh5Whistle } from '../levels/main-ch5-04-whistle.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
@@ -2814,6 +2819,12 @@ export const LEVELS: LevelDef[] = [
   mainCh4HoldIron,
   mainCh4OilPort,
   mainCh4IronDock,
+  /* 第五章「机械化」 */
+  mainCh5Seventh,
+  mainCh5Ferry,
+  mainCh5Relief,
+  mainCh5Works,
+  mainCh5Whistle,
   /* ── 收容扩展章节（2026-12-17）── */
   containment01Evac,
   containment02Wax,
@@ -3063,6 +3074,12 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const aiTuning = normalizeAiTuning(obj.ai, errors);
   const checkedChallenges = validateLevelChallenges(obj.challenges);
   if (!checkedChallenges.ok) errors.push(checkedChallenges.error);
+  else for (const { title, check } of checkedChallenges.challenges) {
+    if (check?.kind !== 'sameTurnEvents') continue;
+    for (const id of [check.first, check.last]) {
+      if (!events?.some((event) => event.id === id)) errors.push(`「${title}」指定的事件「${id}」不存在`);
+    }
+  }
   const challenges = checkedChallenges.ok && checkedChallenges.challenges.length > 0 ? checkedChallenges.challenges : undefined;
   if (errors.length > 0) return { ok: false, errors };
 
