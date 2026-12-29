@@ -133,6 +133,42 @@
   word-break: break-word;
 }
 
+.field-label.room-history-head,
+.remembered-rooms > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.room-history-head a {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-underline-offset: 3px;
+}
+.remembered-rooms {
+  max-height: min(28vh, 210px);
+  overflow: auto;
+  padding: 0 10px;
+  background: var(--panel-2);
+  border-radius: 9px;
+}
+.remembered-rooms > div {
+  padding: 7px 0;
+}
+.remembered-rooms > div + div {
+  border-top: 1px solid var(--line);
+}
+.remembered-rooms strong {
+  font: 700 var(--fs-md, 16px) monospace;
+  user-select: text;
+  letter-spacing: 0.08em;
+}
+.remembered-rooms span {
+  margin-right: auto;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
 .online-notes {
   margin: 0;
   padding-left: 18px;

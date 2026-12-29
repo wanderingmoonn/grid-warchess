@@ -324,6 +324,19 @@
   font-weight: 600;
   text-underline-offset: 3px;
 }
+.progress-transfer .room-recovery button {
+  margin-top: 8px;
+}
+.progress-transfer .room-numbers {
+  max-height: 28vh;
+  overflow: auto;
+  user-select: text;
+}
+.progress-transfer label {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
 .progress-transfer .transfer-source summary {
   cursor: pointer;
   font-size: var(--fs-sm);

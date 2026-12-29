@@ -1,5 +1,5 @@
 /**
- * WSA1 进度码包括章节记录和远征档案（含进行中的出勤）。
+ * WSA1 进度码包括章节记录和远征档案（含进行中的出勤），可选附带房间号。
  * 普通对局、教学断点、房间凭据和设置分开保存，不进入进度码。
  */
 import {
@@ -16,6 +16,7 @@ import { ROGUE_PROGRESS_KEY, checkedRogueProgress, rogueForTransfer, type RogueP
 import { PROFILE_KEY } from '../core/roguelike/profile.ts';
 import { RUN_KEY } from '../core/roguelike/run-state.ts';
 import { writeImport } from './import-transaction.ts';
+import { addNumberWrites, checkedRoomNumbers, type RoomNumbers } from './room-memory.ts';
 
 /** 整档导出码的前缀与版本（改格式要换这个前缀） */
 export const WHOLE_SAVE_PREFIX = 'WSA1:';
@@ -31,6 +32,8 @@ export interface WholeSaveData {
   progress: ChapterProgress;
   /** 远征搜掠进度，没有就不带 */
   rogue?: WholeSaveRogue;
+  /** 主动勾选后才写入。不得使用 RoomSeat 等带凭据的对象。 */
+  roomNumbers?: RoomNumbers;
 }
 
 /* ── crc32 / base64url（和 storage/rogue.ts 同一套实现，保证两边算法可比）── */
@@ -114,7 +117,9 @@ export function readWholeSave(storage: Storage, now = Date.now()): WholeSaveData
 
 /** 导出成存档码：`WSA1:<base64url>：<crc32>`（中间是英文冒号） */
 export function exportWholeSaveCode(data: WholeSaveData): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const { v, exportedAt, progress, rogue } = data;
+  const roomNumbers = checkedRoomNumbers(data.roomNumbers);
+  const bytes = new TextEncoder().encode(JSON.stringify({ v, exportedAt, progress, rogue, roomNumbers }));
   return `${WHOLE_SAVE_PREFIX}${base64url(bytes)}:${crc32(bytes)}`;
 }
 
@@ -154,8 +159,10 @@ function checkedProgressBundle(raw: Partial<WholeSaveData> | null): WholeSaveDat
   if (!progress) return null;
   const rogue = raw.rogue === undefined ? undefined : checkedRogueProgress(JSON.stringify(raw.rogue));
   if (rogue === null) return null;
+  const roomNumbers = checkedRoomNumbers(raw.roomNumbers);
+  if (raw.roomNumbers !== undefined && !roomNumbers) return null;
   return { v: 1, exportedAt: typeof raw.exportedAt === 'number' ? raw.exportedAt : 0, progress,
-    ...(rogue ? { rogue } : {}) };
+    ...(rogue ? { rogue } : {}), ...(roomNumbers ? { roomNumbers } : {}) };
 }
 
 export function mergeNodeRecords(local: NodeRecord | undefined, incoming: NodeRecord | undefined): NodeRecord {
@@ -284,15 +291,17 @@ export function mergeWholeSaveIntoStorage(
     const validated = checkedProgressBundle(incoming);
     if (!validated) return { ok: false, data: local, reason: '导入内容损坏或版本不支持' };
     const data = restore ? validated : mergeWholeSave(local, validated);
-    const writes = new Map<string, string | null>([
-      [WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local)],
-      [PROGRESS_KEY, JSON.stringify(data.progress)],
-    ]);
+    const writes = new Map<string, string | null>();
+    if (restore || validated.rogue || Object.keys(validated.progress).length) {
+      writes.set(WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local));
+      writes.set(PROGRESS_KEY, JSON.stringify(data.progress));
+    }
     if (restore || validated.rogue) {
       if (data.rogue && !checkedRogueProgress(JSON.stringify(data.rogue)))
         return { ok: false, data: local, reason: '两份远征档案存在冲突，已保留原档' };
       writes.set(ROGUE_PROGRESS_KEY, data.rogue ? JSON.stringify(data.rogue) : null);
     }
+    if (!restore && validated.roomNumbers) addNumberWrites(storage, validated.roomNumbers, writes);
     if (!writeImport(storage, writes)) return { ok: false, data: local, reason: '无法保存，请检查本机存储空间' };
     return { ok: true, data };
   } catch {

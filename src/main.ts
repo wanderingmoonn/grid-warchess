@@ -1383,8 +1383,7 @@ function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
  * 继续某个槽：本机局直接装进棋盘；带房间号的槽先用原席位去「认领」房间。
  *
  *   ① 认领成功（`connectRoom` 拿到服务器最新快照）→ 进房，以服务器为准；
- *   ② 房间没了 / 认领不上（过期、被删、席位令牌失效）→ 提示一句，按槽里
- *      存的那份当本机对局继续，并把房间标记清掉（不然下次还去撞）。
+ *   ② 服务器明确返回房间不存在时才改用本机存档。断网、超时或席位失效时保留原槽。
  *
  * 切槽一律「先写完排队那一局、再换」——`switchSaveSlot` 会做。
  */
@@ -1429,8 +1428,6 @@ async function continueSlot(n: number): Promise<void> {
     toast(`存档槽 ${n} 无法读取（版本不兼容或数据已损坏）`);
     return;
   }
-  if (room) detachRoom();
-  if (replay) exitReplay();
   const roomInfo = info.room;
   if (roomInfo && roomInfo.code) {
     const saved = loadSeat(roomInfo.code);
@@ -1440,9 +1437,15 @@ async function continueSlot(n: number): Promise<void> {
         : roomInfo.spectator
           ? { code: roomInfo.code, seat: 'A' as const, token: '', spectator: true }
           : null;
+    if (!seatHint) {
+      toast(`房间 ${roomInfo.code} 缺少原席位，请到「联机对战 → 我的房间」找回。原槽已保留`);
+      return;
+    }
     try {
       const joined = await connectRoom(roomInfo.code, roomInfo.spectator === true, seatHint);
       if (joined) {
+        if (room) detachRoom();
+        if (replay) exitReplay();
         switchSaveSlot(n, { code: joined.seat.code, seat: joined.seat.seat, ...(joined.seat.spectator ? { spectator: true } : {}) });
         closeTitle?.();
         applyRoom(joined.seat, joined.snapshot);
@@ -1450,12 +1453,15 @@ async function continueSlot(n: number): Promise<void> {
         return;
       }
       toast(`房间 ${roomInfo.code} 已关闭，改用本地存档继续`);
-    } catch {
-      toast(`无法连接房间 ${roomInfo.code}，改用本地存档继续`);
+    } catch (err) {
+      toast(`房间 ${roomInfo.code} 的存档已保留。${err instanceof Error ? err.message : '请稍后重试'}`);
+      return;
     }
     // 房间回不去了：清掉槽上的房间标记，以下按本机对局继续
     rememberSlotRoom(localStorage, n, null);
   }
+  if (room) detachRoom();
+  if (replay) exitReplay();
   switchSaveSlot(n, null);
   closeTitle?.();
   replaceMatchState(stored);

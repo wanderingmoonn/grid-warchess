@@ -1,5 +1,7 @@
 import { BUILD_VERSION } from '../core/build-info.ts';
-import { isBetaChannel } from '../core/channel.ts';
+import { appChannel, isBetaChannel } from '../core/channel.ts';
+import { rememberedRooms } from '../storage/room-memory.ts';
+import { offerRoomRecovery, receiveRooms } from './room-transfer.ts';
 import {
   describeIncoming, describeProgressChange, exportWholeSaveCode, inspectProgressExport,
   loadProgressBackup, mergeWholeSave, mergeWholeSaveIntoStorage, parseWholeSaveCode,
@@ -122,6 +124,13 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
   document.body.append(mask);
   panel.focus({ preventScroll: true });
 
+  if (opts.standalone && location.protocol === 'https:' && new URLSearchParams(location.search).get('rooms') === '1') {
+    title.textContent = '找回联机房间';
+    const home = foot.querySelector('a');
+    if (home) home.href = './?home=1';
+    receiveRooms(body, new URL(transferAddress('http:')));
+    return;
+  }
   if (!restore && location.protocol === 'https:') {
     // Edge 会把旧站超链接自动升级回本页。复制完整地址，让玩家在地址栏明确选择 HTTP。
     const help = document.createElement('details');
@@ -129,9 +138,9 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     help.open = !!opts.standalone && !new URLSearchParams(location.search).has('import');
     const summary = document.createElement('summary');
     summary.tabIndex = 0;
-    summary.textContent = '从 HTTP 旧站找回进度';
+    summary.textContent = '从 HTTP 旧站找回进度或联机房间';
     const guide = document.createElement('p');
-    guide.textContent = 'HTTPS 读不到旧站记录。请用原浏览器的普通窗口，新建标签页，把下方完整地址粘贴到地址栏，直接回车，别选历史建议。看到「HTTP 旧站」再导出。';
+    guide.textContent = '请用原浏览器的普通窗口，新建标签页，把下方完整地址粘贴到地址栏，直接回车，别选历史建议。看到「HTTP 旧站」后可导出进度，或点「找回联机房间」单独取回原席位。';
     const address = document.createElement('input');
     address.type = 'text';
     address.readOnly = true;
@@ -147,7 +156,7 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     help.append(feedback);
     body.append(help);
   }
-  note('包含章节、星级和远征（含已保存的出勤）。普通棋局请从「存档槽」另行导出。房间、聊天和设置不随进度迁移。');
+  note('进度含章节、星级和远征。普通棋局请从「存档槽」导出。文件不含联机席位、聊天和设置。');
   const area = document.createElement('textarea');
   area.rows = 3;
   area.spellcheck = false;
@@ -158,8 +167,13 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
   controls.className = 'transfer-actions';
 
   function showExport() {
+    const rooms = rememberedRooms(localStorage);
+    if (http) offerRoomRecovery(body, new URL(transferAddress('https:')), rooms);
     const { data, warnings, original } = inspectProgressExport(localStorage);
     const stamp = new Date(data.exportedAt).toISOString().replace(/[:.]/g, '-');
+    const withNumbers = () => exportWholeSaveCode({
+      ...data, roomNumbers: { channel: appChannel(), codes: rooms.map(room => room.code) },
+    });
     function offerFile(content: string, name: string) {
       try {
         download(content, name);
@@ -173,6 +187,8 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     if (!hasData(data)) {
       note(original ? '没有通过校验的记录，未生成空进度码。' :
         '此地址未找到章节或远征记录。请核对 HTTP / HTTPS、正式服 / 测试服及浏览器用户。无痕窗口与普通窗口的进度分开保存。', 'transfer-summary');
+      if (rooms.length) button(body, '仅下载房间号（可供观战，请勿公开）', () =>
+        offerFile(withNumbers(), '房间号-' + stamp + '.txt'));
       return;
     }
     const summary = (original ? '仅可导出部分进度 · ' : '') + describeIncoming(data);
@@ -181,9 +197,20 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     area.readOnly = true;
     area.value = code;
     area.onclick = () => area.select();
+    if (rooms.length) {
+      const label = document.createElement('label');
+      const include = document.createElement('input');
+      include.type = 'checkbox';
+      include.onchange = () => {
+        area.value = include.checked ? withNumbers() : code;
+        say('');
+      };
+      label.append(include, ' 同时带上 ' + rooms.length + ' 个房间号（可供观战，请勿公开）');
+      body.append(label);
+    }
     body.append(area, controls);
     button(controls, original ? '下载可用进度' : '下载进度文件', () =>
-      offerFile(code, (original ? '部分进度-' : '游戏进度-') + stamp + '.txt'), true);
+      offerFile(area.value, (original ? '部分进度-' : '游戏进度-') + stamp + '.txt'), true);
     button(controls, '复制进度码', () => copyField(area, copied => {
       say(copied ? '进度码已复制。请到目标页面粘贴并预览。' : '已选中进度码，请手动复制或下载文件。');
     }));
@@ -221,7 +248,13 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
         if (parsed && !parsed.ok) { say(parsed.reason, true); return; }
         const incoming = parsed?.ok ? parsed.data : loadProgressBackup(localStorage);
         if (!incoming) { say('没有可恢复的导入前备份。', true); return; }
-        if (!restore && !hasData(incoming)) { say('这是空进度码，未写入。', true); return; }
+        const numbers = restore ? undefined : incoming.roomNumbers;
+        const sameChannel = numbers?.channel === appChannel();
+        const onlyNumbers = !restore && !hasData(incoming);
+        if (onlyNumbers && !sameChannel) {
+          say(numbers ? '正式服与测试服房间不互通，请在原服导入房间号。' : '这是空进度码，未写入。', true);
+          return;
+        }
         if (blocked(incoming)) { say(busy, true); return; }
         const before = readWholeSave(localStorage);
         const backup = localStorage.getItem(WHOLE_SAVE_BACKUP_KEY);
@@ -229,8 +262,11 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
         const modeHint = restore ? '将恢复到上次导入前，当前进度会另存为备份。'
           : '章节取较好成绩，写入前会备份本机进度。' + (before.rogue && incoming.rogue
             ? '已有基地保留本机装备、委托和当前出勤，同编号兵员只保留一份。' : '');
-        preview.textContent = describeProgressChange(before, after) + '\n' + modeHint +
-          (opts.standalone ? '请先关闭目标站其他游戏页面。' : '');
+        const roomHint = !numbers ? '' : sameChannel
+          ? '附带 ' + numbers.codes.length + ' 个房间号，只补充缺少的号码，不含原席位。'
+          : '正式服与测试服房间不互通，跳过房间号。';
+        preview.textContent = (onlyNumbers ? '' : describeProgressChange(before, after) + '\n' + modeHint +
+          (opts.standalone ? '请先关闭目标站其他游戏页面。' : '') + '\n') + roomHint;
         preview.hidden = false;
         confirm.hidden = false;
         confirm.onclick = () => {
@@ -246,8 +282,9 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
             if (!result.ok) { say(result.reason ?? '进度保存失败，原档已保留。', true); return; }
             invalidate();
             body.replaceChildren(status);
-            say((restore ? '已恢复' : '已合并') + ' · ' + describeIncoming(result.data) + '。请返回游戏核对进度。');
-            opts.onSaved?.();
+            say((onlyNumbers ? '' : (restore ? '已恢复' : '已合并') + ' · ' + describeIncoming(result.data) + '。请返回游戏核对进度。') +
+              (sameChannel ? '房间号见「联机对战 → 我的房间」。原席位请在 HTTP 旧站单独找回。' : ''));
+            if (!onlyNumbers) opts.onSaved?.();
             panel.focus({ preventScroll: true });
           } catch { invalidate(); say(storageHint, true); }
         };
