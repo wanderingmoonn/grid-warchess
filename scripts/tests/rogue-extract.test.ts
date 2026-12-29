@@ -1126,7 +1126,10 @@ test('二期扩展：修真军衔境界联动、E7/E8终局战区级联依赖与
   assert.equal(maxEraForPacks(ap.expansions), ERA8_ZONE.era);
   for (const zone of [ERA6_ZONE, ERA7_ZONE, ERA8_ZONE]) {
     assert.ok(extractZonesFor(ap.expansions).some(z => z.id === zone.id));
-    assert.ok(validateLevel(buildZoneLevel(zone, 21, ap.expansions)).ok, zone.id);
+    const level = buildZoneLevel(zone, 21, ap.expansions);
+    assert.ok(validateLevel(level).ok, zone.id);
+    const board = createMatch({ ...DEFAULT_CONFIG, level, expansionIds: ap.expansions, extractZoneId: zone.id }, 21);
+    assert.equal(board.units.filter(u => u.owner === 'B').length, level.deploy?.B?.length, '多格守军不能因落点冲突被跳过');
   }
   ap.selectedZoneId = ERA8_ZONE.id;
   ap = toggleProfileExpansion(ap, 'pack-contemporary');
