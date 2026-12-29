@@ -7512,8 +7512,10 @@ if (typeof location !== 'undefined' && new URLSearchParams(location.search).has(
       render();
       aiLoopState.running = false;
       aiLoopState.settledCount += 1;
-      // 看门狗第一次 tick 看到「局面签名变了」会把计时器重置成"现在"——这里把签名也
-      // 同步成新局面的，并把上次变动时间拨到 10 秒前（等价于"局面一直没动、已经等了 10s"）。
+      // 看门狗计时器重置只发生一次：把签名同步成新局面的，并把上次变动时间拨到 10 秒前。
+      // 但「模拟卡住」必须真的停住 1.5 秒——若这里直接放行，旧的异步 AI 循环尾巴
+      // （还在跑的 runAiTurn 收尾）会在看门狗第一拍之前把回合交回去，看门狗再也不会补脚。
+      // 所以先暂停再解冻：AI 循环被挡住，真实闹钟照样走 1.5 秒，看门狗到点才动手。
       aiWatchSig = [
         state.turn,
         state.current,
@@ -7522,6 +7524,8 @@ if (typeof location !== 'undefined' && new URLSearchParams(location.search).has(
         state.winner ?? '-',
       ].join('|');
       aiWatchAt = Date.now() - 10000;
+      aiPaused = true;
+      window.setTimeout(() => { aiPaused = false; }, 1600);
       return isAiSide(state, state.current);
     },
   };
