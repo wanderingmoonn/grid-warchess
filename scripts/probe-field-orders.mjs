@@ -15,7 +15,7 @@ import { loadAi } from './probe-unit-tactics.mjs';
 const studies = {
   gate: ['anc_ram', 'near', 'camp', 'far', 'blocked', 'alone'],
   raid: ['thief', 'opportunity', 'flank', 'beside', 'empty', 'armored'],
-  ferry: ['ferry', 'cross', 'bridge', 'empty', 'blocked', 'return', 'landed'],
+  ferry: ['ferry', 'cross', 'bridge', 'empty', 'blocked', 'return', 'landed', 'ambush', 'intact', 'exposed'],
   galleon: ['nv_galleon', 'sea', 'shore', 'bay', 'cargo'],
   bombard: ['nv_battleship', 'shore', 'save', 'alone', 'bay', 'danger'],
   repair: ['nv_repair_ship', 'pair', 'healthy', 'single', 'follow'],
@@ -74,7 +74,17 @@ export function fieldScene(name, level = 'tactic') {
     goal.x = 12;
     if (variant === 'bridge') for (let x = 4; x <= 6; x++) tile(x, 10).bridge = { source: 'map' };
     if (variant === 'blocked' || variant === 'return') fill(7, 0, 7, 19, 'mountain');
-    if (variant === 'return') {
+    if (['ambush', 'intact', 'exposed'].includes(variant)) {
+      // 船靠岸才发现弓手。只在船会沉、岸上的乘员有望存活时冒险卸载。
+      s.players.A.gold = 0;
+      const boat = own(id, 6, 8);
+      boat.moved = true;
+      if (variant !== 'intact') boat.hp = 1;
+      const soldier = own('spearman', 3, 10);
+      s.units.pop();
+      boat.cargo = [{ ...soldier, x: 4, y: 8, hp: variant === 'exposed' ? 1 : soldier.hp }];
+      enemy('archer', 8, 8);
+    } else if (variant === 'return') {
       s.players.A.gold = 0;
       const boat = own(id, 6, 8);
       const soldier = own('spearman', 3, 10);

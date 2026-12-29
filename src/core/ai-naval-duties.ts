@@ -82,6 +82,8 @@ function crossing(ctx: FieldContext, ship: Unit, path: Point[], buying: boolean)
   }).sort((a, b) => distance(a, ship) - distance(b, ship));
   let best: Voyage | undefined;
   let fallback: Voyage | undefined;
+  let rescue: Voyage | undefined;
+  const sinking = loaded && !ship.acted && map.exposure(ship).lethal;
   const homes = s.cities.filter(c => !c.ruined && c.owner === s.current && boardIdOf(c) === EARTH);
   for (const cargo of waiting.slice(0, 4)) {
     let port: Cell = cargo;
@@ -103,8 +105,15 @@ function crossing(ctx: FieldContext, ship: Unit, path: Point[], buying: boolean)
       const vessel = { ...ship, x: sea.x, y: sea.y };
       if (map.exposure(vessel).lethal && !(loaded && !ship.acted && sea.steps === 0)) continue;
       for (const beach of adjacent(s, sea)) {
-        if (unloadProblem(s, vessel, cargo, beach.x, beach.y) ||
-            map.exposure({ ...cargo, ...beach }).damage > 0) continue;
+        if (unloadProblem(s, vessel, cargo, beach.x, beach.y)) continue;
+        const threat = map.exposure({ ...cargo, ...beach });
+        // 揭雾后才看到伏兵。船若已逃不掉，优先把乘员放到能活下来的岸格。
+        // 此例外不参与买船、装人或主动选航线，正常登陆仍要求不受火力覆盖。
+        if (sinking && sea.steps === 0 && !threat.lethal && cargo.hp > 0) {
+          const cost = threat.damage / cargo.hp;
+          if (!rescue || cost < rescue.cost) rescue = { cargo, port, sea, beach, cost };
+        }
+        if (threat.damage > 0) continue;
         const sailTurns = Math.ceil(sea.steps / speed);
         if (loaded) {
           const cost = sailTurns + Math.min(...homes.map(c => distToCity(beach, c))) / landMove;
@@ -124,7 +133,9 @@ function crossing(ctx: FieldContext, ship: Unit, path: Point[], buying: boolean)
       }
     }
   }
-  return best ?? fallback;
+  const trip = best ?? fallback;
+  if (rescue && (!trip || (ship.moved && trip.sea.steps > 0))) return rescue;
+  return trip;
 }
 
 function transportDuty(ctx: FieldContext, ship: Unit, trip: Voyage): Duty {
