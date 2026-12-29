@@ -25,8 +25,8 @@ export function built(type: string, cell: string): DeployUnit {
 export function deadline(id: string, title: string, round: number): LevelChallenge {
   return {
     id, title,
-    desc: `最迟在第 ${round} 轮我方回合内取胜。`,
-    hint: `第 ${round} 轮内获胜`,
+    desc: `${round} 轮内取胜。`,
+    hint: `${round} 轮内获胜`,
     check: { kind: 'maxRounds', max: round },
   };
 }

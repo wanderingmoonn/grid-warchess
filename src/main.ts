@@ -2921,7 +2921,9 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       stars = 0;
     }
   }
-  const objective = openingObjective(state.config.level, seat ?? 'A');
+  // 第五章胜利时直接进入结语，避免把两条可选路线都写成“已达成”。
+  const objective = victory && levelId.startsWith('level:main-ch5-')
+    ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
     chapterTitle: hit?.chapter.title ?? '战役',

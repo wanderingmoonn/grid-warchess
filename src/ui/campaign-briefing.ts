@@ -16,7 +16,7 @@ export interface CampaignBriefing {
   code: string;
   commander: string;
   quote: string;
-  tip: string;
+  tip?: string;
   victoryLine: string;
   defeatLine: string;
 }
@@ -270,50 +270,47 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '谷口电报 · 5-1',
     commander: '斥候',
-    quote: '沉船的油漂到了岸边。油上有两道新车辙，一道向北，一道向南。架线车在 N4 和 N10！',
-    tip: '火箭炮看五格，能打七格。派装甲车去照亮目标，别急着把炮往前推。',
+    quote: '沉船的油漂上了岸。两道新车辙，一道向北，一道向南。',
     victoryLine: '线穿过河床，在对岸分了岔。一队去找接线房，一队回城换防。',
-    defeatLine: '先让装甲车照亮一辆架线车，炮火集中到它熄火为止。坦克可以帮另一边挡枪。',
+    defeatLine: '炮手只看得见五格，炮弹却能落到第七格。',
   },
   'level:main-ch5-cross': {
     levelId: 'level:main-ch5-cross',
     theme: 'mechanized',
     code: '渡口电报 · 5-2a',
     commander: '队长',
-    quote: '那六格是接线房。突击队认得暗号，工程师才接得上线。谁先到，谁就留在里面等另一个。',
-    tip: '一船坐两队，每轮只能装或卸一队。先装工程师，再接突击队。火箭炮先打 L6 机枪，再打 M7 火枪兵。',
+    quote: '突击队认得暗号，接线得靠工程师。',
+    tip: '每船可载两队，每轮只能装或卸一队。',
     victoryLine: '线路里传来两声汽笛。第一声很远，第二声就在工厂里。',
-    defeatLine: '先清北岸。让突击队先下船，替工程师守住接线房。南岸还有两队替补。',
+    defeatLine: '听筒里只剩下河水声。',
   },
   'level:main-ch5-watch': {
     levelId: 'level:main-ch5-watch',
     theme: 'mechanized',
     code: '换防电报 · 5-2b',
     commander: '斥候',
-    quote: '北边一声笛响，南边隔了两轮才应。第五轮，两边会一起动。守完第六轮，接防的人就到了。',
-    tip: '城里补不了坦克和火箭炮。重机枪可以连射，步枪兵守路口，留出机动队去接南路。',
+    quote: '北路已经交火。第三轮南路来兵，第五轮南北夹击。',
     victoryLine: '接防的守军带来一张停产令。签发的城，就在长桥东头。',
-    defeatLine: '前导车冲得最快。用装甲车和重机枪拖住它，别让南路的臼炮架到城边。',
+    defeatLine: '接防队赶到时，城头已换了旗。',
   },
   'level:main-ch5-works': {
     levelId: 'level:main-ch5-works',
     theme: 'mechanized',
     code: '厂区电报 · 5-3',
     commander: '队长',
-    quote: '他们抢下东城，头一道命令却是让两岸的炮厂都停工。我们手里这门炮，打坏了就没了。',
-    tip: '沿长桥直攻 T8。也可让突击队走两侧厂道，拆掉 Q4 和 Q13 的配电房，每处能取回 180 金。',
+    quote: '他们刚拿下东城，头一道命令竟是停工。',
+    tip: '每摧毁一座配电房，获得 180 金。',
     victoryLine: '停产令底下没有签名，只有两座号令塔的呼号。有人从湖那头指挥。',
-    defeatLine: '先在桥上截住对面的坦克。把火箭炮留在后面，城里的军费够另组突击队。',
+    defeatLine: '长桥那头，厂房的灯一盏盏灭了。',
   },
   'level:main-ch5-ring': {
     levelId: 'level:main-ch5-ring',
     theme: 'mechanized',
     code: '湖区电报 · 5-4',
     commander: '斥候',
-    quote: '头一声汽笛响，车里的人把炮口垂下去了。第二声一响，他们又把炮口抬了起来。',
-    tip: '两翼先打重机枪，回头用火箭炮夹击中路督战车。想救车组，就绕湖拆 E6、R6 的号令塔。',
+    quote: '头一声汽笛，炮口垂了下去。第二声，炮口又抬了起来。',
     victoryLine: '斥候从督战车的残骸里取出一卷录音。“另一边最后一间工厂开起来那天，也响过两声汽笛。别让他们再开……”',
-    defeatLine: '督战车一旦靠近就会猛攻城墙。中路先截开道的车，侧翼的坦克和装甲车要一起出发。',
+    defeatLine: '城门失守了。湖上又响了两声汽笛。',
   },
 
   /* ── 无双章节（5 关） ── */
@@ -450,7 +447,7 @@ export function createCampaignBriefingOverlay(host: HTMLElement): BriefingOverla
         </div>
         <p class="cb-quote">“${esc(briefing.quote)}”</p>
         <div class="cb-foot">
-          <span class="cb-tip">战术提点：${esc(briefing.tip)}</span>
+          ${briefing.tip ? `<span class="cb-tip">战术提点：${esc(briefing.tip)}</span>` : ''}
           <button class="btn btn-sm btn-primary cb-go" type="button" data-briefing="dismiss">受命出征</button>
         </div>
       </div>

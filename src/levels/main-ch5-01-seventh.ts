@@ -1,12 +1,13 @@
 /** 5-1　两辆架线车离各自的火箭炮恰好七格。困难保留西侧南北转场的走廊。 */
 import type { LevelDef } from '../core/level.ts';
+import { SEVENTH_OBJECTIVE } from '../core/level-objective.ts';
 import { deadline, place } from './main-ch5-common.ts';
 
 export const mainCh5Seventh: LevelDef = {
   id: 'level:main-ch5-valley',
   version: 1,
   name: '第七格',
-  brief: '击毁南北两辆架线车。装甲车在前面找目标，火箭炮留在后面打。谷口的守军不用清光。',
+  brief: SEVENTH_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-valley',
     name: '第七格',
@@ -57,12 +58,12 @@ export const mainCh5Seventh: LevelDef = {
   challenges: [
     {
       id: 'reserve', title: '南炮回厂',
-      desc: '南谷的火箭炮被调走。仅剩的北炮可以从山脊西边转场。', hint: '只剩北炮',
+      desc: '调走南谷的火箭炮。', hint: '只剩北炮',
       modifier: { removePlayerUnits: [{ type: 'artillery' }] },
     },
     {
       id: 'stay-west', title: '不留车辙',
-      desc: '我方单位移动后不得停在 J 列及以东。最远可停在 I 列。', hint: '最远停在 I 列',
+      desc: '我军移动后不得停在 J 列及以东。', hint: '最远停在 I 列',
       check: { kind: 'avoidEvent', eventId: 'over-line', progress: ['未越过 I 列', '已越线'] },
     },
     deadline('reel', '收线之前', 6),
@@ -74,7 +75,7 @@ export const mainCh5Seventh: LevelDef = {
         { kind: 'challenge', id: 'stay-west' },
         { kind: 'enter', owner: 'A', zone: { x0: 9, y0: 0, x1: 19, y1: 12 } },
       ] },
-      do: [{ kind: 'log', text: '有部队越过 I 列，留下了车辙。仍可完成其余目标。' }],
+      do: [{ kind: 'log', text: '车辙越过了 I 列。' }],
     },
     {
       id: 'silence', when: { kind: 'noUnits', owner: 'B', type: 'line_truck' },

@@ -1,12 +1,13 @@
 /** 5-2b　守住中央城六轮。开局的坦克是现役车，禁造只限新车。两棚失守只影响困难。 */
 import type { LevelDef } from '../core/level.ts';
+import { RELIEF_OBJECTIVE } from '../core/level-objective.ts';
 import { arrival, at, built, place } from './main-ch5-common.ts';
 
 export const mainCh5Relief: LevelDef = {
   id: 'level:main-ch5-watch',
   version: 1,
   name: '换防',
-  brief: '守完六轮。北面先来，南路随后，最后两面夹击。城内停造坦克、火箭炮，步兵和装甲车可补。',
+  brief: RELIEF_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-watch',
     name: '换防',
@@ -74,24 +75,24 @@ export const mainCh5Relief: LevelDef = {
   challenges: [
     {
       id: 'depot', title: '两棚有货',
-      desc: 'F7、J17 的军械棚都要保全。它们没有火力，不能重建。', hint: '保住 F7 和 J17',
+      desc: '保住 F7、J17 两座军械棚。无火力，无法重建。', hint: '保住 F7 和 J17',
       check: { kind: 'avoidEvent', eventId: 'store-lost', progress: ['两棚完好', '已失军械棚'] },
     },
     {
       id: 'one-car', title: '一车两用',
-      desc: '南边的装甲车调离，城中也停造装甲车。可补步枪兵和重机枪组。', hint: '只有一辆装甲车',
+      desc: '调走南路装甲车，城内停造装甲车。', hint: '只有一辆装甲车',
       modifier: { removePlayerUnits: [{ type: 'armoredcar' }], banUnits: ['armoredcar'] },
     },
     {
       id: 'intercept', title: '截断联络',
-      desc: '在第 2 轮我方回合结束前击毁北路的前导车。迟到会引来南路炮兵。', hint: '前两轮击毁前导车',
+      desc: '第 2 轮我方回合结束前击毁前导车，否则南路会有火箭炮增援。', hint: '前两轮击毁前导车',
       check: { kind: 'avoidEvent', eventId: 'contact', progress: ['尚未通联', '已通联'] },
     },
   ],
   events: [
     {
       id: 'store-lost', when: { kind: 'unitDied', owner: 'A', type: 'depot' },
-      do: [{ kind: 'log', text: '军械棚失守。主城还在，继续守住城门。' }],
+      do: [{ kind: 'log', text: '军械棚失守。' }],
     },
     {
       id: 'contact',

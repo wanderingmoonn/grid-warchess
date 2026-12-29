@@ -3286,6 +3286,10 @@ html[data-ui='modern'] .cb-code,
   white-space: nowrap;
 }
 
+.cb-go:only-child {
+  margin-inline-start: auto;
+}
+
 .cb-close {
   position: absolute;
   top: 7px;
