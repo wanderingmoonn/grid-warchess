@@ -13,6 +13,8 @@ import {
   type StarGrade,
 } from './chapter-progress.ts';
 import { ROGUE_PROGRESS_KEY, checkedRogueProgress, rogueForTransfer, type RogueProgress } from './rogue.ts';
+import { PROFILE_KEY } from '../core/roguelike/profile.ts';
+import { RUN_KEY } from '../core/roguelike/run-state.ts';
 import { writeImport } from './import-transaction.ts';
 
 /** 整档导出码的前缀与版本（改格式要换这个前缀） */
@@ -57,13 +59,57 @@ function base64url(bytes: Uint8Array): string {
 
 /* ── 导出 ───────────────────────────────────────────────────────── */
 
-/** 从 localStorage 读当前整份存档（章节进度 + 远征搜掠）；读不到的部分当空。 */
+/** 只取进度键，绝不遍历整个站点。新远征档存在时旧键已经过期。 */
+function progressSource(storage: Storage) {
+  const values = new Map<string, string>();
+  function capture(key: string) {
+    const value = storage.getItem(key);
+    if (value !== null) values.set(key, value);
+  }
+  capture(PROGRESS_KEY);
+  capture(ROGUE_PROGRESS_KEY);
+  if (!values.has(ROGUE_PROGRESS_KEY)) {
+    capture(PROFILE_KEY);
+    capture(RUN_KEY);
+  }
+  return values;
+}
+
+/** 导出可以单独救出校验通过的部分。导入和恢复仍要求本机原件完整可读。 */
+export function inspectProgressExport(storage: Storage, now = Date.now()) {
+  const source = progressSource(storage);
+  const warnings: string[] = [];
+  const data: WholeSaveData = { v: 1, exportedAt: now, progress: {} };
+  const raw = source.get(PROGRESS_KEY);
+  if (raw !== undefined) {
+    try {
+      const records = JSON.parse(raw);
+      if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error();
+      let skipped = 0;
+      for (const [id, rec] of Object.entries(records)) {
+        const valid = checkedChapterProgress({ [id]: rec });
+        if (valid) Object.assign(data.progress, valid);
+        else skipped++;
+      }
+      if (skipped) warnings.push(`有 ${skipped} 关记录未通过校验，未计入进度码。`);
+    } catch {
+      warnings.push('章节记录无法读取，未计入进度码。');
+    }
+  }
+  try {
+    const rogue = rogueForTransfer({ getItem: key => source.get(key) ?? null });
+    if (rogue) data.rogue = rogue;
+  } catch {
+    warnings.push('远征档案未通过校验，未计入进度码。');
+  }
+  const original = warnings.length ? JSON.stringify(Object.fromEntries(source)) : undefined;
+  return { data, warnings, original };
+}
+
 export function readWholeSave(storage: Storage, now = Date.now()): WholeSaveData {
-  const raw = storage.getItem(PROGRESS_KEY);
-  const progress = raw === null ? {} : checkedChapterProgress(JSON.parse(raw));
-  if (!progress) throw new Error('本机章节进度无法完整读取');
-  const rogue = rogueForTransfer(storage);
-  return rogue ? { v: 1, exportedAt: now, progress, rogue } : { v: 1, exportedAt: now, progress };
+  const { data, warnings } = inspectProgressExport(storage, now);
+  if (warnings.length) throw new Error('本机进度无法完整读取，已保留原档');
+  return data;
 }
 
 /** 导出成存档码：`WSA1:<base64url>：<crc32>`（中间是英文冒号） */
@@ -77,7 +123,8 @@ export function parseWholeSaveCode(
   text: string,
 ): { ok: true; data: WholeSaveData } | { ok: false; reason: string } {
   try {
-    const trimmed = text.trim();
+    // 邮件、聊天和手工复制可能给长码加换行。数据本身依然需要通过完整校验。
+    const trimmed = text.replace(/\s+/g, '');
     if (!trimmed.startsWith(WHOLE_SAVE_PREFIX)) {
       return { ok: false, reason: '这不是整份存档码（应以 WSA1: 开头）' };
     }

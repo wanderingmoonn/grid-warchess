@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats } from './support.ts';
 import {
   exportWholeSaveCode,
+  inspectProgressExport,
   parseWholeSaveCode,
   readWholeSave,
   loadProgressBackup,
@@ -173,6 +174,34 @@ export function run() {
     target.setItem(ROGUE_PROGRESS_KEY, '{');
     assert.equal(mergeWholeSaveIntoStorage(target, decoded.data).ok, false);
     assert.equal(target.getItem(ROGUE_PROGRESS_KEY), '{');
+  });
+
+  test('旧装备和委托可以迁移，坏记录只能单独留存，导出不改原档', () => {
+    const source = mem();
+    const profile = base('old', 1);
+    profile.stash = ['composite'];
+    profile.barracks[0].gear = ['lance', null, null];
+    const task = profile.contracts.find(c => c.kind === 'procure');
+    task.reward.exp = 10; // v0.9.189 的已发布档
+    task.accepted = true;
+    task.progress = 1;
+    const raw = JSON.stringify({ profile, run: null });
+    source.setItem(ROGUE_PROGRESS_KEY, raw);
+    const old = parseWholeSaveCode(exportWholeSaveCode(readWholeSave(source)));
+    assert.ok(old.ok);
+    assert.deepEqual(old.data.rogue.profile, parseProfile(JSON.stringify(profile)));
+    assert.equal(source.getItem(ROGUE_PROGRESS_KEY), raw);
+    const chapters = markCleared({}, 'saved', { earnedStars: ['done'] });
+    source.setItem(PROGRESS_KEY, JSON.stringify({ ...chapters, broken: { cleared: false } }));
+    source.setItem(ROGUE_PROGRESS_KEY, '{');
+    source.setItem(slotStorageKey(0), 'private');
+    const partial = inspectProgressExport(source);
+    assert.ok(partial.warnings.length);
+    assert.deepEqual(partial.data.progress, chapters);
+    assert.equal(partial.data.rogue, undefined);
+    assert.equal(JSON.parse(partial.original)[ROGUE_PROGRESS_KEY], source.getItem(ROGUE_PROGRESS_KEY));
+    assert.ok(!partial.original.includes('private'));
+    assert.throws(() => readWholeSave(source));
   });
 
   test('只续未结束的本机局，坏槽和房间不阻挡读档，导入失败保留旧局及增量', () => {

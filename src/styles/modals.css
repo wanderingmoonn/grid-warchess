@@ -285,6 +285,74 @@
   background: var(--panel-2);
 }
 
+/* 游戏内和旧站独立迁移页共用。短屏始终保留操作栏，内容在弹窗内滚动。 */
+.progress-transfer {
+  z-index: 125;
+}
+.progress-transfer .modal:focus {
+  outline: none;
+}
+.progress-transfer .modal-body {
+  gap: 12px;
+}
+.progress-transfer .modal-body > * {
+  flex: none;
+  min-width: 0;
+}
+.progress-transfer p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.progress-transfer .transfer-summary,
+.progress-transfer .transfer-warning,
+.progress-transfer .transfer-help {
+  background: var(--panel-2);
+  border-radius: 9px;
+  padding: 10px 12px;
+  color: var(--text);
+}
+.progress-transfer .transfer-warning {
+  border-left: 4px solid var(--warn);
+}
+.progress-transfer .transfer-help a {
+  display: inline-block;
+  color: var(--text);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.progress-transfer textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 5em;
+  max-height: 28vh;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: 16px/1.4 monospace;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.progress-transfer .transfer-actions {
+  display: flex;
+  gap: 8px;
+}
+.progress-transfer .transfer-actions,
+.progress-transfer .modal-foot {
+  flex-wrap: wrap;
+}
+.progress-transfer [hidden],
+.progress-transfer .transfer-message:empty {
+  display: none;
+}
+
 /* 编辑器底栏：辅助动作（另存为副本 / 重置 / 试玩 / 跑局）居左，保存和关闭居右。
    中间的空格把两组推开，让「保存」永远贴着「关闭」。 */
 .modal-foot-gap {

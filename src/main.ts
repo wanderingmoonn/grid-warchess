@@ -206,7 +206,7 @@ import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type Stor
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { clearedSet, earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
-import { describeIncoming, describeProgressChange, exportWholeSaveCode, loadProgressBackup, mergeWholeSave, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
+import { openProgressTransfer } from './ui/progress-transfer.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode, clearedLevelIds } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -6642,7 +6642,6 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'export-save': {
-      /* 整份存档导出（2026-12-16 用户）：章节进度 + 远征搜掠 → 一个 WSA1 码，复制到剪贴板 */
       exportWholeSaveFlow();
       return;
     }
@@ -9948,6 +9947,17 @@ function kickAiIfNeeded(): void {
   if (isAiSide(state, state.current) && !state.winner) void runAiLoop();
 }
 
+function exportWholeSaveFlow(): void {
+  openProgressTransfer('export');
+}
+
+function importWholeSaveFlow(restore = false): void {
+  openProgressTransfer(restore ? 'restore' : 'import', {
+    inRaid: () => !!activeRogueStage(),
+    onSaved: refreshTitlePreview,
+  });
+}
+
 /**
  * 导入对局：把对方发来的一串文本变成当前这局。
  *
@@ -9955,47 +9965,6 @@ function kickAiIfNeeded(): void {
  * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
  * 换局要重置哪些东西的清单仍只此一份。
  */
-const PROGRESS_SCOPE = '进度码包含章节通关、星级和远征档案（含已保存的出勤）。\n不含普通棋局、教学断点、联机房间、聊天和设置。单局棋盘请在「存档槽」中导出。';
-
-function exportWholeSaveFlow(): void {
-  try {
-    const data = readWholeSave(localStorage);
-    if (!window.confirm(`${PROGRESS_SCOPE}\n\n本机共 ${describeIncoming(data)}。复制进度码？`)) return;
-    const code = exportWholeSaveCode(data);
-    void copyText(code).then(result => {
-      if (result === 'ok') toast('进度码已复制。另一台设备可在「导入进度」中粘贴。');
-      else showManualCopy(code, '章节和远征进度码');
-    });
-  } catch { toast('本机进度无法完整读取，已停止导出。'); }
-}
-
-function importWholeSaveFlow(restore = false): void {
-  try {
-    const text = restore ? null : window.prompt('粘贴章节和远征进度码（WSA1）。确认前不会写入。');
-    if (!restore && !text) return;
-    const parsed = restore ? null : parseWholeSaveCode(text!);
-    if (parsed && !parsed.ok) { toast(`导入失败，${parsed.reason}`); return; }
-    const incoming = parsed?.ok ? parsed.data : loadProgressBackup(localStorage);
-    if (!incoming) { toast('没有可恢复的导入前备份'); return; }
-    const local = readWholeSave(localStorage);
-    if ((restore || incoming.rogue) && activeRogueStage()) {
-      toast('正在出勤，请回到基地后再调整远征进度。');
-      return;
-    }
-    const after = restore ? incoming : mergeWholeSave(local, incoming);
-    const mode = restore ? '恢复到上次导入前，当前进度将另存为备份。'
-      : '章节取较好成绩。已有基地保留本机装备、委托和出勤，重复兵员只计一次。导入前保留一份本机备份。';
-    if (!window.confirm([PROGRESS_SCOPE, describeProgressChange(local, after), mode,
-      restore ? '确认恢复？' : '确认合并？'].join('\n\n'))) return;
-    const fresh = readWholeSave(localStorage, local.exportedAt);
-    if (JSON.stringify(local) !== JSON.stringify(fresh)) { toast('本机进度刚刚变动，请重新预览。'); return; }
-    const result = mergeWholeSaveIntoStorage(localStorage, incoming, Date.now(), restore);
-    if (!result.ok) { toast(result.reason ?? '进度写入失败'); return; }
-    toast(`已${restore ? '恢复' : '合并'}进度 · ${describeIncoming(result.data)}`);
-    refreshTitlePreview();
-  } catch { toast('读取进度失败，请检查存档内容和本机存储。'); }
-}
-
 function importMatchFlow(): void {
   const text = window.prompt('粘贴对方发来的对局内容：');
   if (!text) return;
