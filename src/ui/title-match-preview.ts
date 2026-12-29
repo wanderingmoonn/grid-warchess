@@ -1,3 +1,5 @@
+import { campaignTime } from '../core/campaign-time.ts';
+import { esc } from './level-html.ts';
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { EARTH } from '../core/board.ts';
 import { viewOnBoard, type PlayerView } from '../core/fog.ts';
@@ -75,7 +77,7 @@ export function titleMatchPreview({ viewer, view }: TitleMatchPreview): string {
     if (def) marker(unit.x, unit.y, def.footprint && def.footprint >= 1 ? def.footprint : 1, unit.owner, unitInsignia(unitRole(def)), 'hero-match-unit');
   }
 
-  const turn = Number.isSafeInteger(s.turn) ? `第 ${s.turn} 回合` : '';
+  const turn = Number.isSafeInteger(s.turn) ? esc(campaignTime(s) ?? `第 ${s.turn} 回合`) : '';
   const details = [turn, cropped ? '局部' : ''].filter(Boolean).join(' · ');
   return `<button type="button" class="title-visual title-resume" aria-label="继续上一局${turn ? `，${turn}` : ''}">
     <span class="title-visual-head">

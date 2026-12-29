@@ -1,3 +1,5 @@
+import type { OrderSnapshot } from './unit-orders.ts';
+import { formatBindingParts, formatShortcut, getKeybinding, type ShortcutActionId } from './keybindings.ts';
 import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
@@ -7,6 +9,8 @@ import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
 import { campaignEconomyGold, riverEconomy } from '../core/campaign-economy.ts';
+import { canPreviewDefense, cityBudget, rebuildPreview, type CityBudget } from '../core/campaign-defense.ts';
+import { budgetPanel, spendingHint, defenseCard } from './campaign-choices.ts';
 import { mineGold } from '../core/campaign-mines.ts';
 import { earthW, earthH, earthTiles, coversTile } from '../core/query.ts';
 import { TERRAIN_DEFS, terrainNameOf, terrainPassable, terrainNavigable } from '../core/terrain-defs.ts';
@@ -65,7 +69,7 @@ import {
   rechargeQuote,
   unitDraw,
 } from '../core/armor.ts';
-import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
+import { canProduce, isProducer, produceEveryTurns, productionEraFor } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
@@ -108,6 +112,7 @@ import {
   effectiveRange,
   effectiveStats,
   elementOf,
+  heroBlocked,
   maxHpOf, 
   hasQuit,
   isEliminated,
@@ -117,6 +122,7 @@ import {
   ordersOf,
   produceAt,
   recruitResCost,
+  productionQuote,
   recruitSpawnCells,
   rebuildCost,
   rebuiltCityHp,
@@ -175,6 +181,11 @@ export interface StarPanelInfo {
 }
 
 export interface PanelInput {
+  /** null 表示当前不可下令。独立面板未提供快照时由本方视图计算。 */
+  orders?: OrderSnapshot | null;
+  /** 与棋盘共用的孵化提示，不能从裁剪过的可见单位反推落点。 */
+  eggHint?: { title: string; hint: string };
+  reliefHint?: string;
   rogueUnit?: RosterUnit;
   view: PlayerView;
   /**
@@ -520,7 +531,7 @@ function updateTextInPlace(node: Element, html: string): boolean {
     }
     /*
      * 文字：只在**没有子元素**的节点上比。有子元素的节点，文字由它的孩子负责
-     * （比如 `<button><span>结束回合</span><span>剩 1</span></button>` 里
+     * （比如 `<button><span>结束回合</span><span>待命 1</span></button>` 里
      * button 自己那段空白不算数），直接跳过。
      */
     if (newKids.length === 0) {
@@ -813,27 +824,36 @@ function resourceTooltip(id: ResourceId, amount: number, perTurn: number): strin
   return `${name}：当前 ${amount}${rate}${def?.summary ? `。${def.summary}` : ''}`;
 }
 
+function countReady(s: GameState, me: PlayerId, orders: PanelInput['orders']): number {
+  return orders === undefined ? readyUnits(s, me).length : orders?.all.length ?? 0;
+}
+
 export function battleStatusShell(): string {
-  return `<button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="点击定位下一个可行动单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
+  return `<div class="order-pill" hidden>
+    <button type="button" class="ready-pill" data-act="focus-ready" data-ref="battle-ready" title="定位下一个待命单位" hidden>${uiIcon('ready')}<span data-ref="battle-ready-text"></span></button>
+    <button type="button" class="ready-pill order-filter" data-act="idle-menu" aria-label="筛选待命部队" title="筛选待命部队" aria-haspopup="dialog" aria-controls="idle-menu"><span>筛选</span>${uiIcon('chevron')}</button>
+  </div>
   <div class="battle-status-amounts" role="group" aria-label="本方资源">
     <div class="battle-status-stat">${uiIcon('gold', 'stat-ico stat-ico-gold')}<span>金币</span><b data-ref="battle-gold"></b></div>
     <div class="battle-status-extra" data-ref="battle-extra" hidden></div>
     <div class="battle-status-stat" data-ref="battle-income-stat">${uiIcon('income', 'stat-ico stat-ico-income')}<span>每回合</span><b data-ref="battle-income"></b></div>
     <span class="battle-mine-count" data-ref="battle-mines" hidden></span>
   </div>
-  <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
+  <button type="button" class="btn btn-sm btn-ghost-hud" data-ref="battle-undo" aria-label="撤回一步" title="撤回一步，仅本回合${getKeybinding('undo') ? `（${formatShortcut('undo')}）` : ''}" disabled>${uiIcon('undo')}<span>撤回</span></button>`;
 }
 
-export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean): void {
+export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId | null, canUndo: boolean, orders?: OrderSnapshot | null): void {
   root.hidden = me === null;
   const undo = root.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]')!;
   const readyBtn = root.querySelector<HTMLButtonElement>('[data-ref="battle-ready"]');
+  const orderPill = root.querySelector<HTMLElement>('.order-pill');
   const readyText = root.querySelector<HTMLElement>('[data-ref="battle-ready-text"]');
   const extraEl = root.querySelector<HTMLElement>('[data-ref="battle-extra"]');
   if (me === null) {
     delete undo.dataset.act;
     undo.disabled = true;
     if (readyBtn) readyBtn.hidden = true;
+    if (orderPill) orderPill.hidden = true;
     if (extraEl) {
       extraEl.hidden = true;
       if (battleExtraSigs.get(extraEl) !== '') {
@@ -882,9 +902,10 @@ export function updateBattleStatus(root: HTMLElement, s: GameState, me: PlayerId
   if (undo.disabled === canUndo) undo.disabled = !canUndo;
   if (readyBtn && readyText) {
     const myTurnNow = s.current === me && !s.winner;
-    const readyCount = myTurnNow ? readyUnits(s, me).length : 0;
-    readyBtn.hidden = readyCount <= 0;
-    const txt = `${readyCount} 可动`;
+    const readyCount = myTurnNow ? countReady(s, me, orders) : 0;
+    readyBtn.hidden = !myTurnNow || (!readyCount && !orders?.held.length);
+    if (orderPill) orderPill.hidden = readyBtn.hidden;
+    const txt = `待命 ${readyCount}`;
     if (readyText.textContent !== txt) readyText.textContent = txt;
   }
 }
@@ -1005,15 +1026,12 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   // 不写在最上面的话，玩家会以为点了没反应。
   const egg = s.pendingEgg;
   const eggMine = !!egg && !readOnly && egg.owner === me && s.current === me;
+  const hatch = eggMine ? input.eggHint : undefined;
   const eggBanner = !egg
     ? ''
-    : `<div class="card" style="border-color:#c9a227">
-         <div class="card-title">${eggMine ? '选一格孵化' : '蛋在等着'}</div>
-         <div class="hint">${
-           eggMine
-             ? `不死鸟的蛋落在 ${String.fromCharCode(65 + egg.x)}${egg.y + 1} 附近。点棋盘上的橙格放它，孵化后带 ${Math.round(egg.hpRatio * 100)}% 生命。`
-             : `${s.players[egg.owner].name} 手里还有一枚没孵化的蛋。`
-         }</div>
+    : `<div class="card card-egg" style="border-color:#c9a227">
+         <div class="card-title">${hatch?.title ?? '蛋在等着'}</div>
+         <div class="hint">${hatch?.hint ?? `${escapeHtml(s.players[egg.owner].name)} 手里还有一枚没孵化的蛋。`}</div>
        </div>`;
 
   /* 2026-12-20 R2 / B 步：expansionIds 里可能有子条目 id（如 bloodbath），名字走 expansionNameOf */
@@ -1181,7 +1199,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                }
              </button>`
           : (() => {
-              const readyLeft = myTurn && !spectator && !s.winner ? readyUnits(s, me).length : 0;
+              const readyLeft = myTurn && !spectator && !s.winner ? countReady(s, me, input.orders) : 0;
               return `<button class="btn btn-primary btn-block end-turn-btn" data-act="end-turn" ${myTurn ? '' : 'disabled'}>
                <span>${
                  myTurn
@@ -1193,7 +1211,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
                      : quit
                        ? '你已认输 · 只能看'
                        : s.winner ? '对局已结束' : escapeHtml(input.roomStatus ?? '等待对方行动中')
-               }</span>${readyLeft > 0 ? `<span class="end-turn-badge" title="尚有 ${readyLeft} 个单位本回合可行动">剩 ${readyLeft}</span>` : ''}
+               }</span>${readyLeft > 0 || input.orders?.held.length ? `<span class="end-turn-badge" title="待命数不含本轮留守的单位">待命 ${readyLeft}</span>` : ''}
              </button>`;
             })()
       }
@@ -1839,7 +1857,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
 }
 
 /**
- * 单位「基础信息」页：抬头、可移动 / 可攻击徽章、血条、状态行、
+ * 单位「基础信息」页：抬头、移动和攻击余量、血条、状态行、
  * 属性网格；后来又把攻击预览、当前属性、驻守金矿、扩展块、可建造、说明、
  * 进阶操作、单位管理挪了回来。「动作」页只剩技能、单位动作、搭载、货舱。
  */
@@ -1854,6 +1872,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const mine = !readOnly && selectedUnit.owner === me;
   const bounty = spectator ? 0 : musouBountyFor(s, me, selectedUnit);
   const readyToMove = canMove(selectedUnit) && movePower(s, selectedUnit) > 0 && !underConstruction(selectedUnit);
+  const held = input.orders?.held.some(u => u.id === selectedUnit.id);
+  const canHold = held || input.orders?.all.some(u => u.id === selectedUnit.id);
   const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
   const refund = disbandRefundOf(s, selectedUnit);
   const canDisband = !spectator && selectedUnit.owner === me && myTurn;
@@ -1915,10 +1935,12 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
         : `${
             customLines.length > 0 ? `<div class="unit-notes ext">${extLines}</div>` : ''
           }${notes.length > 0 ? `<div class="unit-notes" style="margin-top: 8px">${noteLines}</div>` : ''}`);
+  const budget = buildables.length && mine && myTurn && defenseEnabled(input) ? cityBudget(view, me) : undefined;
   const buildBlock =
     buildables.length === 0 || !mine
       ? ''
       : `<div class="card-title" style="margin-top:14px">可建造 <span class="hint">${buildables.length} 种</span></div>
+         ${budgetPanel(budget)}
          ${groupBuilds(buildables.map((b) => b.id))
            .map(
              (g) => `<div class="recruit-group">
@@ -1944,7 +1966,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                        .map((t) => terrainNameOf(t))
                        .join('/')}`
                    : b.autoAttack
-                     ? `反应射击 ${b.range} 格`
+                     ? `反应射击 · 基础射程 ${b.range} 格`
                      : b.incomeByTerrain || b.income || b.yield
                        ? `产出 ${yieldShort(b)}`
                        : '工事') + (siteNeed ? ` · ${siteNeed}` : '');
@@ -1962,7 +1984,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                + (costMult > 1.001 ? ` · 本局涨价 ×${costMult.toFixed(2).replace(/\.?0+$/, '')}` : '');
              return `<button class="recruit-btn" data-act="build" data-type="${b.id}" ${dis ? 'disabled' : ''}>
                <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${b.short}</span>
-               <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span></span>
+               <span class="meta"><b>${b.name}</b><span>${unitStatLine(b)} · ${tagLine}</span>${!dis ? spendingHint(budget, price.gold ?? 0) : ''}</span>
                <span class="price">${costLabel(price)}</span>
              </button>`;
            })
@@ -1981,7 +2003,12 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
     else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
     else {
       status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
-      status.push(readyToAttack ? `可攻击 · 剩 ${attacksLeftOf(s, selectedUnit)} 次` : isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+      if (readyToAttack) {
+        const left = attacksLeftOf(s, selectedUnit);
+        status.push(left === attacksPerTurn(s, selectedUnit) ? `攻击未用 · ${left} 次` : `攻击剩余 · ${left} 次`);
+        if (input.combatTargetCount !== undefined) status.push(input.combatTargetCount ? `当前有目标 · ${input.combatTargetCount}` : '当前无目标');
+      } else status.push(isArmed(s, selectedUnit) ? '攻击已用' : '无攻击能力');
+      if (held) status.push('本轮留守');
     }
   } else {
     if (selectedUnit.owner !== me) {
@@ -2057,7 +2084,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       </div>
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
-          const ready = label.startsWith('可移动') || label.startsWith('可攻击');
+          const ready = label.startsWith('可移动') || label.startsWith('当前有目标');
           return `<span${ready ? ' class="is-ready"' : ''}>${label}</span>`;
         })
         .join('')}</div>
@@ -2066,11 +2093,14 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       ${stealthRow(s, selectedUnit, me)}
       ${floorDropsHtml(s, input.activeBoard ?? 'earth', (input.selectedUnitTile ?? selectedUnit).x, (input.selectedUnitTile ?? selectedUnit).y, me, input, true)}
       ${mine && myTurn && input.combatInspectMode ? '<p class="unit-next-action">选择红框目标</p>' : ''}
-      ${mine && myTurn ? rebuildButton(s, selectedUnit) : ''}
+      ${mine && myTurn && input.reliefHint ? `<p class="unit-next-action">${escapeHtml(input.reliefHint)}</p>` : ''}
+      ${mine && myTurn ? rebuildButton(input, selectedUnit) : ''}
       ${mine && myTurn ? evolveButtons(s, selectedUnit) : ''}
       ${mine && myTurn && isArmed(s, selectedUnit) ? `<button class="btn btn-sm btn-block combat-aim-btn" data-act="combat-aim"
         aria-pressed="${input.combatInspectMode === true}" ${readyToAttack && (input.combatTargetCount ?? 1) > 0 ? '' : 'disabled'}>
-        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : readyToAttack && input.combatTargetCount === 0 ? '无可攻击目标' : '攻击预览'}</span></button>` : ''}
+        ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : '攻击预览'}</span></button>` : ''}
+      ${mine && myTurn && canHold ? `<button type="button" class="btn btn-sm btn-block unit-hold" data-act="idle-hold"
+        aria-pressed="${!!held}" title="留守只跳过本轮轮巡，仍可手动操作">${uiIcon('flag')} ${held ? '解除留守' : '本轮留守'}</button>` : ''}
       ${
         underCamp
           ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">
@@ -2591,7 +2621,15 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         ? input.opsHtml
         : input.replay
         ? `<div class="hint">
-      <kbd>←</kbd> <kbd>→</kbd> 逐步回放，<kbd>空格</kbd> 播放 / 暂停。<br />
+      ${(() => {
+        const renderKbd = (id: ShortcutActionId): string => {
+          const b = getKeybinding(id);
+          if (!b) return '<kbd>未绑定</kbd>';
+          if (b.code === 'Space' && !b.ctrl && !b.alt && !b.shift) return '<kbd>空格</kbd>';
+          return formatBindingParts(b).map((part) => `<kbd>${part}</kbd>`).join('+');
+        };
+        return `${renderKbd('replayPrev')} ${renderKbd('replayNext')} 逐步回放，${renderKbd('replayToggle')} 播放 / 暂停。`;
+      })()}<br />
       拖动进度条定位；<kbd>Home</kbd> / <kbd>End</kbd> 跳至首尾。<br />
       点单位或城市查看当时属性；「退出复盘」返回对局。
     </div>`
@@ -2648,16 +2686,25 @@ function evolveButtons(s: GameState, unit: Unit): string {
   </div>`;
 }
 
-function rebuildButton(s: GameState, unit: Unit, site?: City): string {
+function defenseEnabled(input: PanelInput): boolean {
+  return !input.spectator && !input.replay && !input.commander && canPreviewDefense(input.view.state, input.me) &&
+    (input.activeBoard ?? EARTH) === EARTH;
+}
+
+function rebuildButton(input: PanelInput, unit: Unit, site?: City): string {
+  const s = input.view.state;
   const city = site ?? s.cities.find((entry) =>
     entry.ruined && entry.owner === null && boardIdOf(entry) === boardIdOf(unit) &&
     distBetweenUnits(s, entry, unit) === 0);
   if (!city) return '';
-  const cost = rebuildCost(city, s.config.freeRebuild === true);
+  const estimate = defenseEnabled(input);
+  const preview = estimate ? rebuildPreview(input.view, unit.owner, city) : undefined;
+  const cost = preview?.cost ?? rebuildCost(city, s.config.freeRebuild === true);
   const problem = rebuildProblem(s, unit, city);
-  return `<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
+  const hint = preview ? defenseCard(preview) : estimate ? '<div class="hint">城址未看清，重建预估 ？</div>' : '';
+  return `${hint}<button class="btn btn-sm btn-block" data-act="rebuild-city" data-unit="${escapeHtml(unit.id)}"
     data-city="${escapeHtml(city.id)}"${problem ? ' disabled title="' + escapeHtml(problem) + '"' : ''}>
-    重建 · ${cost} 金</button>${s.config.campaignV2 || s.config.fortifiedRebuild
+    重建 · ${cost} 金</button>${!estimate && (s.config.campaignV2 || s.config.fortifiedRebuild)
       ? `<div class="hint">重建后耐久 ${rebuiltCityHp(s, city, unit.owner)}/${city.maxHp}</div>`
       : ''}`;
 }
@@ -2718,11 +2765,13 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     const residents = myTurn && !input.spectator && !input.replay ? s.units.filter((unit) =>
       unit.owner === me && boardIdOf(unit) === boardIdOf(city) && distBetweenUnits(s, unit, city) === 0) : [];
     const resident = residents.find((unit) => rebuildProblem(s, unit, city) === null) ?? residents[0];
+    const estimate = !resident && myTurn && defenseEnabled(input);
+    const preview = estimate ? rebuildPreview(view, me, city) : undefined;
     return `<div class="unit-head"><div class="city-head-copy">
       <div class="unit-title">中立废墟 ${cityName(city)}</div>
       <div class="unit-sub">${eraDef(city.era).name}</div>
     </div></div>
-    ${resident ? rebuildButton(s, resident, city) : `<div class="hint">陆军入驻后可重建。${(s.config.campaignV2 || s.config.fortifiedRebuild) && !input.spectator && !input.replay
+    ${resident ? rebuildButton(input, resident, city) : `<div class="hint">陆军入驻后可重建。${preview ? defenseCard(preview) : estimate ? '城址未看清，重建预估 ？' : (s.config.campaignV2 || s.config.fortifiedRebuild) && !input.spectator && !input.replay
       ? `我方重建后耐久 ${rebuiltCityHp(s, city, me)}/${city.maxHp}。` : ''}</div>`}`;
   }
 
@@ -2805,6 +2854,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
   const upgradeCost = upgradeTarget ? upgradeTarget.cost : null;
   const nextEra = upgradeTarget ? upgradeTarget.era : null;
   const nextDefense = nextEra ? cityDefenseAfterUpgrade(city, nextEra) : null;
+  const budget = mine && myTurn && defenseEnabled(input) ? cityBudget(view, me, city) : undefined;
+  const upgraded = budget && nextDefense && upgradeCost !== null && gold >= upgradeCost
+    ? cityBudget(view, me, city, { ...city, ...nextDefense }) : undefined;
 
   // 城里只产"能被派出去的单位"，建筑要用建造单位去盖。
   // 两个判据都问 core/draft：选卡模式下"名单外的造不了"和"旧兵照样能造"
@@ -2874,7 +2926,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     return recruitButton(s, me, def, disabled, extra, ordering ? 'order' : 'recruit', city.id, {
       kind: 'city',
       city,
-    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '');
+    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '', budget);
   };
 
   const q = (input.recruitQuery ?? '').trim();
@@ -2937,6 +2989,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
             } ${ordering ? (queueFull ? 'disabled' : '') : !myTurn || gold < upgradeCost ? 'disabled' : ''}>
              <span class="upgrade-main">
                <b>${defenseOnly ? '提前' : ''}升级到「${nextEra.name}」</b>
+               ${spendingHint(upgraded, upgradeCost)}
                <span>耐久 ${city.maxHp} → ${nextDefense.maxHp} · 护甲 ${city.armor} → ${nextDefense.armor}${cityIncome > 0 ? ` · 收入 ${cityIncome} → ${nextEra.cityIncome}` : ''}</span>
              </span>
              <span class="price">${upgradeCost}</span>
@@ -2979,6 +3032,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
       <div class="info-row${defenseOnly ? '' : ' stat-wide'}"><span class="stat-lbl">${defenseOnly ? '城防修复' : '驻军休整'}</span><b>${regenText}</b></div>
     </div>
     ${reviveBlock}
+    ${budgetPanel(budget)}
     ${upgradeBlock}
     ${
       defenseOnly
@@ -3167,6 +3221,7 @@ function yieldShort(def: UnitTypeDef): string {
  */
 function buildListFor(s: GameState, def: UnitTypeDef, seat: PlayerId): BuildList {
   return buildListOf(def, {
+    context: { state: s, owner: seat },
     nameOf: (id) => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id,
     /*
      * 两层过滤，缺一个就会"看得到、点不动"：
@@ -3203,24 +3258,23 @@ function recruitButton(
   /** 从哪儿造：定价要和 doRecruit 同源（宗门里招修士收灵石，城里收金币） */
   source?: ProduceSource,
   disabledReason = '',
+  budget?: CityBudget,
 ): string {
-  const price = recruitResCost(s, me, def, source);
-  // 英雄的价钱是"造价 + 首次解锁费"，按钮上必须显示合计：
-  // 看到 300 金的按钮却扣了 450，玩家只会觉得算错了。
-  const unlockFee =
-    def.hero === true && !(s.unlocked?.[me] ?? []).includes(def.id) ? (def.unlockCost ?? 0) : 0;
-  const aliveHere = def.hero === true && s.units.some((u) => u.owner === me && u.type === def.id);
-  const payCost = unlockFee > 0 ? { ...price, gold: (price.gold ?? 0) + unlockFee } : price;
+  const { total: payCost, unlockFee } = productionQuote(s, me, def, source);
+  const heroReason = heroBlocked(s, me, def);
+  const aliveHere = heroReason !== null;
   // 下单模式下不看"现在够不够钱"：钱是 AI 执行那一回合才花的，
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
   const blocked =
     mode === 'order' ? disabled || aliveHere : disabled || aliveHere || !canPay(s.players[me], payCost);
+  const priceGold = payCost.gold ?? 0;
+  const estimate = !blocked ? spendingHint(budget, priceGold, true) : '';
   const missing = Object.fromEntries(
     Object.entries(payCost).map(([resource, amount]) => [resource, Math.max(0, (amount ?? 0) - (
       resource === 'gold' ? s.players[me].gold : s.players[me].res?.[resource] ?? 0
     ))]).filter(([, amount]) => Number(amount) > 0),
   );
-  const reason = !blocked ? '' : aliveHere ? '场上已有该英雄'
+  const reason = !blocked ? '' : aliveHere ? (heroReason ?? '场上已有该英雄')
     : disabled ? disabledReason || extra.replace(/^ · /, '') || '当前无法生产'
     : `还缺 ${costLabel(missing)}`;
   const tag = aliveHere ? ' · 场上已有' : unlockFee > 0 ? ` · 解锁 ${unlockFee}` : '';
@@ -3246,6 +3300,7 @@ function recruitButton(
   const tip = `<span class="hover-tip" hidden>
       <span class="tip-title"><b>${escapeHtml(def.name)}</b><i>${escapeHtml(CATEGORY_NAME[def.category] ?? '')}</i></span>
       <span class="tip-row">${escapeHtml(detail)}</span>
+      ${estimate}
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
   const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
@@ -3260,12 +3315,13 @@ function recruitButton(
       <span class="price">${costLabel(payCost)}</span>
     </span>
     ${microStats}
+    ${!blocked ? spendingHint(budget, priceGold) : ''}
     <span class="meta">
       <span>${escapeHtml(role)}${extra}</span>
       ${reason ? `<span class="recruit-reason">${escapeHtml(reason)}</span>` : ''}
     </span>
   </button>
-  ${panelFold(`recruit-${site}-${def.id}`, '详情', `<div class="recruit-spec">${escapeHtml(detail)}</div>${builds.names.length > 0 ? `<div class="hint">可建造：${escapeHtml(builds.names.join('、'))}</div>` : ''}`, false, 'recruit-fold', `${def.name}：属性与能力`)}
+  ${panelFold(`recruit-${site}-${def.id}`, '详情', `<div class="recruit-spec">${escapeHtml(detail)}</div>${estimate}${builds.names.length > 0 ? `<div class="hint">可建造：${escapeHtml(builds.names.join('、'))}</div>` : ''}`, false, 'recruit-fold', `${def.name}：属性与能力`)}
   </div>`;
 }
 
@@ -3296,6 +3352,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
   // 同城市面板：指挥官模式里军营也是"我的"，产兵列表照常显示，点下去是排进队列
   const ordering = input.commander === true;
   const mine = input.spectator !== true && camp.owner === me;
+  const budget = mine && myTurn && defenseEnabled(input) ? cityBudget(view, me) : undefined;
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
   const ratio = camp.hp / def.maxHp;
 
@@ -3341,7 +3398,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
       canProduce(def, d).ok &&
       // 档位与选卡：这一档本来就造不到的，不进"还造不出来"那一堆
       // （否则一座空白名单的军营会把整张兵种表都灰着列出来）
-      eraWindowOk(s, d, era) &&
+      eraWindowOk(s, d, productionEraFor(def, d.id, s, camp.owner)) &&
       canUseType(s, camp.owner, d.id),
   );
   const verdictOf = (d: UnitTypeDef) => produceAt(s, { kind: 'camp', camp }, d);
@@ -3381,6 +3438,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
             ordering ? 'order' : 'recruit',
             camp.id,
             { kind: 'camp', camp },
+            '', budget,
           );
         }),
         { key, open: folds.has(key), limit: foldLimit(shown.length), noun: '种' },
@@ -3446,12 +3504,12 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
     <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
     ${
-      // 不还手的产兵建筑（宗门大殿：枪口 0）就别写"1 格内每回合 0 点"了
-      def.atk > 0
-        ? `<div class="info-row"><span>反应射击</span><b>${def.range} 格内进入即打，每发 ${def.atk} 点</b></div>`
+      def.autoAttack
+        ? `<div class="info-row"><span>反应射击</span><b>基础射程 ${def.range} 格，按手动攻击判定</b></div>`
         : ''
     }
     <div class="info-row"><span>时代</span><b>${supplyLine}</b></div>
+    ${budgetPanel(budget)}
     ${
       mine
         ? `<div class="card-title" style="margin-top:14px">${
@@ -3638,6 +3696,7 @@ export interface TopbarState {
    * 没有就按行动序号除以席位数量粗算一个（老调用方/测试兼容，和 save-migrate
    * 补老档的公式一致）。
    */
+  campaign?: boolean;
   round?: number;
   /** 这一局几个席位（没传 round 时用行动序号反推回合数用）；不传按 2 算 */
   seats?: number;
@@ -3792,6 +3851,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     Math.max(1, Math.ceil(s.turn / Math.max(1, s.seats ?? 2)));
   const sig = [
     roundNo,
+    s.campaign ? 1 : 0,
     s.turn,
     s.current,
     s.currentName,
@@ -3826,21 +3886,26 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
   const ref = (name: string) => root.querySelector<HTMLElement>(`[data-ref="${name}"]`);
 
   const turn = ref('turn');
-  if (turn) turn.textContent = `第 ${roundNo} 回合`;
+  if (turn) {
+    turn.textContent = '第 ' + roundNo + (s.campaign ? ' 轮' : ' 回合');
+    const chip = turn.closest('.turn-chip');
+    if (chip) chip.setAttribute('aria-label', turn.textContent + ' · ' + s.currentName);
+  }
 
   const dot = ref('dot');
   if (dot) dot.className = `side-dot ${s.current.toLowerCase()}`;
 
   const who = ref('who');
   if (who) {
+    const side = s.campaign ? s.currentName + ' · ' : '';
     who.textContent = s.replay
-      ? s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图'
+      ? side + (s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图')
       : s.god
         ? '上帝模式 · 全图'
         : s.spectator
-          ? '观战 · 全图'
-          : s.roomStatus ?? (s.waitingForPeer
-            ? '等待对方提交'
+          ? side + '观战 · 全图'
+          : s.roomStatus ? side + s.roomStatus : (s.waitingForPeer
+            ? side + '等待对方提交'
             : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : ''));
   }
 

@@ -22,7 +22,9 @@
  * 重不出来的只有两种：选卡模式（池子是当场 BP 出来的）和自定义兵种（只在本机）。
  * 这两种会带上一条 `warning`，并在文件名旁边显示——**不能让玩家以为它是准的**。
  */
-import { applyAction } from './rules.ts';
+import { applyAction, cityInSightOf, isActiveCity } from './rules.ts';
+import { campaignTime } from './campaign-time.ts';
+import { gridLabel } from './grid-label.ts';
 import { createMatch, expansionUnitsFor } from './setup.ts';
 import { expansionById, restoreArmorPrerequisite } from './expansions.ts';
 import { UNIT_TYPES } from './config.ts';
@@ -77,8 +79,16 @@ export interface ReplayMeta {
   actionsDropped: number;
 }
 
+export interface ReplayMarker {
+  kind: 'upgrade' | 'siege' | 'loss' | 'rebuild';
+  cityId?: string;
+  step: number;
+  label: string;
+}
+
 export interface ReplaySession {
   meta: ReplayMeta;
+  markers?: ReplayMarker[];
   actions: Action[];
   /** 真的被引擎接受的动作数。小于 actions.length 就是中途对不上了 */
   applied: number;
@@ -222,7 +232,7 @@ function configForReplaySetup(config: MatchConfig): MatchConfig {
  * 会把动作序列**完整走一遍**（这是唯一能知道"走到第几步对不上"的办法），
  * 途中只留每 `KEYFRAME_EVERY` 步一份完整状态，其余现算。
  */
-export function buildReplay(report: ReplayReport): ReplayBuild {
+export function buildReplay(report: ReplayReport, viewer?: PlayerId): ReplayBuild {
   const actions = report.actions ?? [];
   if (actions.length === 0) return { ok: false, reason: '这份数据里没有动作序列。' };
 
@@ -239,7 +249,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
    * 带 `initial` 时直接从那一步开始走，`config` 只用来显示和兜底。
    */
   if (report.initial) {
-    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy');
+    const saved = decodeGameState(report.initial, config.facilityRules ?? 'legacy', 'replay');
     if (!saved) return { ok: false, reason: '这份复盘的开局快照缺失或格式有误。' };
     initial = saved;
   } else {
@@ -280,6 +290,27 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
 
   let applied = 0;
   let stopReason: string | null = null;
+  const markers: ReplayMarker[] = [];
+  const marked = new Set<ReplayMarker['kind']>();
+  const campaign = !!campaignTime(initial);
+  // 直接复用建关键帧时的前后状态。只给成功动作做标记，受限回看不透露雾外战况。
+  function markCities(before: GameState, after: GameState, action: Action, step: number) {
+    for (let i = 0; i < before.cities.length; i++) {
+      const city = before.cities[i]!;
+      const next = after.cities[i]?.id === city.id ? after.cities[i] : after.cities.find(c => c.id === city.id);
+      if (!next) continue;
+      const mark = (kind: ReplayMarker['kind']) => {
+        if (marked.has(kind)) return;
+        if (viewer && city.owner !== viewer && next.owner !== viewer && !cityInSightOf(before, viewer, city)) return;
+        markers.push({ kind, step, cityId: city.id, label: campaignTime(before) + ' · ' + gridLabel(city.x, city.y) });
+        marked.add(kind);
+      };
+      if (action.type === 'UPGRADE' && action.cityId === city.id && next.era > city.era) mark('upgrade');
+      if (action.type === 'SIEGE' && action.cityId === city.id) mark('siege');
+      if (isActiveCity(city) && (!isActiveCity(next) || next.owner !== city.owner)) mark('loss');
+      if (city.ruined && isActiveCity(next)) mark('rebuild');
+    }
+  }
   let s = initial;
   for (let i = 0; i < actions.length; i++) {
     const r = applyAction(s, actions[i] as Action);
@@ -287,6 +318,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
       stopReason = `第 ${i + 1} 步走不下去：${r.reason}（动作 ${actions[i]?.type ?? '?'}）`;
       break;
     }
+    if (campaign && marked.size < 4) markCities(s, r.state, actions[i]!, i + 1);
     s = r.state;
     applied += 1;
     if (applied % KEYFRAME_EVERY === 0) keys.push(s);
@@ -344,6 +376,7 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
         actionsDropped: report.actionsDropped ?? 0,
       },
       actions,
+      ...(markers.length ? { markers } : {}),
       applied,
       stopReason,
       warnings: warns,
@@ -356,8 +389,8 @@ export function buildReplay(report: ReplayReport): ReplayBuild {
 }
 
 /** 从原始文本一步到位（界面用的就是它） */
-export function buildReplayFromText(text: string): ReplayBuild {
+export function buildReplayFromText(text: string, viewer?: PlayerId): ReplayBuild {
   const parsed = parseReplayFile(text);
   if (!parsed.ok) return parsed;
-  return buildReplay(parsed.report);
+  return buildReplay(parsed.report, viewer);
 }

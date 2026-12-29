@@ -902,6 +902,8 @@ export interface UnitTypeDef {
    * 建筑不再凭空出现在地图上，必须由建造单位走过去盖。
    */
   builds?: string[];
+  /** 这些建造或生产项目可借用己方现有城市的时代。仍须列在原建造或生产名单内。 */
+  cityEraUnlocks?: string[];
   /** 特殊能力 id 列表，见 abilities.ts */
   abilities?: string[];
   /**
@@ -2393,6 +2395,8 @@ export interface PlayerMemory {
 
 export interface LogEntry {
   turn: number;
+  /** 写入时的整轮。多人局有跳过的席位，不能把 turn 除以人数。 */
+  round?: number;
   player: PlayerId;
   text: string;
   /**
@@ -2553,6 +2557,21 @@ export interface AiCommit {
   valueAt: number;
 }
 
+export interface CampaignOrder {
+  turn: number;
+  round: number;
+  aim: 'cross' | 'guard' | 'expand' | 'tech' | 'march';
+  home: string;
+  main: string;
+  /** 走廊里的浅滩或桥面。地球格号。 */
+  ford?: number;
+  /** 首批招募和升代二选一时的优先顺序。只排名，不解锁兵种或产能。 */
+  buys?: string[];
+  /** 付完升代，还要能在下一次收款后买得起新兵和前线掩护。 */
+  reserve?: number;
+  wing?: { target: string; units: string[] };
+}
+
 /**
  * AI 的跨回合记忆：**一个对象装两件事**。
  *
@@ -2567,6 +2586,27 @@ export interface AiCommit {
  * 要做那一步，得先决定"链的下一步"和"买英雄"谁优先——那是个需要实测的选择。
  */
 export interface AiFocus {
+  /** 每席只存本轮分工。缺少时由下一次决策重新评估。 */
+  campaign?: CampaignOrder;
+  /** 普通战役的自主行军，格号限地球。只和紧邻的下一轮核对，换血、交战后失效。 */
+  marches?: Record<string, { round: number; from: number; to: number; hp: number }>;
+  /** 脱离致命火力的起终点。只记己方看到的射手，不记录雾内位置。 */
+  retreats?: Record<string, {
+    turn: number; board: BoardId; from: number; to: number; threats: string[];
+    /** 撤退时看见的射手格号，旧档只有 id。 */
+    origins?: Record<string, number>;
+  }>;
+  /** 每个城址一轮最多主动派出一支侦察队。未选中的候选不占用名额。 */
+  surveyed?: { turn: number; sites: string[] };
+  /** 上一次下达付费重建的时间。以城址为键，同一城反复失守时只保留最近一次。 */
+  rebuilds?: Record<string, {
+    turn: number;
+    round: number;
+    /** 仅记录本次重建后的主动调防。前线交火不占用接防名额。 */
+    post?: { turn: number; unitId: string };
+  }>;
+  /** 本轮已决定的换兵。仅在旧兵确实离场后兑现，跨回合失效。 */
+  replacement?: { turn: number; retiredId: string; buy: Extract<Action, { type: 'RECRUIT' }> };
   /** 攒钱目标（形状沿用 `AiIntent`） */
   save?: AiIntent | null;
   /** 产业链承诺（形状沿用 `AiCommit`） */
@@ -3784,7 +3824,7 @@ export interface GameState {
    * 等着落位的"蛋"（不死鸟重生）。
    *
    * 不死鸟死掉的那一刻不会立刻站起来，而是把选择权交给玩家：
-   * 在自己回合挑一格把蛋放下，下一回合（或本回合结束时）从那里孵出来。
+   * 在自己回合挑一格放下就能孵化。没选则在本回合结束时自动尝试。
    * 为什么要多这一步：自动原地重生等于"死在一个更好的位置"，
    * 而重生本身最大的价值恰恰是**换一个位置**——这不该由规则替玩家决定。
    *
@@ -3801,6 +3841,8 @@ export interface GameState {
     radius: number;
     /** 孵出来时保留多少比例的生命 */
     hpRatio: number;
+    /** 仅供联机雾中本席显示。规则始终用完整棋盘重新判定，不能据此下子。 */
+    landingCells?: number[];
   };
   /**
    * 本回合倒下的单位（暗夜死灵法师的「招魂」要读它）。

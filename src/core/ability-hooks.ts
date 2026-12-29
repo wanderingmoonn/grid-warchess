@@ -580,7 +580,7 @@ export const DAMAGE_STAGE = {
   /*
    * 游骑之后、魔法之前。
    *
-   * **防空 / 对空**（`anti-air` / `anti-air-2`）挂在这里：
+   * **防空 / 对空**（`anti-air` / `anti-air-2` / `flak-fire` 的对空部分）挂在这里：
    * "先翻倍再减护甲"，所以要排在扣甲之前。
    *
    * 2026-12-05 删掉了 `postMagic: 650` / `postElement: 680` / `elementMul: 700`
@@ -1185,6 +1185,8 @@ export interface AuraSpec {
   allyAtk?: number;
   allyArmor?: number;
   allyMove?: number;
+  /** 只约束移动加成的受益者。未声明时保留普通疾行光环的作用范围。 */
+  allyMoveTarget?: 'surfaceShip';
   /** 给相邻敌军 */
   foeAtk?: number;
   foeArmor?: number;
@@ -1368,6 +1370,8 @@ export interface AbilityHooks {
    * 和目标的（「不能被选为目标」类规则：幸运儿）都问；`c.unit` 始终是出手的那一个。
    */
   canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit; api?: AbilityApi }) => string | null;
+  /** 武器无法命中的层及原因。与选敌纪律分开，反击和溅射也不能打到这一层。 */
+  blockedTargetLayers?: Partial<Record<UnitLayer, string>>;
   /**
    * 刚刚占下一座城（废墟重建完成、已经易手之后）。
    *
@@ -1579,6 +1583,22 @@ export function runStaged<C>(
   }
   picked.sort((a, b) => a.stage - b.stage);
   for (const h of picked) h.apply(ctx);
+}
+
+/**
+ * 按对手类型增加固定伤害。伤害阶段同时遍历攻守双方的能力，
+ * 只有这一击的出手方能获得加成。反击时出手方会随之交换。
+ */
+export function attackBonusAgainst(
+  amount: number,
+  matches: (c: HookCtx, target: Unit) => boolean,
+): Staged<HookCtx> {
+  return {
+    stage: DAMAGE_STAGE.attackFlat,
+    apply: (c) => {
+      if (c.side === 'attacker' && c.foe && matches(c, c.foe)) c.damage += amount;
+    },
+  };
 }
 
 /**

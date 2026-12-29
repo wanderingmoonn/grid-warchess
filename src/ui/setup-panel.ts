@@ -14,6 +14,7 @@
  * 面板只负责收集选择，真正的校验和构建交给 createMatch。
  */
 
+import { aiLevelLabel } from '../core/ai-meta.ts';
 import { openingObjective } from '../core/level-objective.ts';
 import { loadRecordPref, saveRecordPref } from '../storage/record-detail.ts';
 import { campaignRuleDetail, campaignRuleName, supportsCampaignV2 } from '../core/campaign-economy.ts';
@@ -96,13 +97,15 @@ import { uiIcon } from './icons.ts';
 import {
   BOARD_SIZES,
   DEFAULT_CONFIG,
+  DEFAULT_PLAYER_NAMES,
+  configuredAiSeats,
   MAX_BOARD_SIZE,
   MIN_BOARD_SIZE,
   clampBoardSize,
   randomSeed,
   startGoldFor,
 } from '../core/setup.ts';
-import type { MatchConfig, PlayerId, SeatCount, UnitTypeDef } from '../core/types.ts';
+import { PLAYER_ORDER, type MatchConfig, type PlayerId, type SeatCount, type UnitTypeDef } from '../core/types.ts';
 
 export interface SetupResult {
   config: MatchConfig;
@@ -259,6 +262,38 @@ const LEVELS_SCROLL_KEY = 'warchess.setup.levels-scroll:v1';
  * 存成 JSON 数组，读坏了就当空（全部回到最左），不因为一份数据打不开关卡页。
  */
 const USER_PRESETS_KEY = 'warchess.setup.user-presets:v1';
+type BattlePreset = Pick<UserSavedPreset, 'id' | 'name' | 'startEra' | 'size' | 'aiOpponent' | 'aiLevel'> & {
+  decision: string;
+  packs?: string[];
+  detail?: string;
+};
+
+const LEARN: BattlePreset = {
+  id: 'learn', name: '入门人机', decision: '先出兵还是先升级？',
+  startEra: 1, size: 12, aiLevel: 'basic', aiOpponent: true,
+};
+const BATTLE_PRESETS: BattlePreset[] = [
+  LEARN,
+  { id: 'standard', name: '标准人机', decision: '抢造火器还是分兵守城？',
+    startEra: 2, size: 16, aiLevel: 'tactic', aiOpponent: true },
+  { id: 'hotseat', name: '本地双人', decision: '同屏轮流，争夺敌城',
+    startEra: 1, size: 12, aiLevel: 'advanced', aiOpponent: false },
+  { id: 'elevation', name: '高差战略', decision: '抢占高地，封住来路',
+    startEra: 2, size: 16, aiLevel: 'advanced', aiOpponent: true, detail: '地形高差' },
+  { id: 'sea-air', name: '海空争霸', decision: '海军封航线，掩护登陆',
+    startEra: 4, size: 18, aiLevel: 'advanced', aiOpponent: true,
+    packs: ['naval', 'air', 'era-arms'], detail: '海军、空军、时代军备' },
+  { id: 'steel-tide', name: '钢铁洪流', decision: '坦克突进还是空袭后方？',
+    startEra: 5, size: 18, aiLevel: 'advanced', aiOpponent: true,
+    packs: ['pack-contemporary', 'era-arms', 'air'], detail: '信息化、军备、空军' },
+  { id: 'xianxia', name: '修真奇想', decision: '潜心修炼还是趁早进攻？',
+    startEra: 1, size: 16, aiLevel: 'tactic', aiOpponent: true,
+    packs: ['cultivation', 'fantasy'], detail: '修真、奇想' },
+  { id: 'space-frontier', name: '群星纪元', decision: '守住地球还是抢先登月？',
+    startEra: 6, size: 16, aiLevel: 'advanced', aiOpponent: true,
+    packs: ['pack-contemporary', 'space-age'], detail: '太空时代' },
+];
+
 interface UserSavedPreset {
   id: string;
   name: string;
@@ -406,6 +441,7 @@ export function openSetupPanel(
   seed: number,
   opts: {
     tab?: 'battle' | 'levels' | 'expedition' | 'editor';
+    recommendSolo?: boolean;
     /** 打开后滚到哪一章（关卡栏）。不传＝不滚 */
     chapter?: string;
     /** 已有战局时交回主界面续盘。取消与成功进入战场走不同的收尾。 */
@@ -424,6 +460,7 @@ export function openSetupPanel(
       startEra: initial.startEra,
       aiOpponent: initial.aiOpponent,
       aiAlly: initial.aiAlly,
+      aiSeats: initial.aiSeats?.slice(),
       aiLevel: initial.aiLevel === 'basic' ? 'basic' : initial.aiLevel === 'tactic' ? 'tactic' : 'advanced',
       // 内核跟着上一局走：连着跟测试 AI / 实验 AI 打几局是常态（换阵营再来一把）。
       // 缺省是手写引擎——老存档里没有这个字段，读出来就该是它。
@@ -542,6 +579,19 @@ export function openSetupPanel(
       resolve(result);
     };
 
+    // 关卡能指定席位、先手、尺寸等。离开时恢复本次开局面板中的战役选择，扩展仍然共用。
+    const battleSettings = (c: MatchConfig) => ({
+      aiSeats: c.aiSeats?.slice(), aiOpponent: c.aiOpponent, aiAlly: c.aiAlly,
+      playerCount: c.playerCount, firstSide: c.firstSide, twoCities: c.twoCities, size: c.size,
+      startEra: c.startEra, fixedMap: c.fixedMap, godMode: c.godMode, draftMode: c.draftMode, commanderMode: c.commanderMode,
+    });
+    let beforeLevel = battleSettings(initial.level ? DEFAULT_CONFIG : config);
+    const selectLevel = (level: LevelDef | null): void => {
+      if (!config.level && level) beforeLevel = battleSettings(config);
+      const base = config.level ? { ...config, ...beforeLevel } : config;
+      Object.assign(config, applyLevelToConfig(base, level));
+      if (!level) config.startEra = Math.min(config.startEra, eraCeilingFor(config.expansionIds));
+    };
     /**
      * 编辑器的「试玩」：把这一份关卡挂上去、直接开局。
      *
@@ -549,7 +599,7 @@ export function openSetupPanel(
      * 两条路各写一份的话，迟早出现"试玩进去的扩展和正常开局不一样"。
      */
     const startWithLevel = (level: LevelDef): void => {
-      Object.assign(config, applyLevelToConfig(config, level));
+      selectLevel(level);
       const ids = new Set(expandPrerequisites(config.expansionIds, config.level?.expansions?.forbid));
       /* 2026-12-24：包 id 和子条目 id 各是各的——包本体在就写包 id，子条目写出来才写它的 id */
       const ordered = EXPANSIONS.flatMap((e) => [
@@ -697,11 +747,12 @@ export function openSetupPanel(
      * 关卡单独一页，而不是塞在战役页顶上：它会一直长（每加一张关卡就多一张卡），
      * 和"人数 / 对手 / 时代"这些一屏就放得下的开关不是一类东西。
      */
-    let tab: SetupTab = opts.tab ?? loadLastTab() ?? 'battle';
+    const previousTab = loadLastTab();
+    let tab: SetupTab = opts.tab ?? previousTab ?? 'battle';
     if ((tab as string) === 'expansions') tab = 'battle';
     // 开面板不等于选中上局那关。定向选课和战役页都不能沿用之前的关卡。
     if (tab === 'battle' || opts.chapter === 'tutorial' || (tab === 'levels' && !nodeOfLevel(CHAPTERS, config.level?.id))) {
-      Object.assign(config, applyLevelToConfig(config, null));
+      selectLevel(null);
     }
     let advancedOpen = false;
     let appliedPreset: { id: string; settings: string } | undefined;
@@ -744,6 +795,13 @@ export function openSetupPanel(
      * 存的是"收起来的那几章"而不是"展开的那几章"：以后加新章，新章默认展开，
      * 不会因为老存档里没它而被当成收起。
      */
+    const choosePreset = (p: BattlePreset) => {
+      applyBattlePreset({ startEra: p.startEra, size: p.size, aiOpponent: p.aiOpponent, aiLevel: p.aiLevel,
+        expansionIds: [...DEFAULT_CONFIG.expansionIds, ...(p.packs ?? [])] });
+      appliedPreset = { id: p.id, settings: presetSettings() };
+    };
+    if (opts.recommendSolo && !config.level && (!previousTab || previousTab === 'levels') &&
+        (tab === 'battle' || tab === 'levels') && !loadUserPresets().length) choosePreset(LEARN);
     const folded: Record<string, boolean> = loadFoldedChapters();
     // 从战报或教程入口返回时，先展开目标章，保留其他章的折叠偏好。
     if (opts.chapter) folded[opts.chapter] = true;
@@ -775,7 +833,7 @@ export function openSetupPanel(
       if (!hit) return true;
       if (!cleared.has(hit.node.id)) config.levelChallenges = undefined;
       if (nodeState(hit.chapter, hit.node, cleared) !== 'locked') return true;
-      Object.assign(config, applyLevelToConfig(config, null));
+      selectLevel(null);
       lastNodeClick = { id: '', at: 0 };
       briefOpen = false;
       packOpen = false;
@@ -969,19 +1027,15 @@ export function openSetupPanel(
       // 城里一件六代兵都造不出来，还得自己猜为什么。
       //
       // 天花板每次重绘现算，所以勾上/取消那个包，按钮会当场增减，不用重启面板。
-      /*
-       * 人数：两家 / 三家 / 四家。
-       *
-       * 三家四家一律**全真人**（AI 的目标选择是"只有一个对手"写的，见 ai.ts），
-       * 所以选了三家/四家之后，下面那栏"对手"会整块收起——不留一个点了没反应的开关。
-       */
+      // 与建局器共用席位选择，关卡指定的空数组也要生效。
       const playerCount = config.playerCount ?? 2;
-      const mySeat = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, playerCount)
-        .find((p) => !(config.aiSeats ?? []).includes(p)) ?? 'A';
+      const activeSeats = PLAYER_ORDER.slice(0, playerCount);
+      const aiSeats = configuredAiSeats(config);
+      const mySeat = activeSeats.find(p => !aiSeats.includes(p)) ?? 'A';
       const objective = openingObjective(config.level, mySeat);
-      const seatLabel: Record<string, string> = { A: '红方', B: '蓝方', C: '绿方', D: '黄方' };
+      const seatLabel: Record<string, string> = DEFAULT_PLAYER_NAMES;
       const controls = config.level?.guide ? '你指挥红方，蓝方按教学步骤行动'
-        : (config.aiSeats ?? []).length ? `${(config.aiSeats ?? []).map(p => seatLabel[p] ?? p).join('、')}由电脑操作`
+        : aiSeats.length ? `${aiSeats.map(p => seatLabel[p] ?? p).join('、')}由电脑操作`
         : '本地轮流操作';
       const openingGold = (era: number) => challengeOpeningGold(
         config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
@@ -1100,7 +1154,7 @@ export function openSetupPanel(
       ).join('');
 
       // 只在对局里有 AI 的时候才给难度选项：双人热座选它没有意义
-      const aiOn = config.aiOpponent || config.aiAlly;
+      const aiOn = aiSeats.length > 0;
       /*
        * 第四个按钮：测试 AI（策略网络）。
        *
@@ -1120,13 +1174,8 @@ export function openSetupPanel(
       const netAllowed = !config.commanderMode;
       const netOn = netAllowed && config.aiBrain === 'net';
       const goalOn = config.aiBrain === 'goal';
-      /*
-       * 档位按钮的高亮条件必须同时排除两颗"换内核"的按钮。
-       *
-       * 以前只写了 `!netOn`：选了实验 AI v3 之后，`aiLevel` 还停在上一次的档位，
-       * 那一颗就一直亮着——看上去像"两档同时生效"。
-       */
-      // 只剩「测试 AI · 全视野」一颗换内核的按钮了（v3 已并进「高级」档位）
+      // 旧预设可能仍用 goal 单独选择 v3。按钮和摘要按实际引擎高亮。
+      const selectedLevel = goalOn ? 'advanced' : config.aiLevel ?? 'advanced';
       const aiLevelOn = !netOn;
       const aiHint = netOn
         ? '全视野策略网络；适合青铜 10×10 / 12×12，<b>其它配置偏弱</b>。'
@@ -1138,9 +1187,9 @@ export function openSetupPanel(
       const compact = !config.level;
       const aiLevelChips = aiOn
         ? `<div class="chip-row ai-level-row">
-            <button class="chip ${aiLevelOn && config.aiLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="基础推进型 AI，适合新手熟悉规则">初级 AI</button>
-            <button class="chip ${aiLevelOn && config.aiLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="随局势切换速攻、骚扰与防守反击三套战术">中级 AI</button>
-            <button class="chip ${aiLevelOn && config.aiLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 战术引擎：结合远期目标规划、威胁评估、换子计算与技能优先级，按产能全速出兵">高级 AI</button>
+            <button class="chip ${aiLevelOn && selectedLevel === 'basic' ? 'active' : ''}" data-ailevel="basic" title="基础推进型 AI，适合新手熟悉规则">初级 AI</button>
+            <button class="chip ${aiLevelOn && selectedLevel === 'tactic' ? 'active' : ''}" data-ailevel="tactic" title="随局势切换速攻、骚扰与防守反击三套战术">中级 AI</button>
+            <button class="chip ${aiLevelOn && selectedLevel === 'advanced' ? 'active' : ''}" data-ailevel="advanced" title="v3 战术引擎：结合远期目标规划、威胁评估、换子计算与技能优先级，按产能全速出兵">高级 AI</button>
             ${
               netAllowed
                 ? `<button class="chip is-brain ${netOn ? 'active' : ''}" data-aibrain="net" title="自博弈训练策略网络（自带全视野，不受迷雾遮挡，无难度分档）">测试 AI · 全视野</button>`
@@ -1543,26 +1592,28 @@ export function openSetupPanel(
        * 会选的；三家四家局的组合太多（八种），列成档位等于让人在菜单里做题，
        * 所以改成**每一席一个开关**，点一下翻转。
        */
-      const aiSeatSet = new Set<string>(config.aiSeats ?? []);
-      const multiSeatChips = ['A', 'B', 'C', 'D', 'E', 'F']
-        .slice(0, playerCount)
+
+      const multiSeatChips = activeSeats
         .map(
           (p) =>
-            `<button class="chip ${aiSeatSet.has(p) ? 'active' : ''}" data-ai-seat="${p}">${seatLabel[p]} · ${aiSeatSet.has(p) ? '电脑' : '真人'}</button>`,
+            `<button class="chip ${aiSeats.includes(p) ? 'active' : ''}" data-ai-seat="${p}">${seatLabel[p]} · ${aiSeats.includes(p) ? '电脑' : '真人'}</button>`,
         )
         .join('');
-      const levelAiText = (() => {
-        const ai = config.aiSeats ?? [];
-        if (ai.length === 0) return '这一关全是真人：可以热座轮流，也可以建房联机。';
-        return `这一关由电脑操作：${ai.map((p) => seatLabel[p] ?? p).join('、')}；其余席位是真人。`;
-      })();
+      const levelAiText = config.level?.guide === 'basics' ? '你执红方，蓝方按教学流程行动'
+        : !aiSeats.length ? '所有席位由玩家轮流操作'
+        : aiSeats.length === playerCount ? '由电脑操作所有席位'
+        : `${aiSeats.map(p => seatLabel[p]).join('、')}由电脑操作，其余席位由玩家操作`;
 
       const activePreset =
         appliedPreset && !config.fixedMap && !levelOn && appliedPreset.settings === presetSettings()
           ? appliedPreset.id
           : undefined;
-      const presetCard = (id: string, name: string, details: string): string =>
-        `<button type="button" class="setup-preset" data-preset="${id}"${activePreset === id ? ' aria-current="true"' : ''}><b>${name}</b><span>${details}</span></button>`;
+      const presetCard = ({ id, name, decision, startEra, size, aiOpponent, aiLevel, detail }: BattlePreset): string => {
+        const rival = aiOpponent ? aiLevelLabel(aiLevel) + '人机' : '双人轮流';
+        return `<button type="button" class="setup-preset" data-preset="${id}"${activePreset === id ? ' aria-current="true"' : ''}>
+          <b>${name}</b><span class="setup-decision">${decision}</span>
+          <span>${eraDef(startEra).short} · ${size}×${size} · <span class="setup-rival">${rival}</span>${detail ? '<br>' + detail : ''}</span></button>`;
+      };
       const playerField = `<section class="field">
               <div class="field-label">
                 人数 ${levelOn || playerHint ? `<span class="field-hint">${levelOn ? '由关卡决定' : playerHint}</span>` : ''}
@@ -1574,6 +1625,27 @@ export function openSetupPanel(
               ${playerNote ? `<div class="field-hint">${playerNote}</div>` : ''}`
               }
             </section>`;
+      const humans = playerCount - aiSeats.length;
+      const levelName = netOn ? '测试' : aiLevelLabel(selectedLevel);
+      const opponentHint = config.godMode ? '纯单人沙盒，你来摆兵，电脑可代打双方'
+        : humans === 0 ? '全部由电脑操作，你可以观战'
+        : playerCount > 2 ? `${humans} 位真人 · ${aiSeats.length} 位电脑`
+        : !aiOn ? '两人共用这台设备，轮流操作红蓝双方'
+        : `你执${seatLabel[mySeat]}，${seatLabel[aiSeats[0]!]}由${levelName}电脑操作`;
+      const battleAction = config.godMode ? '进入沙盒'
+        : humans === 0 ? (playerCount === 2 ? '双 AI 观战' : `${playerCount} 方 AI 观战`)
+        : playerCount > 2 ? (aiOn ? `${humans} 人 + ${aiSeats.length} 电脑` : `${humans} 人轮流开始`)
+        : aiOn ? `开始${levelName}人机` : '双人轮流开始';
+      const opponentField = `<section class="field battle-opponent" aria-label="对手">
+        <div class="field-label">对手 <span class="field-hint" aria-live="polite">${levelOn ? levelAiText : opponentHint}</span></div>
+        ${levelOn || config.godMode ? '' : playerCount > 2
+          ? `<div class="chip-row">${multiSeatChips}</div><div class="field-hint">点席位切换真人或电脑。</div>${aiLevelChips}`
+          : `<div class="chip-row">
+            <button class="chip ${humans === 1 ? 'active' : ''}" aria-pressed="${humans === 1}" data-ai="1">人机对战</button>
+            <button class="chip ${!aiOn ? 'active' : ''}" aria-pressed="${!aiOn}" data-ai="0">双人轮流</button>
+            <button class="chip ${!humans ? 'active' : ''}" aria-pressed="${!humans}" data-ai="2">双 AI 观战</button>
+          </div>${aiLevelChips}`}
+      </section>`;
       const firstField = config.godMode
         ? ''
         : playerCount === 2
@@ -1581,8 +1653,8 @@ export function openSetupPanel(
               <div class="field-label">先手 <span class="field-hint">${
                 config.level?.setup?.firstSide
                   ? '这一关固定了先手'
-                  : config.aiOpponent || config.aiAlly
-                    ? '你操作红方；选「蓝方先手」就是 AI 先动一步'
+                  : aiOn
+                    ? opponentHint
                     : '谁先行动、谁先禁/先选卡；后手照旧拿「先后手补偿」'
               }</span></div>
               <div class="chip-row">
@@ -1627,24 +1699,18 @@ export function openSetupPanel(
             </section>`;
 
       const battleViewFull = `
+            ${opponentField}
             ${!levelOn ? `<section class="setup-presets" aria-label="推荐开局">
               <div class="setup-section-head"><b>推荐开局</b><button type="button" class="btn btn-sm" data-act="save-user-preset" title="保存当前时代、尺寸、AI与扩展组合">+ 存为我的预设</button></div>
               <div class="setup-preset-grid">
-                ${presetCard('learn', '入门人机', '青铜 · 12×12<br>初级 AI')}
-                ${presetCard('standard', '标准人机', '铁器 · 16×16<br>中级 AI')}
-                ${presetCard('hotseat', '本地双人', '青铜 · 12×12<br>轮流操作')}
-                ${presetCard('elevation', '高差战略', '铁器 · 16×16<br>地形高差 · 高级 AI')}
-                ${presetCard('sea-air', '海空争霸', '蒸汽 · 18×18<br>海军 + 空军 + 时代军备')}
-                ${presetCard('steel-tide', '钢铁洪流', '机械化 · 18×18<br>信息化 + 军备 + 空军')}
-                ${presetCard('xianxia', '修真奇想', '青铜 · 16×16<br>修真 + 奇想 · 中级 AI')}
-                ${presetCard('space-frontier', '群星纪元', '信息化 · 16×16<br>太空时代 · 高级 AI')}
+                ${BATTLE_PRESETS.map(presetCard).join('')}
                 ${loadUserPresets()
                   .map(
                     (up) =>
                       `<div class="setup-user-preset-wrap"><button type="button" class="setup-preset" data-user-preset="${esc(up.id)}"${
                         activePreset === `user:${up.id}` ? ' aria-current="true"' : ''
                       }><b>${esc(up.name)}</b><span>${esc(eraDef(up.startEra).short)} · ${up.size}×${up.size}<br>${
-                        up.aiOpponent ? `${up.aiLevel === 'basic' ? '初级' : up.aiLevel === 'tactic' ? '中级' : '高级'} AI` : '本地双人'
+                        up.aiOpponent ? `${aiLevelLabel(up.aiLevel)} AI` : '本地双人'
                       } · ${up.expansionIds.length} 扩展</span></button><button type="button" class="setup-user-preset-del" data-del-user-preset="${esc(up.id)}" title="删除预设" aria-label="删除预设">×</button></div>`,
                   )
                   .join('')}
@@ -1680,26 +1746,6 @@ export function openSetupPanel(
             </section>
 
             ${compact ? '' : playerField}
-
-            <section class="field" aria-label="对手">
-              <div class="field-label">对手 ${aiOn && (!compact || netOn) ? `<span class="field-hint">${netOn ? '测试 AI 全视野' : 'AI 受迷雾限制'}</span>` : ''}</div>
-              ${
-                levelOn
-                  ? `<div class="field-hint">${levelAiText}</div>`
-                  : config.godMode && playerCount === 2
-                  ? `<div class="field-hint">纯单人沙盒：自由摆放，点击「交给 AI」演示。</div>`
-                  : playerCount > 2
-                  ? `<div class="chip-row">${multiSeatChips}</div>
-              <div class="field-hint">点击席位切换真人 / 电脑。</div>
-              ${config.aiSeats && config.aiSeats.length > 0 ? aiLevelChips : ''}`
-                  : `<div class="chip-row">
-                <button class="chip ${!config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="0">双人热座</button>
-                <button class="chip ${config.aiOpponent && !config.aiAlly ? 'active' : ''}" data-ai="1">人机对战</button>
-                <button class="chip ${config.aiAlly ? 'active' : ''}" data-ai="2">双 AI 观战</button>
-              </div>
-              ${aiLevelChips}`
-              }
-            </section>
 
             ${compact ? '' : firstField}
 
@@ -2698,7 +2744,7 @@ export function openSetupPanel(
               : config.level?.seats?.cities?.[p as 'C' | 'D']?.length ?? 0;
         return `${seatLabel[p] ?? p}：${troops} 兵 · ${cities} 城`;
       };
-      const others = (['A', 'B', 'C', 'D', 'E', 'F'] as PlayerId[]).slice(0, playerCount).filter((p) => p !== mySeat);
+      const others = activeSeats.filter(p => p !== mySeat);
       const extraPacks = extraPacksOf(config);
       const fixedLine = [
         `${eraDef(config.startEra).name}（开局 ${openingGold(config.startEra)} 金）`,
@@ -3014,7 +3060,7 @@ export function openSetupPanel(
                        ${
                          config.level
                            ? `<button class="btn btn-primary" data-act="confirm-level">确定</button>`
-                           : `<button class="btn btn-primary" data-act="start" ${needsLevel ? 'disabled' : ''}>开始对局</button>`
+                           : `<button class="btn btn-primary" data-act="start" ${needsLevel ? 'disabled' : ''}>${tab === 'battle' ? battleAction : '开始对局'}</button>`
                        }
                      </div>
                    </div>`
@@ -3325,30 +3371,9 @@ export function openSetupPanel(
         return;
       }
       const preset = target.closest<HTMLElement>('[data-preset]')?.dataset.preset;
-      if (
-        preset === 'learn' ||
-        preset === 'standard' ||
-        preset === 'hotseat' ||
-        preset === 'elevation' ||
-        preset === 'sea-air' ||
-        preset === 'steel-tide' ||
-        preset === 'xianxia' ||
-        preset === 'space-frontier'
-      ) {
-        const presetTable: Record<string, { startEra: number; size: number; aiLevel: 'basic' | 'tactic' | 'advanced'; aiOpponent: boolean; exps: string[] }> = {
-          learn: { startEra: 1, size: 12, aiLevel: 'basic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
-          standard: { startEra: 2, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
-          hotseat: { startEra: 1, size: 12, aiLevel: 'advanced', aiOpponent: false, exps: [...DEFAULT_CONFIG.expansionIds] },
-          elevation: { startEra: 2, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds] },
-          'sea-air': { startEra: 4, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'naval', 'air', 'era-arms'] },
-          'steel-tide': { startEra: 5, size: 18, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'era-arms', 'air'] },
-          xianxia: { startEra: 1, size: 16, aiLevel: 'tactic', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'cultivation', 'fantasy'] },
-          'space-frontier': { startEra: 6, size: 16, aiLevel: 'advanced', aiOpponent: true, exps: [...DEFAULT_CONFIG.expansionIds, 'pack-contemporary', 'space-age'] },
-        };
-        const spec = presetTable[preset]!;
-        applyBattlePreset({ startEra: spec.startEra, size: spec.size, aiOpponent: spec.aiOpponent,
-          aiLevel: spec.aiLevel, expansionIds: spec.exps });
-        appliedPreset = { id: preset, settings: presetSettings() };
+      const spec = BATTLE_PRESETS.find(p => p.id === preset);
+      if (spec) {
+        choosePreset(spec);
         expNote = '';
         expNoteIsBad = false;
         poolView = null;
@@ -3453,6 +3478,12 @@ export function openSetupPanel(
         openPacks();
         return;
       }
+      if (target.closest('[data-act="clear-pack-level"]')) {
+        selectLevel(null);
+        expNote = '';
+        paint();
+        return;
+      }
       if (target.closest('[data-act="packs-done"]')) {
         packOpen = false;
         packDirty = true;
@@ -3481,7 +3512,7 @@ export function openSetupPanel(
          * 关卡带进来的地图、兵力、时代都由它统一还原，不在这里手写第二份。
          */
         if (next === 'battle' || next === 'levels' || next === 'editor') {
-          Object.assign(config, applyLevelToConfig(config, null));
+          selectLevel(null);
           briefOpen = false;
         }
         tab = next;
@@ -3504,7 +3535,7 @@ export function openSetupPanel(
           // 从注册表重新取一份：编辑器保存的是"新版本"，直接用它也行，
           // 但注册表里那份才是后续 `levelById` 能查到的，别让两处不一致
           const picked = levelById(r.level.id) ?? r.level;
-          Object.assign(config, applyLevelToConfig(config, picked));
+          selectLevel(picked);
         }
         paint();
       };
@@ -3517,7 +3548,7 @@ export function openSetupPanel(
             if (changed && config.level && isUserLevelId(config.level.id)) {
               const fresh = levelById(config.level.id);
               if (fresh) config.level = fresh;
-              else Object.assign(config, applyLevelToConfig(config, null));
+              else selectLevel(null);
             }
             paint();
           },
@@ -3561,7 +3592,7 @@ export function openSetupPanel(
         const id = config.level.id;
         if (window.confirm(`删掉「${config.level.name}」？这只删本机这一份，已经存下来的对局不受影响。`)) {
           deleteUserLevel(id);
-          Object.assign(config, applyLevelToConfig(config, null));
+          selectLevel(null);
           paint();
         }
         return;
@@ -3602,9 +3633,7 @@ export function openSetupPanel(
           ? (allLevels().find((l) => l.id === id) ?? cachedCloudLevels().find((l) => l.id === id) ?? null)
           : null;
         if (!picked) return;
-        /* 进关卡：扩展由关卡自己起算（强制包 + 关卡声明），不带自由对局那份 */
-        Object.assign(config, applyLevelToConfig(config, picked));
-        config.expansionIds = expandPrerequisites(config.level?.expansions?.require ?? [], config.level?.expansions?.forbid);
+        selectLevel(picked);
         /*
          * **双击直接进简报**（2026-12-05，用户提的）。
          *
@@ -3634,17 +3663,17 @@ export function openSetupPanel(
       /*
        * 多席位局：点某一席，翻转"真人 / 电脑"。
        *
-       * 只在三家四家局出现。两家局用上面那三个档——那里的组合是玩家真正会选的，
+       * 多人局出现。两家局用上面那三个档——那里的组合是玩家真正会选的，
        * 列成"每一席一个开关"反而更难用。
        */
       const seatBtn = target.closest<HTMLElement>('[data-ai-seat]');
       if (seatBtn?.dataset.aiSeat) {
-        const seat = seatBtn.dataset.aiSeat as 'A' | 'B' | 'C' | 'D';
-        const cur = new Set(config.aiSeats ?? []);
+        const seat = seatBtn.dataset.aiSeat as PlayerId;
+        const cur = new Set(configuredAiSeats(config));
         if (cur.has(seat)) cur.delete(seat);
         else cur.add(seat);
         // 按席位顺序存，存档和报告里读起来才不会随点击顺序变
-        config.aiSeats = (['A', 'B', 'C', 'D'] as const).filter((p) => cur.has(p));
+        config.aiSeats = PLAYER_ORDER.slice(0, config.playerCount ?? 2).filter(p => cur.has(p));
         paint();
         return;
       }
@@ -3803,10 +3832,12 @@ export function openSetupPanel(
         if (config.commanderMode && (config.playerCount ?? 2) <= 2) {
           config.aiOpponent = true;
           config.aiAlly = false;
+          config.aiSeats = undefined;
         }
         // 上帝模式是纯单人沙盒：两边都由玩家摆，托管开关留着只会
         // 让某一方在开局就自己跑起来，"摆完再看"这件事就做不到了
         if (config.godMode) {
+          config.aiSeats = undefined;
           config.aiOpponent = false;
           config.aiAlly = false;
           config.commanderMode = false;

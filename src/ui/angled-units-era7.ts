@@ -12,6 +12,7 @@
 
 import type { AngledUnitPaintOpts, TeamClothPalette } from './angled-units.ts';
 import type { Era1UnitSpec } from './angled-units-era1.ts';
+import { flutter } from './idle.ts';
 import {
   type ArmorHardpoints,
   armorPoly,
@@ -272,6 +273,10 @@ function paintArmorForge(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
    ========================================================================= */
 function paintArmorDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const trolley = idle ? idle.sway * 1.45 : 0;
+  const hookSway = idle ? Math.cos(idle.wheel * 1.6) * 0.45 : 0;
+  const beaconPulse = idle ? 0.55 + 0.45 * Math.sin(idle.wheel * 3.8) : 1;
   armorPoly(ctx, [[-13.4, 1.4], [2.4, -6.2], [15.4, 1.2], [0.8, 7.2]], 'rgba(18, 24, 22, 0.36)');
 
   // 厚重六边形军绿装甲整备基坪 + 警示黄停机标线
@@ -287,47 +292,79 @@ function paintArmorDock(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
   armorPoly(ctx, [[-5.2, 2.0], [-5.2, -5.2], [-2.2, -6.8], [-2.2, 0.4]], m.e7Shade, m.edge, 0.65);
   armorPoly(ctx, [[-11.0, -8.0], [-8.0, -9.6], [-2.2, -6.8], [-5.2, -5.2]], m.e7Top, m.edge, 0.58);
   armorPoly(ctx, [[-10.6, -5.6], [-5.4, -3.2], [-5.4, -1.8], [-10.6, -4.2]], pal.mid);
+  ctx.save();
+  ctx.globalAlpha = 0.75 + 0.25 * beaconPulse;
   armorPoly(ctx, [[-9.6, -7.0], [-6.4, -5.5], [-6.4, -4.2], [-9.6, -5.7]], m.cyanGlow);
+  ctx.restore();
 
-  // 标志性「横跨整备坪的重型钢铁龙门吊架 + 警示黄行车吊钩」（1× 一眼认出装配坞！）
-  // 后柱 & 前柱
+  // 标志性「横跨整备坪的重型钢铁龙门吊架 + 往复巡航警示黄天车吊钩」
   armorPoly(ctx, [[-4.0, -3.6], [-4.0, -19.2], [-1.4, -19.2], [-1.4, -3.6]], m.e7Mid, m.edge, 0.62);
   armorPoly(ctx, [[6.4, 1.4], [6.4, -14.2], [9.0, -14.2], [9.0, 1.4]], m.e7Lit, m.edge, 0.62);
-  // 龙门跨顶主钢梁（斜跨左右）
   armorPoly(ctx, [[-4.8, -19.4], [-1.0, -20.6], [10.0, -15.0], [6.0, -13.8]], m.e7Top, m.edge, 0.68);
   armorPoly(ctx, [[-4.8, -19.4], [6.0, -13.8], [6.0, -11.4], [-4.8, -17.0]], m.e7Shade, m.edge, 0.62);
-  // 龙门梁上醒目警示黄天车小车 + 垂吊钢索与机械抓钩
-  armorPoly(ctx, [[0.6, -16.8], [4.2, -15.0], [4.2, -12.6], [0.6, -14.4]], m.amberLit, m.edge, 0.58);
-  armorSeg(ctx, 2.4, -12.8, 2.4, -5.6, m.steelLit, 0.9);
-  armorPoly(ctx, [[0.8, -5.8], [4.0, -5.8], [3.2, -4.0], [1.6, -4.0]], m.amberMid, m.edge, 0.5);
-  // 顶角阵营小旗
+  // 龙门梁上沿斜梁滑动的警示黄天车小车 + 垂吊钢索与微摆机械抓钩
+  const tx = trolley;
+  const ty = trolley * 0.52;
+  armorPoly(ctx, [[0.6 + tx, -16.8 + ty], [4.2 + tx, -15.0 + ty], [4.2 + tx, -12.6 + ty], [0.6 + tx, -14.4 + ty]], m.amberLit, m.edge, 0.58);
+  armorSeg(ctx, 2.4 + tx, -12.8 + ty, 2.4 + tx + hookSway, -5.6 + ty, m.steelLit, 0.9);
+  armorPoly(
+    ctx,
+    [[0.8 + tx + hookSway, -5.8 + ty], [4.0 + tx + hookSway, -5.8 + ty], [3.2 + tx + hookSway, -4.0 + ty], [1.6 + tx + hookSway, -4.0 + ty]],
+    m.amberMid,
+    m.edge,
+    0.5,
+  );
+  // 龙门梁顶警示灯脉动
+  if (idle) {
+    ctx.save();
+    ctx.globalAlpha = beaconPulse;
+    ctx.fillStyle = m.amberLit;
+    ctx.beginPath();
+    ctx.arc(8.0, -15.0, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // 顶角阵营迎风小旗
   armorSeg(ctx, -3.2, -20.0, -3.2, -25.2, m.steelLit, 0.9);
-  armorPoly(ctx, [[-3.0, -25.0], [2.4, -23.8], [1.6, -21.6], [-3.0, -22.2]], pal.mid, m.edge, 0.45);
+  armorPoly(ctx, flutter(idle, [[-3.0, -25.0], [2.4, -23.8], [1.6, -21.6], [-3.0, -22.2]]), pal.mid, m.edge, 0.45);
 }
 
 /* =========================================================================
    5. 燃煤电站（armor_coal · 620 金 · +120 供电 · 建筑）：
-   军工重载火力发电站：双双曲线冷却塔 + 涡轮发电机厂房 + 高压变电塔（发光电弧绝缘子）
+   军工重载火力发电站：双双曲线冷却塔（升腾动画蒸汽）+ 脉动热炉厂房 + 高压电弧变电塔
    ========================================================================= */
 function paintArmorCoal(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const heatPulse = idle ? 0.78 + 0.22 * Math.sin(idle.wheel * 3.2) : 1;
   armorPoly(ctx, [[-13.4, 1.4], [2.4, -6.2], [15.4, 1.2], [0.8, 7.2]], 'rgba(18, 24, 22, 0.36)');
 
   // 工业混凝土基座
   armorPoly(ctx, [[-13.0, 0.0], [0.0, -6.4], [13.0, 0.0], [0.0, 6.0]], m.e7Shade, m.edge, 0.72);
   armorPoly(ctx, [[-12.0, 0.0], [0.0, -5.8], [12.0, 0.0], [0.0, 5.2]], m.gunMid);
 
-  // 后排双标志性双曲线工业冷却塔 + 轻柔白蒸汽（1× 秒认发电站！）
-  for (const [tx, ty, sc] of [[-5.6, -4.2, 0.92], [1.6, -6.8, 1.0]] as const) {
+  // 后排双标志性双曲线工业冷却塔 + 持续升腾白蒸汽
+  for (const [idx, [tx, ty, sc]] of ([[-5.6, -4.2, 0.92], [1.6, -6.8, 1.0]] as const).entries()) {
     ctx.save();
     ctx.translate(tx, ty);
     ctx.scale(sc, sc);
-    // 蒸汽淡云
-    ctx.fillStyle = opts.dim ? 'rgba(185, 190, 188, 0.35)' : 'rgba(232, 240, 242, 0.62)';
-    ctx.beginPath();
-    ctx.arc(0.8, -16.8, 2.5, 0, Math.PI * 2);
-    ctx.arc(3.0, -18.8, 2.1, 0, Math.PI * 2);
-    ctx.fill();
+    if (idle) {
+      for (let k = 0; k < 4; k++) {
+        const p = (idle.smoke + k * 0.25 + idx * 0.42) % 1;
+        ctx.fillStyle = opts.dim
+          ? `rgba(185, 190, 188, ${(0.42 * (1 - p * p)).toFixed(3)})`
+          : `rgba(234, 242, 244, ${(0.72 * (1 - p * p)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(0.4 + p * 4.8 + idle.wind * 0.65 * p, -15.2 - p * 8.4, 1.5 + p * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = opts.dim ? 'rgba(185, 190, 188, 0.35)' : 'rgba(232, 240, 242, 0.62)';
+      ctx.beginPath();
+      ctx.arc(0.8, -16.8, 2.5, 0, Math.PI * 2);
+      ctx.arc(3.0, -18.8, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
     // 冷却塔收腰塔身
     armorPoly(
       ctx,
@@ -337,7 +374,6 @@ function paintArmorCoal(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
       0.66,
     );
     armorPoly(ctx, [[0.0, 0.0], [0.0, -14.2], [3.4, -14.2], [3.1, -8.4], [4.4, 0.0]], m.e7Shade);
-    // 冷却塔醒目阵营腰带与黑洞口
     armorPoly(ctx, [[-3.3, -10.8], [3.3, -10.8], [3.2, -9.0], [-3.2, -9.0]], pal.mid);
     ctx.beginPath();
     ctx.ellipse(0, -14.2, 3.4, 1.15, 0, 0, Math.PI * 2);
@@ -346,33 +382,46 @@ function paintArmorCoal(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     ctx.restore();
   }
 
-  // 前右重型涡轮发电机大厅（燃烧炉橙红散热格栅 + 高压供电绝缘子）
+  // 前右重型涡轮发电机大厅（燃烧炉橙红脉动散热格栅 + 高压供电绝缘子）
   armorPoly(ctx, [[-5.6, 2.2], [-5.6, -4.4], [3.2, -0.2], [3.2, 6.0]], m.e7Mid, m.edge, 0.66);
   armorPoly(ctx, [[3.2, 6.0], [3.2, -0.2], [9.8, -3.4], [9.8, 2.6]], m.e7Shade, m.edge, 0.66);
   armorPoly(ctx, [[-5.6, -4.4], [1.0, -7.6], [9.8, -3.4], [3.2, -0.2]], m.e7Top, m.edge, 0.6);
-  // 炉膛散热橙光格栅
+  ctx.save();
+  ctx.globalAlpha = heatPulse;
   for (const dx of [-4.2, -1.8, 0.6]) {
     armorPoly(ctx, [[dx, -2.0 + dx * 0.4], [dx + 1.4, -1.3 + dx * 0.4], [dx + 1.4, 1.0 + dx * 0.4], [dx, 0.3 + dx * 0.4]], m.amberLit);
   }
-  // 右侧高压输电铁塔 + 亮青高压电弧节点（代表 +120 供电！）
+  ctx.restore();
+  // 右侧高压输电铁塔 + 亮青高压电弧节点（带高频电弧跳闪！）
   armorSeg(ctx, 8.6, -2.0, 9.6, -15.6, m.steelMid, 1.15);
   armorSeg(ctx, 11.4, -0.6, 9.6, -15.6, m.steelMid, 1.15);
   armorSeg(ctx, 6.8, -12.4, 12.6, -12.4, m.steelLit, 1.0);
   armorSeg(ctx, 7.6, -9.2, 11.8, -9.2, m.steelLit, 0.9);
   for (const ix of [7.2, 12.2]) {
     ctx.beginPath();
-    ctx.arc(ix, -12.4, 1.0, 0, Math.PI * 2);
+    ctx.arc(ix, -12.4, idle ? 0.95 + 0.3 * Math.sin(idle.wheel * 6.5 + ix) : 1.0, 0, Math.PI * 2);
     ctx.fillStyle = m.cyanGlow;
     ctx.fill();
+  }
+  if (idle && Math.sin(idle.wheel * 8.4) > 0.45) {
+    armorSeg(ctx, 7.2, -12.4, 9.7, -13.1 + Math.sin(idle.wheel * 19) * 0.6, m.cyanGlow, 0.65);
+    armorSeg(ctx, 9.7, -13.1 + Math.sin(idle.wheel * 19) * 0.6, 12.2, -12.4, '#ffffff', 0.55);
   }
 }
 
 /* =========================================================================
    6. 无人矿队（armor_minecrew · 400 金 · 经济）：
-   全自动军工履带深掘钻矿车（硕大前伸圆锥钢螺旋钻头 + 满载矿石斗 + 无人激光雷达顶罩）
+   全自动军工履带深掘钻矿车（旋转螺旋钻头 + 悬停扫描浮球 + 掘进冲击）
    ========================================================================= */
 function paintArmorMinecrew(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const march = opts.march;
+  const strike = opts.pose?.joints?.front.strike ?? 0;
+  const drillPhase = idle ? idle.wheel * 5.2 : march ? march.travel * 0.6 : 0;
+  const bob = march ? Math.sin(march.front.phase * 2) * march.front.weight * 0.45 : idle ? Math.sin(idle.wheel * 14) * 0.12 : 0;
+  const orbBob = idle ? Math.sin(idle.wheel * 2.4) * 1.15 : march ? Math.sin(march.front.phase) * 0.8 : 0;
+  const orbX = idle ? Math.cos(idle.wheel * 1.4) * 0.7 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
@@ -381,6 +430,9 @@ function paintArmorMinecrew(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   // 粗重矿用双履带
   armorPoly(ctx, [[-11.2, -0.6], [6.4, -2.8], [7.8, 0.0], [6.4, 2.2], [-10.0, 3.8], [-11.8, 1.2]], m.gunDark, m.edge, 0.68);
   armorPoly(ctx, [[-10.2, 0.0], [5.8, -2.0], [6.6, 0.0], [5.6, 1.4], [-9.2, 2.8], [-10.6, 1.0]], m.gunMid);
+
+  ctx.save();
+  ctx.translate(0, bob);
 
   // 后部满载深褐/金闪矿石的自卸矿斗
   armorPoly(ctx, [[-11.4, -2.0], [-11.8, -8.8], [-0.8, -9.4], [-0.4, -2.6]], m.e7Mid, m.edge, 0.65);
@@ -393,18 +445,24 @@ function paintArmorMinecrew(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
   armorPoly(ctx, [[-0.4, -10.8], [2.4, -12.4], [7.2, -11.6], [6.4, -10.2]], m.amberLit, m.edge, 0.55);
   armorPoly(ctx, [[3.6, -9.0], [6.2, -8.8], [6.4, -7.2], [3.8, -7.4]], m.cyanGlow, m.edge, 0.45);
 
-  // 标志性「前伸重型旋转圆锥螺旋钻头」（1× 一眼认出采矿钻车！）
-  armorPoly(ctx, [[6.4, -8.6], [15.4, -5.0], [6.6, -2.2]], m.steelLit, m.edge, 0.68);
-  armorPoly(ctx, [[6.5, -5.2], [15.4, -5.0], [6.6, -2.2]], m.steelMid);
-  // 螺旋钻纹线
-  armorSeg(ctx, 8.2, -7.8, 8.4, -2.8, m.gunDark, 0.9);
-  armorSeg(ctx, 10.6, -6.9, 10.8, -3.6, m.gunDark, 0.85);
-  armorSeg(ctx, 12.8, -6.0, 12.9, -4.3, m.gunDark, 0.8);
+  // 标志性「前伸重型旋转圆锥螺旋钻头」（螺旋纹随旋转持续向前滚进 + 攻击前冲！）
+  const thrust = strike * 2.2;
+  armorPoly(ctx, [[6.4 + thrust, -8.6], [15.4 + thrust, -5.0], [6.6 + thrust, -2.2]], m.steelLit, m.edge, 0.68);
+  armorPoly(ctx, [[6.5 + thrust, -5.2], [15.4 + thrust, -5.0], [6.6 + thrust, -2.2]], m.steelMid);
+  const shift = drillPhase ? ((drillPhase % 1) + 1) % 1 : 0;
+  for (let i = 0; i < 3; i++) {
+    const frac = (i + shift) / 3;
+    const dx = 7.4 + frac * 6.4 + thrust;
+    const halfH = (1 - frac) * 2.75 + 0.45;
+    armorSeg(ctx, dx, -5.3 - halfH, dx + 0.3, -5.1 + halfH, m.gunDark, 0.85);
+  }
 
-  // 伴随悬停的小型勘探浮球无人机
-  armorPoly(ctx, [[-6.4, -16.8], [-3.2, -17.4], [-2.8, -15.2], [-6.0, -14.6]], m.e7Top, m.edge, 0.5);
+  ctx.restore();
+
+  // 伴随悬停的小型勘探浮球无人机（平滑上下巡航）
+  armorPoly(ctx, [[-6.4 + orbX, -16.8 + orbBob], [-3.2 + orbX, -17.4 + orbBob], [-2.8 + orbX, -15.2 + orbBob], [-6.0 + orbX, -14.6 + orbBob]], m.e7Top, m.edge, 0.5);
   ctx.beginPath();
-  ctx.arc(-3.2, -16.0, 0.8, 0, Math.PI * 2);
+  ctx.arc(-3.2 + orbX, -16.0 + orbBob, 0.8, 0, Math.PI * 2);
   ctx.fillStyle = m.cyanGlow;
   ctx.fill();
 
@@ -413,16 +471,21 @@ function paintArmorMinecrew(ctx: CanvasRenderingContext2D, pal: TeamClothPalette
 
 /* =========================================================================
    7. 农产集团（armor_agri · 380 金 · 经济）：
-   大型全自动军工生态农产车：重型六轮底盘 + 半透明拱形恒温绿植温室胶囊 + 前置收获机械臂
+   大型全自动军工生态农产车（六轮滚动 + 旋转前收割滚筒 + 悬挂起伏）
    ========================================================================= */
 function paintArmorAgri(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const march = opts.march;
+  const wheelRot = march ? march.travel * 0.42 : 0;
+  const drumPhase = march ? march.travel * 0.65 : idle ? idle.wheel * 2.6 : 0;
+  const bob = march ? Math.abs(Math.sin(march.front.phase)) * march.front.weight * -0.55 : idle ? idle.breath * 0.2 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   armorShadow(ctx, 0.2, 1.4, 12.6, 4.2);
 
-  // 重型全地形底盘托板 + 三枚宽胎
+  // 重型全地形底盘托板 + 三枚宽胎（行军时轮辐转动）
   armorPoly(ctx, [[-12.0, -1.2], [10.4, -3.6], [11.6, -0.4], [-10.8, 2.2]], m.e7Shade, m.edge, 0.66);
   armorPoly(ctx, [[-11.6, -2.4], [10.2, -4.6], [10.4, -3.2], [-11.4, -1.0]], pal.mid);
   for (const [wx, wy] of [[-8.6, 1.4], [-1.8, 0.6], [7.8, -0.6]] as const) {
@@ -433,13 +496,19 @@ function paintArmorAgri(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     ctx.strokeStyle = m.edge;
     ctx.lineWidth = 0.58;
     ctx.stroke();
+    if (wheelRot) {
+      armorSeg(ctx, wx - Math.cos(wheelRot) * 1.6, wy - Math.sin(wheelRot) * 1.6, wx + Math.cos(wheelRot) * 1.6, wy + Math.sin(wheelRot) * 1.6, m.steelMid, 0.55);
+    }
     ctx.beginPath();
     ctx.arc(wx, wy, 1.0, 0, Math.PI * 2);
     ctx.fillStyle = m.amberMid;
     ctx.fill();
   }
 
-  // 标志性「拱形玻璃温室生态培育胶囊」（内含鲜亮绿植垄，1× 一眼区分矿队与农产！）
+  ctx.save();
+  ctx.translate(0, bob);
+
+  // 标志性「拱形玻璃温室生态培育胶囊」
   armorPoly(
     ctx,
     [[-11.0, -3.0], [-10.4, -10.8], [-5.2, -13.6], [2.4, -13.8], [5.8, -11.2], [5.6, -4.4]],
@@ -447,100 +516,127 @@ function paintArmorAgri(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, op
     m.edge,
     0.66,
   );
-  // 温室内部三道青翠水培作物绿垄
   armorPoly(ctx, [[-9.6, -4.4], [-9.2, -8.4], [4.4, -9.2], [4.4, -5.6]], opts.dim ? '#6f8769' : '#5ea853');
   armorPoly(ctx, [[-8.8, -6.2], [-8.4, -9.8], [3.6, -10.6], [3.6, -7.2]], opts.dim ? '#839c7c' : '#84cc66');
-  // 温室银白拱形骨架肋条
   for (const rx of [-7.4, -3.2, 1.2]) {
     armorSeg(ctx, rx, -3.6, rx + 0.4, -13.4, m.steelLit, 0.9);
   }
 
-  // 前置自动收割驾驶控制舱 + 展开收割宽梳臂
+  // 前置自动收割驾驶控制舱 + 旋转宽幅收割滚筒
   armorPoly(ctx, [[5.4, -4.4], [5.6, -10.4], [10.4, -9.6], [11.4, -5.4], [11.2, -3.4]], m.amberMid, m.edge, 0.62);
   armorPoly(ctx, [[7.4, -9.4], [10.2, -9.0], [10.8, -6.4], [7.4, -6.6]], m.cyanGlow, m.edge, 0.45);
-  // 前方宽幅自动收割滚筒
   armorPoly(ctx, [[10.8, -3.4], [13.8, -2.6], [13.2, 0.4], [10.2, -0.4]], m.amberLit, m.edge, 0.55);
-  armorSeg(ctx, 11.8, -3.0, 11.2, 0.0, m.gunDark, 0.7);
-  armorSeg(ctx, 13.0, -2.7, 12.4, 0.2, m.gunDark, 0.7);
+  const drumOff = drumPhase ? Math.sin(drumPhase) * 0.45 : 0;
+  armorSeg(ctx, 11.8 + drumOff, -3.0, 11.2 + drumOff, 0.0, m.gunDark, 0.7);
+  armorSeg(ctx, 13.0 - drumOff, -2.7, 12.4 - drumOff, 0.2, m.gunDark, 0.7);
 
+  ctx.restore();
   ctx.restore();
 }
 
 /* =========================================================================
    8. 工程机组（armor_engineer · 400 金 · 建造者）：
-   时代 7 重型四足/履带双臂自主工程机甲（警示黄+军绿装甲舱 + 左高举吊臂 + 右电弧焊机械臂）
+   时代 7 重型工程机甲（闪烁工程灯 + 微摆吊钩 + 电弧闪烁机械焊臂）
    ========================================================================= */
 function paintArmorEngineer(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const march = opts.march;
+  const strike = opts.pose?.joints?.front.strike ?? 0;
+  const bob = march ? Math.sin(march.front.phase * 2) * march.front.weight * 0.45 : idle ? idle.breath * 0.22 : 0;
+  const hookSway = idle ? Math.sin(idle.wheel * 1.8) * 0.65 : march ? march.front.weight * -0.8 : 0;
+  const weldLift = idle ? Math.sin(idle.wheel * 2.5) * 0.6 : -strike * 2.0;
+  const sparkOn = idle ? Math.sin(idle.wheel * 9.5) > 0.15 : strike > 0.2;
+  const beaconOn = idle ? 0.5 + 0.5 * Math.sin(idle.wheel * 5.0) : 1;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   armorShadow(ctx, 0.4, 1.4, 11.4, 4.0);
 
-  // 稳固四向重型机械工程底盘（带四只液压撑脚与重履带）
+  // 稳固四向重型机械工程底盘
   armorPoly(ctx, [[-9.6, -0.8], [7.6, -2.8], [9.2, 0.2], [7.6, 2.4], [-8.6, 3.8], [-10.4, 1.2]], m.gunDark, m.edge, 0.68);
   armorPoly(ctx, [[-8.8, -0.2], [7.0, -2.0], [8.0, 0.2], [6.8, 1.6], [-7.8, 2.8], [-9.2, 1.0]], m.gunMid);
-  // 液压外伸稳定撑脚（工程机组特征！）
   armorSeg(ctx, -9.2, 1.8, -11.6, 3.6, m.amberMid, 1.8);
   armorSeg(ctx, 7.6, 1.2, 10.6, 2.6, m.amberMid, 1.8);
+
+  ctx.save();
+  ctx.translate(0, bob);
 
   // 旋转军绿+警示黄工程装甲主机身
   armorPoly(ctx, [[-7.6, -2.0], [-7.2, -10.8], [5.8, -11.4], [6.6, -3.0]], m.e7Mid, m.edge, 0.68);
   armorPoly(ctx, [[-7.2, -10.8], [-2.4, -12.8], [6.8, -12.4], [5.8, -11.4]], m.amberLit, m.edge, 0.58);
   armorPoly(ctx, [[-7.2, -6.2], [6.0, -6.8], [6.2, -4.8], [-7.0, -4.2]], pal.mid);
-  // 全景蓝光工程操控窗 + 顶置橙色工程旋转警示灯
   armorPoly(ctx, [[0.8, -10.6], [5.6, -10.8], [6.0, -7.2], [1.0, -7.0]], m.cyanGlow, m.edge, 0.5);
+  // 顶置旋转工程橙灯闪烁
+  ctx.save();
+  ctx.globalAlpha = 0.45 + 0.55 * beaconOn;
   ctx.beginPath();
-  ctx.arc(-1.8, -13.4, 1.25, 0, Math.PI * 2);
+  ctx.arc(-1.8, -13.4, 1.25 + (idle ? beaconOn * 0.35 : 0), 0, Math.PI * 2);
   ctx.fillStyle = m.amberLit;
   ctx.fill();
+  ctx.restore();
 
-  // 左/后高举重型桁架工业吊装臂（黑黄斜纹）
+  // 左/后高举重型桁架工业吊装臂 + 微摆吊钩
   armorSeg(ctx, -3.6, -10.4, -1.2, -21.8, m.edge, 3.4);
   armorSeg(ctx, -3.6, -10.4, -1.2, -21.8, m.amberMid, 2.1);
   armorSeg(ctx, -1.2, -21.8, 9.6, -19.2, m.edge, 3.0);
   armorSeg(ctx, -1.2, -21.8, 9.6, -19.2, m.amberLit, 1.8);
-  armorSeg(ctx, 9.2, -18.8, 9.2, -12.4, m.steelLit, 0.9);
-  armorPoly(ctx, [[7.6, -12.6], [10.8, -12.6], [10.0, -10.6], [8.4, -10.6]], m.gunDark, m.edge, 0.48);
+  armorSeg(ctx, 9.2, -18.8, 9.2 + hookSway, -12.4, m.steelLit, 0.9);
+  armorPoly(
+    ctx,
+    [[7.6 + hookSway, -12.6], [10.8 + hookSway, -12.6], [10.0 + hookSway, -10.6], [8.4 + hookSway, -10.6]],
+    m.gunDark,
+    m.edge,
+    0.48,
+  );
 
-  // 前伸精密等离子电弧焊接机械臂 + 亮青焊光点
-  armorSeg(ctx, 4.8, -5.8, 10.6, -7.2, m.edge, 2.4);
-  armorSeg(ctx, 4.8, -5.8, 10.6, -7.2, m.steelLit, 1.3);
-  armorSeg(ctx, 10.6, -7.2, 13.6, -4.2, m.edge, 2.1);
-  armorSeg(ctx, 10.6, -7.2, 13.6, -4.2, m.amberLit, 1.15);
+  // 前伸精密等离子电弧焊接机械臂 + 闪烁亮青焊花
+  const wx = 13.6 + strike * 2.0;
+  const wy = -4.2 + weldLift;
+  armorSeg(ctx, 4.8, -5.8, 10.6, -7.2 + weldLift * 0.4, m.edge, 2.4);
+  armorSeg(ctx, 4.8, -5.8, 10.6, -7.2 + weldLift * 0.4, m.steelLit, 1.3);
+  armorSeg(ctx, 10.6, -7.2 + weldLift * 0.4, wx, wy, m.edge, 2.1);
+  armorSeg(ctx, 10.6, -7.2 + weldLift * 0.4, wx, wy, m.amberLit, 1.15);
   ctx.beginPath();
-  ctx.arc(14.0, -3.8, 1.6, 0, Math.PI * 2);
+  ctx.arc(wx + 0.4, wy + 0.4, sparkOn ? 2.1 : 1.3, 0, Math.PI * 2);
   ctx.fillStyle = m.cyanSoft;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(14.0, -3.8, 0.85, 0, Math.PI * 2);
+  ctx.arc(wx + 0.4, wy + 0.4, sparkOn ? 1.0 : 0.7, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
+  ctx.restore();
   ctx.restore();
 }
 
 /* =========================================================================
    9. 蜂群无人机（armor_drone · 60 金 · 召唤空军）：
-   轻巧灵活的军工四旋翼/涵道武装小无人机编组（明显小于「隼」素体，一眼看出是轻型召唤蜂群）
+   高速旋转四旋翼双机编队（反相悬停 + 行军前倾 + 开火后坐）
    ========================================================================= */
 function paintArmorDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getArmorMat(opts.dim);
+  const idle = opts.idle;
+  const march = opts.march;
+  const recoil = opts.pose?.joints?.front.strike ?? 0;
+  const phase = idle ? idle.wheel * 2.6 : march ? march.front.phase * 1.4 : 0;
+  const rotorAng = idle ? idle.wheel * 18 : march ? march.travel * 1.6 : 0;
+  const tilt = march ? march.front.weight * 0.14 : 0;
   ctx.save();
   ctx.scale(opts.facing, 1);
 
   armorShadow(ctx, 0.0, 0.6, 7.6, 2.5, true);
 
-  // 画出 2 架一前一后紧贴编队的迷你武装四旋翼蜂群机（凸显「蜂群」定位且绝不与「隼」混淆！）
-  const drawMiniQuad = (ox: number, oy: number, sc: number): void => {
+  const drawMiniQuad = (ox: number, oy: number, sc: number, rotOffset: number): void => {
     ctx.save();
-    ctx.translate(ox, oy);
+    ctx.translate(ox - recoil * 1.1, oy);
+    if (tilt) ctx.rotate(tilt);
     ctx.scale(sc, sc);
     // X 型机臂
     armorSeg(ctx, -5.8, -2.4, 5.8, 1.6, m.gunDark, 1.25);
     armorSeg(ctx, -5.2, 1.8, 5.2, -2.6, m.gunDark, 1.25);
-    // 四枚高速半透明旋翼盘
-    for (const [rx, ry] of [[-5.8, -2.4], [5.8, 1.6], [-5.2, 1.8], [5.2, -2.6]] as const) {
+    // 四枚高速旋翼盘 + 动态旋转桨影
+    for (const [idx, [rx, ry]] of ([[-5.8, -2.4], [5.8, 1.6], [-5.2, 1.8], [5.2, -2.6]] as const).entries()) {
       ctx.beginPath();
       ctx.ellipse(rx, ry, 2.6, 1.0, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(220, 236, 242, 0.35)';
@@ -548,6 +644,10 @@ function paintArmorDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
       ctx.strokeStyle = m.steelLit;
       ctx.lineWidth = 0.6;
       ctx.stroke();
+      if (rotorAng) {
+        const a = rotorAng + rotOffset + idx * 1.2;
+        armorSeg(ctx, rx - Math.cos(a) * 2.2, ry - Math.sin(a) * 0.85, rx + Math.cos(a) * 2.2, ry + Math.sin(a) * 0.85, '#e8f6fa', 0.55);
+      }
     }
     // 核心军绿+阵营机身 + 青光机头探测眼 + 机腹微型机炮
     armorPoly(ctx, [[-3.4, -1.6], [2.6, -2.2], [4.2, -0.2], [2.2, 1.4], [-3.2, 1.2]], m.e7Mid, m.edge, 0.55);
@@ -560,8 +660,8 @@ function paintArmorDrone(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, o
     ctx.restore();
   };
 
-  drawMiniQuad(-4.0, -9.2, 0.74);
-  drawMiniQuad(2.8, -4.6, 0.92);
+  drawMiniQuad(-4.0, -9.2 + (phase ? Math.sin(phase) * 0.9 : 0), 0.74, 0);
+  drawMiniQuad(2.8, -4.6 + (phase ? Math.cos(phase + 0.8) * 0.9 : 0), 0.92, 1.4);
 
   ctx.restore();
 }

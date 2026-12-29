@@ -5,6 +5,7 @@ import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeS
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
+import { enterMemoScope, exitMemoScope } from '../../../src/core/memo.ts';
 import { nextUpgradeCost } from '../../../src/core/config.ts';
 // GameState 只在 nextTurn/unitOf 的签名里当类型用；@ts-nocheck 关掉了检查，
 // 但漏了真 import 的话，将来取消 nocheck 会一次冒出十几个报错。
@@ -1068,6 +1069,25 @@ export function run() {
     );
   });
 
+  test('批量寻路只复用减速来源，同兵不同落点、拆阵后的新局面都单独判距离', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const seal = place2(s, 'A', 'cultivation-seal-formation', 5, 5);
+    const foe = place2(s, 'B', 'militia', 7, 5);
+    const dismantled = { ...s, units: s.units.filter(u => u.id !== seal.id) };
+    enterMemoScope();
+    try {
+      assert.equal(movePower(s, foe), 1);
+      assert.equal(movePower(s, { ...foe, x: 9 }), 2);
+      assert.equal(movePower(dismantled, foe), 2);
+      assert.equal(movePower(s, foe), 1);
+    } finally {
+      exitMemoScope();
+    }
+    s.units = dismantled.units;
+    assert.equal(movePower(s, foe), 2);
+  });
+
   test('封印阵：半径 3 内移动力减半向下取整，只剩 1 格会被完全封住', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
@@ -2074,14 +2094,14 @@ export function run() {
     // `fly` 是"掠水"，水上**可以停**（见 rules.tileStandsOk 的注释）。
     assert.ok(reach.has(idx(s, 6, 5)), '悬在空中层，水面照样能停');
 
-    // 空中层的两个连带效果：地形一概不挡、地面射程 1 够不着
+    // 空中层的两个连带效果：地形一概不挡、地面射程 1 够不着相邻格上空
     const mountain = s.tiles[idx(s, 8, 5)];
     (mountain as { terrain: string }).terrain = 'mountain';
     assert.equal(canStandAt(s, 8, 5, 'cultivation-artifact-wood'), true, '高山也能停');
     const grunt = place2(s, 'B', 'militia', 4, 5); // 和飞剑相邻（真实距离 1）
     assert.equal(distBetweenUnits(s, grunt, sword), 1, '前提：真的是隔壁那格');
     assert.equal(strikeDistance(s, grunt, sword), 2, '打空中的目标要按 +1 距离算');
-    assert.equal(canStrike(s, grunt, sword), false, '射程 1 的地面兵够不着头顶那一层');
+    assert.equal(canStrike(s, grunt, sword), false, '射程 1 的地面兵够不着相邻格的飞剑');
   });
 
   test('青木剑产地：相邻森林 或 2 块己方灵田', () => {

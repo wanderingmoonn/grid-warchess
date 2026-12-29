@@ -1,12 +1,20 @@
+import {
+  getCameraPanCodes,
+  isRecordingKeybinding,
+  normalizeEventCode,
+  subscribeKeybindings,
+} from './keybindings.ts';
+
 /**
  * 按键该不该由棋盘接管。
  *
- * 输入框、搜索框、输入法组字、弹窗打开时一律还回去：那里 W/A/S/D 是文字，
- * 不是移动镜头。切出窗口（blur）也要停，否则切回来地图还在自己走。
+ * 输入框、搜索框、输入法组字、弹窗打开或正在录制快捷键时一律还回去：
+ * 那里按字母是输入或改键，不是移动镜头。切出窗口（blur）也要停，否则切回来地图还在自己走。
  */
 function panKeysAllowed(e: KeyboardEvent): boolean {
+  if (isRecordingKeybinding()) return false;
   if (e.isComposing || e.keyCode === 229) return false;
-  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
   const t = e.target as HTMLElement | null;
   if (
     t &&
@@ -94,17 +102,27 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
   boardScrollEl.addEventListener('wheel', wheelZoom, { passive: false, signal });
 
   /*
-   * WASD 平移（2026-11-30）。
+   * 镜头方向平移（默认 WASD，可在快捷键设置中自定义）。
    *
    * 走的是拖地图那套 `scrollLeft/scrollTop`：到边缘浏览器自己会夹住，
    * 整张图已经适配屏幕时滚动量本来就是 0，按了也不会动。
    * 斜俯视旋转之后仍然是屏幕方向——因为滚动条本来就是屏幕轴。
    */
-  const PAN_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+  type PanDir = 'up' | 'left' | 'down' | 'right';
   const PAN_SPEED = 0.9; // px / ms ≈ 900px/s
-  const panHeld = new Set<string>();
+  const panHeld = new Map<string, PanDir>();
   let panFrame = 0;
   let panLastAt = 0;
+
+  function resolvePanDir(code: string | null): PanDir | null {
+    if (!code) return null;
+    const codes = getCameraPanCodes();
+    if (code === codes.up) return 'up';
+    if (code === codes.left) return 'left';
+    if (code === codes.down) return 'down';
+    if (code === codes.right) return 'right';
+    return null;
+  }
 
   /** 棋盘上是否真有可移动的余量。1× 且整图适配时没有，就别抢这四个键。 */
   function boardCanPan(): boolean {
@@ -126,10 +144,12 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
     const step = PAN_SPEED * dt;
     let dx = 0;
     let dy = 0;
-    if (panHeld.has('KeyA')) dx -= step;
-    if (panHeld.has('KeyD')) dx += step;
-    if (panHeld.has('KeyW')) dy -= step;
-    if (panHeld.has('KeyS')) dy += step;
+    for (const dir of panHeld.values()) {
+      if (dir === 'left') dx -= step;
+      else if (dir === 'right') dx += step;
+      else if (dir === 'up') dy -= step;
+      else if (dir === 'down') dy += step;
+    }
     if (dx) boardScrollEl.scrollLeft += dx;
     if (dy) boardScrollEl.scrollTop += dy;
     panFrame = requestAnimationFrame(panTick);
@@ -143,13 +163,15 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
   }
 
   window.addEventListener('keydown', (e) => {
-    if (!PAN_CODES.has(e.code)) return;
+    const code = normalizeEventCode(e);
+    const dir = resolvePanDir(code);
+    if (!code || !dir) return;
     if (!panKeysAllowed(e)) return;
     if (!boardCanPan()) return;
     // 滚到头还在按着也要吃掉这个键：否则页面会开始滚动，镜头和页面抢着动
     e.preventDefault();
-    if (panHeld.has(e.code)) return;
-    panHeld.add(e.code);
+    if (panHeld.has(code)) return;
+    panHeld.set(code, dir);
     if (!panFrame) {
       panLastAt = 0;
       panFrame = requestAnimationFrame(panTick);
@@ -157,14 +179,19 @@ export function bindBoardScrollControls(deps: BoardScrollDeps, signal?: AbortSig
   }, { signal });
 
   window.addEventListener('keyup', (e) => {
-    if (!PAN_CODES.has(e.code)) return;
-    panHeld.delete(e.code);
+    const code = normalizeEventCode(e);
+    if (code) panHeld.delete(code);
+    if (e.code) panHeld.delete(e.code);
   }, { signal });
 
-  // 切出窗口、切标签页：按住状态全部作废，回来不会继续跑
+  // 切出窗口、切标签页、改键：按住状态全部作废，回来不会继续跑
+  const unsubKeys = subscribeKeybindings(stopPan);
   window.addEventListener('blur', stopPan, { signal });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopPan();
   }, { signal });
-  signal?.addEventListener('abort', stopPan, { once: true });
+  signal?.addEventListener('abort', () => {
+    unsubKeys();
+    stopPan();
+  }, { once: true });
 }

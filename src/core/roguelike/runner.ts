@@ -9,6 +9,7 @@
 
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
 import { cityTiles } from '../rules.ts';
+import { stowedEntries } from '../stowed-units.ts';
 import { isCultivatorDef, isCultivatorUnit } from '../cultivation/identity.ts';
 import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
 import type { ActiveRaid, RosterUnit, RunState } from './run-state.ts';
@@ -422,8 +423,23 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   raid.alertLevel ??= 0;
   raid.nextWaveTurn ??= firstWaveTurn(zone);
   raid.discoveredInRaid = [...previous?.discoveredInRaid ?? []];
-  for (const u of next.units) {
-    if (u.owner === ctx.playerSeat && gearItemsOf(u).length === 0) {
+  const allPlayerUnitsWithPos = (s: GameState): Array<{ unit: Unit; x: number; y: number }> => {
+    const out: Array<{ unit: Unit; x: number; y: number }> = [];
+    for (const u of s.units) {
+      if (u.owner === ctx.playerSeat && u.hp > 0) out.push({ unit: u, x: u.x, y: u.y });
+    }
+    for (const entry of stowedEntries(s, { includeTimeGap: true })) {
+      if (entry.unit.owner !== ctx.playerSeat || entry.unit.hp <= 0) continue;
+      out.push({
+        unit: entry.unit,
+        x: entry.carrier?.x ?? entry.unit.x,
+        y: entry.carrier?.y ?? entry.unit.y,
+      });
+    }
+    return out;
+  };
+  for (const { unit: u } of allPlayerUnitsWithPos(next)) {
+    if (gearItemsOf(u).length === 0) {
       /* 老存档 / 直接放到场上的花名册兵：补写装备进背包（有 roster 才补，避免给临时兵乱发） */
       const roster = u.rosterUid ? ctx.run.roster.find(r => r.uid === u.rosterUid) : undefined;
       if (roster?.gear?.some(Boolean)) bindGearItems(next, u, roster.gear);
@@ -480,10 +496,30 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   }
   /* 兼容快照：`unitGear` 记一份当前装备（老界面/老存档读它；结算/掉落一律读 `Unit.items`） */
   raid.unitGear = { ...previous?.unitGear };
-  for (const u of next.units) {
-    if (u.owner === ctx.playerSeat && !isSummonedUnit(next, u)) raid.unitGear[u.id] = liveGearOf(u);
+  for (const { unit: u } of allPlayerUnitsWithPos(next)) {
+    if (!isSummonedUnit(next, u)) raid.unitGear[u.id] = liveGearOf(u);
   }
   return raid;
+}
+
+/** 远征撤离/结算口径：场上与运输机等载具内活着的我方非召唤单位（乘员沿用载具当前坐标） */
+function liveExtractableUnits(state: GameState, seat: PlayerId): Array<{ unit: Unit; x: number; y: number }> {
+  const out: Array<{ unit: Unit; x: number; y: number }> = [];
+  for (const u of state.units) {
+    if (u.owner === seat && u.hp > 0 && !isSummonedUnit(state, u)) {
+      out.push({ unit: u, x: u.x, y: u.y });
+    }
+  }
+  for (const entry of stowedEntries(state, { includeTimeGap: true })) {
+    const u = entry.unit;
+    if (u.owner !== seat || u.hp <= 0 || isSummonedUnit(state, u)) continue;
+    out.push({
+      unit: u,
+      x: entry.carrier?.x ?? u.x,
+      y: entry.carrier?.y ?? u.y,
+    });
+  }
+  return out;
 }
 
 function chestTier(source: string) {
@@ -525,7 +561,8 @@ function valueOfUnit(state: GameState, type: string): number {
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
   const defeated = !!state.winner && state.winner !== ctx.playerSeat;
   const inside = defeated ? new Set<string>() : insideCitySet(state, ctx.playerSeat);
-  const mine = state.units.filter(u => u.owner === ctx.playerSeat && u.hp > 0 && !isSummonedUnit(state, u));
+  const mineEntries = liveExtractableUnits(state, ctx.playerSeat);
+  const mine = mineEntries.map((e) => e.unit);
   const { roster, nextSerial } = ensureRosterIdentity(ctx.run.roster, ctx.run.nextSerial);
   const originals = new Map(roster.map(r => [r.uid, r]));
   const zone = zoneById(ctx.run.zoneId ?? state.config.extractZoneId);
@@ -604,8 +641,8 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];
-  for (const u of mine) {
-    if (inside.has(`${u.x},${u.y}`)) inCity.push(toRoster(u));
+  for (const { unit: u, x, y } of mineEntries) {
+    if (inside.has(`${x},${y}`)) inCity.push(toRoster(u));
     else outside.push(toRoster(u));
   }
 
@@ -719,8 +756,8 @@ export interface EvacReadiness {
  */
 export function evacReadiness(state: GameState, seat: PlayerId): EvacReadiness {
   const inside = insideCitySet(state, seat);
-  const mine = state.units.filter((u) => u.owner === seat && u.hp > 0 && !isSummonedUnit(state, u));
-  const carried = mine.filter((u) => inside.has(`${u.x},${u.y}`)).length;
+  const mine = liveExtractableUnits(state, seat);
+  const carried = mine.filter((e) => inside.has(`${e.x},${e.y}`)).length;
   const lost = mine.length - carried;
   const out = (ok: boolean, reason: string): EvacReadiness => ({ ok, reason, carried, lost });
 

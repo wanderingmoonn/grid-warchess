@@ -1,5 +1,6 @@
 import { FIRST_CAPTURE } from './level-objective.ts';
 import type { LevelDef } from './level.ts';
+import type { City } from './types.ts';
 
 export const TUTORIAL_SEED = 20261107;
 export const TUTORIAL_SIZE = 12;
@@ -10,7 +11,8 @@ export const MY_UNIT = 'militia';
 export const BAIT_UNIT = 'farmer';
 
 /** 玩家城 / 敌城 / 玩家兵 / 诱饵的固定坐标 */
-export const BASICS_MY_CITY = { x: 2, y: 7 };
+// 城内第一处出兵格在 G7。新兵下一轮可经 G6 入城，老兵从两侧攻城都不会挡住这条路。
+export const BASICS_MY_CITY = { x: 6, y: 6 };
 export const BASICS_FOE_CITY = { x: 5, y: 3 };
 export const BASICS_MY_UNIT_AT = { x: 3, y: 7 };
 export const BASICS_BAIT_AT = { x: 4, y: 5 };
@@ -30,14 +32,14 @@ export const BASICS_BAIT_AT = { x: 4, y: 5 };
  *      「结束回合」。接 AI 的话，那个农民会自己乱跑，"走到它旁边打一下"这一步
  *      随时可能扑空，而且 AI 还会拿钱造兵，把教学局走成真局。
  *   2. **地形全抹平**：森林/丘陵/水都会让"走两格"变成"走一格被挡"，第一课不该教地形。
- *   3. **每人只留一座城**：两人局默认各两座，第二座会让"破城即胜"变成"破两座城"。
+ *   3. 每人只留一座城，老兵负责攻城，新兵可在同一轮走进废墟并重建。
  *
  * 2026-12-03 起改用 `LevelDef` 描述（原来是在代码里手搓坐标、清地形、重排城市）。
  * 好处是"加一关"从写代码变成写数据；两套写法并存时，改教学节奏要改两个地方。
  */
 export const basics: LevelDef = {
   id: 'level:tutorial-basics',
-  version: 1,
+  version: 2,
   guide: 'basics',
   name: '攻下第一座城',
   brief: FIRST_CAPTURE,
@@ -52,7 +54,7 @@ export const basics: LevelDef = {
     citiesA: [BASICS_MY_CITY],
     citiesB: [BASICS_FOE_CITY],
   },
-  seats: { count: 2 },
+  seats: { count: 2, ai: [] },
   setup: {
     startEra: 1,
     firstSide: 'A',
@@ -76,3 +78,10 @@ export const basics: LevelDef = {
   onlyGoals: true,
   goals: [{ kind: 'takeCity', seat: 'A', target: 'B', capture: true }],
 };
+
+/** 两条教学入口和重放都经过建局器。旧版关卡快照保留原有布局和耐久。 */
+export function prepareFirstLessonWall(level: LevelDef | null, cities: City[]): void {
+  if (level?.id !== basics.id || level.guide !== 'basics' || level.version < 2) return;
+  const wall = cities.find(c => c.owner === 'B');
+  if (wall) wall.hp = wall.maxHp = Math.min(wall.maxHp, 18);
+}

@@ -1,5 +1,5 @@
 import { terrainPassable } from './terrain-defs.ts';
-import { earthW, earthH, tileAtOn } from './query.ts';
+import { earthW, earthH, sameTeam, tileAtOn } from './query.ts';
 import { EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
 /**
@@ -72,7 +72,7 @@ export function strengthRatio(s: GameState, me: PlayerId): number {
   const mine = armyStrength(s, me);
   let foe = 0;
   // 按**单位**算而不是按城算：无城席位的散兵也要计入（它照样能打人）
-  for (const u of s.units) if (u.owner !== me) foe += unitStrength(s, u);
+  for (const u of s.units) if (!sameTeam(s, u.owner, me)) foe += unitStrength(s, u);
   return mine / Math.max(1, foe);
 }
 
@@ -239,7 +239,7 @@ export function econSurvey(s: GameState, me: PlayerId): EconSurvey {
   const own = s.cities.filter((c) => c.owner === me && !c.ruined);
   const empty: EconSurvey = { capacity: 0, avgDist: 0, terrainCounts: {} };
   if (own.length === 0) return empty;
-  const foe = s.cities.filter((c) => c.owner !== me && !c.ruined);
+  const foe = s.cities.filter((c) => !c.ruined && !sameTeam(s, c.owner, me));
   const probe = Object.values(s.unitTypes)
     .filter((d) => d.category === 'combat' && d.domain !== 'water')
     .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];

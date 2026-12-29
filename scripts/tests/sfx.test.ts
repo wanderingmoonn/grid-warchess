@@ -8,6 +8,7 @@ import { applyLevelToConfig, levelById } from '../../src/core/level.ts';
 import { battleResultTrack, bgmTrackForState, getBgmCatalog, hasVisibleShadow } from '../../src/ui/bgm.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import {
+  classifyArmorWeaponModuleSfx,
   classifyImpactSurface,
   classifyMoveSfx,
   classifyWeaponSfx,
@@ -20,6 +21,9 @@ import {
   sfxLabel,
   subscribeSfx,
 } from '../../src/ui/sfx.ts';
+import { LANCE_KIND, MODULES } from '../../src/core/armor.ts';
+import { combatModel } from '../../src/ui/combat-art.ts';
+import { armorE7Moves, armorE8Moves, armorWeaponModelId } from '../../src/ui/combat-expansions-extra.ts';
 import { unitArtIdOf } from '../../src/ui/unit-art-bridge.ts';
 
 let passed = 0;
@@ -194,6 +198,73 @@ check('轻量美术桥接 unitArtIdOf 正确处理单位覆盖与变体前缀', 
   assert.equal(unitArtIdOf('lv:musou_wind_dragon@1', 'dragon'), 'dragon');
   assert.equal(unitArtIdOf('knight~R3'), 'knight');
   assert.equal(unitArtIdOf('scp_statue', 'scp_statue', { 'statue:artId': 'knight' }), 'knight');
+});
+
+check('时代 7/8 装甲与聚变时代全部 21 件武器与 18 个单位音效分类准确（杜绝弓箭/直升机串音）', () => {
+  // 1. E7/E8 主力与勤务单位默认武器音效（armor_tower/armor_hunter 绝不掉进 bow）
+  assert.equal(classifyWeaponSfx('armor_tower', { era: 8, range: 12 }), 'railgun');
+  assert.equal(classifyWeaponSfx('armor_hunter', { era: 8, range: 10 }), 'laser');
+  assert.equal(classifyWeaponSfx('armor_swarm', { era: 8, range: 9 }), 'missile');
+  assert.equal(classifyWeaponSfx('armor_drone2', { era: 8, range: 4 }), 'laser');
+  assert.equal(classifyWeaponSfx('armor_drone', { era: 7, range: 3 }), 'burst');
+  assert.equal(classifyWeaponSfx('armor_hawk', { era: 7, range: 7 }), 'burst');
+  assert.equal(classifyWeaponSfx('armor_anvil', { era: 7, range: 8 }), 'cannon');
+  assert.equal(classifyWeaponSfx('armor_forge', { era: 7, range: 7 }), 'cannon');
+  assert.equal(classifyWeaponSfx('armor_minecrew', { era: 7, range: 1 }), 'blunt');
+
+  // 2. 全部 20 件模块武器 + 裸机冲撞（共 21 项）均有专属音效族且与战斗模型一一对齐
+  const weaponIds = [
+    ...Object.values(MODULES).filter((m) => m.weapon).map((m) => m.id),
+    'ram',
+  ];
+  assert.equal(weaponIds.length, 21);
+  for (const wid of weaponIds) {
+    const fam = classifyArmorWeaponModuleSfx(wid);
+    assert.ok(fam, `模块武器 ${wid} 应有专属音效族`);
+    assert.equal(classifyWeaponSfx('armor_anvil', { era: 7 }, undefined, wid), fam);
+    const modelId = armorWeaponModelId(wid);
+    assert.ok(modelId, `模块武器 ${wid} 应注册战斗动作模型`);
+    assert.ok(combatModel(modelId), `combatModel 应能查到 ${modelId}`);
+  }
+  assert.equal(classifyWeaponSfx('armor_tower', { era: 8 }, undefined, 'railgun'), 'railgun');
+  assert.equal(classifyWeaponSfx('armor_anvil', { era: 7 }, undefined, 'flamer'), 'flamer');
+  assert.equal(classifyWeaponSfx('armor_hawk', { era: 7 }, undefined, 'chainsaw'), 'chainsaw');
+  assert.equal(classifyWeaponSfx('armor_hunter', { era: 8 }, undefined, 'plasmaedge'), 'plasma');
+  assert.equal(classifyWeaponSfx('armor_forge', { era: 8 }, undefined, 'gravityhammer'), 'gravity');
+  assert.equal(classifyWeaponSfx('armor_tower', { era: 8 }, undefined, 'empcannon'), 'emp');
+  assert.equal(classifyWeaponSfx('armor_swarm', { era: 8 }, undefined, 'micromissile'), 'missile');
+
+  // 3. E8 战斗动作表不再错用修真绿灵球 'qi'
+  for (const mv of [...armorE7Moves, ...armorE8Moves]) {
+    assert.notEqual(mv.missile, 'qi', `装甲单位 ${mv.id} 不应再使用修真 qi 弹道`);
+  }
+
+  // 4. 悬浮 / 双足步行 / 重装履带机动分类（含 wingpack / antigrav 动态切悬浮！）
+  assert.equal(classifyMoveSfx('armor_hawk', { era: 7 }, false), 'walker');
+  assert.equal(classifyMoveSfx('armor_hawk', { era: 7 }, true), 'hover');
+  assert.equal(classifyMoveSfx('armor_anvil', { era: 7 }, false), 'walker');
+  assert.equal(classifyMoveSfx('armor_forge', { era: 7 }, false), 'walker');
+  assert.equal(classifyMoveSfx('armor_tower', { era: 8 }, false), 'mech');
+  assert.equal(classifyMoveSfx('armor_tower', { era: 8 }, true), 'hover');
+  assert.equal(classifyMoveSfx('armor_swarm', { era: 8 }, false), 'hover');
+  assert.equal(classifyMoveSfx('armor_hunter', { era: 8 }, false), 'hover');
+  assert.equal(classifyMoveSfx('armor_drone2', { era: 8 }, false), 'hover');
+  assert.equal(classifyMoveSfx('armor_drone', { era: 7 }, false), 'air');
+  assert.equal(classifyMoveSfx('armor_minecrew', { era: 7 }, false), 'mech');
+  assert.equal(classifyMoveSfx('armor_dock', { era: 7, category: 'building' }, false), 'mech');
+
+  // 5. E7/E8 装配、整备、9 件主动设备与天基轨道打击动作分发无异常
+  const s = createMatch(DEFAULT_CONFIG, 42);
+  playActionSfx(s, s, { type: 'MOUNT', unitId: 'u1', moduleId: 'railgun' });
+  playActionSfx(s, s, { type: 'UNMOUNT', unitId: 'u1', moduleId: 'railgun' });
+  playActionSfx(s, s, { type: 'UNIT_ACTION', unitId: 'u1', actionId: 'mount:flamer' });
+  playActionSfx(s, s, { type: 'UNIT_ACTION', unitId: 'u1', actionId: 'unmount:flamer' });
+  playActionSfx(s, s, { type: 'RECHARGE', unitId: 'u1' });
+  for (const devId of ['smoke', 'servicerig', 'miner', 'grapnel', 'swarmpod', 'lance', 'phasestep', 'swarmheavy', 'shieldproj']) {
+    playActionSfx(s, s, { type: 'USE_DEVICE', unitId: 'u1', deviceId: devId });
+  }
+  const withLance = { ...s, marks: [{ id: 'mk-lance-1', kind: LANCE_KIND, owner: 'A', x: 3, y: 3, charges: 1 }] };
+  playActionSfx(withLance, s, { type: 'END_TURN' });
 });
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);

@@ -7,6 +7,7 @@ import { canPay, costLabel, missingLabel, payRes } from '../resources.ts';
 import { addSkillPart } from '../skill-decl.ts';
 import type { BoardId, FallenRecord, GameState, Unit, UnitTypeDef } from '../types.ts';
 import { unitsOnBoard } from '../query.ts';
+import { allOwnedUnits } from '../stowed-units.ts';
 import type { SkillCtx } from '../skill-hooks.ts';
 
 /**
@@ -354,7 +355,7 @@ addSkillPart('fuse', 'run', (c) => {
     return;
   }
   const baseType = (t: string) => t.split('#')[0]!.replace(/~[LR]\d+$/g, '');
-  if (c.state.units.some((x) => x.owner === c.self.owner && baseType(x.type) === bossId && x.hp > 0)) {
+  if (allOwnedUnits(c.state, c.self.owner, { includeTimeGap: true }).some((x) => baseType(x.type) === bossId)) {
     c.result.ok = false;
     c.result.reason = '牢大已经在场上了';
     return;

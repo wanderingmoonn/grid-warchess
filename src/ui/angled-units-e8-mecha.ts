@@ -184,14 +184,30 @@ function groundShadow(
   ctx.fill();
 }
 
-function strideOf(opts: AngledUnitPaintOpts): { swing: number; bob: number; recoil: number; phase: number } {
-  const phase = opts.march?.front.phase ?? 0;
+function strideOf(opts: AngledUnitPaintOpts): {
+  swing: number;
+  bob: number;
+  recoil: number;
+  recoilBack: number;
+  windup: number;
+  phase: number;
+  marchLean: number;
+  flameBoost: number;
+  travel: number;
+} {
+  const marchPhase = opts.march?.front.phase ?? 0;
   const weight = opts.march?.front.weight ?? 0;
-  const swing = Math.sin(phase) * weight;
-  const bob = opts.march ? Math.abs(Math.cos(phase)) * weight * -0.8 : 0;
+  const swing = Math.sin(marchPhase) * weight;
+  const bob = opts.march ? Math.abs(Math.cos(marchPhase)) * weight * -0.8 : 0;
   const recoil = opts.pose?.joints?.front.strike ?? 0;
-  const idleT = opts.idle ? opts.idle.breath * 6.283 : 0;
-  return { swing, bob, recoil, phase: idleT };
+  const recoilBack = opts.pose?.joints?.back.strike ?? recoil;
+  const windup = opts.pose?.joints?.front.load ?? 0;
+  const liveAnim = Boolean(opts.idle || opts.march || opts.pose);
+  const phase = opts.idle ? opts.idle.wheel * 2.4 : opts.march ? marchPhase * 1.2 : 0;
+  const marchLean = weight * 0.065 + (opts.pose?.joints?.front.lean ?? 0) * 0.35;
+  const flameBoost = liveAnim ? 0.92 + 0.18 * Math.sin(phase * 4.2) + weight * 0.38 + recoil * 0.35 : 1;
+  const travel = opts.march?.travel ?? 0;
+  return { swing, bob, recoil, recoilBack, windup, phase, marchLean, flameBoost, travel };
 }
 
 /* ============================================================================
@@ -418,6 +434,8 @@ function drawE8PackLayer(
   anchorX: number,
   anchorY: number,
   frameId: 'tower' | 'swarm' | 'hunter',
+  flameBoost = 1,
+  animPhase = 0,
 ): void {
   const pack = packs[0];
   ctx.save();
@@ -444,22 +462,29 @@ function drawE8PackLayer(
         poly(ctx, [[-23.0, -8.4], [-17.0, -9.2], [-21.0, -3.4]], p.cyanSoft);
       }
     } else if (pack.id === 'radarpack') {
-      // 炮塔尾折叠相控阵雷达板
+      // 炮塔尾折叠相控阵雷达板（待机微幅扫描摆动）
+      const pan = animPhase ? Math.sin(animPhase * 0.9) * 0.08 : 0;
       seg(ctx, -14.0, -16.0, -16.8, -24.2, p.gunLit, 1.25);
+      ctx.save();
+      ctx.translate(-16.8, -22.6);
+      ctx.rotate(pan);
+      ctx.translate(16.8, 22.6);
       plateGrad(ctx, [[-22.6, -24.4], [-12.6, -26.8], [-11.4, -20.8], [-21.4, -18.8]], p.hi, p.shade, p.edge, 0.38);
       poly(ctx, [[-21.2, -23.6], [-13.6, -25.6], [-12.6, -21.4], [-20.2, -19.8]], p.gunDeep);
       if (live) {
         seg(ctx, -20.2, -22.6, -14.0, -24.2, p.cyan, 0.45);
         seg(ctx, -19.6, -21.0, -13.4, -22.6, p.cyan, 0.45);
       }
+      ctx.restore();
     } else {
       // 车尾双联聚变矢量加力推进舱（天启重坦尾部高速涡轮喷口！）
       plateGrad(ctx, [[-22.6, -12.6], [-14.4, -15.4], [-13.6, -7.8], [-21.8, -7.2]], p.hi, p.shade, p.edge, 0.4);
       poly(ctx, [[-21.2, -11.4], [-15.8, -13.2], [-15.4, -10.6], [-20.8, -9.0]], p.gunDeep);
       if (live) {
         seg(ctx, -20.4, -10.2, -16.2, -11.6, p.cyan, 0.65);
-        poly(ctx, [[-22.2, -7.6], [-17.4, -7.8], [-26.4, -4.6]], p.cyanSoft);
-        poly(ctx, [[-21.6, -7.8], [-18.4, -8.0], [-24.2, -5.8]], p.cyan);
+        const tailX = -22.2 - 4.2 * flameBoost;
+        poly(ctx, [[-22.2, -7.6], [-17.4, -7.8], [tailX, -4.6]], p.cyanSoft);
+        poly(ctx, [[-21.6, -7.8], [-18.4, -8.0], [-21.6 - 2.6 * flameBoost, -5.8]], p.cyan);
       }
     }
     ctx.restore();
@@ -476,9 +501,10 @@ function drawE8PackLayer(
     if (live) {
       seg(ctx, -10.4, -9.8, -5.6, -10.6, p.cyan, 0.6);
       seg(ctx, 5.0, -10.0, 9.4, -9.2, p.cyan, 0.6);
-      poly(ctx, [[-10.2, -1.8], [-6.2, -1.8], [-9.2, 4.2]], p.cyanSoft);
-      poly(ctx, [[-9.4, -1.8], [-7.0, -1.8], [-8.8, 2.6]], p.cyan);
-      poly(ctx, [[5.4, -1.8], [9.2, -1.8], [8.2, 3.8]], p.cyanSoft);
+      const fl = 6.0 * flameBoost;
+      poly(ctx, [[-10.2, -1.8], [-6.2, -1.8], [-9.2, -1.8 + fl]], p.cyanSoft);
+      poly(ctx, [[-9.4, -1.8], [-7.0, -1.8], [-8.8, -1.8 + fl * 0.73]], p.cyan);
+      poly(ctx, [[5.4, -1.8], [9.2, -1.8], [8.2, -1.8 + fl * 0.93]], p.cyanSoft);
     }
     ctx.restore();
     return;
@@ -501,11 +527,12 @@ function drawE8PackLayer(
   poly(ctx, [[-8.6, -3.6], [-14.8, -5.4], [-13.8, -3.4], [-8.0, -1.8]], pal.lit);
   if (live) {
     seg(ctx, -6.0, -0.4, -17.4, -3.4, p.cyan, 0.56);
-    // 高能蓝白等离子加力尾焰
-    poly(ctx, [[-4.8, 2.2], [-1.8, 2.2], [-4.4, 7.6]], p.cyanSoft);
-    poly(ctx, [[-4.0, 2.2], [-2.5, 2.2], [-3.8, 5.6]], p.cyan);
-    poly(ctx, [[0.0, 2.2], [2.6, 2.2], [1.0, 7.0]], p.cyanSoft);
-    poly(ctx, [[0.6, 2.2], [2.0, 2.2], [1.2, 5.2]], p.cyan);
+    // 高能蓝白等离子加力尾焰（随速度与待机动态脉动）
+    const fl = 5.4 * flameBoost;
+    poly(ctx, [[-4.8, 2.2], [-1.8, 2.2], [-4.4, 2.2 + fl]], p.cyanSoft);
+    poly(ctx, [[-4.0, 2.2], [-2.5, 2.2], [-3.8, 2.2 + fl * 0.63]], p.cyan);
+    poly(ctx, [[0.0, 2.2], [2.6, 2.2], [1.0, 2.2 + fl * 0.89]], p.cyanSoft);
+    poly(ctx, [[0.6, 2.2], [2.0, 2.2], [1.2, 2.2 + fl * 0.55]], p.cyan);
   }
   ctx.restore();
 }
@@ -700,13 +727,14 @@ function drawE8SystemLayer(
 function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE8Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, bob, recoil, phase } = strideOf(opts);
+  const { swing, bob, recoil, recoilBack, phase, marchLean, flameBoost, travel } = strideOf(opts);
   const plateCount = mods.plate.length;
   const hasPhase = mods.plate.some((m) => m.id === 'phasearmor');
   const hasAntiGrav = mods.pack.some((m) => m.id === 'antigrav' && !m.offline);
   const airborne = opts.airborne || hasAntiGrav;
-  const floatY = airborne ? -4.2 + Math.sin(phase) * 0.85 : bob * 0.4;
+  const floatY = airborne ? -4.2 + Math.sin(phase) * 0.85 : bob * 0.45;
   const treadShift = airborne ? 0 : Math.sin(swing * 3.2) * 0.75;
+  const wheelAngle = travel * 0.35;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
@@ -731,6 +759,11 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean && airborne) {
+    ctx.translate(0, -10);
+    ctx.rotate(marchLean * 0.45);
+    ctx.translate(0, 10);
+  }
 
   /** 绘制单组天启式外探装甲履带舱（地面露轮机械感 / 反重力态变形为扁平涵道浮空翼舱！） */
   const drawTrackPod = (cx: number, cy: number, front: boolean, w: number): void => {
@@ -757,15 +790,19 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
       poly(ctx, [[-w + 1.2, 0.2], [w - 1.2, 0.2], [w - 1.8, 2.7], [-w + 1.8, 2.7]], p.gunDeep);
       const wheelXs = front ? [-w * 0.62, -w * 0.2, w * 0.22, w * 0.62] : [-w * 0.56, 0, w * 0.56];
       for (const wx of wheelXs) {
+        const rx = wx + treadShift * 0.4;
         ctx.beginPath();
-        ctx.arc(wx + treadShift * 0.4, 1.5, 1.12, 0, Math.PI * 2);
+        ctx.arc(rx, 1.5, 1.12, 0, Math.PI * 2);
         ctx.fillStyle = p.gunLit;
         ctx.fill();
         ctx.strokeStyle = p.edge;
         ctx.lineWidth = 0.26;
         ctx.stroke();
+        if (wheelAngle) {
+          seg(ctx, rx - Math.cos(wheelAngle) * 0.75, 1.5 - Math.sin(wheelAngle) * 0.75, rx + Math.cos(wheelAngle) * 0.75, 1.5 + Math.sin(wheelAngle) * 0.75, p.steelHi, 0.34);
+        }
         ctx.beginPath();
-        ctx.arc(wx + treadShift * 0.4, 1.5, 0.42, 0, Math.PI * 2);
+        ctx.arc(rx, 1.5, 0.42, 0, Math.PI * 2);
         ctx.fillStyle = p.gunDeep;
         ctx.fill();
       }
@@ -790,7 +827,7 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   // ── 1. 远侧后舷双履带 + 车尾推进背包（反重力稳定翼 / 矢量加力舱 / 雷达） ──
   drawTrackPod(-13.8, -6.4, false, 7.6);
   drawTrackPod(12.2, -3.6, false, 7.6);
-  drawE8PackLayer(ctx, mods.pack, p, pal, 0.0, 0.0, 'tower');
+  drawE8PackLayer(ctx, mods.pack, p, pal, 0.0, 0.0, 'tower', flameBoost, phase);
 
   // ── 2. 低矮修长楔形主车体（宽而扁，长宽张力拉满，绝不臃肿！） ──
   plateGrad(
@@ -846,10 +883,10 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   }
 
   // ── 5. 低矮凶悍六边形双联主炮塔（压低重心，靠锐利棱面与平列双超长主炮撑起气场！） ──
-  // 先画远侧第二主炮（高半格前探，与近侧主炮构成天启标志性并列超长双炮！）
+  // 先画远侧第二主炮（高半格前探，与近侧主炮构成天启标志性并列超长双炮，支持错峰独立后坐！）
   if (mods.main.length >= 2) {
     ctx.save();
-    ctx.translate(8.4 - recoil * 1.9, -18.2);
+    ctx.translate(8.4 - recoilBack * 2.4, -18.2);
     drawE8MainWeapon(ctx, mods.main[1]!, p, pal, 1.12, 0.06);
     ctx.restore();
   }
@@ -903,7 +940,7 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   // ── 7. 近侧第一主武器（超长双轨电磁轨道主炮从主炮塔右前耳轴霸气前探！） ──
   if (mods.main.length > 0) {
     ctx.save();
-    ctx.translate(6.2 - recoil * 2.2, -14.4);
+    ctx.translate(6.2 - recoil * 2.8, -14.4);
     // 重型装甲炮盾耳轴座
     plateGrad(ctx, [[-4.4, -2.8], [2.8, -2.8], [3.2, 2.8], [-4.8, 2.8]], p.hi, p.shade, p.edge, 0.4);
     drawE8MainWeapon(ctx, mods.main[0]!, p, pal, 1.18, 0.11);
@@ -947,34 +984,40 @@ function paintE8Tower(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 function paintE8Swarm(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE8Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, recoil, phase } = strideOf(opts);
+  const { swing, recoil, phase, marchLean, flameBoost } = strideOf(opts);
   const hasPlate = mods.plate.length > 0;
   const floatY = -4.2 + Math.sin(phase) * 0.95;
 
   ctx.save();
   ctx.scale(opts.facing, 1);
 
-  // 空中母舰宽大柔和投影 + 标志性多层聚变悬浮光环
+  // 空中母舰宽大柔和投影 + 标志性多层聚变悬浮光环（随悬浮节拍柔和呼吸）
+  const ringPulse = phase ? 0.94 + 0.08 * Math.sin(phase * 1.6) : 1;
   groundShadow(ctx, 0.2, 2.0, hasPlate ? 17.0 : 13.8, 5.2, true);
-  const ringG = ctx.createRadialGradient(0.2, 2.2, 1.5, 0.2, 2.2, hasPlate ? 13.2 : 9.8);
+  const ringG = ctx.createRadialGradient(0.2, 2.2, 1.5, 0.2, 2.2, (hasPlate ? 13.2 : 9.8) * ringPulse);
   ringG.addColorStop(0, 'rgba(59, 240, 255, 0.36)');
   ringG.addColorStop(0.7, 'rgba(59, 240, 255, 0.14)');
   ringG.addColorStop(1, 'rgba(59, 240, 255, 0)');
   ctx.fillStyle = ringG;
   ctx.beginPath();
-  ctx.ellipse(0.2, 2.2, hasPlate ? 13.2 : 9.8, hasPlate ? 4.0 : 3.0, 0.04, 0, Math.PI * 2);
+  ctx.ellipse(0.2, 2.2, (hasPlate ? 13.2 : 9.8) * ringPulse, (hasPlate ? 4.0 : 3.0) * ringPulse, 0.04, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = p.cyan;
   ctx.lineWidth = 0.55;
   ctx.beginPath();
-  ctx.ellipse(0.2, 2.2, hasPlate ? 9.6 : 7.0, hasPlate ? 2.9 : 2.1, 0.04, 0, Math.PI * 2);
+  ctx.ellipse(0.2, 2.2, (hasPlate ? 9.6 : 7.0) * ringPulse, (hasPlate ? 2.9 : 2.1) * ringPulse, 0.04, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean) {
+    ctx.translate(0, -12);
+    ctx.rotate(marchLean * 0.85);
+    ctx.translate(0, 12);
+  }
 
   // ── 1. 背部聚变推进背包与指挥尾梁稳定器 ──
-  drawE8PackLayer(ctx, mods.pack, p, pal, -1.8, -17.2, 'swarm');
+  drawE8PackLayer(ctx, mods.pack, p, pal, -1.8, -17.2, 'swarm', flameBoost, phase);
 
   // ── 2. 远侧右翼机库舱 / 【HWS 外甲】远侧巨型后掠装甲浮游翼罩 ──
   ctx.save();
@@ -1003,7 +1046,7 @@ function paintE8Swarm(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
   // ── 3. 底盘三联大口径聚变反重力主喷口群（无腿无足，纯正空中悬浮母舰底部结构！） ──
   const drawThrusterBell = (bx: number, by: number, rx: number, h: number): void => {
     poly(ctx, [[bx - rx, by], [bx + rx, by], [bx + rx * 1.18, by + h], [bx - rx * 1.18, by + h]], p.gunDark, p.edge, 0.36);
-    poly(ctx, [[bx - rx * 0.85, by + h - 0.6], [bx + rx * 0.85, by + h - 0.6], [bx + rx * 0.5, by + h + 4.4], [bx - rx * 0.5, by + h + 4.4]], p.cyanSoft);
+    poly(ctx, [[bx - rx * 0.85, by + h - 0.6], [bx + rx * 0.85, by + h - 0.6], [bx + rx * 0.5, by + h + 4.4 * flameBoost], [bx - rx * 0.5, by + h + 4.4 * flameBoost]], p.cyanSoft);
     seg(ctx, bx - rx * 0.85, by + h, bx + rx * 0.85, by + h, p.cyan, 0.9);
     seg(ctx, bx - rx * 0.5, by + h, bx + rx * 0.5, by + h, p.cyanCore, 0.36);
   };
@@ -1161,7 +1204,7 @@ function paintE8Swarm(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts
 function paintE8Hunter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const p = getE8Pal(opts.dim);
   const mods: SplitModules = splitFrameModules(opts);
-  const { swing, recoil, phase } = strideOf(opts);
+  const { swing, recoil, windup, phase, marchLean, flameBoost } = strideOf(opts);
   const hasPlate = mods.plate.length > 0;
   const floatY = -3.2 + Math.sin(phase) * 0.85;
 
@@ -1171,14 +1214,19 @@ function paintE8Hunter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   groundShadow(ctx, 0.0, 1.2, hasPlate ? 12.2 : 10.0, 3.6, true);
   ctx.fillStyle = p.cyanSoft;
   ctx.beginPath();
-  ctx.ellipse(-0.4, 1.4, 6.0, 1.6, 0.04, 0, Math.PI * 2);
+  ctx.ellipse(-0.4, 1.4, 6.0 * (phase ? 0.94 + 0.08 * Math.sin(phase * 2.2) : 1), 1.6, 0.04, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
   ctx.translate(0, floatY);
+  if (marchLean) {
+    ctx.translate(0, -12);
+    ctx.rotate(marchLean * 1.4);
+    ctx.translate(0, 12);
+  }
 
   // ── 1. 背部超音速双掠等离子三角飞翼 ──
-  drawE8PackLayer(ctx, mods.pack, p, pal, -2.0, -19.6, 'hunter');
+  drawE8PackLayer(ctx, mods.pack, p, pal, -2.0, -19.6, 'hunter', flameBoost, phase);
 
   // ── 2. 远侧高速悬浮腿（隐身黑钛双色反差 + 挺拔外展 A 字站姿，零 X 腿！） ──
   ctx.save();
@@ -1300,7 +1348,8 @@ function paintE8Hunter(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opt
   // ── 8. 近侧右臂（外展留负空间 · 裸机黑钛特战配色）+ 双层刃翼大肩罩 + 主武器 (`plasmaedge` / `laserarray`) ──
   ctx.save();
   ctx.translate(-5.4, -20.2);
-  ctx.rotate(-recoil * 0.24);
+  const hasPlasmaEdge = mods.main[0]?.id === 'plasmaedge';
+  ctx.rotate(hasPlasmaEdge ? -windup * 0.48 + recoil * 0.65 : -recoil * 0.28 + windup * 0.16);
   plateGrad(ctx, [[-3.2, -2.0], [1.6, -2.2], [2.0, 1.4], [-3.4, 1.2]], p.gunLit, p.gunDeep, p.edge, 0.38);
   if (hasPlate) {
     // 【HWS 外甲套壳】④ 近侧超音速大展角双层刃翼重肩罩！

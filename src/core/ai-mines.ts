@@ -1,5 +1,5 @@
 /** 战役矿区走位。沿用双方视野内的单位，不查询迷雾背后的守军。 */
-import { canWorkMine, coversTile, mineOccupant } from './rules.ts';
+import { canWorkMine, coversTile, mineOccupant, sameTeam } from './rules.ts';
 import { mineGold } from './campaign-mines.ts';
 import type { GameState, Unit } from './types.ts';
 
@@ -16,7 +16,7 @@ export function mineMoveScore(s: GameState, u: Unit, x: number, y: number): numb
       leave = reward * 3;
       continue;
     }
-    if (s.unitTypes[u.type]?.category !== 'combat' || mineOccupant(s, site)?.owner === u.owner) continue;
+    if (s.unitTypes[u.type]?.category !== 'combat' || sameTeam(s, mineOccupant(s, site)?.owner ?? null, u.owner)) continue;
     const distance = (p: {x:number; y:number}) => Math.abs(p.x - site.x) + Math.abs(p.y - site.y);
     const from = distance(u), gain = from - distance(moved);
     if (gain <= 0 || from > 7) continue;

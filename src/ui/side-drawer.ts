@@ -166,7 +166,7 @@ export function createSideDrawer(deps: {
     });
   }
 
-  function updateDrawer(view: PlayerView): void {
+  function updateDrawer(view: PlayerView, orderCaption?: string, egg?: { title: string; caption: string }): void {
     const { state, starOpen, selectedKind, camp, replaying, limitedReplay, moveAvailable, attackAvailable, godTab } = getDrawerState();
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
@@ -216,12 +216,12 @@ export function createSideDrawer(deps: {
     const compactUnit = !!unit && selectedKind === 'unit' && !camp &&
       unit.owner === me() && !state.config.commanderMode && !spectating() && !replaying && !starOpen;
     drawerEl.dataset.compactUnit = String(compactUnit);
-    const readiness = compactUnit && myTurn() ? [moveAvailable ? '可移动' : '', attackAvailable ? '可攻击' : ''].filter(Boolean) : [];
+    const readiness = compactUnit && myTurn() ? [moveAvailable ? '可移动' : '', attackAvailable ? '当前有目标' : ''].filter(Boolean) : [];
     if (compactUnit && unit && myTurn() && state.config.level?.musou) {
       const cheapest = evolutionsFrom(view.state, unit).find((o) => !musouEvolutionRestriction(view.state, unit, o.to));
       if (cheapest) readiness.push(cheapest.affordable ? '可进化' : `进化差 ${cheapest.cost - view.state.players[unit.owner].gold} 金`);
     }
-    const caption = unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
+    const caption = (compactUnit && orderCaption) || (unit ? [`生命 ${unit.hp}`, ...(readiness.length ? readiness : [view.state.players[unit.owner].name])].join(' · ')
       : limitedReplay ? '你的视野 · 点棋盘查看详情'
       : watching() || replaying ? '全知视角 · 点棋盘查看详情'
       : godMode()
@@ -236,12 +236,12 @@ export function createSideDrawer(deps: {
               ? ''
               : `${view.state.players[seat].gold} 金${extra ? ` · ${extra}` : ''} · `;
             return `${resPrefix}${citiesOf(view.state, seat).length} 座城市 · ${myTurn() ? '轮到你行动' : deps.roomStatus?.() ?? '等待对方'}`;
-          })();
+          })());
     drawerEl.dataset.expanded = String(drawerExpanded);
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
     const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');
     if (desktopTitle && desktopTitle.textContent !== title) desktopTitle.textContent = title;
-    for (const [key, value] of [['title', title], ['caption', caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
+    for (const [key, value] of [['title', egg?.title ?? title], ['caption', egg?.caption ?? caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
       const label = drawerEl.querySelector<HTMLElement>(`[data-ref="drawer-${key}"]`);
       if (label && label.textContent !== value) label.textContent = value;
     }

@@ -28,6 +28,7 @@ import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey, aiProgressFingerprint, aiSta
 import { aiNextCheckedAction } from '../core/ai-action.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
+import { eggPlacement } from '../ui/egg-placement.ts';
 import { activeExpansions } from '../core/expansions.ts';
 import {
   applyAction,
@@ -44,6 +45,7 @@ import {
 } from '../core/rules.ts';
 import { playerView } from '../core/fog.ts';
 import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, refreshAngledBoardMotion, renderActiveBoard } from '../ui/board.ts';
+import { isRecordingKeybinding, matchesShortcut } from '../ui/keybindings.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
@@ -205,6 +207,10 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   const boardScrollEl = host.querySelector<HTMLElement>('#rg-board-scroll');
   const sideEl = host.querySelector<HTMLElement>('#rg-side');
   const drawerEl = host.querySelector<HTMLElement>('#rg-side-drawer');
+  const drawerTitle = drawerEl?.querySelector('.drawer-copy b');
+  const drawerCaption = drawerEl?.querySelector('.drawer-copy small');
+  const idleTitle = drawerTitle?.textContent;
+  const idleCaption = drawerCaption?.textContent;
   const forceFlagEl = host.querySelector<HTMLElement>('#rg-force-flag');
   const previewEl = host.querySelector<HTMLElement>('#rg-combat-preview');
   const feedbackEl = host.querySelector<HTMLElement>('#rg-action-feedback');
@@ -508,6 +514,10 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
 
   /* ------------------------------------------------------------------ 渲染 */
 
+  function hatchChoices() {
+    if (state.current === 'A' && !forceMode && !pendingSkill) return eggPlacement(state);
+  }
+
   function render(
     view?: ReturnType<typeof playerView>,
     effects?: Pick<BoardUi, 'movePath' | 'impacts' | 'hpDrops'>,
@@ -516,16 +526,19 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     if (!finished) syncBgmForState(state, 'A', { expedition: true, boss: init.kind === 'boss', customResult: true });
     refreshSelection();
     view ??= playerView(state, 'A');
+    const hatch = hatchChoices();
+    const placingEgg = !!hatch?.cells.length;
     const ui: BoardUi = {
       ...effects,
       me: 'A',
       selectedId: inspectedId ?? selectedId,
       selectedCityId,
-      reach,
-      targets,
-      siegeTargets: sieges,
-      aimTiles: skillAim,
-      placeable: [],
+      reach: placingEgg ? [] : reach,
+      targets: placingEgg ? [] : targets,
+      siegeTargets: placingEgg ? [] : sieges,
+      aimTiles: placingEgg ? [] : skillAim,
+      placingEgg,
+      placeable: hatch?.cells ?? [],
       threat: [],
     };
     const wanted = boardViews().find((v) => v.id === activeView);
@@ -556,7 +569,11 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     topbarBadges();
     renderViewChips();
 
-    renderCampaignPanel(view);
+    renderCampaignPanel(view, hatch);
+    const title = hatch?.title ?? idleTitle;
+    const caption = hatch?.caption ?? idleCaption;
+    if (drawerTitle && title && drawerTitle.textContent !== title) drawerTitle.textContent = title;
+    if (drawerCaption && caption && drawerCaption.textContent !== caption) drawerCaption.textContent = caption;
 
     forceFlagEl!.hidden = forceMode === null && !pendingSkill;
     forceFlagEl!.textContent =
@@ -593,7 +610,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     return 'all';
   };
 
-  function renderCampaignPanel(view: ReturnType<typeof playerView>): void {
+  function renderCampaignPanel(view: ReturnType<typeof playerView>, eggHint: ReturnType<typeof eggPlacement>): void {
     const cityId = selectedCityId && state.cities.some((c) => c.id === selectedCityId) ? selectedCityId : null;
     const selKey = `${inspectedId ?? ''}|${cityId ?? ''}|${selectedTile?.x ?? ''},${selectedTile?.y ?? ''}`;
     const selChanged = selKey !== lastSelKey;
@@ -601,6 +618,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const shownUnit = inspected() ?? selected() ?? null;
     renderPanel(sideEl!, {
       view,
+      eggHint,
       me: 'A',
       selectedUnit: shownUnit,
       ...(shownUnit
@@ -1090,17 +1108,17 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const mouse = e instanceof MouseEvent ? e : null;
     const wantMove = forceMode === 'move' || mouse?.altKey === true;
     const wantAttack = forceMode === 'attack' || mouse?.shiftKey === true;
-    const canPickTarget = !wantMove && !pendingSkill && !state.pendingEgg;
+    const hatch = hatchChoices();
+    const canPickTarget = !wantMove && !pendingSkill && !hatch?.cells.length;
     const coords = coordsFromEvent(e, canPickTarget ? targets : undefined);
     if (!coords) return;
     const { x, y } = coords;
 
-    /*
-     * 不死鸟的蛋：引擎会在 `pendingEgg` 里挂一个"等你选一格"的状态，
-     * 战役面板顶上都写了提示；棋盘这一下必须先把它放下去，否则点哪都没反应。
-     */
-    if (state.pendingEgg && state.pendingEgg.owner === 'A') {
-      act({ type: 'PLACE_EGG', x, y });
+    // 只有点中橙格才孵化。空中被占满时仍能选中友军，先飞出去腾位置。
+    const cell = y * earthW(state) + x;
+    if (hatch?.cells.length) {
+      if (hatch.cells.includes(cell)) act({ type: 'PLACE_EGG', x, y });
+      else flash(hatch.caption);
       return;
     }
 
@@ -1108,7 +1126,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       const { unitId, skillId, targeting } = pendingSkill;
       const caster = state.units.find((u) => u.id === unitId);
       const onSelf = !!caster && caster.x === x && caster.y === y;
-      const cell = y * earthW(state) + x;
       const picked = targeting === 'point' ? !onSelf : skillAim.includes(cell);
       pendingSkill = null;
       skillAim = [];
@@ -1121,7 +1138,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       return;
     }
 
-    const cell = y * earthW(state) + x;
     const unit = selected();
 
     if (wantMove) {
@@ -1261,7 +1277,8 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
   /* ---------------------------------------------------------------- 面板/按钮 */
 
   rootEl!.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+    if (isRecordingKeybinding()) return;
+    if (matchesShortcut(e, 'undo')) {
       e.preventDefault();
       undo();
     }

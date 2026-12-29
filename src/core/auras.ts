@@ -6,7 +6,7 @@ import type { GameState, Unit, UnitTypeDef } from './types.ts';
 import type {
   AuraSpec
 } from './ability-hooks.ts';
-import { distBetweenUnits } from './query.ts';
+import { distBetweenUnits, isSurfaceShip } from './query.ts';
 import { aurasOf, hooksFor } from './ability-registry.ts';
 import { itemActiveAbilityIdsOf } from './items.ts';
 import { activeExpansions } from './expansions.ts';
@@ -103,6 +103,12 @@ export function foeAuras(s: GameState, self: Unit, radius: number): Unit[] {
   return out;
 }
 
+// 面板、普通移动查询和批量缓存必须用同一受益条件。
+function grantedMove(s: GameState, unit: Unit, spec: AuraSpec): number {
+  if (!spec.allyMove || (spec.allyMoveTarget === 'surfaceShip' && !isSurfaceShip(s, unit))) return 0;
+  return spec.allyMove;
+}
+
 /**
  * 属性到兜底显示名的映射。
  *
@@ -152,7 +158,7 @@ export function auraSourcesOf(
     if (ally.id === unit.id || ally.owner !== unit.owner) continue;
     const gap = distBetweenUnits(s, ally, unit);
     for (const a of aurasOfUnit(s, ally)) {
-      const v = a[kind];
+      const v = kind === 'allyMove' ? grantedMove(s, unit, a) : a[kind];
       if (!v) continue;
       if (gap > (a.radius ?? 1)) continue;
       const label = a.label ?? ATTR_LABELS[kind];
@@ -190,7 +196,7 @@ function computeBonus(s: GameState, unit: Unit): AuraBonus {
       // 而且这里的累加顺序就是 s.units 的顺序，浮点结果逐位相同。
       if (a.allyAtk) atk += a.allyAtk;
       if (a.allyArmor) armor += a.allyArmor;
-      if (a.allyMove) move += a.allyMove;
+      if (a.allyMove) move += grantedMove(s, unit, a);
     }
   }
   return { atk, armor, move };
@@ -228,7 +234,7 @@ function computeBonusTable(s: GameState): Map<string, AuraBonus> {
         }
         if (a.allyAtk) got.atk += a.allyAtk;
         if (a.allyArmor) got.armor += a.allyArmor;
-        if (a.allyMove) got.move += a.allyMove;
+        if (a.allyMove) got.move += grantedMove(s, unit, a);
       }
     }
   }
@@ -407,6 +413,14 @@ export function allyAuraOf<K extends keyof AuraSpec>(
  * 留着（面板要显示"真元加成"这四个字）。
  */
 
+/** 多兵同时查路线时，施加迟缓、镇压的来源只找一次。距离仍按每个候选落点单独算。 */
+function movementAuraSources(s: GameState): Unit[] {
+  const cache = memoTable<Unit[]>('movement-aura-sources');
+  if (!cache) return s.units;
+  return memoByState(cache, s, () => s.units.filter(u =>
+    aurasOfUnit(s, u).some(a => a.foeMovePct !== undefined || a.foeMoveFlat !== undefined)));
+}
+
 /**
  * 盖在 unit 身上的**敌军移动力留存率**：取最小（最强的那个封锁），没有就是 1。
  *
@@ -414,7 +428,7 @@ export function allyAuraOf<K extends keyof AuraSpec>(
  */
 export function foeMovePctOf(s: GameState, unit: Unit): AuraSource {
   let best: AuraSource = { label: ATTR_LABELS.foeMovePct, value: 1, sourceId: '' };
-  for (const foe of s.units) {
+  for (const foe of movementAuraSources(s)) {
     if (foe.owner === unit.owner) continue;
     const gap = distBetweenUnits(s, foe, unit);
     for (const a of aurasOfUnit(s, foe)) {
@@ -438,7 +452,7 @@ export function foeMovePctOf(s: GameState, unit: Unit): AuraSource {
  */
 export function foeMoveFlatOf(s: GameState, unit: Unit): AuraSource {
   let best: AuraSource = { label: ATTR_LABELS.foeMoveFlat, value: 0, sourceId: '' };
-  for (const foe of s.units) {
+  for (const foe of movementAuraSources(s)) {
     if (foe.owner === unit.owner) continue;
     const gap = distBetweenUnits(s, foe, unit);
     for (const a of aurasOfUnit(s, foe)) {

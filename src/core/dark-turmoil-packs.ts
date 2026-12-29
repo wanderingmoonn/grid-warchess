@@ -27,6 +27,7 @@
  */
 
 import { earthW, earthH } from './query.ts';
+import { recordStowedLoss, stowedEntries } from './stowed-units.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
@@ -3992,7 +3993,7 @@ function findOpenNear(
   return null;
 }
 
-/** 读过碑的人：三回合到了就死，尸体会站起一名红尘仙 */
+/** 读过碑的人：三回合到了就死，尸体会站起一名红尘仙（含载具/转运内单位，不可藏进运输机续命） */
 function tickDoomed(state: GameState, api: AbilityApi): void {
   for (const u of [...state.units]) {
     if (u.hp <= 0) continue;
@@ -4016,6 +4017,58 @@ function tickDoomed(state: GameState, api: AbilityApi): void {
     }
     if (born) born.custom = { ...(born.custom ?? {}), lifespan: MORTAL_LIFESPAN, dtInit: 1, rank: 8 };
     state.log.push({ turn: state.turn, player: owner, text: '他倒下的地方站起来一个人——红尘里又多了一位。' });
+  }
+  for (const entry of stowedEntries(state)) {
+    const u = entry.unit;
+    if (u.hp <= 0) continue;
+    const at = Number(u.custom?.doomAt ?? 0);
+    if (!at || at > (state.seatTurn?.[u.owner] ?? 0)) continue;
+    const owner = (u.custom?.steleOwner ?? u.owner) as PlayerId;
+    u.hp = 0;
+    entry.remove();
+    recordStowedLoss(state, u);
+    state.log.push({ turn: state.turn, player: u.owner, text: '读碑的人在载具中走了', open: true });
+    const host = entry.carrier;
+    if (host) {
+      const spot = findOpenNear(state, api, host, MORTAL_IMMORTAL, 3);
+      if (spot) {
+        api.spawn(state, owner, MORTAL_IMMORTAL, spot.x, spot.y);
+        const born = state.units.find((o) => o.type === MORTAL_IMMORTAL && o.x === spot.x && o.y === spot.y) ?? null;
+        if (born) born.custom = { ...(born.custom ?? {}), lifespan: MORTAL_LIFESPAN, dtInit: 1, rank: 8 };
+        state.log.push({ turn: state.turn, player: owner, text: '载具旁站起来一个人——红尘里又多了一位。' });
+      }
+    }
+  }
+}
+
+/** 载具/转运内的尸骸仙帝与红尘仙同样加速衰老，不会靠躲进运输机停表 */
+function tickStowedSwiftAging(state: GameState, player: PlayerId): void {
+  for (const entry of stowedEntries(state)) {
+    const self = entry.unit;
+    if (self.owner !== player || self.hp <= 0) continue;
+    const spec = AGING[self.type];
+    if (!spec) continue;
+    if (self.custom?.dtInit !== 1) {
+      self.custom = {
+        ...(self.custom ?? {}),
+        lifespan: lifespanOf(self) ?? spec.lifespan,
+        dtInit: 1,
+      };
+      if ((self.age ?? 0) <= 1) self.age = spec.startAge;
+    }
+    const nearSlumber = Boolean(entry.carrier && inSlumber(state, entry.carrier));
+    if (!nearSlumber) self.age = (self.age ?? 0) + 1;
+    if ((self.age ?? 0) > (lifespanOf(self) ?? spec.lifespan)) {
+      self.hp = 0;
+      entry.remove();
+      recordStowedLoss(state, self);
+      state.log.push({
+        turn: state.turn,
+        player,
+        text: self.type === EMPEROR ? '尸骸仙帝在载具中寿元耗尽，化作一地白骨' : '红尘仙在载具中寿元耗尽，散作尘埃',
+        open: true,
+      });
+    }
   }
 }
 
@@ -8206,7 +8259,8 @@ export const DARK_TURMOIL: Expansion = {
       return amt > 0 ? c.damage + amt : c.damage;
     },
     onTurnStart: ({ state, player, api }) => {
-      // 寿元那一套已经搬进「加速衰老」词条（面板上看得见）；这里只剩读碑到期的清算
+      // 寿元那一套已经搬进「加速衰老」词条（面板上看得见）；载具内单位在此补算衰老与读碑清算
+      tickStowedSwiftAging(state, player);
       tickDoomed(state, api);
       freezeForming(state, player);
       // 勾魂：行动方每个单位在自己回合开始时，若在勾魂使 6 格内就被拉向暗影最深处

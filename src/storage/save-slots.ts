@@ -20,6 +20,8 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { previousCampaignEvent } from '../core/campaign-briefing.ts';
+import { campaignTime } from '../core/campaign-time.ts';
 import { campaignRuleName } from '../core/campaign-economy.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { decodeGameState, encodeGameState } from '../core/state-file.ts';
@@ -60,6 +62,8 @@ export interface SlotSummary {
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
   levelName?: string;
   campaignRule?: string;
+  campaignTime?: string;
+  lastEvent?: string;
   winner: PlayerId | null;
   /** 在场几方 */
   seats: number;
@@ -156,7 +160,7 @@ function sanitizeRoom(room: SlotRoomInfo | null | undefined): SlotRoomInfo | nul
   return { code: room.code, seat: room.seat ?? 'A', ...(room.spectator ? { spectator: true } : {}) };
 }
 
-function summarize(state: GameState): SlotSummary {
+function summarize(state: GameState, room: SlotRoomInfo | null): SlotSummary {
   const seats = new Set<PlayerId>();
   for (const u of state.units ?? []) if (u.owner) seats.add(u.owner);
   for (const c of state.cities ?? []) if (c.owner) seats.add(c.owner);
@@ -167,6 +171,8 @@ function summarize(state: GameState): SlotSummary {
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
     campaignRule: state.config && campaignRuleName(state.config),
+    campaignTime: state.config && campaignTime(state),
+    lastEvent: previousCampaignEvent(state, room),
     winner: state.winner ?? null,
     seats: seats.size || 2,
     fog: state.fog !== false,
@@ -230,12 +236,13 @@ export function slotInfo(storage: Storage, n: number): SlotRecord {
   const raw = readRaw(storage, slotStorageKey(slot));
   if (raw === null) return { n: slot, present: false, summary: null, savedAt: 0, room: null, name };
   const state = readSlot(storage, slot);
+  const room = sanitizeRoom(meta.room[String(slot)]) ?? roomFromText(raw);
   return {
     n: slot,
     present: true,
-    summary: state ? summarize(state) : null,
+    summary: state ? summarize(state, room) : null,
     savedAt: typeof meta.savedAt[String(slot)] === 'number' ? meta.savedAt[String(slot)]! : 0,
-    room: sanitizeRoom(meta.room[String(slot)]) ?? roomFromText(raw),
+    room,
     name,
   };
 }
@@ -275,22 +282,19 @@ export function listSlots(storage: Storage): SlotRecord[] {
  * 才退回按时间找。
  */
 export function resumableLocalSlot(storage: Storage): { n: number; state: GameState } | null {
+  /*
+   * 2026-12-29 用户定：
+   *   · 默认只读 **0 号自动存档**（首页「继续」= 自动存档，没有别的入口）；
+   *   · 手动槽 1~6 **只能从存档槽里读**（点「继续」）——别的入口一律不许读它们。
+   * 所以这里永远只检查 0 号，不再按 savedAt 去扫 1~6（那个做法让首页「继续」会变成
+   * 手动槽里的某一局，点进去还把 current 改掉——就是「关卡读档跑错存档」）。
+   */
   const ok = (state: GameState | null): state is GameState =>
     !!state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide;
-  const current = currentSlot(storage);
-  const curInfo = slotInfo(storage, current);
-  if (curInfo.present && !curInfo.room && curInfo.summary && !curInfo.summary.winner) {
-    const state = readSlot(storage, current);
-    if (ok(state)) return { n: current, state };
-  }
-  const candidates = listSlots(storage)
-    .filter(r => r.present && !r.room && r.summary && !r.summary.winner)
-    .sort((a, b) => b.savedAt - a.savedAt || a.n - b.n);
-  for (const { n } of candidates) {
-    const state = readSlot(storage, n);
-    if (ok(state)) return { n, state };
-  }
-  return null;
+  const info = slotInfo(storage, SLOT_AUTO);
+  if (!info.present || info.room || !info.summary || info.summary.winner) return null;
+  const state = readSlot(storage, SLOT_AUTO);
+  return ok(state) ? { n: SLOT_AUTO, state } : null;
 }
 
 export function currentSlot(storage: Storage): number {

@@ -7,6 +7,7 @@
  * - jsdom / 首页遮挡 / 复盘模式下静默跳过，零干扰测试。
  */
 import type { GameState, PlayerId } from '../core/types.ts';
+import { formatShortcut, getKeybinding } from './keybindings.ts';
 
 const SEEN_KEY = 'warchess:seen-tips:v1';
 
@@ -53,10 +54,11 @@ function markSeen(id: string): void {
 function pickTipForState(state: GameState, me: PlayerId | null, idleCount: number, seen: Set<string>): ContextTipDef | null {
   // 1. 首次遭遇收容物
   if (!seen.has('containment') && state.units.some((u) => u.hp > 0 && CONTAINMENT_TYPES.has(u.type))) {
+    const manualKey = getKeybinding('openManual') ? `或按 ${formatShortcut('openManual')} ` : '';
     return {
       id: 'containment',
       title: '遭遇异常收容物',
-      body: '收容物拥有独立行动逻辑与特殊机制，点右侧单位卡词条或按 F1 可随时查百科对策。',
+      body: `收容物拥有独立行动逻辑与特殊机制，点右侧单位卡词条${manualKey}可随时查百科对策。`,
       wikiTab: 'abilities',
       wikiQuery: '收容',
     };
@@ -80,12 +82,20 @@ function pickTipForState(state: GameState, me: PlayerId | null, idleCount: numbe
       wikiTab: 'terrain',
     };
   }
-  // 4. 己方待命单位较多时提示 Tab 快捷键
+  // 4. 己方待命单位较多时提示切待命快捷键
   if (!seen.has('idle-tab') && idleCount >= 4) {
+    const nextKey = getKeybinding('nextIdle') ? formatShortcut('nextIdle') : null;
+    const prevKey = getKeybinding('prevIdle') ? formatShortcut('prevIdle') : null;
+    const title = nextKey ? `小技巧：按 ${nextKey} 快速轮切待命兵` : '小技巧：使用轮巡快速切换待命兵';
+    const body = nextKey && prevKey
+      ? `点「待命」或按 ${nextKey} 切到下一名，${prevKey} 可往回切。点旁边的筛选可找救城部队，也能让本轮留守的兵跳过轮巡。`
+      : nextKey
+        ? `点「待命」或按 ${nextKey} 切到下一名。点旁边的筛选可找救城部队，也能让本轮留守的兵跳过轮巡。`
+        : '点「待命」可依次切换待命部队。点旁边的筛选可找救城部队，也能让本轮留守的兵跳过轮巡。';
     return {
       id: 'idle-tab',
-      title: '小技巧：按 Tab 快速轮切待命兵',
-      body: '按键盘 Tab 键或点「待命」徽章，可自动选中并居中定位下一个未行动单位。',
+      title,
+      body,
     };
   }
   return null;

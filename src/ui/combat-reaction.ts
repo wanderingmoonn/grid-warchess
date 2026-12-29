@@ -140,7 +140,7 @@ export function injury(
 ): Injury | undefined {
   if (!old) return;
   const type = baseUnitType(old.type);
-  const kind = travelKind(type) ?? (works.has(type) ? 'structure' : undefined);
+  const kind = type === 'statue' ? 'structure' : travelKind(type) ?? (works.has(type) ? 'structure' : undefined);
   if (!kind) return;
   // 失去视野、转化、换阵营都不是阵亡。只有规则确认阵亡时才允许重画已移除的棋子。
   if (current ? current.type !== old.type || current.owner !== old.owner : !defeated) return;
@@ -297,6 +297,20 @@ const motorized = new Set([
   'missile-ballistic',
   'missile-intercept',
   'orbital_guard',
+  // 时代 7/8 装甲与聚变时代全机动机甲、勤务车与无人机（金属弹片火花 + 燃毁残骸黑烟）
+  'armor_hawk',
+  'armor_anvil',
+  'armor_forge',
+  'armor_minecrew',
+  'armor_agri',
+  'armor_engineer',
+  'armor_drone',
+  'armor_tower',
+  'armor_swarm',
+  'armor_hunter',
+  'armor_forge8',
+  'armor_food8',
+  'armor_drone2',
 ]);
 // 车辆中弹会溅出钢片。车身失去动力后冒烟沉降，履带不随步兵一起翻倒。
 function wreck(c: CanvasRenderingContext2D, t: number) {

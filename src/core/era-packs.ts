@@ -42,7 +42,7 @@ import type { AbilityDef } from './abilities.ts';
 // （那边有按 EHP 校准过的数值口径），这里只负责把它们并进同一个包。
 // 依赖方向是单向的：era-packs → contemporary-packs，反过来没有引用。
 import { CONTEMPORARY_WAR, MODERN_ABILITIES } from './contemporary-packs.ts';
-import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
+import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START, type HookCtx, type Staged } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
@@ -763,19 +763,42 @@ export const ANTI_AIR_2: AbilityDef = {
   name: '防空',
   summary: '打飞行单位时伤害 ×2（先翻倍再减护甲，结算顺序同破城）；打地面目标没有加成。',
   group: 'attack',
+  hooks: { damage: [airDefenseBonus('legacy')] },
+};
+
+// 保留编辑器已有的「防空」和防空导弹营的「对空」。只有高射炮使用专职防空。
+const FLAK_FIRE: AbilityDef = {
+  id: 'flak-fire',
+  name: '专职防空',
+  summary: '对空中目标以双倍火力开火，对其他目标以七成火力平射。每发先折算火力，再扣护甲。',
+  group: 'attack',
   hooks: {
     damage: [
       {
-        stage: DAMAGE_STAGE.postRange,
+        // 平射折算的是炮口火力，盾墙和护甲都要在这之后完整扣除。
+        stage: DAMAGE_STAGE.attackMul,
         apply: (c) => {
-          if (c.side !== 'attacker' || !c.foe) return;
-          const flying = c.api.isAirborne(c.state, c.foe) || c.api.hasAbility(c.state, c.foe, 'fly');
-          if (flying) c.damage = Math.round(c.damage * 2);
+          if (c.side !== 'attacker' || !c.foe || c.api.isAirborne(c.state, c.foe)) return;
+          c.damage = Math.round(c.damage * 0.7);
         },
       },
+      airDefenseBonus('air-layer'),
     ],
   },
 };
+
+function airDefenseBonus(targets: 'legacy' | 'air-layer'): Staged<HookCtx> {
+  return {
+    stage: DAMAGE_STAGE.postRange,
+    apply: (c) => {
+      if (c.side !== 'attacker' || !c.foe) return;
+      // 原防空仍识别「掠空」。高射炮按目标实际层判断，掠水和真正升空分开。
+      if (c.api.isAirborne(c.state, c.foe) || (targets === 'legacy' && c.api.hasAbility(c.state, c.foe, 'fly'))) {
+        c.damage = Math.round(c.damage * 2);
+      }
+    },
+  };
+}
 
 const LAY_MINES: AbilityDef = makeMineLayer('era-mine', 6, '布雷');
 const LAY_AT_MINES: AbilityDef = makeMineLayer('era-at-mine', 4, '布反装甲雷');
@@ -1448,7 +1471,7 @@ const MODERN: UnitTypeDef[] = [
     abilities: ['siege-master'],
   },
   {
-    // 高射炮：平射时是一串连发，burst 2
+    // 高射炮保留两次射击，平射威力按每发分别折算。
     id: 'mod_flak',
     name: '高射炮',
     short: '空',
@@ -1462,7 +1485,7 @@ const MODERN: UnitTypeDef[] = [
     range: 5,
     vision: 4,
     burst: 2,
-    abilities: ['anti-air-2'],
+    abilities: [FLAK_FIRE.id],
   },
   {
     // 反坦克拒马：现代最便宜的"别过来"
@@ -1621,7 +1644,7 @@ export const ERA_ARMS: Expansion = {
     '为 1 至 5 时代各新增一批专精兵种与攻城、布雷、扫雷体系（如战车、战象、线列步兵、列车炮、伞兵与重型坦克等）。' +
     '同时启用「信息化」后，还会解锁第六时代 13 个高阶专精单位（主战坦克、反坦克导弹、特种部队、远程火箭炮、防空导弹营等）。',
   hooks: {},
-  abilities: [LAY_MINES, CLEAR_MINES, LAY_AT_MINES, ARMOR_PIERCE_2, ANTI_AIR_2, ...MODERN_ABILITIES],
+  abilities: [LAY_MINES, CLEAR_MINES, LAY_AT_MINES, ARMOR_PIERCE_2, ANTI_AIR_2, FLAK_FIRE, ...MODERN_ABILITIES],
   // 两个雷种各来自不同时代：反装甲雷是机械化那一档的布雷车撒的
   marks: [LAND_MINE_KIND, AT_MINE_KIND],
   units: [

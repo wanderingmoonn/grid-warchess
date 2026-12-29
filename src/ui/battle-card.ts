@@ -98,20 +98,22 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
    * 之前把平局也塞进第二档，`by` 会退化成"我"，卡上就出现了"对方破城"配着
    * 我自己那一刀——同一张卡自相矛盾。
    */
-  const bigTurn = d.winner ? d.winTurn : null;
+  const bigTurn = d.winner ? (d.time ? d.breachTime ?? null : d.winTurn) : null;
   if (bigTurn !== null) {
     g.fillStyle = d.iWon ? '#b8433a' : '#6b7280';
     g.font = '800 64px system-ui, "Microsoft YaHei", sans-serif';
-    const num = `第${bigTurn}轮`;
-    g.fillText(num, pad, 146);
-    const wNum = g.measureText(num).width;
+    /* 轮数口径（12-27 用户）：数字写「第 N 轮」；main 的战役 time（字符串）原样显示 */
+    const num = typeof bigTurn === 'string' ? bigTurn : `第${bigTurn}轮`;
+    const wNum = Math.min(g.measureText(num).width, W - 2 * pad - 110);
+    g.fillText(num, pad, 146, wNum);
     g.fillStyle = '#9a9287';
     g.font = '500 20px system-ui, "Microsoft YaHei", sans-serif';
     g.fillText(d.iWon ? '破城' : '对方破城', pad + wNum + 12, 190);
   } else {
     g.fillStyle = '#6b6459';
     g.font = '600 22px system-ui, "Microsoft YaHei", sans-serif';
-    g.fillText(d.winner ? `第 ${d.turns} 轮${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 轮，没分出胜负`, pad, 160);
+    const result = d.time ?? (d.winner ? `第 ${d.turns} 轮${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 轮，没分出胜负`);
+    g.fillText(result, pad, 160, W - 2 * pad);
   }
 
   // MVP
@@ -309,10 +311,10 @@ export function openBattleCard(
       ${celebHtml}
       ${data.limitedView ? '<p class="bc-visibility">战场记录仅显示当时可见的敌情。</p>' : ''}
       ${data.moments?.length ? `<section class="bc-moments" aria-label="关键一手">
-        <div class="bc-moments-head"><b>关键一手</b><small>第几轮（双方各行动一次算一轮）</small></div>
+        <div class="bc-moments-head"><b>关键一手</b><small>轮次（双方各行动一次算一轮） · 行动方 · 复盘步数</small></div>
         <div class="bc-entries">${data.moments.map(e => `
           <div class="bc-event event-${e.kind}">
-            <span class="bc-event-turn">第 ${e.round} 轮</span>
+            <span class="bc-event-turn">${e.time ? esc(e.time).replace(' · ', '<br>') : `第 ${e.round} 轮`}<small>第 ${e.step} 步</small></span>
             <span><b>${esc(e.title)}</b><small>${esc(e.detail)}</small></span>
             ${hooks.onReview ? `<button type="button" class="btn btn-sm" data-bc="review" data-step="${e.step}" aria-label="回看第 ${e.round} 轮${esc(e.title)}">回看</button>` : ''}
           </div>`).join('')}</div>

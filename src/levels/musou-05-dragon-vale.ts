@@ -75,8 +75,13 @@ export const musouDragonVale = musouDefense({
   openingGold: 145,
   general: {
     expansions: { require: ['fantasy', 'pack-contemporary'] },
-    // 提前破壳后还剩 50 金，够升狂战士。等两轮自动孵化则能把开局金全给圣骑士。
-    costTable: { 'dragon-egg>magic-dragon': 95 },
+    // 本关开局保留两种花法。剑士的战役价格变化时，首阶进化仍能按原预算与孵龙搭配。
+    costTable: {
+      'dragon-egg>magic-dragon': 95,
+      'swordsman>berserker': 50,
+      'swordsman>rune-guardian': 95,
+      'swordsman>paladin': 145,
+    },
   },
   units: {
     [WEST]: spire(WEST, '西咒塔', '西'),

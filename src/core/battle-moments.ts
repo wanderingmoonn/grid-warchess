@@ -2,6 +2,7 @@ import type { Action, City, GameState, PlayerId } from './types.ts';
 import { boardIdOf, boardOf } from './board.ts';
 import { isActiveCity, sameTeam, cityTiles } from './rules.ts';
 import { playerView, type PlayerView } from './fog.ts';
+import { campaignTime } from './campaign-time.ts';
 import { gridLabel } from './grid-label.ts';
 
 export type MomentType = 'loss' | 'breach' | 'capture' | 'result';
@@ -10,6 +11,7 @@ export interface BattleMoment {
   step: number;
   round: number;
   turn: number;
+  time?: string;
   title: string;
   detail: string;
 }
@@ -50,7 +52,7 @@ export function battleMoments(before: GameState, after: GameState, action: Actio
       (before.unitTypes[u.type]?.name ?? '部队') + ' ' + gridLabel(u.x, u.y);
   }
   function push(kind: MomentType, title: string, detail: string) {
-    events.push({ kind, title, detail, step, turn: before.turn, round: before.round ?? before.turn });
+    events.push({ kind, title, detail, step, time: campaignTime(before), turn: before.turn, round: before.round ?? before.turn });
   }
   for (let i = 0; i < before.cities.length; i++) {
     const a = before.cities[i]!;

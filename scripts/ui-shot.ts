@@ -611,6 +611,8 @@ if (ARGS.includes('combat')) {
   if (titleOpen) await click('[data-title="continue"]');
   await clickFlatCell(4, 5, scene.w, scene.h);
   await shot(`11-combat-ready-${tag}`);
+  // 触屏点敌人直接确认，鼠标默认立即攻击，需先进入预览模式。
+  if (!MOBILE) await click('[data-act="combat-aim"]');
   await clickFlatCell(5, 5, scene.w, scene.h);
   const visible = await evaluate(`document.querySelector('#combat-preview')?.hidden === false`);
   if (!visible) throw new Error('交锋预览没有显示');

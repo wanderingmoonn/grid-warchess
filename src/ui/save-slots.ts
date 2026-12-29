@@ -1,3 +1,5 @@
+import { campaignTime } from '../core/campaign-time.ts';
+
 /**
  * 存档槽面板：**直接铺在首页主按钮列下方**（embed），
  * 设置里的「存档槽」是同一张列表的弹窗版。旧的「继续上一局」按钮已撤。
@@ -24,9 +26,10 @@ export interface SlotView {
   line: string;
   /** 小字：回合 / 关卡 / 多人 / 保存时间 */
   meta: string;
+  lastEvent?: string;
   /** 这个槽挂着的房间号（有的话显示一个徽章） */
   roomCode: string | null;
-  /** 当前对局就在这一槽 */
+  /** 当前对局就在这一槽（0 号自动存档 = 永远是当前这一局；「存入当前」按钮靠它隐藏） */
   current: boolean;
   /** 玩家给这个槽起的名字（空串 = 没起名，读屏与标题退回「槽 N + 自动摘要」） */
   name?: string;
@@ -137,16 +140,17 @@ export function openSaveSlotsPanel(
           ? `${label}${shown}<span class="slot-line">${escapeHtml(s.line)}</span>`
           : `${label}${shown}<span class="slot-line slot-empty">空</span>`;
         const isCopied = copiedSlot === s.n && !isImporting;
+        /* 2026-12-29 用户：不要「正在打」这类标识——这里只留房间徽章。 */
         const badges = [
-          s.current ? '<span class="slot-badge slot-badge-cur">正在打</span>' : '',
           s.roomCode ? `<span class="slot-badge slot-badge-room">房间 ${escapeHtml(s.roomCode)}</span>` : '',
         ].join('');
         return `
-          <section class="slot-row${s.current ? ' is-current' : ''}${s.present ? '' : ' is-empty'}" data-slot="${s.n}">
+          <section class="slot-row${s.present ? '' : ' is-empty'}" data-slot="${s.n}">
             <div class="slot-num" aria-hidden="true">${num}</div>
             <div class="slot-main">
               <div class="slot-title">${title}${badges}</div>
               ${s.present ? `<div class="slot-meta">${escapeHtml(s.meta)}</div>` : ''}
+              ${s.present && s.lastEvent ? `<div class="slot-event">${escapeHtml(s.lastEvent)}</div>` : ''}
               ${
                 isRenaming
                   ? `<div class="slot-rename">
@@ -255,6 +259,8 @@ export function openSaveSlotsPanel(
     importing = null;
     importText = '';
     message = `已导入到槽 ${res.into ?? n}`;
+    /* 导入成功后要重读槽列表（刚写进的槽现在有对局、会出现「继续」按钮） */
+    if (opts.refreshSlots) slotViews = opts.refreshSlots();
     paint();
   };
 
@@ -384,7 +390,7 @@ export function openSaveSlotsPanel(
       submit.textContent = target?.present ? '另存到空槽' : '导入这一槽';
     }
     preview.textContent = candidate
-      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · 第 ${candidate.turn} 回合，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
+      ? `${candidate.config.level?.name ?? '普通对局'} · ${candidate.w}×${candidate.h} · ${campaignTime(candidate) ?? `第 ${candidate.turn} 回合`}，${target?.present ? '已有棋局将保留，另存到空槽' : '将存入空槽 ' + importing}`
       : importText.trim() ? '无法读取棋局，请检查文本或文件。' : '粘贴或选择文件后预览棋局';
   }
 

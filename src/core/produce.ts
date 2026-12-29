@@ -24,8 +24,24 @@
  * 老存档里的兵种表就是这么写的，读进来照常能产兵，不会突然变成一块石头。
  */
 
-import type { GameState, ProduceSpec, Unit, UnitTypeDef } from './types.ts';
+import { isActiveCity } from './query.ts';
+import type { GameState, PlayerId, ProduceSpec, Unit, UnitTypeDef } from './types.ts';
 import type { ResourceCost } from './resources.ts';
+
+/** 只对明列的项目查城池。常规工人、船厂和营地仍看自身时代。 */
+export function productionEraFor(
+  def: UnitTypeDef,
+  target: string,
+  state: Pick<GameState, 'cities'>,
+  owner: PlayerId,
+): number {
+  if (!def.cityEraUnlocks?.includes(target)) return def.era;
+  let era = def.era;
+  for (const city of state.cities) {
+    if (city.owner === owner && isActiveCity(city)) era = Math.max(era, city.era);
+  }
+  return era;
+}
 
 /** 缺省值：当回合成型、原价、不占编制 */
 export const PRODUCE_DEFAULTS = { everyTurns: 1, costScale: 1, pop: 0 } as const;

@@ -368,6 +368,40 @@
   line-height: 1.5;
 }
 
+.setup-preset .setup-rival {
+  white-space: nowrap;
+}
+
+.setup-preset .setup-decision {
+  text-wrap: balance;
+  flex: 1;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.battle-opponent .field-label .field-hint {
+  color: var(--text-2);
+}
+
+@media (max-width: 560px) {
+  .battle-opponent .chip-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .battle-opponent .chip {
+    min-height: 36px;
+    padding-inline: 3px;
+    font-size: var(--fs-sm);
+    white-space: normal;
+  }
+
+  .battle-opponent .is-brain {
+    grid-column: 1 / -1;
+  }
+}
+
 .setup-presets > p {
   margin: 10px 0 0;
 }
@@ -1441,7 +1475,7 @@
 
 /* ---------- 存档槽面板（2026-12-21） ----------
  * 「继续上一局」打开的就是这张列表：0 号自动存档 + 1~6 号手动槽。
- * 每槽一行：左边序号，右边标题 + 摘要 + 操作按钮；正在打的那一槽描绿边。
+ * 每槽一行：左边序号，右边标题 + 摘要 + 操作按钮。
  */
 .slots-mask { z-index: 105; }
 
@@ -1467,11 +1501,6 @@
   background: var(--panel);
 }
 
-.slot-row.is-current {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
-  background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 9%, var(--panel)), var(--panel));
-}
-
 .slot-row.is-empty { opacity: 0.82; }
 
 .slot-num {
@@ -1486,11 +1515,6 @@
   color: var(--text-2);
   font-size: var(--fs-md);
   font-weight: 600;
-}
-
-.slot-row.is-current .slot-num {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
-  color: var(--ok-deep);
 }
 
 .slot-main { flex: 1 1 auto; min-width: 0; }
@@ -1517,18 +1541,18 @@
   font-style: normal;
 }
 
-.slot-badge-cur {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
-  color: var(--ok-deep);
-}
-
 .slot-badge-room {
   border-color: color-mix(in srgb, var(--brand-ink) 55%, var(--line));
   background: color-mix(in srgb, var(--brand-ink) 12%, transparent);
   color: var(--brand-ink);
 }
 
+.slot-event {
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  color: var(--brand-ink);
+  overflow-wrap: anywhere;
+}
 .slot-meta {
   margin-top: 2px;
   font-size: var(--fs-sm);
@@ -1561,11 +1585,6 @@
 [data-ui='modern'] .slot-row {
   background: rgba(25, 31, 40, 0.9);
   border-color: var(--line-strong);
-}
-
-[data-ui='modern'] .slot-row.is-current {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--line-strong));
-  background: linear-gradient(90deg, rgba(85, 181, 150, 0.14), rgba(25, 31, 40, 0.9));
 }
 
 [data-ui='modern'] .slot-num {

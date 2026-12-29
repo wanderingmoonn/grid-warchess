@@ -16,4 +16,6 @@
 
 @import './styles/music-box.css';
 
+@import './styles/keybindings.css';
+
 @import './styles/overrides.css';

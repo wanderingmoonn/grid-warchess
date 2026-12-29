@@ -361,6 +361,19 @@ body {
   display: none;
 }
 
+.order-pill:not([hidden]) { display: inline-flex; align-items: stretch; flex-shrink: 0; }
+.order-pill .ready-pill:first-child { border-radius: 99px 0 0 99px; padding-right: 7px; }
+.order-pill .order-filter { border-radius: 0 99px 99px 0; border-left: 0; gap: 2px; padding-inline: 8px; }
+@media (max-width: 980px) {
+  .order-pill .ready-pill { min-height: 34px; }
+  .order-pill .ready-pill:first-child { padding-inline: 7px; }
+  .order-pill .ready-pill:first-child svg { display: none; }
+}
+@media (max-width: 370px) {
+  .order-pill .order-filter { padding-inline: 6px; }
+  .order-pill .order-filter svg { display: none; }
+}
+
 .ready-pill {
   display: inline-flex;
   align-items: center;

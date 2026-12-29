@@ -1,25 +1,11 @@
 /**
- * 探针：经济单位把城围满，军队出不出得去？
- *
- * 为什么要有它（`docs/PLAN-YIELD-2026-11-22.md` 第 0 步）：
- * 现在两套机制处理"城格被占"，方向还相反——
- *   · `chokedCities`（产兵格 = 0）给**战斗单位**一个"出城 +150"，让它自己挤出去；
- *   · `buildYieldChain` 让**经济单位**腾位，但触发条件是"城格上有经济/建造单位"。
- * 所以"军队被经济围在城里、城外一圈也全占满"这个局面，两边都不管：
- * 出城的 8 邻格全被占 → MOVE 候选全部非法 → 一步也走不了。
- *
- * 构造：
- *   1. A 城摆在地图中间，城格上站 1 个战斗单位（产兵格直接归 0）；
- *   2. 城周围**两圈**全部塞满经济单位（farmer）；城格上**不放**经济单位——
- *      放了就会命中 `buildYieldChain`，测的就不是"军队被围"了；
- *   3. 双方各留一个兵/一座城，钱清零，避免采购与出局判定干扰。
- *
- * 判据：战斗单位这一边**动了几次**、最终走了多远。0 次 = 死锁。
- *
- * 跑法：`npm run probe:combat-trap`
+ * 高级 AI 的出城检查。四名守军站满城格，外面两圈农民，敌军固定在远端。
+ * 记录让位后是否有部队离城，以及后续回合有没有堵回去。
+ * 与 docs/PLAN-YIELD-2026-11-22.md 的历史结果比较时，注意这里从城池边缘量距离。
+ * 运行 node --experimental-strip-types scripts/probe-combat-trap.ts
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
-import { applyAction, recruitSpawnCells } from '../src/core/rules.ts';
+import { applyAction, distToCity as gapToCity, recruitSpawnCells } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai.ts';
 import { aiNextAction } from '../src/core/ai-v3.ts';
@@ -178,19 +164,13 @@ const trapper = (): { x: number; y: number } | null => {
   const us = s.units.filter((z) => z.owner === me && s.unitTypes[z.type]?.category === 'combat');
   if (us.length === 0) return null;
   return us
-    .map((u) => ({ x: u.x, y: u.y, d: Math.abs(u.x - city.x) + Math.abs(u.y - city.y) }))
+    .map((u) => ({ x: u.x, y: u.y, d: gapToCity(u, city) }))
     .sort((a, b) => b.d - a.d)[0]!;
 };
 const distToCity = (): number => {
   const t = trapper();
   if (!t) return -1;
-  let best = 99;
-  for (let dy = 0; dy < 2; dy++) {
-    for (let dx = 0; dx < 2; dx++) {
-      best = Math.min(best, Math.abs(t.x - (city.x + dx)) + Math.abs(t.y - (city.y + dy)));
-    }
-  }
-  return best;
+  return gapToCity(t, city);
 };
 /** 战斗单位总数（有人出城就算赢，不用管是哪一只） */
 const combatCount = (): number =>

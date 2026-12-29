@@ -11,16 +11,21 @@
 
 import type { GameState, Unit } from '../core/types.ts';
 import { isAirborne } from '../core/rules.ts';
-import { deckFree, deckOf, deckSpecOf } from '../core/naval-carrier.ts';
+import { boardIdOf } from '../core/board.ts';
+import { airwingOps, deckFree, deckOf, deckSpecOf } from '../core/naval-carrier.ts';
 
 /** 贴着母舰、可以尝试回收的己方飞机（距离与规则层 recover 的 2 格对齐） */
 function nearbyPlanes(s: GameState, carrier: Unit): Unit[] {
+  const ops = airwingOps();
+  if (!ops || !s.config.expansionIds?.includes('air')) return [];
   return s.units.filter(
     (u) =>
       u.owner === carrier.owner &&
       u.id !== carrier.id &&
       u.hp > 0 &&
+      boardIdOf(u) === boardIdOf(carrier) &&
       isAirborne(s, u) &&
+      ops.canBoard({ state: s, carrier, planeTypeId: u.type }) &&
       Math.abs(u.x - carrier.x) + Math.abs(u.y - carrier.y) <= 2,
   );
 }
@@ -39,11 +44,14 @@ export function carrierBlock(s: GameState, u: Unit, canAct: boolean): string {
     // 整备量与规则层同一个口径：上限的一半，向上取整
     const heal = Math.ceil((def?.maxHp ?? p.hp) / 2);
     // 只有第一架能一键放飞（规则层的 LAUNCH 取甲板表头，两处必须是同一个口径）
+    const attack = p.sortie?.acted || p.sortie?.attacksLeft === 0
+      ? '本回合行动已用'
+      : p.sortie?.attacksLeft !== undefined ? `本回合还可攻击 ${p.sortie.attacksLeft} 次` : '起飞后不能移动';
     const btn =
       i === 0
         ? `<button class="recruit-btn" data-act="launch" ${canAct ? '' : 'disabled'}>
              <span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">放</span>
-             <span class="meta"><b>放飞 ${label}</b><span>放到母舰周围的空域，当回合不能再移动</span></span>
+             <span class="meta"><b>放飞 ${label}</b><span>${attack}</span></span>
              <span class="price">起飞</span>
            </button>`
         : '';
@@ -62,7 +70,7 @@ export function carrierBlock(s: GameState, u: Unit, canAct: boolean): string {
   });
 
   return `<div class="card-title" style="margin-top:14px">甲板 ${deck.length} / ${spec.capacity}</div>
-  <div class="hint">收和放都是手动动作：飞机贴到母舰 2 格内点「回收」才进甲板，甲板上的飞机每回合整备回一半血，停多久由你决定；点「放飞」才回到棋盘。</div>
+  <div class="hint">母舰可回收 2 格内的己方舰载飞机。放飞占用移动，同回合回收再放飞不补攻击或反击。留在甲板上，己方下回合开始时恢复行动并回复一半生命上限。</div>
   ${deckRows.length > 0 ? `<div class="recruit-list" style="margin-top:8px">${deckRows.join('')}</div>` : ''}
   ${
     recoverRows.length > 0

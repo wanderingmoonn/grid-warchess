@@ -22,6 +22,7 @@
 import { terrainNavigable } from './terrain-defs.ts';
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { earthW, earthTiles } from './query.ts';
+import { allOwnedUnits } from './stowed-units.ts';
 
 import { increaseCityMaxHp } from './city.ts';
 import { isProducer } from './produce.ts';
@@ -550,10 +551,10 @@ export const CITY_WORKS: Expansion = {
       const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
       if (!owner) return null;
   if (!owner) return null;
-  const era = playerEraOf(state, owner);
+      const era = playerEraOf(state, owner);
       const cap = Math.max(1, era);
-      const have = state.units.filter(
-        (u) => u.owner === owner && u.type === TAX_UNIT && u.hp > 0,
+      const have = allOwnedUnits(state, owner, { includeTimeGap: true }).filter(
+        (u) => u.type === TAX_UNIT,
       ).length;
       if (have < cap) return null;
       return `税官最多 ${cap} 个（等于当前时代），已经有 ${have} 个`;

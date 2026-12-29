@@ -26,6 +26,7 @@ import {
   doUnmount,
 } from './armor.ts';
 import { marksAt } from './marks.ts';
+import { allOwnedUnits, stowedEntries } from './stowed-units.ts';
 
 /* ===========================================================================
  * 一、兵种表
@@ -172,6 +173,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     buildPower: 60,
     // 两代的建筑都写在它身上：第 8 代不再另出一个建造单位（设计稿 6.4）
     builds: ['armor_dock', 'armor_coal', 'armor_fusion', 'armor_yard', 'armor_cmd'],
+    cityEraUnlocks: ['armor_fusion', 'armor_yard', 'armor_cmd'],
   },
 
   // ── 无人机（召唤专用：不进产线、不占编制、不吃电） ────────────────────
@@ -617,7 +619,7 @@ export const ARMOR_ERA7: Expansion = {
         if (!bay) continue;
         const spec = MODULES[bay]!.summon!;
         if ((state.seatTurn?.[player] ?? 0) % spec.every !== 0) continue;
-        const alive = state.units.filter((d) => d.owner === player && d.type === spec.type && d.hp > 0).length;
+        const alive = allOwnedUnits(state, player, { includeTimeGap: true }).filter((d) => d.type === spec.type).length;
         if (alive >= spec.max) continue;
         // 放在身边最近的空格；满了就这一回合不放
         const spot = freeSpotNear(state, u);
@@ -634,6 +636,16 @@ export const ARMOR_ERA7: Expansion = {
           moved: true,
           acted: true,
         });
+      }
+      // 载具/转运内装备「超载协议」的装甲照常推进过热周期，避免靠上运输机卡停机节奏
+      for (const entry of stowedEntries(state)) {
+        const u = entry.unit;
+        if (u.owner !== player || u.hp <= 0) continue;
+        if (modulesOf(u).includes('overload')) {
+          const tick = Number(u.custom?.overloadTick ?? 0) + 1;
+          u.custom = { ...(u.custom ?? {}), overloadTick: tick };
+          if (tick % OVERLOAD_PERIOD === 0) setOverheatTurn(u, state.turn);
+        }
       }
     },
     /**

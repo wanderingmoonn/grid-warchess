@@ -55,6 +55,8 @@ export interface StowedPlane {
   hp: number;
   /** 累计击杀，跟着飞机走（老兵不死那类规则靠它） */
   kills?: number;
+  /** 记录本回合已消耗的行动。旧存档和完成整备的飞机都不带此字段。 */
+  sortie?: Pick<Unit, 'acted' | 'attacksLeft' | 'countersLeft'>;
 }
 
 /**
@@ -125,7 +127,15 @@ export function stowPlane(
 ): boolean {
   if (deckFree(def, carrier) <= 0) return false;
   const list = deckOf(carrier).slice();
-  list.push({ type: plane.type, hp: plane.hp, ...(plane.kills > 0 ? { kills: plane.kills } : {}) });
+  const { acted, attacksLeft, countersLeft } = plane;
+  list.push({
+    type: plane.type,
+    hp: plane.hp,
+    ...(plane.kills > 0 ? { kills: plane.kills } : {}),
+    ...(acted || attacksLeft !== undefined || countersLeft !== undefined
+      ? { sortie: { acted, attacksLeft, countersLeft } }
+      : {}),
+  });
   carrier.custom = { ...(carrier.custom ?? {}), airwing: list };
   return true;
 }

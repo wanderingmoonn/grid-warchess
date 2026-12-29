@@ -96,6 +96,51 @@
   font-weight: 600;
 }
 
+.rp-seek { position: relative; }
+.rp-ticks { position: absolute; inset: auto 8px 0; pointer-events: none; }
+.rp-ticks i {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  height: 7px;
+  transform: translateX(-50%);
+  background: var(--mark);
+}
+.mark-upgrade { --mark: var(--ok-deep); }
+.mark-siege { --mark: var(--warn-deep); }
+.mark-loss { --mark: var(--danger-strong); }
+.mark-rebuild { --mark: var(--a); }
+.rp-events {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.rp-mark {
+  color: var(--text);
+  font: inherit;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--mark);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.rp-mark:hover, .rp-mark[aria-current="step"] {
+  background: var(--surface-hover);
+  border-color: var(--mark);
+}
+.rp-detail { margin-left: auto; }
+.rp-detail summary { cursor: pointer; padding: 4px; }
+.rp-detail[open] { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 720px) {
+  .rp-events { font-size: var(--fs-xs); }
+  .rp-mark, .rp-detail summary { padding: 6px 4px; min-height: 34px; }
+  .rp-events .rp-mark { flex-grow: 1; }
+  .rp-mark > span { display: none; }
+}
 .rp-seek input[type='range'] {
   width: 100%;
   /* 滑块要粗一点：复盘是按步挪的，一年也点不到准位置，手指得能压住 */
@@ -161,6 +206,18 @@
   .rp-controls { gap: 2px; }
   .rp-row [data-act='rp-exit'] { padding: 5px; min-height: 34px; }
 }
+@media (max-width: 370px) {
+  /* 窄屏复盘在进度栏已显示轮次，顶栏给视角和设置留出空间。 */
+  .app:has(> .replay-bar:not([hidden])) .turn-chip [data-ref="turn"],
+  .rp-badge { display: none; }
+  .rp-pos { margin-left: 0; font-size: var(--fs-sm); }
+  .rp-controls { order: 1; width: 100%; justify-content: space-between; }
+  .battle-status > [data-ref="battle-undo"] > span { display: none; }
+  .battle-status > .btn[data-ref="battle-undo"] { min-width: 36px; padding-inline: 6px; }
+}
+
+/* .zoom-btn 使用内联布局，非行动方和复盘要彻底收起轮巡按钮。 */
+.zoom-bar .idle-unit-btn[hidden] { display: none; }
 
 /* ── 新手教程：教练层 ──
  *
@@ -2354,7 +2411,13 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-@media (max-width: 640px) {
+@media (max-width: 940px) {
+  .start-panel-compact .setup-preset-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
   .setup-preset-grid,
   .start-panel-compact .setup-preset-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4286,10 +4349,16 @@ button.chapter-node.is-done.active {
     padding-inline: 2px;
     justify-content: center;
   }
-  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: 46px; }
+  .app:has(.angle-rot-btn:not([hidden])) .zoom-btn.idle-unit-btn { min-width: max-content; }
+  @media (max-width: 350px) {
+    .app:has(.angle-rot-btn:not([hidden])) { --angled-zoom-width: calc(100vw - 108px); }
+    .app:has(.angle-rot-btn:not([hidden])) .zoom-bar { gap: 1px; }
+    .app:has(.angle-rot-btn:not([hidden])) .zoom-sep { display: none; }
+  }
   .app:has(.angle-rot-btn:not([hidden])) [data-act='zoom-fit'] { min-width: 30px; }
 }
 @media (max-width: 420px) {
+  .zoom-bar .idle-unit-btn [data-label] { font-size: var(--fs-sm); letter-spacing: -.025em; }
   .zoom-bar .angle-view-toggle:has(~ .angle-rot-btn:not([hidden])) [data-label],
   .zoom-bar:has(.angle-rot-btn:not([hidden])) .idle-unit-dot { display: none; }
   .app:has(.angle-rot-btn:not([hidden])) .footer-main .end-turn-btn {
@@ -4375,6 +4444,47 @@ button.chapter-node.is-done.active {
 .recovery-options .objective-links { margin-top: 6px; }
 .recovery-options small { display: block; font-size: var(--fs-xs); margin-block: 12px; color: var(--text-2); }
 .recovery-options .btn-primary { width: 100%; min-height: 38px; }
+
+.city-budget, .city-defense {
+  margin-block: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.city-budget summary, .defense-more summary { cursor: pointer; }
+.city-budget summary b { margin-left: 5px; color: var(--text); }
+.city-budget[open] summary { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+.city-budget > div, .defense-note { color: var(--text-2); }
+.city-spend {
+  display: block;
+  font-size: var(--fs-xs);
+  white-space: normal;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.recruit-fold .city-spend { padding: 2px 8px 8px; }
+.recruit-btn .city-spend.is-short, .upgrade-btn .city-spend.is-short {
+  color: color-mix(in srgb, var(--warn-deep) 44%, var(--text));
+  font-weight: 600;
+}
+.city-defense.is-exposed .defense-risk {
+  color: var(--danger-strong);
+  font-weight: 650;
+}
+.city-defense.is-exposed { border-left: 3px solid var(--danger-strong); }
+.defense-gold { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.defense-risk { margin-top: 5px; }
+.city-defense .objective-links { margin-block: 6px; }
+.city-defense .btn { white-space: normal; overflow-wrap: anywhere; }
+.defense-more .objective-links { max-height: 10rem; overflow-y: auto; }
+.defense-note { font-size: var(--fs-xs); margin-top: 4px; }
+
 .battle-rules .chip-row { gap: 7px; }
 .battle-rules .field-hint { margin-top: 5px; line-height: 1.55; }
 .start-panel .rule-paused { margin: 0; color: var(--danger-strong); }
@@ -4408,7 +4518,7 @@ button.chapter-node.is-done.active {
 .bc-event.event-capture b, .bc-event.event-breach b { color: var(--text); }
 .bc-moments small, .bc-visibility { display: block; color: var(--text-2); font-size: var(--fs-xs); }
 .bc-visibility { margin: 6px 0; }
-.bc-event-turn { font-variant-numeric: tabular-nums; }
+.bc-event-turn { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .bc-event .btn { min-height: 34px; }
 .bc-actions {
   flex-wrap: wrap;
@@ -4519,15 +4629,18 @@ button.chapter-node.is-done.active {
 /* 常驻操作留在棋盘外。侧栏和底栏独占空间，拖到尽头时无需再给地图额外补空白。 */
 .mm-body[hidden] { display: none; }
 @media (min-width: 921px) {
+  .main.board-docked:has(.tactical-minimap:not([hidden]), .bl-current) { --tool-head: 108px; }
+  /* 孵化时让出展开的小地图及间距，收起小地图后立即还原。 */
+  .main.board-docked:has(.tactical-minimap:not([hidden], .is-collapsed)):has(.card-egg) {
+    --tool-head: 252px;
+  }
   /*
    * 2026-12-27 用户：桌面宽屏（≥921px）常驻工具保持左下角，只有窄屏（≤920px）才挪到
-   * 底部 / 右上角。main 12-26（ef1e79e7「移出大图常驻工具」）把大图放大态
-   * （`board-docked`）的战术图 / 缩放条 / 地图列表挪进了右侧工具栏列，桌面宽屏也被
-   * 挪走了 → 这里整块撤回：这些元素回到 board.css 原来的左下角定位，不再进工具栏。
-   * 不用定位覆盖，直接删——旧的 `left: calc(100% + …)` 等是相对 `.main` 的。
+   * 底部 / 右上角。main 的 board-docked 把大图放大态的战术图 / 缩放条 / 地图列表
+   * 挪进了右侧工具栏列，桌面宽屏也被挪走了 → 这里的侧栏固定贴视口（见上面
+   * board-docked > .side-drawer 的 fixed 规则），高度上限按视口算，底边别压到
+   * 右下角「结束回合」坞（约 130px 高 + 16 边距）。
    */
-  /* 2026-12-29：侧栏在 board-docked 下也是 fixed 贴视口了（见上面），
-   * 高度上限按视口算：底边别压到右下角「结束回合」坞（约 130px 高 + 16 边距）。 */
   .main.board-docked > .side-drawer:not([data-context='idle']),
   #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
     max-height: calc(100dvh - var(--chrome, 50px) - 152px);

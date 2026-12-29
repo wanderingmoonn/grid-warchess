@@ -111,11 +111,14 @@ export function aiProgressFingerprint(s: GameState): string {
   for (const u of s.units) {
     mix(u.x * 131 + u.y * 17);
     mix(u.hp * 7);
+    // 连射时 acted 要到最后一发才变。攻击桥面等非单位目标同样会消耗次数。
+    mix(u.attacksLeft ?? -1);
     mix((u.moved ? 1 : 0) | ((u.acted ? 1 : 0) << 1));
     mix(u.owner.charCodeAt(0));
   }
   mix(s.cities.length);
   for (const c of s.cities) {
+    mix(c.hp);
     mix(c.x * 31 + c.y * 7 + (c.ruined ? 1 : 0) + (c.owner?.charCodeAt(0) ?? 0));
   }
   for (const p of Object.values(s.players)) mix(p.gold);

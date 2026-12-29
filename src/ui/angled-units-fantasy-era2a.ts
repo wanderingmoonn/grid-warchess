@@ -183,7 +183,7 @@ function drawHumanHead(ctx: CanvasRenderingContext2D, m: FantasyEra2Mat, hx: num
 }
 
 /* =========================================================================
-   1. 剑士（swordsman · 70 金 · 甲 4 / 盾墙）
+   1. 剑士（swordsman · 60 金 · 甲 4 / 盾墙）
    双人严整铁器正规军：链甲短袍 + 护鼻铁盔 + 阵营鸢形盾 + 直刃铁长剑（无全板甲）
    ========================================================================= */
 function drawSwordsmanSoldier(
@@ -575,7 +575,7 @@ function paintPriest(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
 }
 
 /* =========================================================================
-   5. 盗贼（thief · 85 金 · 隐匿 / 窃掠）
+   5. 盗贼（thief · 65 金 · 隐匿 / 窃掠）
    双人潜行伏击轻装贼：暗皮紧身衣 + 阵营蒙面巾 + 双短匕 + 腰间鼓囊钱袋
    ========================================================================= */
 function drawThiefRogue(

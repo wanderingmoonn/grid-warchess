@@ -15,6 +15,7 @@ import { boardIdOf, boardOf, EARTH } from '../core/board.ts';
 import { footprintOf } from '../core/query.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { BoardId, PlayerId, Terrain } from '../core/types.ts';
+import { formatShortcut, getKeybinding, subscribeKeybindings } from './keybindings.ts';
 
 const COLLAPSE_KEY = 'warchess:minimap-collapsed:v1';
 const MINIMAP_MIN_SIDE = 18;
@@ -133,13 +134,20 @@ export function createTacticalMinimap(
   let lastInput: MinimapRenderInput | null = null;
   let dragging = false;
 
+  function syncToggleTitle(): void {
+    const key = getKeybinding('toggleMinimap') ? ` (${formatShortcut('toggleMinimap')})` : '';
+    toggleBtn.title = `展开/收起小地图${key}`;
+  }
+
   function syncCollapsedUi(): void {
     el.classList.toggle('is-collapsed', collapsed);
     bodyEl.hidden = collapsed;
     toggleBtn.textContent = narrow?.matches ? (collapsed ? '战术图' : '收起图') : (collapsed ? '展开' : '收起');
     toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    syncToggleTitle();
   }
   syncCollapsedUi();
+  const unsubKeys = subscribeKeybindings(syncToggleTitle);
 
   // 打开详情或切到小屏只暂时收起。手动展开后仍能拖动，定位结束自动让出操作区。
   function syncMode(): void {
@@ -381,6 +389,7 @@ export function createTacticalMinimap(
       return collapsed;
     },
     destroy() {
+      unsubKeys();
       narrow?.removeEventListener?.('change', resized);
       el.remove();
     },

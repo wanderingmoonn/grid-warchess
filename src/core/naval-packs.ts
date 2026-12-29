@@ -37,14 +37,14 @@
 import { terrainNavigable } from './terrain-defs.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
-import { DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
+import { attackBonusAgainst, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
 import { boardIdOf } from './board.ts';
-import { distBetweenUnits, isActiveCity, sameTeam } from './query.ts';
+import { distBetweenUnits, isActiveCity, isSurfaceShip, sameTeam } from './query.ts';
 import type { ResourceCost } from './resources.ts';
 import { airwingOps, CARRIER_LAUNCH_ABILITY_ID, CARRIER_SORTIE_STATUS_ID, deckLine, deckSpecOf } from './naval-carrier.ts';
 import { claimStatuses, registerStatus } from './statuses.ts';
@@ -288,6 +288,15 @@ const SUBMERGE: AbilityDef = {
   hooks: { hidden: (c) => !c.self.acted, noCounter: true },
 };
 
+/** 限制武器的目标层，与潜航、是否暴露、能否发现目标相互独立。 */
+const SURFACE_STRIKE: AbilityDef = {
+  id: 'nv-surface-strike',
+  name: '对地',
+  summary: '可以攻击陆上、水面、已发现的水下目标和城市。同格也不能攻击或反击空中单位。',
+  group: 'attack',
+  hooks: { blockedTargetLayers: { air: '对地武器不能攻击空中单位' } },
+};
+
 /**
  * 区域防空：对**空中层**目标多打 12 点。
  *
@@ -304,15 +313,7 @@ const AA_COVER: AbilityDef = {
   summary: '对空中层目标造成 +12 伤害。空军扩展上线后是舰队的伞。',
   group: 'defense',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.isAirborne(c.state, c.foe)) c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.isAirborne(c.state, target))],
   },
 };
 
@@ -326,7 +327,7 @@ const AA_COVER: AbilityDef = {
 const FLEET_REPAIR: AbilityDef = {
   id: 'nv-fleet-repair',
   name: '海上补给',
-  summary: '每回合开始时，相邻的友方水面单位回复 3 点生命。',
+  summary: '回合开始时，相邻的己方水面舰艇回复 3 点生命。潜艇由潜母维修。',
   group: 'support',
   hooks: {
     onTurnStart: [
@@ -336,8 +337,7 @@ const FLEET_REPAIR: AbilityDef = {
           let healed = 0;
           for (const u of c.state.units) {
             if (u.owner !== c.owner || u.id === c.self.id) continue;
-            if (c.api.utype(c.state, u.type).domain !== 'water') continue;
-            if (c.api.distance(u, c.self) > 1) continue;
+            if (!isSurfaceShip(c.state, u) || distBetweenUnits(c.state, u, c.self) > 1) continue;
             const max = c.api.utype(c.state, u.type).maxHp;
             if (u.hp >= max) continue;
             u.hp = Math.min(max, u.hp + 3);
@@ -434,9 +434,9 @@ const SUB_TENDER: AbilityDef = {
 const FLEET_OILER: AbilityDef = {
   id: 'nv-fleet-oiler',
   name: '远洋补给',
-  summary: '相邻的友方水面单位 +1 移动力。',
+  summary: '相邻的己方水面舰艇移动力 +1。不影响潜艇、飞机和岸上的部队。',
   group: 'support',
-  hooks: { aura: { allyMove: 1 } },
+  hooks: { aura: { label: '远洋补给', allyMove: 1, allyMoveTarget: 'surfaceShip' } },
 };
 
 /**
@@ -450,6 +450,7 @@ const FLEET_OILER: AbilityDef = {
 const FLEET_ABILITIES: AbilityDef[] = [
   SHORE_BOMBARD,
   SUBMERGE,
+  SURFACE_STRIKE,
   FLEET_REPAIR,
   SUB_TENDER,
   LAY_MINES,
@@ -777,7 +778,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     vision: 5,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     // 一战 U 艇：便宜、隐蔽、一发狠。它和第六时代的核潜艇是**同一条线**的两端，
     // 不是重复品——这里射程只有 3、甲 6，被逼出水面就是挨打。
     // V = 62+31.5+30+9+12.5+7.5 = 152 → 0.51
@@ -860,21 +861,10 @@ const FLEET_UNITS: UnitTypeDef[] = [
     armor: 11,
     maxHp: 100,
     range: 5,
-    vision: 6,
+    // 轻巡负责侦察护航。一般视野比同代驱逐舰远，探潜仍按反潜能力的近距判定。
+    vision: 8,
     domain: 'water',
-    abilities: ['armor-pierce'],
-    /*
-     * 轻巡（利安得 / 最上 / 布鲁克林）：6 吋炮、三万马力、能跟着驱逐舰跑。
-     *
-     * 它补的是"驱逐舰 360 → 重巡 480"之间那一格，但分工不靠数值靠**眼睛**：
-     * 视野 6 是全海军最高的（战列舰 5、航母之外没人比它看得远），
-     * 移动 6 跟得上驱逐舰队。它是舰队的侦察与护航——
-     * 迷雾局里"谁先看见谁"往往比"谁炮大"更决定胜负。
-     *
-     * 名字里带「轻」，但它不是"更弱的重巡"：重巡 480 是去换船的打手，
-     * 这条 430 是去发现对方、然后把战列舰叫过来的。
-     * V = 58+45+55+15+15+9 = 197 → 0.46
-     */
+    abilities: ['armor-pierce', 'nv-asw'],
   },
   {
     id: 'nv_fleet_sub',
@@ -891,7 +881,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     vision: 4,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     /*
      * U 艇 / 伊号：机械化那一代远洋潜艇，射程 3、甲 8、一发够狠。
      *
@@ -900,7 +890,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
      * 现在三者的关系是：E4 潜艇便宜但脆、E5 远洋潜艇能真的破交、
      * E6 核潜艇快且不用上浮。
      *
-     * 射程只有 3：它必须摸到船队跟前，而反潜的驱逐舰射程 5——
+     * 射程只有 3：它必须摸到船队跟前，而反潜的轻巡洋舰射程 5——
      * 被发现就是死，这正是 U 艇在 1943 年之后的处境。
      * V = 78+35.1+40+9+12.5+6 = 180.6 → 0.43
      */
@@ -1180,7 +1170,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     vision: 7,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     // 水下刺客：迷雾局里贴脸才现形，先手不被反击。
   },
   {
@@ -1198,7 +1188,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     vision: 6,
     domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge'],
+    abilities: ['nv-submerge', 'nv-surface-strike'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。
      * 适合守家门口的水道（移 5、血 72，被发现就危险）。
@@ -1585,7 +1575,8 @@ const SHIPYARDS: UnitTypeDef[] = [
     vision: 5,
     buildCost: 10,
     buildOn: ['shallow', 'water'],
-    // 二代的四条船。三代以后的不在这一档——想造大帆船得先把造船厂升起来。
+    // 两种火器时代战船在己方拥有相应时代的城市后加入原船坞的生产线。
+    cityEraUnlocks: ['nv_carrack', 'nv_treasure_ship'],
     produce: {
       units: ['nv_galley', 'nv_dromon', 'nv_carrack', 'nv_treasure_ship'],
       costScale: 0.95,

@@ -211,7 +211,11 @@ export function playerView(
   /* `state.itemTable` 里是带 `onUse` 函数的定义（不是存档数据，是缓存）；
    * `structuredClone` 遇到函数会抛 —— 克隆前把它摘掉（物品实例本身还在 `Unit.items`，不受影响）。 */
   const cloneSrc = 'itemTable' in s ? (({ itemTable: _drop, ...rest }) => rest as GameState)(s) : s;
-  const cloned = migrateRuins(migrateBridges(structuredClone(cloneSrc)));
+  // 行军、避险与目标记忆属于各自的指挥者。雾中不能从另一方的 AI 计划读出位置。
+  const focus = cloneSrc.aiFocus;
+  const scoped = focus && !reveal && (s.fog || clipByVision)
+    ? { ...cloneSrc, aiFocus: focus[p] ? { [p]: focus[p] } : {} } : cloneSrc;
+  const cloned = migrateRuins(migrateBridges(structuredClone(scoped)));
 
   /*
    * 「反侦察」地形伪装：扩展的 `hideTerrain` 钩子可以让某一格在

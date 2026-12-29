@@ -21,6 +21,17 @@ import type { UiMotionPreference } from './theme.ts';
 import { chimeLabel, playChime, saveChimeVolume } from './sound.ts';
 import { getSfxVolume, playSfx, setSfxVolume, sfxLabel, subscribeSfx } from './sfx.ts';
 import { bgmLabel, getBgmPlaybackState, getBgmVolume, resumeAutoBgm, setBgmVolume, subscribeBgm } from './bgm.ts';
+import {
+  customizedKeybindingCount,
+  formatBindingParts,
+  formatShortcut,
+  getKeybinding,
+  isKeybindingCustomized,
+  resetAllKeybindings,
+  subscribeKeybindings,
+  type ShortcutActionId,
+} from './keybindings.ts';
+import { openKeybindingsModal } from './keybindings-modal.ts';
 import { openMusicBox } from './music-box.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
@@ -94,7 +105,38 @@ export interface SettingsOptions {
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
   `<button class="chip${on ? ' active' : ''}" aria-pressed="${on}" data-act="${act}" ${extra}>${label}</button>`;
 
+const esc = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const PREVIEW_SHORTCUTS: ReadonlyArray<{ id: ShortcutActionId; label: string }> = [
+  { id: 'nextIdle', label: '待命' },
+  { id: 'centerCamera', label: '居中' },
+  { id: 'toggleMinimap', label: '小地图' },
+  { id: 'undo', label: '撤回' },
+  { id: 'newMatch', label: '新对局' },
+  { id: 'endTurn', label: '结束回合' },
+];
+
+function settingsKeyPreviewHtml(): string {
+  return PREVIEW_SHORTCUTS.map(({ id, label }) => {
+    const binding = getKeybinding(id);
+    const custom = isKeybindingCustomized(id);
+    const parts = formatBindingParts(binding);
+    const keysHtml = parts.length
+      ? parts.map((p) => `<kbd class="set-kb-mini-cap">${esc(p)}</kbd>`).join('')
+      : '<span class="set-kb-mini-empty">未设</span>';
+    return `<button type="button" class="set-kb-chip${custom ? ' is-custom' : ''}" data-act="open-keybindings" data-kb-focus="${id}" title="点击修改「${esc(label)}」快捷键"><span class="set-kb-chip-name">${esc(label)}</span><span class="set-kb-chip-keys">${keysHtml}</span></button>`;
+  }).join('');
+}
+
+function boardNavHintText(): string {
+  const g = getKeybinding('focusBoard') ? formatShortcut('focusBoard') : '未绑定';
+  const p = getKeybinding('focusPanel') ? formatShortcut('focusPanel') : '未绑定';
+  return `${g} 定位棋盘，方向键逐格走，回车确认。${p} 聚焦操作区，Tab 逐项切换，Esc 退出选格。`;
+}
+
 export function settingsHtml(o: SettingsOptions): string {
+  const customKeys = customizedKeybindingCount();
   return `
   <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-label="设置">
     <div class="modal-head">
@@ -188,6 +230,20 @@ export function settingsHtml(o: SettingsOptions): string {
         </div>
       </section>
 
+      <section class="set-group">
+        <div class="set-title">快捷键 <span class="set-hint">仅此设备</span><span class="set-kb-head-badge" data-kb-badge${customKeys > 0 ? '' : ' hidden'}>已自定义 ${customKeys} 项</span></div>
+        <div class="set-row">
+          <div class="set-label">自定义键位
+            <span class="set-hint">战场指挥、镜头平移、键盘选格与复盘控制均可按习惯改键</span>
+          </div>
+          <div class="set-control">
+            <button type="button" class="btn btn-sm" data-act="reset-keybindings"${customKeys > 0 ? '' : ' hidden'}>恢复默认</button>
+            <button type="button" class="btn btn-sm set-kb-open-btn" data-act="open-keybindings">${uiIcon('keyboard')}<span>修改快捷键</span></button>
+          </div>
+        </div>
+        <div class="set-kb-preview" data-kb-preview>${settingsKeyPreviewHtml()}</div>
+      </section>
+
       ${o.rogueBattle ? '' : `<section class="set-group">
         <div class="set-title">对局</div>
         <div class="set-actions">
@@ -207,31 +263,13 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="restore-progress">恢复导入前进度</button>
         </div>
         <div class="set-row">
-          <div class="set-label">新对局快捷键
-          </div>
-          <div class="set-control">
-            <kbd class="set-key">Alt</kbd><span class="set-key-plus">+</span><kbd class="set-key">N</kbd>
-          </div>
-        </div>
-        <div class="set-row">
           <div class="set-label">键盘选格
-            <span class="set-hint">G 定位棋盘，方向键逐格走，回车确认。P 聚焦操作区，Tab 逐项切换，Esc 退出选格。</span>
+            <span class="set-hint" data-kb-board-hint>${esc(boardNavHintText())}</span>
           </div>
         </div>
         <div class="set-row">
           <div class="set-label">战场标记
             <span class="set-hint">空心圆是可移动格，斜纹是威胁范围。己方血条旁的三角表示已走仍可攻，对勾表示本轮行动用完。</span>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-label">战场指挥快捷键
-            <span class="set-hint">切待命单位 / 居中 / 小地图 / 撤回</span>
-          </div>
-          <div class="set-control">
-            <kbd class="set-key">Tab</kbd>
-            <kbd class="set-key">C</kbd>
-            <kbd class="set-key">M</kbd>
-            <kbd class="set-key">Ctrl+Z</kbd>
           </div>
         </div>
       </section>`}
@@ -359,17 +397,35 @@ export function openSettingsDialog(
   const unsubSfx = subscribeSfx(() => syncSfxUi(getSfxVolume()));
   syncSfxUi(getSfxVolume());
 
+  function syncKeybindingsUi(): void {
+    const n = customizedKeybindingCount();
+    const badge = mask.querySelector<HTMLElement>('[data-kb-badge]');
+    if (badge) {
+      badge.hidden = n === 0;
+      badge.textContent = `已自定义 ${n} 项`;
+    }
+    const resetBtn = mask.querySelector<HTMLButtonElement>('[data-act="reset-keybindings"]');
+    if (resetBtn) resetBtn.hidden = n === 0;
+    const preview = mask.querySelector<HTMLElement>('[data-kb-preview]');
+    if (preview) preview.innerHTML = settingsKeyPreviewHtml();
+    const boardHint = mask.querySelector<HTMLElement>('[data-kb-board-hint]');
+    if (boardHint) boardHint.textContent = boardNavHintText();
+  }
+  const unsubKeys = subscribeKeybindings(syncKeybindingsUi);
+  syncKeybindingsUi();
+
   function close(): void {
     if (!mask.isConnected) return;
     unsubBgm();
     unsubSfx();
+    unsubKeys();
     doc.removeEventListener('keydown', onKey);
     mask.remove();
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && !doc.querySelector('.mbox-mask')) close();
+    if (event.key === 'Escape' && !doc.querySelector('.mbox-mask, .kb-mask')) close();
   }
 
   function selectChip(act: string, key: string, value: string): void {
@@ -431,6 +487,12 @@ export function openSettingsDialog(
     } else if (act === 'bgm-auto') {
       resumeAutoBgm();
       syncBgmUi(getBgmVolume());
+    } else if (act === 'open-keybindings') {
+      const focusAction = button?.dataset.kbFocus as ShortcutActionId | undefined;
+      openKeybindingsModal({ host, focusAction });
+    } else if (act === 'reset-keybindings') {
+      resetAllKeybindings();
+      playSfx('ui-click');
     } else if (act && act !== 'chime-range' && act !== 'bgm-range' && act !== 'sfx-range') {
       close();
       handlers.onAction(act);

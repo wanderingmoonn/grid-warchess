@@ -75,23 +75,66 @@ export const darkTurmoilMoves: JointMove[] = [
   { ...ranged('offspring', 'qi', [6.5, -18.5], 0.34, 0.42), scale: 0.28 },
 ];
 
-/** 时代 7 装甲时代主力机甲、勤务车与无人机战斗动画 */
+/** 时代 7 装甲时代主力机甲、勤务车与无人机默认战斗动画 */
 export const armorE7Moves: JointMove[] = [
-  { ...ranged('armor_hawk', 'round', [9.0, -13.0], 0.26, 0.34), volley: 2, interval: 0.14, scale: 0.26 },
-  { ...ranged('armor_anvil', 'shell', [11.5, -11.5], 0.34, 0.42), scale: 0.3 },
-  { ...ranged('armor_forge', 'ball', [10.0, -12.0], 0.34, 0.42), scale: 0.28 },
-  { ...ranged('armor_drone', 'round', [5.0, -10.0], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.2 },
-  close('armor_minecrew', 16, 0.7, 0.64, 0.25),
-  close('armor_agri', 16, 0.7, 0.64, 0.25),
-  close('armor_engineer', 17, 0.68, 0.64, 0.25),
+  { ...ranged('armor_hawk', 'round', [11.5, -13.0], 0.24, 0.24), volley: 3, interval: 0.2, scale: 0.26 },
+  { ...ranged('armor_anvil', 'ball', [13.5, -12.0], 0.32, 0.32), scale: 0.3 },
+  { ...ranged('armor_forge', 'ball', [12.0, -12.5], 0.32, 0.34), scale: 0.28 },
+  { ...ranged('armor_drone', 'round', [6.2, -9.8], 0.22, 0.24, [1.5, -12.8]), volley: 2, interval: 0.12, scale: 0.21 },
+  close('armor_minecrew', 17, 0.66, 0.6, 0.25),
+  close('armor_agri', 16, 0.68, 0.62, 0.25),
+  close('armor_engineer', 18, 0.64, 0.6, 0.25),
 ];
 
-/** 时代 8 聚变时代主力机甲、重装无人机与勤务单位战斗动画 */
+/** 时代 8 聚变时代主力机甲、重装无人机与勤务单位默认战斗动画（全面升级为聚变脉冲/光束，彻底告别修真绿灵球） */
 export const armorE8Moves: JointMove[] = [
-  { ...ranged('armor_tower', 'qi', [16.5, -16.5], 0.38, 0.46), volley: 2, interval: 0.16, scale: 0.34 },
-  { ...ranged('armor_swarm', 'qi', [10.5, -15.0], 0.32, 0.4), volley: 2, interval: 0.15, scale: 0.28 },
-  { ...ranged('armor_hunter', 'qi', [11.0, -13.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.27 },
-  { ...ranged('armor_drone2', 'qi', [6.5, -9.5], 0.24, 0.32), volley: 2, interval: 0.12, scale: 0.22 },
-  close('armor_forge8', 16, 0.7, 0.64, 0.25),
-  close('armor_food8', 16, 0.7, 0.64, 0.25),
+  { ...ranged('armor_tower', 'railgun', [22.0, -16.2], 0.36, 0.24, [21.5, -19.2]), scale: 0.34 },
+  { ...ranged('armor_swarm', 'micromissile', [11.5, -14.5], 0.3, 0.44, [8.5, -18.5]), volley: 3, interval: 0.24, scale: 0.28 },
+  { ...ranged('armor_hunter', 'laser', [12.0, -13.5], 0.24, 0.22, [10.0, -16.5]), volley: 2, interval: 0.14, scale: 0.27 },
+  { ...ranged('armor_drone2', 'fusionpulse', [7.8, -8.5], 0.22, 0.24, [1.8, -13.5]), volley: 2, interval: 0.12, scale: 0.23 },
+  close('armor_forge8', 17, 0.66, 0.6, 0.25),
+  close('armor_food8', 16, 0.68, 0.62, 0.25),
 ];
+
+/**
+ * 时代 7 / 时代 8 装甲模块专属武器动作表（覆盖全部 21 件武器 + 裸机冲撞 `ram`）。
+ * `combatMotion` 根据实际开火的 `weapon` 精准匹配对应弹道/近战突进，
+ * 让「火焰喷射器喷火、链锯臂与等离子刃突进劈砍、轨道炮超音速穿刺、微导弹群齐射、EMP 电弧爆裂」一一兑现。
+ */
+export const armorWeaponMoves: JointMove[] = [
+  // ── 机甲近战武器与裸机冲撞（前冲突刺 + 专属命中刀光/电弧/重力塌缩特效） ──
+  close('armor_w:ram', 20, 0.58, 0.54, 0.26),
+  close('armor_w:dozer', 20, 0.6, 0.56, 0.28),
+  close('armor_w:chainsaw', 22, 0.54, 0.52, 0.27),
+  close('armor_w:maghammer', 21, 0.64, 0.6, 0.29),
+  close('armor_w:plasmaedge', 26, 0.44, 0.48, 0.27),
+  close('armor_w:gravityhammer', 22, 0.68, 0.62, 0.3),
+
+  // ── 时代 7 动能 / 爆破 / 喷火 / 导弹模块 ──
+  { ...ranged('armor_w:autocannon', 'round', [12.5, -12.5], 0.22, 0.22), volley: 3, interval: 0.2, scale: 0.26 },
+  { ...ranged('armor_w:coax', 'round', [10.5, -13.5], 0.2, 0.2), volley: 2, interval: 0.13, scale: 0.23 },
+  { ...ranged('armor_w:flak', 'round', [10.8, -16.5], 0.22, 0.24), volley: 3, interval: 0.18, scale: 0.25 },
+  { ...ranged('armor_w:antitank', 'ball', [14.0, -12.5], 0.3, 0.28), scale: 0.31 },
+  { ...ranged('armor_w:twin', 'ball', [14.2, -12.0], 0.3, 0.3, [13.2, -15.5]), volley: 2, interval: 0.16, scale: 0.31 },
+  { ...ranged('armor_w:grenade', 'grenade', [10.5, -14.0], 0.32, 0.5), scale: 0.27 },
+  { ...ranged('armor_w:flamer', 'flame', [12.5, -12.2], 0.28, 0.38), scale: 0.28 },
+  { ...ranged('armor_w:pod_missile', 'micromissile', [7.5, -23.0], 0.28, 0.46, [5.5, -24.5]), volley: 3, interval: 0.24, scale: 0.26 },
+
+  // ── 时代 8 聚变能量 / 电磁 / 等离子 / 制导微导弹模块 ──
+  { ...ranged('armor_w:railgun', 'railgun', [20.5, -14.8], 0.36, 0.22), scale: 0.35 },
+  { ...ranged('armor_w:plasmacannon', 'plasma', [14.5, -13.2], 0.34, 0.38), scale: 0.31 },
+  { ...ranged('armor_w:laserarray', 'laser', [13.5, -12.8], 0.24, 0.22, [12.5, -14.4]), volley: 2, interval: 0.15, scale: 0.28 },
+  { ...ranged('armor_w:empcannon', 'emp', [13.5, -13.0], 0.32, 0.34), scale: 0.3 },
+  { ...ranged('armor_w:micromissile', 'micromissile', [8.0, -22.5], 0.28, 0.44, [6.0, -24.2]), volley: 4, interval: 0.28, scale: 0.26 },
+  { ...ranged('armor_w:ciws', 'laser', [10.5, -15.8], 0.2, 0.18, [9.5, -17.2]), volley: 2, interval: 0.12, scale: 0.24 },
+  { ...ranged('armor_w:slowmissile', 'cryomissile', [8.5, -21.5], 0.28, 0.46, [6.5, -23.0]), volley: 2, interval: 0.18, scale: 0.26 },
+];
+
+const ARMOR_WEAPON_MODEL_IDS = new Set(armorWeaponMoves.map((m) => m.id));
+
+/** 按开火模块 ID 返回对应的装甲战斗动作模型 ID（未命中时回退到素体默认动作）。 */
+export function armorWeaponModelId(weaponId: string | undefined): string | undefined {
+  if (!weaponId) return undefined;
+  const candidate = `armor_w:${weaponId}`;
+  return ARMOR_WEAPON_MODEL_IDS.has(candidate) ? candidate : undefined;
+}

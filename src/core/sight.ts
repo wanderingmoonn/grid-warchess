@@ -264,11 +264,13 @@ export function visionSourceSees(
   y: number,
   airborne = false,
   unblocked = false,
-  /** 观察者单位的高度修正 */
+  /** 观察者单位的高度修正（收容 R1：高处看得更远/低处被地形挡） */
   observerHeightDelta = 0,
+  /** 只在这批单位里找挡视线的单位（寻路/视野求并集时预筛好的列表）；缺省 = 全图单位（main 侧加的） */
+  blockers: readonly Unit[] = s.units,
 ): boolean {
   if (airborne || unblocked) return true;
-  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta, s.units);
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta, blockers);
 }
 
 /** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */
@@ -277,6 +279,8 @@ export function visionCircleCells(
   source: VisionSourceInfo,
   airborne = false,
   unblocked = false,
+  // 多个落点比较新增视野时，跳过本图已见格，并复用同一份可见遮挡物。
+  scan?: { seen: ReadonlySet<number>; blockers: readonly Unit[] },
 ): SightCell[] {
   const g = boardOf(s, source.board);
   const out: SightCell[] = [];
@@ -288,13 +292,15 @@ export function visionCircleCells(
       const x = wrap ? ((source.x + dx) % g.w + g.w) % g.w : source.x + dx;
       const y = wrap ? ((source.y + dy) % g.h + g.h) % g.h : source.y + dy;
       if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
-      /* 绕圈的圆会在另一侧重合（视野比半张图还大时）：同一格只出一份 */
+      /* 绕圈的圆会在另一侧重合（视野比半张图还大时）：同一格只出一份；
+       * main 侧多处比较视野时传了 scan.seen（本图已见格）先跳过，这里两套都认 */
+      if (scan?.seen.has(y * g.w + x)) continue;
       if (wrap) {
         const k = y * g.w + x;
         if (seen.has(k)) continue;
         seen.add(k);
       }
-      if (!visionSourceSees(s, source, x, y, airborne, unblocked)) continue;
+      if (!visionSourceSees(s, source, x, y, airborne, unblocked, 0, scan?.blockers)) continue;
       out.push({ x, y });
     }
   }

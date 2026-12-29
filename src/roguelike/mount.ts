@@ -11,6 +11,7 @@
  * 一不读写对方的存档，二不 import 对方任何模块。
  */
 import './rogue.css';
+import { isRecordingKeybinding, matchesShortcut } from '../ui/keybindings.ts';
 import { bootRogue } from './app.ts';
 
 /** 回到标题：整页重载到不带参数的地址，主程序自己会把首页画出来 */
@@ -29,11 +30,16 @@ function backToTitle(): void {
  * 用捕获阶段拦掉这两个键：不 preventDefault，所以按钮的键盘激活不受影响。
  */
 function keyGuard(e: KeyboardEvent): void {
+  if (isRecordingKeybinding()) return;
   const target = e.target;
-  if (e.key === 'Escape' && (!(target instanceof Node) || !document.getElementById('rogue-root')?.contains(target))) {
+  if (e.key === 'Escape') {
+    if (document.querySelector('.kb-mask, .mbox-mask')) return;
+    if (!(target instanceof Node) || !document.getElementById('rogue-root')?.contains(target)) {
+      e.stopPropagation();
+    }
+  } else if (matchesShortcut(e, 'newMatch')) {
     e.stopPropagation();
   }
-  else if (e.altKey && (e.code === 'KeyN' || (e.key ?? '').toLowerCase() === 'n')) e.stopPropagation();
 }
 
 export function openRogue2(): void {
