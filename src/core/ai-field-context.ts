@@ -6,7 +6,7 @@ import { inBoundsOn } from './query.ts';
 
 export type Cell = { x: number; y: number };
 export type Duty = { move?: Cell; action?: Action; score?: number; firing?: boolean };
-export type Bid = { spawn: Cell; score: number };
+export type Bid = { spawn: Cell; score: number; fleetSupport?: boolean };
 export interface FieldContext {
   s: GameState;
   own: Unit[];

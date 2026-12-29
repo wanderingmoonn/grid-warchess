@@ -13,13 +13,13 @@ import { sample } from './probe-unit-boundaries.mjs';
 import { loadAi } from './probe-unit-tactics.mjs';
 
 const studies = {
-  gate: ['anc_ram', 'near', 'camp', 'far', 'blocked', 'alone'],
+  gate: ['anc_ram', 'near', 'camp', 'far', 'blocked', 'alone', 'column', 'ridge', 'worn', 'barrage', 'last', 'fragile', 'battery'],
   raid: ['thief', 'opportunity', 'flank', 'beside', 'empty', 'armored'],
   ferry: ['ferry', 'cross', 'bridge', 'empty', 'blocked', 'return', 'landed', 'ambush', 'intact', 'exposed'],
   galleon: ['nv_galleon', 'sea', 'shore', 'bay', 'cargo'],
   bombard: ['nv_battleship', 'shore', 'save', 'alone', 'bay', 'danger'],
-  repair: ['nv_repair_ship', 'pair', 'healthy', 'single', 'follow'],
-  speed: ['nv_oiler', 'pair', 'short', 'follow'],
+  repair: ['nv_repair_ship', 'pair', 'healthy', 'single', 'follow', 'critical', 'scratch', 'isolated', 'stranded', 'depart', 'gun'],
+  speed: ['nv_oiler', 'pair', 'short', 'follow', 'counter', 'close', 'lake', 'hidden', 'spent'],
 };
 export const scenarios = Object.entries(studies).flatMap(([group, [, ...variants]]) =>
   variants.map(variant => group + '-' + variant));
@@ -48,8 +48,24 @@ export function fieldScene(name, level = 'tactic') {
   const own = (type, x, y) => place(s, type, 'A', x, y);
   const enemy = (type, x, y) => place(s, type, 'B', x, y);
   if (group === 'gate') {
-    goal.x = variant === 'far' ? 12 : variant === 'camp' ? 11 : 6;
-    if (variant !== 'alone') own('spearman', goal.x - 1, 9);
+    const column = ['column', 'ridge', 'worn', 'barrage', 'last', 'fragile', 'battery'].includes(variant);
+    goal.x = column ? 8 : variant === 'far' ? 12 : variant === 'camp' ? 11 : 6;
+    if (column) {
+      // 让前锋单独难以速破的高一时代城市承担目标，留出实际观察抵城的时间。
+      const { era, hp, armor } = sample(2).cities[1];
+      Object.assign(goal, { era, hp, armor });
+    }
+    if (variant !== 'alone') {
+      const guard = own(variant === 'battery' ? 'archer' : 'spearman', column ? 5 : goal.x - 1, 9);
+      if (variant === 'fragile') guard.hp = 1;
+    }
+    if (variant === 'last') home.hp = Math.floor(home.maxHp / 3);
+    if (variant === 'ridge') fill(6, 0, 6, 19, 'mountain');
+    if (variant === 'worn') goal.hp = 1;
+    if (variant === 'barrage') {
+      enemy('anc_ballista', 7, 7);
+      own('anc_watchtower', 6, 6);
+    }
     if (variant === 'camp') own('camp', 7, 8);
     if (variant === 'blocked') fill(4, 7, 4, 10, 'mountain');
   } else if (group === 'raid') {
@@ -106,7 +122,38 @@ export function fieldScene(name, level = 'tactic') {
       if (variant === 'danger') enemy('nv_heavy_cruiser', 5, 8);
       if (variant === 'save' || variant === 'danger') s.players.A.gold -= 6;
     }
-    if (group === 'repair' || group === 'speed') {
+    if (group === 'repair' && ['critical', 'scratch', 'isolated', 'stranded', 'depart', 'gun'].includes(variant)) {
+      home.y = 9;
+      goal.y = 1;
+      const flagship = own('nv_battleship', 5, 9);
+      flagship.hp = variant === 'scratch' ? flagship.hp - 1 : Math.floor(flagship.hp / 2);
+      if (variant === 'isolated') {
+        s.fog = true;
+        flagship.hp = 1;
+      }
+      if (variant === 'stranded') flagship.stranded = true;
+      if (variant === 'depart' || variant === 'gun') {
+        const def = s.unitTypes[flagship.type];
+        const x = flagship.x + def.range + (variant === 'depart' ? def.move : 0);
+        fill(x, 9, x, 9, 'plain');
+        fill(x, 6, x, 6, 'plain');
+        enemy('ct_howitzer', x, 9);
+        own('anc_watchtower', x, 6);
+      }
+    } else if (group === 'speed' && ['counter', 'close', 'lake', 'hidden', 'spent'].includes(variant)) {
+      home.y = 9;
+      goal.y = 1;
+      const flagship = own('nv_battleship', 5, 9);
+      const def = s.unitTypes[flagship.type];
+      const x = flagship.x + def.range + def.move + Number(variant !== 'close');
+      fill(x, 9, x, 9, 'plain');
+      enemy('ct_howitzer', x, 9);
+      if (variant === 'spent') flagship.moved = true;
+      if (variant === 'lake') fill(7, 4, 7, 14, 'mountain');
+      fill(x, 6, x, 6, 'plain');
+      if (variant === 'hidden') s.fog = true;
+      else own('anc_watchtower', x, 6);
+    } else if (group === 'repair' || group === 'speed') {
       home.y = 9;
       goal.y = 7;
       goal.x = variant === 'short' ? 14 : 15;
@@ -155,7 +202,7 @@ export async function inspectOrders(name, level, observe = () => {}) {
   let s = fieldScene(name, level);
   const target = studies[name.split('-')[0]][0];
   const events = [];
-  const fleet = () => s.units.filter(u => u.type === 'nv_frigate' && u.owner === 'A').map(u => u.hp);
+  const fleet = () => s.units.filter(u => ['nv_frigate', 'nv_battleship'].includes(u.type) && u.owner === 'A').map(u => u.hp);
   const health = [fleet()];
   observe(s);
   for (let turn = 1; turn <= 5 && !s.winner; turn++) {

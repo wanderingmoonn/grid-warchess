@@ -5692,9 +5692,11 @@ function recruitCandidate(
          * 老写法对开阔图是对的（船确实换不过陆军的性价比），但群岛图上它把
          * 唯一能过海的手段也一起压死了：50 局基线里水军只占 1.1% 的建造数。
          */
-        score -= 8 * (1 - seaDemand);
-        // 有点水但不宽裕：船能开，只是绕不开岸，别当主力
-        if (wet < WATER_GOOD_SHARE) score -= 10 * (1 - seaDemand);
+        // 已经核实会合点和受益战舰的支援单不再按全图水域占比重复扣分。
+        if (!bid?.fleetSupport) {
+          score -= 8 * (1 - seaDemand);
+          if (wet < WATER_GOOD_SHARE) score -= 10 * (1 - seaDemand);
+        }
         if (seaDemand >= 0.99) score += 10;
         // 运输价值已由具体航线估算，普通护航舰仍按舰队需求评分。
         if (!bid && myTransports > 0) {
@@ -5821,8 +5823,8 @@ function recruitCandidate(
       //    高时代尤其明显 —— 堆一屋子低时代步兵只是给对面送人头和击杀数。
       score -= Math.min(38, combatCount * 1.6);
 
-      // ③ 有当代兵就不堆上一代的
-      score -= (src.era - d.era) * 11;
+      // ③ 高时代主战兵会替换旧兵，现役编队仍需要原来的专职维修和补给。
+      if (!bid?.fleetSupport) score -= (src.era - d.era) * 11;
 
       // ── 战术倾向：这一局到底要什么样的兵 ──
       // 骚扰要"跑得快、够得远"：它不指望打赢会战，只指望对面抓不到它。

@@ -2,12 +2,14 @@
 import { EARTH, boardIdOf, boardOf, idxOn, xyOn } from './board.ts';
 import { canHold } from './carry.ts';
 import { hasFlag } from './ability-registry.ts';
-import { distance, distBetweenUnits, isSurfaceShip } from './query.ts';
+import { distance, distBetweenUnits, inVisionRange, isSurfaceShip } from './query.ts';
+import { terrainBlocksSight } from './sight.ts';
 import {
-  attackableTargets, blockedFor, canSiegeAt, canStandAt, canStrike, cityTiles, crossesWater, damageToCity, distToCity, movePower,
-  reachableTiles, seatsOf, siegeTargets, terrainWalkableOn, unitLayer, unloadProblem,
+  attackableTargets, blockedFor, canSiegeAt, canStandAt, canStrike, cityInSightOf, cityTiles, computeDamage,
+  crossesWater, damageToCity, distToCity, movePower, reachableTiles, seatsOf, siegeTargets, terrainWalkableOn,
+  unitLayer, unloadProblem, visionOf,
 } from './rules.ts';
-import type { GameState, Unit, UnitTypeDef } from './types.ts';
+import type { ActiveCity, GameState, Unit, UnitTypeDef } from './types.ts';
 import { adjacent, probe, type Bid, type Cell, type Duty, type FieldContext } from './ai-field-context.ts';
 
 type Point = Cell & { steps: number; prev?: Point };
@@ -153,9 +155,21 @@ function transportDuty(ctx: FieldContext, ship: Unit, trip: Voyage): Duty {
   return { action: { type: 'LOAD', unitId: ship.id, cargoId: cargo.id }, score: 260 };
 }
 
+/** 城的位置可能只是旧情报。要么现在有人看着城墙，要么航行后能自己看见。 */
+function shellingSight(s: GameState, actor: Unit, city: ActiveCity): boolean {
+  if (cityInSightOf(s, actor.owner, city)) return true;
+  if (!actor.moved) return false;
+  const sight = visionOf(s, actor);
+  return cityTiles(city).some(t => inVisionRange(t.x - actor.x, t.y - actor.y, sight) &&
+    !terrainBlocksSight(s, EARTH, actor.x, actor.y, t.x, t.y));
+}
+
 /** 战舰只认能驶抵的炮位。重舰不为追单个小艇而攒钱。 */
-function fireLine(ctx: FieldContext, ship: Unit, path: Iterable<Point>, heavy = false): Point | undefined {
+function fireLine(
+  ctx: FieldContext, ship: Unit, path: Iterable<Point>, purpose: 'support' | 'patrol' | 'bombard' = 'support',
+): Point | undefined {
   const { s, map, targets, foes } = ctx;
+  const heavy = purpose === 'bombard';
   const def = s.unitTypes[ship.type];
   const enemies = foes.filter(e => {
     const d = s.unitTypes[e.type];
@@ -166,16 +180,78 @@ function fireLine(ctx: FieldContext, ship: Unit, path: Iterable<Point>, heavy = 
   });
   for (const p of path) {
     const actor = { ...ship, x: p.x, y: p.y, acted: false, moved: p.steps > 0 };
+    // 普通巡航可以朝最后看见的城前进。为额外一炮买补给时必须能看见目标。
     if (!targets.some(c => distToCity(p, c) <= def.range && cityTiles(c).some(t =>
-        canSiegeAt(s, actor, c, t.x, t.y)) && damageToCity(actor, c, s) > 0) &&
+        canSiegeAt(s, actor, c, t.x, t.y)) && (purpose !== 'support' || shellingSight(s, actor, c)) &&
+        damageToCity(actor, c, s) > 0) &&
         !enemies.some(e => distBetweenUnits(s, actor, e) <= def.range && canStrike(s, actor, e))) continue;
     if (!map.exposure(actor).lethal) return p;
   }
   return;
 }
 
+type Salvo = { at: Point; value: number; decisive: boolean };
+
+/**
+ * 只看本轮多走一步能换来的火力。最近的射界可能只够打小艇，再向前一格却
+ * 能破城或摧毁正在炮击的主力。逐个比较可见目标，不把额外一步延用到下轮。
+ */
+function earlierShot(ctx: FieldContext, u: Unit, base: number): Salvo | undefined {
+  if (base < 1) return;
+  const { s, foes, targets, map } = ctx;
+  const def = s.unitTypes[u.type];
+  const enemies = foes.filter(e => s.unitTypes[e.type].atk > 0 &&
+    distBetweenUnits(s, u, e) <= base + 1 + def.range);
+  const cities = targets.filter(c => distToCity(u, c) <= base + 1 + def.range);
+  if (!enemies.length && !cities.length) return;
+  let regular = 0;
+  let gain: Salvo | undefined;
+  for (const at of course(s, u, base + 1)) {
+    const actor = { ...u, x: at.x, y: at.y, acted: false, moved: at.steps > 0 };
+    const threat = map.exposure(actor);
+    if (threat.lethal) continue;
+    const consider = (damage: number, hp: number, priority: boolean) => {
+      if (damage <= 0) return;
+      const kill = damage >= hp;
+      const value = Math.min(hp, damage) + (kill ? 120 : 0) - threat.damage;
+      if (at.steps <= base) regular = Math.max(regular, value);
+      else if (value > regular && (!gain || value > gain.value)) {
+        gain = { at, value, decisive: kill || priority };
+      }
+    };
+    for (const c of cities) {
+      if (distToCity(actor, c) <= def.range && cityTiles(c).some(t => canSiegeAt(s, actor, c, t.x, t.y)) &&
+          shellingSight(s, actor, c)) {
+        consider(damageToCity(actor, c, s), c.hp, true);
+      }
+    }
+    for (const e of enemies) {
+      if (distBetweenUnits(s, actor, e) <= def.range && canStrike(s, actor, e)) {
+        consider(computeDamage(s, actor, e), e.hp, s.unitTypes[e.type].cost >= def.cost);
+      }
+    }
+  }
+  return gain;
+}
+
+/** 单舰要值得专门出船。护卫舰小伤照旧跟队轮修，孤舰濒沉时先补战力。 */
+function criticalHull(ctx: FieldContext, u: Unit, price: number, delayed: boolean): boolean {
+  const { s, ships } = ctx;
+  const d = s.unitTypes[u.type];
+  if (d.cost < price) return false;
+  if (s.fog && u.hp * 8 <= d.maxHp && !ships.some(t => t.id !== u.id && !t.stranded &&
+      s.unitTypes[t.type].atk > 0 && distBetweenUnits(s, t, u) <= 2)) return false;
+  // 跨轮会合只考虑能安全停留、且还能再出一艘战舰的局面，不能掏空军费追着主力跑。
+  const spare = s.players[s.current].gold >= d.cost + price;
+  if (delayed && !spare) return false;
+  return (d.maxHp - u.hp) * d.cost * (spare ? 4 : 3) >= price * d.maxHp;
+}
+
 type Aid = { at: Point; count: number; score: number };
-function support(ctx: FieldContext, ship: Unit, path: Point[], fleet: Unit[], buying: boolean): Aid | undefined {
+function support(
+  ctx: FieldContext, ship: Unit, path: Point[], fleet: Unit[], buying: boolean,
+  priority?: (u: Unit) => boolean,
+): Aid | undefined {
   const { s, map } = ctx;
   const repair = ship.type === 'nv_repair_ship';
   if (!fleet.length) return;
@@ -183,16 +259,17 @@ function support(ctx: FieldContext, ship: Unit, path: Point[], fleet: Unit[], bu
   for (const at of path) {
     const moved = { ...ship, x: at.x, y: at.y };
     if (map.exposure(moved).damage > 0) continue;
-    let count = 0, value = 0;
+    let count = 0, value = 0, urgent = false;
     for (const ally of fleet) {
       if (distBetweenUnits(s, moved, ally) !== 1) continue;
       const gain = repair ? Math.min(3, s.unitTypes[ally.type].maxHp - ally.hp) : 1;
       if (gain <= 0) continue;
       count++;
       value += gain;
+      if (priority?.(ally)) urgent = true;
     }
     const score = 10 * count + value - at.steps;
-    if (count >= (buying ? 2 : 1) && (!best || score > best.score)) best = { at, count, score };
+    if (count >= (buying && !urgent ? 2 : 1) && (!best || score > best.score)) best = { at, count, score };
   }
   return best;
 }
@@ -228,29 +305,63 @@ export function navalDuties(ctx: FieldContext) {
   }
   const fleet = ships.filter(u => s.unitTypes[u.type].atk > 0 && !u.stranded);
   const damaged = fleet.filter(u => u.hp < s.unitTypes[u.type].maxHp);
+  const shots = new Map<string, Salvo | undefined>();
   const gains = new Map<string, boolean>();
-  // 只为实际能接触补给舰的战舰查射界，每条船在本次决策里最多查一次。
+  const anchored = new Map<string, boolean>();
+  const holding = (u: Unit) => {
+    if (!anchored.has(u.id)) {
+      // 已能原地射击或短程内没有更好的射界，才适合在安全水域等修。
+      const line = fireLine(ctx, u, course(s, u, cruise(s, u)));
+      anchored.set(u.id, !line?.steps);
+    }
+    return anchored.get(u.id)!;
+  };
+  // 同一艘主力、同一步决策只算一次。只在真的有补给舰或能在附近出船时才展开。
+  const oilers = ships.filter(o => o.type === 'nv_oiler' && !o.stranded);
+  const boosted = (u: Unit) => oilers.some(o => distBetweenUnits(s, u, o) === 1);
+  const normalSpeed = (u: Unit) => movePower(s, { ...u, moveSpent: 0 }) - Number(boosted(u));
+  const extra = (u: Unit) => {
+    if (!shots.has(u.id)) shots.set(u.id, earlierShot(ctx, u, normalSpeed(u)));
+    return shots.get(u.id);
+  };
   const gainsTurn = (u: Unit) => {
-    const cached = gains.get(u.id);
-    if (cached !== undefined) return cached;
-    const already = ships.some(o => o.type === 'nv_oiler' && distBetweenUnits(s, u, o) === 1);
-    const base = movePower(s, { ...u, moveSpent: 0 }) - Number(already);
+    if (gains.has(u.id)) return gains.get(u.id)!;
+    const base = normalSpeed(u);
     if (base < 1) return false;
-    const goal = fireLine(ctx, u, course(s, u, 2 * (base + 1)));
-    // 离开光环以后不能把后续每轮也按加速计算。
-    const gain = !!goal && goal.steps > 1 && Math.ceil((goal.steps - 1) / base) < Math.ceil(goal.steps / base);
+    const goal = fireLine(ctx, u, course(s, u, 2 * base + 1));
+    const gain = (!!goal && goal.steps > 1 && (goal.steps - 1) % base === 0) || !!extra(u);
     gains.set(u.id, gain);
     return gain;
   };
+  // 补给已到位的舰艇先抢本轮才够得着的炮位。开火仍走各档 AI 原有的攻击候选。
+  for (const ally of oilers.length ? fleet : []) {
+    if (ally.acted || ally.cargo?.length || busy.has(ally.id) || duties.has(ally.id)) continue;
+    // 离开补给舰后光环已消失。重新检查实际射界，使「暂缓决战」仍允许安全炮位射击。
+    if (ally.moved) {
+      const spent = ally.moveSpent ?? 0;
+      if (spent > normalSpeed(ally) && oilers.some(o => distBetweenUnits(s, ally, o) <= spent + 1) &&
+          !map.exposure(ally).lethal && (attackableTargets(s, ally).length || siegeTargets(s, ally).length)) {
+        duties.set(ally.id, { firing: true });
+      }
+      continue;
+    }
+    if (!boosted(ally)) continue;
+    const shot = extra(ally);
+    if (shot && reachableTiles(s, ally).has(idxOn(s, EARTH, shot.at.x, shot.at.y))) {
+      duties.set(ally.id, { move: shot.at, score: 184 });
+    }
+  }
 
   // 新船本轮不能动。第一轮交火后已经靠到修理位的伤舰先轮修一次，
   // 能直接开火的仍可开火。能移动后立刻进射界的船不用原地等修。
   for (const tender of ships) {
-    if (tender.type !== 'nv_repair_ship' || tender.bornTurn !== s.turn || ctx.defend) continue;
+    if (tender.type !== 'nv_repair_ship' || tender.stranded || tender.bornTurn !== s.turn || ctx.defend) continue;
     for (const ally of damaged) {
       if (ally.moved || busy.has(ally.id) || ally.cargo?.length || distBetweenUnits(s, tender, ally) !== 1 ||
           map.exposure(ally).damage || s.unitTypes[ally.type].maxHp - ally.hp < 3) continue;
-      if (!fireLine(ctx, ally, course(s, ally, movePower(s, ally)))) duties.set(ally.id, {});
+      if (holding(ally) && !duties.has(ally.id)) {
+        duties.set(ally.id, { firing: !!(attackableTargets(s, ally).length || siegeTargets(s, ally).length) });
+      }
     }
   }
 
@@ -271,7 +382,8 @@ export function navalDuties(ctx: FieldContext) {
     }
     if (armed) {
       if (ctx.defend) continue;
-      const line = fireLine(ctx, ship, course(s, ship, ship.moved ? 0 : 3 * speed), ship.type === 'nv_battleship');
+      const line = fireLine(ctx, ship, course(s, ship, ship.moved ? 0 : 3 * speed),
+        ship.type === 'nv_battleship' ? 'bombard' : 'patrol');
       if (line) duties.set(ship.id, line.steps ? sail(ctx, ship, line, 142) : { firing: !map.exposure(ship).lethal });
     } else if (!ship.moved) {
       const group = ship.type === 'nv_repair_ship' ? damaged : fleet.filter(u =>
@@ -289,20 +401,31 @@ export function navalDuties(ctx: FieldContext) {
       const heavy = d.id === 'nv_battleship';
       const repair = d.id === 'nv_repair_ship', oil = d.id === 'nv_oiler';
       if (heavy && !fleet.length) return;
-      if ((repair && damaged.length < 2) || (oil && fleet.length < 2)) return;
+      if ((repair && !damaged.length) || (oil && !fleet.length)) return;
       let best: Bid | undefined;
       for (const spawn of slots) {
         const ship = probe(s, d, spawn);
-        if (map.exposure(ship).lethal) continue;
+        const exposure = map.exposure(ship);
+        if (exposure.lethal || ((repair || oil) && exposure.damage > 0)) continue;
         const path = chart(s, ship, repair || oil ? d.move : 3 * d.move);
         let score = 0;
         if (repair || oil) {
-          const group = repair ? damaged : fleet.filter(u =>
-            distBetweenUnits(s, ship, u) <= (u.moved ? d.move + 1 : 1) && gainsTurn(u));
-          // 新舰当轮不能动。只有两舰均已停泊时，才考虑下一轮能驶抵的会合点。
-          const now = support(ctx, ship, path.slice(0, 1), group, true);
-          const aid = now ?? support(ctx, ship, path, group.filter(u => u.moved), true);
-          if (aid) score = 65 + Math.min(aid.score, 30);
+          // 伤舰能立即出港参战时，先让它选炮位，不能为即将空出的泊位买维修舰。
+          const group = (repair ? damaged : fleet).filter(u => !busy.has(u.id) && !u.cargo?.length &&
+            distBetweenUnits(s, ship, u) <= d.move + 1 &&
+            (repair ? !map.exposure(u).damage && (u.moved || holding(u)) : (u.moved || !u.acted) && gainsTurn(u)));
+          if (!group.length) continue;
+          const priority = (u: Unit) => {
+            if (repair) return criticalHull(ctx, u, d.cost, false);
+            const shot = extra(u);
+            return !u.moved && s.unitTypes[u.type].cost >= d.cost && !!shot?.decisive && distance(shot.at, ship) > 0;
+          };
+          // 新船当轮不能移动。远处单舰必须能稳守炮位等到维修，补给则只预判已停泊编队。
+          const now = support(ctx, ship, path.slice(0, 1), group, true, priority);
+          const aid = now ?? support(ctx, ship, path.slice(1),
+            repair ? group : group.filter(u => u.moved), true,
+            repair ? u => holding(u) && criticalHull(ctx, u, d.cost, true) : undefined);
+          if (aid) score = 65 + Math.min(aid.score + (repair && aid.count === 1 ? 10 : 0), 30);
         } else {
           if (transport(d.id) && !ships.some(u => transport(u.type) && !u.cargo?.length)) {
             const trip = crossing(ctx, ship, path, true);
@@ -310,11 +433,11 @@ export function navalDuties(ctx: FieldContext) {
           }
           if (d.atk > 0 && path.length >= 6 && (!heavy || fleet.some(u =>
               path.some(p => p.steps <= 2 * d.move && distance(u, p) === 1)))) {
-            const line = fireLine(ctx, ship, path, heavy);
+            const line = fireLine(ctx, ship, path, heavy ? 'bombard' : 'patrol');
             if (line) score = Math.max(score, 39 - line.steps);
           }
         }
-        if (score > 0 && (!best || score > best.score)) best = { spawn, score };
+        if (score > 0 && (!best || score > best.score)) best = { spawn, score, fleetSupport: repair || oil };
       }
       return best;
     },
