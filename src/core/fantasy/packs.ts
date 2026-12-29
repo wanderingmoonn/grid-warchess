@@ -29,6 +29,7 @@
  */
 
 import { earthW, earthH, earthTiles } from '../query.ts';
+import { isNaval } from '../naval.ts';
 import { allOwnedUnits } from '../stowed-units.ts';
 import { boardIdOf } from '../board.ts';
 import './skills.ts';
@@ -733,7 +734,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             if (c.target.hp <= 0) return;
             const targetDef = c.api.utype(c.state, c.target.type);
-            const canFloat = targetDef.domain === 'water' || targetDef.layer === 'air';
+            const canFloat = isNaval(targetDef) || targetDef.layer === 'air';
             let pulled = 0;
             for (let i = 0; i < 2; i += 1) {
               const dx = Math.sign(c.self.x - c.target.x);
@@ -2087,9 +2088,8 @@ const BEASTS: Expansion = {
       maxHp: 22,
       range: 2,
       vision: 3,
-      domain: 'water',
       // 打了就跑：水上唯一会风筝的廉价火力
-      abilities: ['kite'],
+      abilities: ['kite', 'naval-surface'],
     },
     {
       // 海妖：射程 3 的水面炮台，攻击后把目标往自己这边拖两格；
@@ -2106,8 +2106,7 @@ const BEASTS: Expansion = {
       maxHp: 45,
       range: 3,
       vision: 4,
-      domain: 'water',
-      abilities: ['drag-to-sea'],
+      abilities: ['drag-to-sea', 'naval-surface'],
     },
     {
       // 矮人攻城车：4 速重甲铁箍冲车，带破城。2 代重装高速攻城主力，能扛箭塔火力强冲城墙。

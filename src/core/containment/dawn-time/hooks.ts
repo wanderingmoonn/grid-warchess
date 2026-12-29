@@ -14,6 +14,7 @@
  *    凝胶团块击杀的**非建筑**单位 → 原地生成 1 只凝胶团块（「破晓的同化」）。
  */
 import type { GameState, PlayerId, Unit } from '../../types.ts';
+import { isNaval } from '../../naval.ts';
 import type { AbilityApi } from '../../ability-hooks.ts';
 import { boardOf, boardIds, boardIdOf } from '../../board.ts';
 import { coversTile } from '../../query.ts';
@@ -31,7 +32,7 @@ import {
 
 /** 这个单位是不是「水上单位」（水军：`domain: 'water'`） */
 export function isWaterUnit(s: GameState, u: Unit): boolean {
-  return s.unitTypes[u.type]?.domain === 'water';
+  return isNaval(s.unitTypes[u.type]);
 }
 
 /** 这个单位是不是「空中单位」（层 = air）：走注入口 `forcedWalkDeps().api.unitLayer`，不 import rules */

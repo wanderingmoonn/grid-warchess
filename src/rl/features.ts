@@ -43,6 +43,7 @@
  * 伤害一律用 `atk − armor` 的粗估——精确值网络自己能从 atk/armor/hp 这三个数里学。
  */
 import { earthW, earthH, earthTiles, tileAtOn } from '../core/query.ts';
+import { isNaval } from '../core/naval.ts';
 import { EARTH } from '../core/board.ts';
 import { canUseType } from '../../src/core/draft.ts';
 import {
@@ -385,7 +386,7 @@ export function encodeGlobal(
       if (def.cost < cheapest) cheapest = def.cost;
       if (def.cost > priciest) priciest = def.cost;
       if (defLayer(def) === 'air') air = 1;
-      else if (def.domain === 'water') water = 1;
+      else if (isNaval(def)) water = 1;
       else land = 1;
     }
     const income = Math.max(1, me.income);

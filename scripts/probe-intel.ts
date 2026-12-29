@@ -24,6 +24,7 @@
  *   中位差 < 0.05 → 停，去查采购/编队（侦查做了也没用）。
  */
 import assert from 'node:assert/strict';
+import { isNaval } from '../src/core/naval.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
@@ -147,7 +148,7 @@ function assertMemoryMath(): void {
   const types = s.unitTypes;
   const militia = Object.values(types).find((d) => d.id === 'militia')!;
   const farmer = Object.values(types).find((d) => d.category === 'economy')!;
-  const ship = Object.values(types).find((d) => d.domain === 'water' && d.category === 'combat')!;
+  const ship = Object.values(types).find((d) => isNaval(d) && d.category === 'combat')!;
   const base = (d: typeof militia): number =>
     // 与实现同一把尺子：只比"相对关系"，不抄一个具体数值
     rememberedPowerOf([{ id: 'x', type: d.id, x: 0, y: 0, seenAt: 10 }], 10, types).power;

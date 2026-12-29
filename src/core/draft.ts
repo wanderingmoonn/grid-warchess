@@ -32,6 +32,7 @@
  */
 
 import { earthTiles } from './query.ts';
+import { isNaval } from './naval.ts';
 import { isProducer } from './produce.ts';
 import { isBridgeDef } from './bridges.ts';
 import { isEcoBuilding } from './city-works.ts';
@@ -1374,7 +1375,7 @@ function draftScoreOf(id: string, ctx: DraftScoreCtx): number | null {
   }
   // 旱地图上的船：占一个名额，整局开不出去。门槛和 ai.ts 的 WATER_MIN_SHARE /
   // WATER_GOOD_SHARE 对齐（<8% 旱地 / 8~14% 勉强能开 / ≥14% 水网）。
-  if (def.domain === 'water') score *= water >= 0.14 ? 0.9 : water >= 0.08 ? 0.5 : 0.2;
+  if (isNaval(def)) score *= water >= 0.14 ? 0.9 : water >= 0.08 ? 0.5 : 0.2;
   // 一个便宜的身体。前二十回合总得有东西能出门，任何一个会玩的人都会留这一手。
   if (!has((d) => d.category === 'combat' && (d.cost ?? 999) <= 70) &&
       def.category === 'combat' && (def.cost ?? 999) <= 70) {

@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { isNaval } from '../naval.ts';
 import { boardOf, EARTH } from '../board.ts';
 import { neutralFacilities } from '../city.ts';
 /**
@@ -1071,7 +1072,7 @@ export function recruitAction(
      * ⚠️ 这是**临时禁令**，不是设计。真正的做法是"有水路要走才造水军"
      * （涉水作战、跨河运兵、海图），那属于阶段 6 的"船"那一项，还没开始。
      */
-    const opts = world.affordableCombat(info.city, gold).filter((o) => utype(s, o.type).domain !== 'water');
+    const opts = world.affordableCombat(info.city, gold).filter((o) => !isNaval(utype(s, o.type)));
     /*
      * **闸 1：打得穿吗**（2026-11-25，P2-2a）。
      *

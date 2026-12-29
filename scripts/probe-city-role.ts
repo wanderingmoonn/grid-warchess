@@ -19,6 +19,7 @@
  *   node --experimental-strip-types scripts/probe-city-role.ts --queue Q1 --seed 30 --side A
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction, recruitSpawnCells, unitYieldAt } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import type { GameState, PlayerId, Unit } from '../src/core/types.ts';
@@ -178,7 +179,7 @@ const noteRecruit = (cityId: string, city: { x: number; y: number }, unitType: s
            * 分不清"AI 不会选"和"它根本没得选"就白改。
            */
           const probeDef = Object.values(s.unitTypes)
-            .filter((d) => d.category === 'combat' && d.domain !== 'water' && !d.legacy && !d.summonedOnly)
+            .filter((d) => d.category === 'combat' && !isNaval(d) && !d.legacy && !d.summonedOnly)
             .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
           const slotTxt = probeDef
             ? gaps

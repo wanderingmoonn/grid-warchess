@@ -7,6 +7,7 @@
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
+import { isNaval } from './naval.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { hasFlag } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
@@ -137,7 +138,7 @@ export function describeUnit(
     if (description) lines.push(description);
   }
 
-  if (def.domain === 'water') {
+  if (isNaval(def)) {
     lines.push('水军：仅在水上行动，只能由临水城市出产；可与岸上单位互攻。');
   }
   // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────

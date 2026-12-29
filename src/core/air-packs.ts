@@ -23,6 +23,7 @@
  */
 
 import { earthW, earthH } from './query.ts';
+import { isNaval } from './naval.ts';
 import type { AbilityDef } from './abilities.ts';
 import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -92,7 +93,7 @@ const ANTI_SHIP: AbilityDef = {
   summary: '对水面单位造成 +12 伤害。',
   group: 'attack',
   hooks: {
-    damage: [attackBonusAgainst(12, (c, target) => c.api.utype(c.state, target.type).domain === 'water')],
+    damage: [attackBonusAgainst(12, (c, target) => isNaval(c.api.utype(c.state, target.type)))],
   },
 };
 

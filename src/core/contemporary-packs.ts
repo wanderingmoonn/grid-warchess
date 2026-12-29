@@ -469,8 +469,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 120,
     range: 8,
     vision: 9,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
     bio: false,
   },
 

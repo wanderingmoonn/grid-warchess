@@ -1482,6 +1482,10 @@ export interface AbilityHooks {
   placement?: boolean;
   /** 架桥（2026-12-29 能力化）：有这条能力的单位能架桥（桥面地形清单仍在 `def.buildOn`）。 */
   bridge?: boolean;
+  /** 水面单位（2026-12-29 能力化）：有这条能力的单位按「水域行动」判定通行（以前 `domain:'water'`）。 */
+  navalSurface?: boolean;
+  /** 水下单位（2026-12-29 能力化）：有这条能力的单位在水下层占格（以前 `domain:'water' + layer:'underwater'`）。 */
+  navalUnderwater?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

@@ -11,6 +11,7 @@
  */
 
 import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
@@ -88,7 +89,7 @@ function costLine(def: UnitTypeDef): string {
  */
 function unitTip(def: UnitTypeDef, blocked: boolean, reason: string): string {
   const meta = [eraDef(def.era).name, CATEGORY_LABEL[def.category] ?? def.category];
-  if (def.domain && DOMAIN_LABEL[def.domain]) meta.push(DOMAIN_LABEL[def.domain]);
+  if (isNaval(def) && DOMAIN_LABEL['water']) meta.push(DOMAIN_LABEL['water']);
   const abil = (def.abilities ?? [])
     .map((id) => abilityById(id)?.name ?? id)
     .filter(Boolean);
@@ -350,7 +351,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
     `<span class="dp-tag">${CATEGORY_LABEL[def.category] ?? def.category}</span>`,
   ];
   if (def.hero) tags.push('<span class="dp-tag is-hero">英雄</span>');
-  if (def.domain && DOMAIN_LABEL[def.domain]) tags.push(`<span class="dp-tag">${DOMAIN_LABEL[def.domain]}</span>`);
+  if (isNaval(def) && DOMAIN_LABEL['water']) tags.push(`<span class="dp-tag">${DOMAIN_LABEL['water']}</span>`);
   /*
    * 空中层只有一种标签。
    *

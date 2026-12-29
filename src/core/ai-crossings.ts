@@ -1,4 +1,5 @@
 import { boardIdOf, EARTH } from './board.ts';
+import { isNaval } from './naval.ts';
 import { bridgeAt, bridgePositions, canLayBridgeDeck, isBridgeDef } from './bridges.ts';
 import { CONFIG } from './config.ts';
 import { memoByState, memoTable } from './memo.ts';
@@ -56,7 +57,7 @@ export function shouldCutCrossing(
     // 舰船、飞机、能独自涉水的单位和固定炮台不靠桥推进。
     if (threatened || d > 4) continue;
     const def = utype(view, u.type);
-    if (def.move > 0 && d <= def.move + 1 && def.domain !== 'water' && !crossesWater(def) &&
+    if (def.move > 0 && d <= def.move + 1 && !isNaval(def) && !crossesWater(def) &&
         unitLayer(view, u) === 'ground' && isArmed(view, u)) threatened = true;
   }
   cache?.set(key, threatened);

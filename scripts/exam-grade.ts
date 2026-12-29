@@ -25,6 +25,7 @@
  *   ... --verbose      打印每一手的局面摘要
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { isNaval } from '../src/core/naval.ts';
 import { resolve } from 'node:path';
 import { applyAction, unitYieldAt, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
@@ -291,7 +292,7 @@ function capture(s: GameState): void {
     count[`type:${u.type}`] = (count[`type:${u.type}`] ?? 0) + 1;
     if (u.owner === ME) {
       count['me:total'] = (count['me:total'] ?? 0) + 1;
-      mine.push({ x: u.x, y: u.y, category: d.category, type: u.type, domain: d.domain ?? 'land' });
+      mine.push({ x: u.x, y: u.y, category: d.category, type: u.type, domain: isNaval(d) ? 'water' : 'land' });
     } else {
       count['foe:total'] = (count['foe:total'] ?? 0) + 1;
     }

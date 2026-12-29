@@ -11,6 +11,7 @@
  */
 
 import {UNIT_TYPES} from './config.ts';
+import { isNaval } from './naval.ts';
 import { terrainNameOf as terrainName, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { EXPANSIONS, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { airLayer } from './rules.ts';
@@ -56,7 +57,7 @@ export function standState(def: UnitTypeDef | undefined, t: Terrain, built = fal
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
   if (built && isBridgeDef(def)) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
   if (airLayer(def)) return 'ok';
-  if (def.domain === 'water') return terrainNavigable(t) ? 'ok' : 'bad';
+  if (isNaval(def)) return terrainNavigable(t) ? 'ok' : 'bad';
   if (!terrainPassable(t)) return t === 'mountain' ? 'bad' : 'warn';
   return 'ok';
 }

@@ -428,9 +428,31 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'bridge',
     name: '架桥',
-    summary: '架在水域或沼泽上：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为水域或沼泽。',
+    summary: '架在水域或沼泽上：敌我均可通行与停留，可从桥下通过；被毁后复原为水域或沼泽。',
     group: 'support',
     hooks: { bridge: true },
+  },
+  /*
+   * 水面单位 / 水下单位（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）：
+   * 以前是兵种表上的 `domain: 'water'`（水域行动域）—— 一个词管所有水军。
+   * 其实有 2 种：水面单位（46 个，原版 5 + 海军 41）和水下单位（4 个潜艇，另带 layer:'underwater'）。
+   * 现在拆成两条能力：`naval-surface` = 水域行动（能走水面/浅滩/深水/桥面），
+   * `naval-underwater` = 占格在水下层。潜艇两条都挂（走水面 + 占水下，和原来
+   * `domain:'water' + layer:'underwater'` 一一对应）。
+   */
+  {
+    id: 'naval-surface',
+    name: '水面单位',
+    summary: '只能在水面、浅滩、深水与桥面上行动；只能由临水的城市出产；可与岸上单位互攻。',
+    group: 'move',
+    hooks: { navalSurface: true },
+  },
+  {
+    id: 'naval-underwater',
+    name: '水下单位',
+    summary: '在水下层活动：可与水面、空中单位同格互不占格；从水下打击水面目标不受对方拦截。',
+    group: 'move',
+    hooks: { navalUnderwater: true },
   },
 ];
 

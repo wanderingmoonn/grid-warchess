@@ -30,6 +30,7 @@
  * 这三条**不是 bug，是"还没设计"**。修它们要先解决"如何花钱 / 如何评价战力"。
  */
 import type { Action, City, GameState, PlayerId } from '../types.ts';
+import { isNaval } from '../naval.ts';
 import type { World } from './world.ts';
 import { utype, recruitSpawnCells } from '../rules.ts';
 import { boardOf, EARTH } from '../board.ts';
@@ -118,7 +119,7 @@ export function planRecruit({ s, me, world, budget = Infinity }: RecruitInput): 
         .affordableCombat(city, left)
         .filter((c) => {
           const d = utype(s, c.type);
-          if ((d.domain ?? 'land') === 'water') return false; /* 陆军 AI 先不造船 */
+          if (isNaval(d)) return false; /* 陆军 AI 先不造船 */
           /* 扣掉这一手已经占掉的格之后，还有没有地方出兵 */
           return spawnCellsFree(s, city, c.type, takenCells, w0);
         })
@@ -153,7 +154,7 @@ export function planRecruit({ s, me, world, budget = Infinity }: RecruitInput): 
  * 留这个函数是给"以后要留钱"用的口子：调小返回值 = 少造几个。
  */
 export function roomToRecruit(s: GameState, city: City, gold: number, type: string): number {
-  if ((utype(s, type).domain ?? 'land') === 'water') return 0;
+  if (isNaval(utype(s, type))) return 0;
   return recruitSpawnCells(s, city.id, undefined, type).length === 0 ? 0 : Math.floor(gold / Math.max(1, utype(s, type).cost ?? 1));
 }
 

@@ -21,6 +21,7 @@
  * 随机全走 `api.hashPick`（确定性；不推进 s.seed）。
  */
 import type { AbilityApi } from '../../ability-hooks.ts';
+import { isNaval } from '../../naval.ts';
 import type { Board, GameState, Terrain, Unit } from '../../types.ts';
 import { boardOf } from '../../board.ts';
 import { earthW, earthH } from '../../query.ts';
@@ -403,9 +404,9 @@ export function tryExitStep(s: GameState, unit: Unit, toX: number, toY: number, 
 /* ───────────────────────── 落点选择 ───────────────────────── */
 
 /** 这个单位能不能站在这一格地形上（不看占位） */
-export function canStandOnTerrain(def: { domain?: string; footprint?: number } | undefined, terrain: Terrain): boolean {
+export function canStandOnTerrain(def: { domain?: string; footprint?: number; abilities?: string[] } | undefined, terrain: Terrain): boolean {
   if (!def) return terrainPassable(terrain);
-  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (isNaval(def)) return terrainNavigable(terrain);
   return terrainPassable(terrain) || terrainNavigable(terrain);
 }
 

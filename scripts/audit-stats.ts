@@ -25,6 +25,7 @@
  * 运行：node --experimental-strip-types scripts/audit-stats.ts
  */
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { availableExpansions } from '../src/core/expansions.ts';
 import { abilityValue, combatCore } from '../src/core/unit-value.ts';
 import type { UnitTypeDef } from '../src/core/types.ts';
@@ -97,7 +98,7 @@ for (const d of all) {
     Math.log(1 + abilityValueOf(d)),
     Math.log(Math.max(1, d.era)),
     d.layer === 'air' ? 1 : 0,
-    d.domain === 'water' ? 1 : 0,
+    isNaval(d) ? 1 : 0,
   ]);
   y.push(Math.log(d.cost));
 }

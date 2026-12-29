@@ -1,4 +1,5 @@
 import { aiActionKey } from './ai-meta.ts';
+import { isNaval } from './naval.ts';
 import {
   markOldPositions, offerMove, prioritizeCover, supportMoves, type Assignment, type Choice, type Contacts,
 } from './ai-recovery.ts';
@@ -93,7 +94,7 @@ function choosePost(
     if (!fighter(s, u) || idle.has(u.id) || !canMove(u) || underConstruction(u)) continue;
     const def = s.unitTypes[u.type]!, from = distToCity(u, site), speed = movePower(s, u);
     if (!speed || from > 4 + speed || (!from && !contacts.size)) continue;
-    const range = effectiveRange(s, u), ground = unitLayer(s, u) === 'ground' && def.domain !== 'water';
+    const range = effectiveRange(s, u), ground = unitLayer(s, u) === 'ground' && !isNaval(def);
     const reinforce = needGuard && ground && from > 0;
     const cover = s.fog && canAttack(u) && range >= 3 && u.hp * 2 >= def.maxHp && (contacts.size || from > 2 || needGuard);
     if ((!reinforce && !cover) || attackableTargets(s, u).length || siegeTargets(s, u).length) continue;

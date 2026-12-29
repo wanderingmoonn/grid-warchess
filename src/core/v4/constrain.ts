@@ -1,4 +1,5 @@
 import { terrainPassable } from '../terrain-defs.ts';
+import { isNaval } from '../naval.ts';
 import { surfaceTerrain } from '../bridges.ts';
 /**
  * **约束层**：把"要做什么"翻译成"哪几格必须空、哪几个兵归哪队、去打哪座城"。
@@ -3334,7 +3335,7 @@ export function constrain(s: GameState, world: World, decision: Decision, mem?: 
         /* 水军一律不计（2026-11-30 13:00，用户："先禁止造任何船"）。
          * 这是"估算战力"的地方，船算进来会把"造一堆开不上岸的船"评估成很强的样子
          * （`bestPerCell` 的注释里记过同样的坑）。采购那边已经在 `recruitAction` 关掉了。 */
-        if (utype(s, o.type).domain === 'water') continue;
+        if (isNaval(utype(s, o.type))) continue;
         if (seenType.has(o.type)) continue;
         seenType.add(o.type);
         picks.push({ type: o.type, gold: o.gold, worth: unitWorthOfType(s, o.type) });

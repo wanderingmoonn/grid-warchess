@@ -269,7 +269,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     from: 19,
-    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack / bridges 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement',
+    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack / bridges / domain 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement；domain:water 补 naval-surface（水下另补 naval-underwater）',
     run: (s) => {
       migrateLegacyUnitMechanics(s);
       return s;
@@ -294,7 +294,7 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
   if (!types) return;
   for (const def of Object.values(types)) {
     if (!def) continue;
-    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean };
+    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string };
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;
     const hasCarryHold = !!legacy.carry?.hold;
@@ -303,7 +303,8 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     const hasProduce = legacy.produce !== undefined;
     const hasPlacement = !!(legacy.adjacent || legacy.buildOn);
     const hasBridge = legacy.bridges === true;
-    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge) continue;
+    const hasWaterDomain = legacy.domain === 'water';
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge && !hasWaterDomain) continue;
     const ab = new Set(def.abilities ?? []);
     if (hasBlocks) ab.add('blocks-vision');
     if (hasAuto) ab.add('reaction-shot');
@@ -313,10 +314,16 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     if (hasProduce) ab.add('camp');
     if (hasPlacement) ab.add('placement');
     if (hasBridge) ab.add('bridge');
+    /* 2026-12-29 能力化：原 `domain: 'water'` → naval-surface；带 layer:'underwater' 的（潜艇）加 naval-underwater */
+    if (hasWaterDomain) {
+      ab.add('naval-surface');
+      if (def.layer === 'underwater') ab.add('naval-underwater');
+    }
     def.abilities = [...ab];
     delete (def as unknown as { blocksVision?: boolean }).blocksVision;
     delete (def as unknown as { autoAttack?: boolean }).autoAttack;
     delete (def as unknown as { bridges?: boolean }).bridges;
+    delete (def as unknown as { domain?: string }).domain;
   }
 }
 
@@ -707,6 +714,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'blocksVision',
   'autoAttack',
   'bridges',
+  'domain',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
@@ -772,14 +780,14 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
     if (!def?.abilities?.includes('nv-submerge')) continue;
     if (def.layer != null && def.layer !== 'underwater') continue;
     if (original(id, 'nv-submerge')) {
-      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike'] });
+      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'] });
     } else if (def.layer == null) {
       patch(id, { layer: 'underwater' });
     }
   }
   const cruiser = original('nv_light_cruiser', 'armor-pierce');
   if (cruiser?.vision === 6) {
-    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw'] });
+    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw', 'naval-surface'] });
   }
   const flak = original('mod_flak', 'anti-air-2');
   if (flak) patch(flak.id, { abilities: ['flak-fire'] });

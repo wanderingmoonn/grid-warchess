@@ -15,6 +15,7 @@
  */
 
 import { build } from 'esbuild';
+import { isNaval } from '../src/core/naval.ts';
 import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { JSDOM } from 'jsdom';
 import assert from 'node:assert/strict';
@@ -6166,7 +6167,7 @@ function savedGame(): {
   units: { id: string; type: string; owner: string; x: number; y: number }[];
   cities: { id: string; owner: string; x: number; y: number }[];
   players: Record<string, { gold: number }>;
-  unitTypes: Record<string, { id: string; domain?: string; category: string }>;
+  unitTypes: Record<string, { id: string; abilities?: string[]; category: string }>;
 } {
   return JSON.parse(durableMatchText(window) ?? '{}');
 }
@@ -6882,7 +6883,7 @@ check('选兵种→点棋盘就落子，不扣金币不推进回合', () => {
   const before = savedGame();
   // 挑一个陆地战斗单位：货架按造价排，第一个可能是船或农民
   const land = Object.values(before.unitTypes).find(
-    (d) => d.domain !== 'water' && d.category === 'combat',
+    (d) => !isNaval(d) && d.category === 'combat',
   );
   assert.ok(land, '本局应该有陆地战斗单位');
 
@@ -9461,7 +9462,7 @@ check('普通点击：点可达格上的自家建筑直接走上去，右键才�
     (u) =>
       u.owner === 'A' &&
       UNIT_TYPES[u.type]?.category !== 'building' &&
-      UNIT_TYPES[u.type]?.domain !== 'water',
+      !isNaval(UNIT_TYPES[u.type]),
   );
   const me = movable[0]!;
   const ally = movable[1]!;
@@ -9776,7 +9777,7 @@ check('强制移动按钮：点一下就一直扣着，期间点别的兵抢不�
     (u) =>
       u.owner === 'A' &&
       UNIT_TYPES[u.type]?.category !== 'building' &&
-      UNIT_TYPES[u.type]?.domain !== 'water',
+      !isNaval(UNIT_TYPES[u.type]),
   );
   const me = movable[0]!;
   const ally = movable[1] ?? movable[0]!;
@@ -9924,7 +9925,7 @@ check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () =
     (u) =>
       u.owner === 'A' &&
       UNIT_TYPES[u.type]?.category !== 'building' &&
-      UNIT_TYPES[u.type]?.domain !== 'water',
+      !isNaval(UNIT_TYPES[u.type]),
   )!;
   me.x = spot.x;
   me.y = spot.y;
@@ -17243,7 +17244,7 @@ check('兵种标识：兼容旧飞行字段，保留经济、建造与海军定�
   const def = UNIT_TYPES.militia!;
   assert.equal(unitRole({ ...def, layer: 'air' }), 'air');
   assert.equal(unitRole({ ...def, flight: true }), 'air');
-  assert.equal(unitRole({ ...def, domain: 'water' }), 'naval');
+  assert.equal(unitRole({ ...def, abilities: ['naval-surface'] }), 'naval');
   assert.equal(unitRole({ ...def, range: 3 }), 'ranged');
   assert.equal(unitRole({ ...def, category: 'economy' }), 'economy');
   assert.equal(unitRole({ ...def, category: 'builder' }), 'builder');

@@ -14,6 +14,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { isNaval } from './naval.ts';
 import { TERRAIN_DEFS, terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges, isBridgeDef } from './bridges.ts';
@@ -89,7 +90,7 @@ export function placeUnit(
       return { ok: false, reason: '这一格已经站着东西了' };
     }
   } else if (!canStandAt(s, x, y, type, {}, board)) {
-    const why = def.domain === 'water' ? '船只能停在水上、桥面或浅滩上' : '这一格站不住（水、山，或者已经有人了）';
+    const why = isNaval(def) ? '船只能停在水上、桥面或浅滩上' : '这一格站不住（水、山，或者已经有人了）';
     return { ok: false, reason: `${def.name}：${why}` };
   }
 

@@ -1,4 +1,5 @@
 import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
+import { isNaval } from '../naval.ts';
 import { isExpansionHidden } from '../channel.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../expansions.ts';
 import { abilityById } from '../ability-registry.ts';
@@ -202,7 +203,7 @@ const ERA_POWER_MEDIAN: Record<number, number> = (() => {
   const all: UnitTypeDef[] = [...Object.values(UNIT_TYPES)];
   for (const e of EXPANSIONS) for (const u of e.units ?? []) all.push(u);
   for (const u of all) {
-    if (u.category !== 'combat' || u.domain === 'water' || u.summonedOnly || u.legacy || !(u.cost > 0)) continue;
+    if (u.category !== 'combat' || isNaval(u) || u.summonedOnly || u.legacy || !(u.cost > 0)) continue;
     (byEra[u.era ?? 1] ??= []).push(unitPower(u));
   }
   const out: Record<number, number> = {};
@@ -346,11 +347,11 @@ export function isKnownExpeditionUnit(type: unknown): type is string {
   const hit = EXPANSION_UNIT_MAP.get(type);
   if (!hit || EXPEDITION_PACKS[hit.packId]?.kind !== 'unit') return false;
   const u = hit.def;
-  return u.category === 'combat' && u.domain !== 'water' && !u.summonedOnly && !u.legacy && u.cost > 0;
+  return u.category === 'combat' && !isNaval(u) && !u.summonedOnly && !u.legacy && u.cost > 0;
 }
 
 function unitEligibleInPack(def: UnitTypeDef, active: ReadonlySet<string>): boolean {
-  if (def.category !== 'combat' || def.domain === 'water' || def.summonedOnly || def.legacy || !(def.cost > 0)) return false;
+  if (def.category !== 'combat' || isNaval(def) || def.summonedOnly || def.legacy || !(def.cost > 0)) return false;
   if (def.requiresPack && !active.has(def.requiresPack)) return false;
   if (isUtilityUnitDef(def)) return false;
   return true;

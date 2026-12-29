@@ -698,7 +698,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 85,
     range: 2,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
   // ================= 时代 3 · 火器 =================
   musketeer: {
@@ -1113,7 +1113,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 34,
     range: 1,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
   ferry: {
     id: 'ferry',
@@ -1129,9 +1129,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 26,
     range: 0,
     vision: 3,
-    domain: 'water',
     // 只有货舱、没有甲板：渡船运的是人和马，不是飞机。
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 2 } },
   },
   bridge: {
@@ -1304,8 +1303,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 射程比同代的岸防火力短一格时，它只能贴着岸挨打（浅水重炮舰 E4 是 3）。
     range: 4,
     vision: 4,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
   ironclad: {
     id: 'ironclad',
@@ -1332,8 +1330,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 82,
     range: 5,
     vision: 5,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
 };
 

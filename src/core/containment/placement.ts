@@ -15,6 +15,7 @@ import { boardOf, boardIds, boardIdOf } from '../board.ts';
 import { WATER_TERRAINS } from '../config.ts';
 import { terrainPassable, terrainNavigable } from '../terrain-defs.ts';
 import { lookupAbility } from './common/ability-lookup-hook.ts';
+import { isNaval } from '../naval.ts';
 
 /**
  * 「某方此刻看不看得见这一格」——由 `rules.ts` 末尾 `installContainmentPlacement` 注入
@@ -53,8 +54,8 @@ function footprintOfType(s: GameState, typeId: string): number {
 function fitAt(s: GameState, typeId: string, board: string, x: number, y: number, needFree = true): boolean {
   const g = boardOf(s, board as never);
   const n = footprintOfType(s, typeId);
-  const domain = s.unitTypes[typeId]?.domain;
-  const layer: 'ground' | 'water' = domain === 'water' ? 'water' : 'ground';
+  const naval = isNaval(s.unitTypes[typeId]);
+  const layer: 'ground' | 'water' = naval ? 'water' : 'ground';
   for (let dy = 0; dy < n; dy += 1) {
     for (let dx = 0; dx < n; dx += 1) {
       const xx = x + dx;
@@ -110,7 +111,7 @@ export function canStandTerrain(s: GameState, typeId: string, terrain: Terrain):
     if (h.airLayer) flags.add('airLayer');
   }
   if (def.layer === 'air' || def.flight === true) flags.add('airLayer');
-  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (isNaval(def)) return terrainNavigable(terrain);
   if (terrainPassable(terrain)) return true;
   if (flags.has('amphibious') || flags.has('terrainPhase')) return true;
   if (flags.has('airLayer')) return true; // 空层单位哪都能待（和引擎口径一致）

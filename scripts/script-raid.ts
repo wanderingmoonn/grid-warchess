@@ -24,6 +24,7 @@ import {
   unitsOf,
   utype,
 } from '../src/core/rules.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { canUseType, eraWindowOk } from '../src/core/draft.ts';
 import type { Action, GameState, PlayerId, Unit } from '../src/core/types.ts';
 import type { AiBudget } from '../src/core/ai-meta.ts';
@@ -77,7 +78,7 @@ export function raidNextAction(s: GameState, budget: AiBudget): Action | null {
           canUseType(s, me, d.id) &&
           eraWindowOk(s, d, city.era) &&
           d.category === 'combat' &&
-          d.domain !== 'water' &&
+          !isNaval(d) &&
           d.move >= 3 &&
           recruitPriceOf(s, me, d).gold <= s.players[me].gold,
       );

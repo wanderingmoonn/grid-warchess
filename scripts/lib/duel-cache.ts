@@ -18,6 +18,7 @@
  *   flushDuelCache();                                // 脚本结束前写盘（也可以靠进程退出钩子）
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isNaval } from '../../src/core/naval.ts';
 import { dirname } from 'node:path';
 import { DEFAULT_CONFIG, createMatch } from '../../src/core/setup.ts';
 import { fight } from './duel.ts';
@@ -64,7 +65,7 @@ export function dataKey(): string {
     .map((d) =>
       [
         d.id,
-        d.domain ?? 'land',
+        isNaval(d) ? 'water' : 'land',
         d.maxHp ?? 0,
         d.armor ?? 0,
         d.atk ?? 0,

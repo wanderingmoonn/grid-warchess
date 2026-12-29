@@ -6,6 +6,7 @@
  */
 
 import { openingObjective } from './core/level-objective.ts';
+import { isNaval } from './core/naval.ts';
 import { installBetaStorageIsolation } from './core/beta-storage.ts';
 import { isBetaChannel } from './core/channel.ts';
 import { notifyBetaDevtools, registerMainBetaBridge } from './ui/beta-devtools-bridge.ts';
@@ -6294,7 +6295,7 @@ function handleAction(act: string, el: HTMLElement): void {
       //
       // 临水的城常常挨着好几片水，以前永远从"列表里的第一格"下水——
       // 想让它从另一侧的河道绕过去，唯一的办法是把那格水填了再挖开。
-      if (def?.domain === 'water') {
+      if (isNaval(def)) {
         const cells = recruitSpawnCells(state, cityId, campId, type);
         if (cells.length > 1) {
           boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * earthW(state) + c.x) };

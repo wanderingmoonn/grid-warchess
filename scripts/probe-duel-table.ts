@@ -23,6 +23,7 @@
  *   ③ 环检测：在"胜分相同"的那一撮里找 a>b>c>a（用户说的未定问题，先数出来）
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import type { GameState } from '../src/core/types.ts';
 import { duel, flushDuelCache } from './lib/duel-cache.ts';
 
@@ -36,7 +37,7 @@ const N = Number(argOf('n', '6'));
 const fight = (a: string, b: string) => duel(a, b, N);
 
 const ids = Object.values(s0().unitTypes)
-  .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === ERA)
+  .filter((d) => d.category === 'combat' && !isNaval(d) && (d.era ?? 1) === ERA)
   .map((d) => d.id);
 function s0(): GameState {
   return createMatch({ ...DEFAULT_CONFIG, size: 14, startEra: 1 }, 7);

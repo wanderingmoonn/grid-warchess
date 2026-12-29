@@ -160,9 +160,8 @@ export const mainCh4IronDock: LevelDef = {
       maxHp: 200,
       range: 5,
       vision: 5,
-      domain: 'water',
       /** 破甲（铁甲舰原有）+ **破城**（`siege-master`：攻城伤害 ×2） */
-      abilities: ['armor-pierce', 'siege-master'],
+      abilities: ['armor-pierce', 'siege-master', 'naval-surface'],
       /** 时代 4 的特点是多段攻击——船督一回合打 **4** 段 */
       burst: 4,
       summonedOnly: true,

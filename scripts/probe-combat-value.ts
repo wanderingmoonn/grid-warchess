@@ -31,6 +31,7 @@
  */
 
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { attacksPerTurn, previewAttack, utype } from '../src/core/rules.ts';
 import { unitWorthOfType } from '../src/core/v4/world.ts';
 import type { GameState, Unit } from '../src/core/types.ts';
@@ -135,7 +136,7 @@ const squadFight = (
 /* ── 参照组：同代陆军里 最贵 / 最厚 / 射程最远 ────────────────── */
 const landCombat = (era: number): string[] =>
   Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === era)
+    .filter((d) => d.category === 'combat' && !isNaval(d) && (d.era ?? 1) === era)
     .map((d) => d.id);
 
 const refsOf = (era: number): string[] => {

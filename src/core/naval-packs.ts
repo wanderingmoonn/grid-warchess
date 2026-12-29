@@ -35,6 +35,7 @@
  */
 
 import { terrainNavigable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { attackBonusAgainst, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
@@ -495,7 +496,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 60,
     range: 3,
     vision: 4,
-    domain: 'water',
+    abilities: ['naval-surface'],
     splash: 1,
     // 拜占庭的"希腊火"：喷出去是一道火墙，不是一根箭。
     // 溅射 1 在 E2 只有它和臼炮有，所以它贵、也脆（甲 5）。
@@ -514,8 +515,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 84,
     range: 2,
     vision: 4,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 4 } },
     // 和齿轮帆船（98 金、容量 3）分工：卡拉克贵一半，换来 4 个舱位和 6 点甲。
     // 跨海投送是"一次运四个"还是"分两趟运两个"，在 20×20 的图上差一整回合。
@@ -533,7 +533,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 52,
     range: 2,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
     // 勒班陀（1571）那种地中海主力：一排桨手，快、便宜、撞角 + 接舷。
     // 铁器海战的主角是它，不是横帆船——横帆船在顺风时漂亮，逆风时只能等。
     // 所以它的移动力是全 E2 最高的 5，代价是视野 3、射程 2（桨帆船的炮很小）。
@@ -552,8 +552,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 135,
     range: 2,
     vision: 4,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 4 } },
     // 郑和船队那种九桅大舶（1405–1433）：慢、笨、几乎不能打，但一次能把
     // 四个人送到对岸，而且血厚到不怕几轮乱箭。和卡拉克（150 金、4 舱位）
@@ -574,7 +573,6 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 3,
-    domain: 'water',
     splash: 1,
     // 纵火船：装满火器和沥青冲进敌阵。攻高、血薄、移动快，溅射 1 让它
     // 贴上去就有交换价值。V = 40+15.3+10+3+15+4.5+4 = 92 → 0.87。
@@ -584,7 +582,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     // 打沉它的那一方不该因为"它先沉了"而白赚——沉船时对四邻各打自身攻击的一半（20 点），
     // 于是"用一条便宜的船换掉对面贴脸的舰队"终于成立。注意它**不区分敌我**：
     // 这是老规矩（本体里带这条能力的单位都这样），别指望它能和友军叠着走。
-    abilities: ['kamikaze'],
+    abilities: ['kamikaze', 'naval-surface'],
   },
   {
     id: 'nv_galleon',
@@ -599,8 +597,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 82,
     range: 3,
     vision: 5,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 3 } },
     // 远洋主力：打得过炮艇（130 金 25 攻），又能运三个兵。
     // 它是"海军独立成军"的起点——从这一代开始，海权不再只是过河的工具。
@@ -619,7 +616,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 88,
     range: 1,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
     // 朝鲜的龟船（1592 鸣梁）：背上有钉板、船头有龙头喷烟，靠撞和贴。
     // 射程只有 1 是刻意的——它必须冲进去，那个"顶着炮火冲到跟前"的
     // 过程就是它的代价。换来的是 E3 最高的护甲 10（盖伦 8、风帆战列舰 8）：
@@ -639,7 +636,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 62,
     range: 3,
     vision: 5,
-    domain: 'water',
+    abilities: ['naval-surface'],
     // 风帆时代的 frigate（宪法号那一级）：战列舰的活它干不了，
     // 但"追得上、看得远、跑得掉"这三件事它全占了。移动 6、视野 5 是 E3 顶格，
     // 甲只有 5——被战列舰逮住就没了。破交、侦察、抓运输船是它的活。
@@ -659,7 +656,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 78,
     range: 4,
     vision: 4,
-    domain: 'water',
+    abilities: ['naval-surface'],
     burst: 2,
     // 蒸汽护卫舰的卖点是"追得上"：移动 6、两动。多动就是两次完整的一击，
     // 所以单发攻击力压到 30（对照雷击舰 38/单发）。
@@ -678,9 +675,8 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 82,
     range: 4,
     vision: 3,
-    domain: 'water',
     splash: 1,
-    abilities: ['nv-shore-bombard'],
+    abilities: ['nv-shore-bombard', 'naval-surface'],
     // 内河与近岸的浮动炮台：慢、笨、打城墙特别狠（岸轰 + 溅射）。
     // 视野只有 3，离开己方侦察就是瞎子——这是它的代价。
     // V = 50+36.9+50+12+7.5+4.5+4 = 165 → 0.50
@@ -698,8 +694,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 38,
     range: 2,
     vision: 3,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
     /*
      * 鱼雷艇（TB）：一条小艇扛一根鱼雷管，赌的是"贴上去换掉大船"。
      *
@@ -726,8 +721,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 110,
     range: 1,
     vision: 3,
-    domain: 'water',
-    abilities: ['nv-lay-mines'],
+    abilities: ['nv-lay-mines', 'naval-surface'],
     // 移动 3、几乎不还手，全部价值在它布下的那些雷上：
     // 它蹲在一条水道上布几天，对面的船要么绕一大圈，要么一条条去趟。
     // 血 110 是为了撑住"被集火也得站两轮"——但**雷不属于它**：
@@ -747,8 +741,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 76,
     range: 3,
     vision: 6,
-    domain: 'water',
-    abilities: ['nv-sweep', 'nv-asw'],
+    abilities: ['nv-sweep', 'nv-asw', 'naval-surface'],
     /*
      * 扫雷舰：一战护航队里那种又小又慢、专门走在最前面的船。
      *
@@ -779,9 +772,8 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 70,
     range: 3,
     vision: 5,
-    domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge', 'nv-surface-strike'],
+    abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'],
     // 一战 U 艇：便宜、隐蔽、一发狠。它和第六时代的核潜艇是**同一条线**的两端，
     // 不是重复品——这里射程只有 3、甲 6，被逼出水面就是挨打。
     // V = 62+31.5+30+9+12.5+7.5 = 152 → 0.51
@@ -799,8 +791,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 110,
     range: 1,
     vision: 5,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 5 } },
     // 纯运输：五个舱位、几乎不还手。和第六时代的两栖攻击舰分工明确——
     // 两栖能带直升机、能防空、能自保；运输舰只负责"一次把五个人送过去"，
@@ -819,8 +810,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 100,
     range: 5,
     vision: 5,
-    domain: 'water',
-    abilities: ['armor-pierce', 'nv-shore-bombard'],
+    abilities: ['armor-pierce', 'nv-shore-bombard', 'naval-surface'],
     // 无畏舰之前的远洋主力：射程 5、带破甲，专门去啃装了装甲的主力舰。
     // V = 56+45+60+15+12.5+7.5 = 196 → 0.49
   },
@@ -837,8 +827,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 110,
     range: 5,
     vision: 5,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
     /*
      * 条约型重巡（8 吋炮、一万海里、装甲只够挡 6 吋）：
      * 装巡上面、战巡下面那一格，补的是"中型舰太薄、主力舰太贵"的缝。
@@ -867,8 +856,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     range: 5,
     // 轻巡负责侦察护航。一般视野比同代驱逐舰远，探潜仍按反潜能力的近距判定。
     vision: 8,
-    domain: 'water',
-    abilities: ['armor-pierce', 'nv-asw'],
+    abilities: ['armor-pierce', 'nv-asw', 'naval-surface'],
   },
   {
     id: 'nv_fleet_sub',
@@ -883,9 +871,8 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 78,
     range: 3,
     vision: 4,
-    domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge', 'nv-surface-strike'],
+    abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'],
     /*
      * U 艇 / 伊号：机械化那一代远洋潜艇，射程 3、甲 8、一发够狠。
      *
@@ -912,8 +899,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 100,
     range: 1,
     vision: 3,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 3 } },
     /*
      * LST：船头能直接顶到滩上放跳板。
@@ -942,13 +928,12 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 219,
     range: 3,
     vision: 9,
-    domain: 'water',
     // 2×2（和第六时代那条核动力航母同一套"大型单位"表达）：占四格、四格挡路、
     // 只在四格里挨一份溅射；代价是要 2×2 开阔水面，一寸宽的河开不进去。
     footprint: 2,
     // 三个机位、起飞半径 2：比轻母多一个机位、多一格起飞距离。
     carry: { deck: { max: 3, launchRange: 2 } },
-    abilities: ['nv-aa-cover', 'carry-deck'],
+    abilities: ['nv-aa-cover', 'carry-deck', 'naval-surface'],
     /*
      * 翔鹤 / 埃塞克斯那一级：机械化真正的主角。
      *
@@ -973,8 +958,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 5,
     vision: 5,
-    domain: 'water',
-    abilities: ['armor-pierce', 'nv-shore-bombard'],
+    abilities: ['armor-pierce', 'nv-shore-bombard', 'naval-surface'],
     // 费舍尔的赌注：战列舰的炮 + 巡洋舰的速度。跑得比战列舰快 2 格，
     // 甲薄 6 点、便宜 120 金——日德兰之后大家都知道"薄皮大炮"意味着什么。
     // 和战列舰**不是替代关系**：追歼、破交、抓巡洋舰用它；顶线用它换不起。
@@ -993,9 +977,8 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 180,
     range: 5,
     vision: 5,
-    domain: 'water',
     splash: 2,
-    abilities: ['armor-pierce', 'siege-master', 'nv-shore-bombard'],
+    abilities: ['armor-pierce', 'siege-master', 'nv-shore-bombard', 'naval-surface'],
     // **无畏舰**，历史定位落在第五时代（机械化），不是第六时代。
     // 全部三项攻城加成（破甲 + 破城 + 岸轰）都在它身上，射程 5、溅射 2——
     // 它是一战到机械化之间"大舰巨炮"这条路的终点。
@@ -1016,10 +999,9 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 150,
     range: 3,
     vision: 8,
-    domain: 'water',
     // 两个机位、起飞半径 1：船小甲板短，只能把飞机放到贴身一格。
     carry: { deck: { max: 2, launchRange: 1 } },
-    abilities: ['nv-aa-cover', 'carry-deck'],
+    abilities: ['nv-aa-cover', 'carry-deck', 'naval-surface'],
     // 独立级 / 护航航母：用巡洋舰船体改出来的应急航母。两个机位、
     // 视野 8、能防空，自己几乎不打人。和第六时代的舰队航母分工：
     // 轻母是"数量"，一艘航母的钱能买两艘半轻母。
@@ -1038,11 +1020,10 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 165,
     range: 5,
     vision: 7,
-    domain: 'water',
     splash: 1,
     // 拆了后主炮换来的一个机位，只能起降一架（半径 1）。
     carry: { deck: { max: 1, launchRange: 1 } },
-    abilities: ['armor-pierce', 'nv-shore-bombard', 'carry-deck'],
+    abilities: ['armor-pierce', 'nv-shore-bombard', 'carry-deck', 'naval-surface'],
     // 伊势级那种"拆了后主炮换飞行甲板"的混血。它存在的意义不是强，
     // 而是**告诉你专精更划算**：炮不如战列舰（95→70）、机位只有一个、
     // 比轻母贵 220。造它是因为"我两样都想要"，而两样都想要通常两样都不够。
@@ -1061,8 +1042,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 140,
     range: 0,
     vision: 7,
-    domain: 'water',
-    abilities: ['nv-sub-tender'],
+    abilities: ['nv-sub-tender', 'naval-surface'],
     // 潜水母舰：给潜艇补氧气、补鱼雷、修耐压壳。完全不打人，视野 7。
     // 它和维修舰的分工是**水下 / 水面**：潜母只修潜艇（一次 6 点，比维修舰高），
     // 维修舰只修水面舰。想两样都管就得带两艘船——这就是编队的成本。
@@ -1081,8 +1061,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 130,
     range: 0,
     vision: 5,
-    domain: 'water',
-    abilities: ['nv-fleet-repair'],
+    abilities: ['nv-fleet-repair', 'naval-surface'],
     // 海上抢修船：把"回港修三个月"压成"跟着舰队慢慢回"。
     // 不打人、跑得慢，是整支舰队里最该被保护的那条船。
     // V = 0+58.5+50+0+10+7.5 = 126 → 0.30
@@ -1103,7 +1082,6 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 299,
     range: 5,
     vision: 11,
-    domain: 'water',
     // 2×2：占四格、四格都挡路、只在四格里挨一份伤害（见 rules 的 distBetweenUnits）。
     // 这是引擎里"大型单位"的唯一表达方式，也是城市与兵营在用的那套。
     footprint: 2,
@@ -1111,7 +1089,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     // 甲板规格以前写在 DECK_SPECS 那张表里，现在就在这一行上——
     // 加一艘能带飞机的船，只改这里，不用再去改接口文件。
     carry: { deck: { max: 4, launchRange: 2 } },
-    abilities: ['nv-fleet-command', 'nv-aa-cover', 'carry-deck'],
+    abilities: ['nv-fleet-command', 'nv-aa-cover', 'carry-deck', 'naval-surface'],
     // 全图视野最好的船，自己几乎不打人。**它是 `naval-carrier.ts` 那道接口的宿主**：
     // 机位 4、起飞半径 2 就写在上面那行 `carry.deck` 里——
     // 甲板是这条船的属性，不再另存一份到接口表。
@@ -1138,8 +1116,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 175,
     range: 8,
     vision: 8,
-    domain: 'water',
-    abilities: ['armor-pierce', 'nv-shore-bombard'],
+    abilities: ['armor-pierce', 'nv-shore-bombard', 'naval-surface'],
     // 基洛夫级那种核动力大巡洋舰：**它接的是战列舰的位置，但不是战列舰**。
     // 导弹时代的"大舰"是巡洋舰体量——主战武器是超视距反舰导弹，射程和护甲都压过普通巡洋舰。
   },
@@ -1156,8 +1133,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 150,
     range: 8,
     vision: 9,
-    domain: 'water',
-    abilities: ['nv-aa-cover', 'armor-pierce'],
+    abilities: ['nv-aa-cover', 'armor-pierce', 'naval-surface'],
     // 舰队之伞：视野比超巡更好，区域防空对空中层多打 12 点。
   },
   {
@@ -1173,9 +1149,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 100,
     range: 6,
     vision: 7,
-    domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge', 'nv-surface-strike'],
+    abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'],
     // 水下刺客：迷雾局里贴脸才现形，先手不被反击。
   },
   {
@@ -1191,9 +1166,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 72,
     range: 6,
     vision: 6,
-    domain: 'water',
     layer: 'underwater',
-    abilities: ['nv-submerge', 'nv-surface-strike'],
+    abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。
      * 适合守家门口的水道（移 5、血 72，被发现就危险）。
@@ -1212,10 +1186,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 165,
     range: 4,
     vision: 8,
-    domain: 'water',
     // 两种装法并存：舱里的陆战队，甲板上的直升机。
     carry: { hold: { max: 4 }, deck: { max: 2, launchRange: 1 } },
-    abilities: ['nv-aa-cover', 'carry-hold', 'carry-deck'],
+    abilities: ['nv-aa-cover', 'carry-hold', 'carry-deck', 'naval-surface'],
     // 登陆作战的核心：4 个舱位 + 2 个直升机位。
   },
   {
@@ -1231,7 +1204,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 58,
     range: 6,
     vision: 7,
-    domain: 'water',
+    abilities: ['naval-surface'],
     // 空潜快里的"快"：高速导弹突击艇，代价是甲 5、血 58。
   },
   {
@@ -1247,8 +1220,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 100,
     range: 7,
     vision: 7,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
     /*
      * 濒海战斗舰 / 现代护卫舰（自由级、054A 那一档）：小、快、够用。
      */
@@ -1266,7 +1238,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 26,
     range: 6,
     vision: 6,
-    domain: 'water',
+    abilities: ['naval-surface'],
     /*
      * 无人水面艇（USV）：不载人，所以敢冲、敢死、敢贴近。
      */
@@ -1284,8 +1256,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 130,
     range: 0,
     vision: 7,
-    domain: 'water',
-    abilities: ['nv-fleet-oiler'],
+    abilities: ['nv-fleet-oiler', 'naval-surface'],
     // 和第五时代的「维修舰」刻意分工：维修舰修血，补给舰给**机动**（相邻友舰 +1 移动）。
   },
   {
@@ -1309,8 +1280,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     maxHp: 90,
     range: 0,
     vision: 4,
-    domain: 'water',
-    abilities: ['terrain-income', 'placement', 'camp'],
+    abilities: ['terrain-income', 'placement', 'camp', 'naval-surface'],
     incomeByTerrain: { deep: 50, water: 34, shallow: 20 },
     // 海上经济单位：**造出来就不动了**，收入看它站在什么水上。
     // 深水 50 / 水域 34 / 浅流 20——「深水」是这一版新加的地形，
@@ -1359,7 +1329,7 @@ function atActivePort(s: GameState, city: City, ship: Unit): boolean {
 function blockaded(s: GameState, city: City, owner: PlayerId): boolean {
   return s.units.some((ship) =>
     ship.hp > 0 && !sameTeam(s, ship.owner, owner) &&
-    s.unitTypes[ship.type]?.domain === 'water' && atActivePort(s, city, ship));
+    isNaval(s.unitTypes[ship.type]) && atActivePort(s, city, ship));
 }
 
 /* ---------------------------------------------------------------------------
@@ -1376,7 +1346,7 @@ function portRepair(state: GameState, player: PlayerId): void {
   for (const u of state.units) {
     if (u.owner !== player) continue;
     const def = state.unitTypes[u.type];
-    if (def?.domain !== 'water') continue;
+    if (!isNaval(def)) continue;
     if (u.hp >= def.maxHp) continue;
     const atPort = state.cities.some((c) => c.owner === player && atActivePort(state, c, u));
     if (!atPort) continue;
@@ -1420,7 +1390,7 @@ function navalPanelLines(state: GameState, unit: Unit): string[] {
   const deck = deckLine(state.unitTypes[unit.type], unit);
   if (deck) lines.push(deck);
   const def = state.unitTypes[unit.type];
-  if (def?.domain === 'water') {
+  if (isNaval(def)) {
     const enemyCity = state.cities.find((c) => !sameTeam(state, c.owner, unit.owner) && atActivePort(state, c, unit));
     if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${BLOCKADE_PER_CITY} 金`);
     const ownCity = state.cities.find((c) => c.owner === unit.owner && atActivePort(state, c, unit));
@@ -1522,10 +1492,10 @@ function platformYield(state: GameState, unit: Unit, yields: ResourceCost): Reso
   // 钻井平台从「经济单位」改成「经济建筑」之后，这里的口径要跟着放宽：
   // 判的是"这条船贴着的那座东西挣不挣钱"，不是它在兵种表里挂哪个分类。
   const earning = def?.category === 'economy' || def?.category === 'building';
-  if (!def || !earning || def.domain !== 'water') return yields;
+  if (!def || !earning || !isNaval(def)) return yields;
   const cut = state.units.some((u) => {
     if (u.owner === unit.owner) return false;
-    if (state.unitTypes[u.type]?.domain !== 'water') return false;
+    if (!isNaval(state.unitTypes[u.type])) return false;
     return Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1;
   });
   return cut ? {} : yields;

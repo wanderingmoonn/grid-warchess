@@ -39,6 +39,7 @@
  */
 
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
+import { isNaval } from './naval.ts';
 import type { Expansion } from './expansions.ts';
 
 /* ══════════════════════════════════════════════════════════════════
@@ -167,7 +168,7 @@ export const VEHICLE_IDS: readonly string[] = [
  * 两类**叠加**，这正是规则想要的效果。
  */
 function isMelee(def: UnitTypeDef): boolean {
-  return def.category === 'combat' && def.range <= 1 && def.domain !== 'water';
+  return def.category === 'combat' && def.range <= 1 && !isNaval(def);
 }
 
 /** 这个兵种命中哪些类别。界面用它解释"为什么单价不一样" */

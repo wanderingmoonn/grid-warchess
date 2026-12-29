@@ -9,6 +9,7 @@
  *   npm run probe:score
  */
 import { createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { aiNextAction, aiNoise, aiTraits } from '../src/core/ai.ts';
 import { recruitCost, unitsOf } from '../src/core/rules.ts';
@@ -32,7 +33,7 @@ for (let i = 0; i < 10; i += 1) {
 const me = 'A';
 const myUnits = unitsOf(s, me);
 const combat = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat');
-const land = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat' && s.unitTypes[u.type].domain !== 'water');
+const land = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat' && !isNaval(s.unitTypes[u.type]));
 const rangedShare = land.length ? land.filter((u: any) => s.unitTypes[u.type].range >= 3).length / land.length : 0.5;
 const srcEra = 3;
 const traits = aiTraits(s);

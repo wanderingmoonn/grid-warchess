@@ -28,6 +28,7 @@
 
 import type { CarryAllow, CarryDeck, CarryHold, CarrySpec, UnitTypeDef } from './types.ts';
 import { hasAbility } from './abilities.ts';
+import { isNaval } from './naval.ts';
 
 /**
  * 货舱的默认准入：地面上的、不是建筑的单位。
@@ -102,7 +103,7 @@ export function allowPass(allow: CarryAllow | undefined, pax: UnitTypeDef): bool
   if (!allow) return true;
   if (allow.except?.includes(pax.id)) return false;
   if (allow.types && !allow.types.includes(pax.id)) return false;
-  const domain = pax.domain ?? 'land';
+  const domain = isNaval(pax) ? 'water' : 'land';
   if (allow.domains && !allow.domains.includes(domain)) return false;
   if (allow.categories && !allow.categories.includes(pax.category)) return false;
   const layer = pax.layer ?? 'ground';
@@ -136,10 +137,10 @@ export function canHold(carrier: UnitTypeDef, pax: UnitTypeDef): CarryVerdict {
   if (allow.types && !allow.types.includes(pax.id)) {
     return { ok: false, reason: `${carrier.name}不载${pax.name}` };
   }
-  if (allow.domains && !allow.domains.includes(pax.domain ?? 'land')) {
+  if (allow.domains && !allow.domains.includes(isNaval(pax) ? 'water' : 'land')) {
     return {
       ok: false,
-      reason: (pax.domain ?? 'land') === 'water' ? '船上装不了船' : '这种单位上不了船',
+      reason: isNaval(pax) ? '船上装不了船' : '这种单位上不了船',
     };
   }
   if (allow.categories && !allow.categories.includes(pax.category)) {

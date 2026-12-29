@@ -29,6 +29,7 @@
  *   · 指挥官模式的 SET_ORDERS / 选卡的 DRAFT_*：它们不是"一步棋"，是另一套入口。
  */
 import { earthW, tileAtOn } from '../core/query.ts';
+import { isNaval } from '../core/naval.ts';
 import { EARTH } from '../core/board.ts';
 import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
 import { canStandAt } from '../core/rules.ts';
@@ -184,7 +185,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
   };
   const slotsCache = new Map<string, Array<{ x: number; y: number }>>();
   const slotsFor = (cityId: string | undefined, campId: string | undefined, def: UnitTypeDef) => {
-    const key = `${cityId ?? ''}|${campId ?? ''}|${def.domain === 'water' ? 'w' : 'l'}`;
+    const key = `${cityId ?? ''}|${campId ?? ''}|${isNaval(def) ? 'w' : 'l'}`;
     let v = slotsCache.get(key);
     if (!v) {
       v = recruitSpawnCells(s, cityId, campId, def.id);

@@ -15,6 +15,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { isNaval } from './naval.ts';
 import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { isExpansionHidden } from './channel.ts';
 import { increaseCityMaxHp } from './city.ts';
@@ -2260,7 +2261,7 @@ export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
   if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
-  return def.domain !== 'water';
+  return !isNaval(def);
 }
 
 const WAR_ECONOMY: Expansion = {

@@ -1,4 +1,5 @@
 import { terrainPassable, terrainNavigable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
 import { allOwnedUnits } from './stowed-units.ts';
 import { boardIdOf, EARTH } from './board.ts';
@@ -1595,7 +1596,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   const layer = deviceLayer(s, mover);
   const air = layer === 'air';
   if (!air) {
-    if (def?.domain === 'water') {
+    if (isNaval(def)) {
       if (!terrainNavigable(tile.terrain)) return false;
     } else if (!terrainPassable(surfaceTerrain(tile))) return false;
   }

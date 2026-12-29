@@ -1,4 +1,5 @@
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction, recruitSpawnCells } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai.ts';
@@ -8,7 +9,7 @@ let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 2, mapSymmetry: 'fa
 const me = 'A';
 const city = s.cities.find((c) => c.owner === me)!;
 const probe = Object.values(s.unitTypes)
-  .filter((d) => d.category === 'combat' && d.domain !== 'water')
+  .filter((d) => d.category === 'combat' && !isNaval(d))
   .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0]!;
 const countOf = (st: typeof s): number => recruitSpawnCells(st, city.id, undefined, probe.id).length;
 console.log('城', city.id, city.x, city.y, '产兵格', countOf(s));

@@ -1,4 +1,5 @@
 import { aiNoise } from './rng.ts';
+import { isNaval } from './naval.ts';
 import { fieldOrders, needsFieldMission, type FieldOrders } from './ai-field.ts';
 import { combinedAction, type Offer } from './ai-combined-arms.ts';
 import { autonomousCampaign, campaignOrder, formations, marchScore, rankSpending, spending, type CampaignSpend, type March } from './ai-campaign.ts';
@@ -1019,7 +1020,7 @@ function escapeRoutes(
 ): number {
   if (move <= 0) return 1;
   const def = typeId ? utype(s, typeId) : null;
-  const waterUnit = def?.domain === 'water';
+  const waterUnit = isNaval(def);
   const walker = def ? crossesWater(def) : false;
   let open = 0;
   for (const [dx, dy] of DIRS) {
@@ -1256,7 +1257,7 @@ function scoreAttack(s: GameState, attacker: Unit, target: Unit, all: Fields): n
     const support = unitsOf(s, attacker.owner).filter(
       (f) => f.id !== attacker.id
         && utype(s, f.type).category === 'combat'
-        && utype(s, f.type).domain !== 'water'
+        && !isNaval(utype(s, f.type))
         && distance({ x: target.x, y: target.y }, f) <= 2,
     ).length;
     score += Math.min(3, support) * 7 * w.rush;
@@ -1527,7 +1528,7 @@ function frontLineRef(
   const ds: number[] = [];
   for (const u of unitsOf(s, owner)) {
     const def = utype(s, u.type);
-    if (def.category !== 'combat' || def.domain === 'water') continue;
+    if (def.category !== 'combat' || isNaval(def)) continue;
     const d = advanceDistance(s, owner, u.x, u.y, fields, focusCityId);
     if (Number.isFinite(d)) ds.push(d);
   }
@@ -1765,7 +1766,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
   }
   for (const u of unitsOf(s, owner)) {
     const def = utype(s, u.type);
-    if (boardIdOf(u) !== EARTH || def.category === 'building' || def.domain === 'water' ||
+    if (boardIdOf(u) !== EARTH || def.category === 'building' || isNaval(def) ||
         unitLayer(s, u) !== 'ground' || crossesWater(def)) continue;
     const i = u.y * boardOf(s, EARTH).w + u.x;
     if (seen.has(i)) continue;
@@ -1807,7 +1808,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
  * 离自己人越近越优先（工程队不想跑半个地图）。
  */
 function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[]>): { x: number; y: number } | null {
-  const mine = unitsOf(s, owner).filter((u) => utype(s, u.type).domain !== 'water');
+  const mine = unitsOf(s, owner).filter((u) => !isNaval(utype(s, u.type)));
 
   let best: { x: number; y: number } | null = null;
   let bestScore = -Infinity;
@@ -2107,7 +2108,7 @@ function tileDefenseValue(def: UnitTypeDef, terrain: Terrain): number {
  */
 function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): number {
   const def = utype(s, unit.type);
-  if (def.category !== 'combat' || def.domain === 'water') return -Infinity;
+  if (def.category !== 'combat' || isNaval(def)) return -Infinity;
   if (all.commit) return -Infinity;
   const tile = tileAtOn(s, EARTH, unit.x, unit.y);
   if (!tile) return -Infinity;
@@ -2173,7 +2174,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
       - futureThreat.damage * 1.5 - (futureThreat.lethal ? 100 : 0);
   }
   const w = all.mood.drive;
-  const fields = airLayer(def) ? all.air : def.domain === 'water' ? all.water : all.land;
+  const fields = airLayer(def) ? all.air : isNaval(def) ? all.water : all.land;
   /*
    * 这一路该朝哪座城走：主攻方向，还是自己那一翼的佯攻方向。
    *
@@ -2209,7 +2210,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   const aheadOfLine =
     !all.commit &&
     def.category === 'combat' &&
-    def.domain !== 'water' &&
+    !isNaval(def) &&
     // 空中的距离是"每格一步"，和地面的战线长度不是一个量纲：
     // 拿它去比 lineRef，飞机几乎永远算"在战线前面"，推进分反而被砍到 15%。
     !airLayer(def) &&
@@ -2364,7 +2365,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   // 焦点城常常在内陆，水路距离算不出来（Infinity），于是船的 progress 恒为 0——
   // 实测 4 局里 9 条船只走了 33 步，基本在自家港口附近晃。换成"临水敌城"之后
   // 船才有方向感，封港也才可能发生（之前 34,854 次走位评估里只有 15 次能封到）。
-  if (def.domain === 'water' && def.category === 'combat') {
+  if (isNaval(def) && def.category === 'combat') {
     const portNow = nearestEnemyPort(s, unit, unit.owner);
     const portNext = nearestEnemyPort(s, moved, unit.owner);
     if (Number.isFinite(portNow) && Number.isFinite(portNext)) {
@@ -2433,7 +2434,7 @@ function scoreMoveInner(
 
   // 水军要按"水路的距离"算，否则它的起点在图上是无穷远，永远算不出方向
   // 飞机按空中的图算（地形不存在），水军按水路，其余按旱路
-  const fields = airLayer(def) ? all.air : def.domain === 'water' ? all.water : all.land;
+  const fields = airLayer(def) ? all.air : isNaval(def) ? all.water : all.land;
 
   // 经济单位：哪儿赚得多去哪儿
   if (def.incomeByTerrain || typeof def.income === 'number') {
@@ -2653,7 +2654,7 @@ function scoreMoveInner(
   // 两条坡度：往最近的敌方经济/工程单位靠（那是它整局的现金流），
   // 以及打完能站到对方够不着的地方——换血不划算，白打才划算。
   // 只给"方向"，不给"必须打"：能不能打由 scoreAttack 那一条决定。
-  if (all.mood.driveRaw.harass > 0.12 && def.category === 'combat' && def.domain !== 'water') {
+  if (all.mood.driveRaw.harass > 0.12 && def.category === 'combat' && !isNaval(def)) {
     let prey: Unit | null = null;
     let pd = Infinity;
     for (const e of enemyUnitsOf(s, unit.owner)) {
@@ -2679,7 +2680,7 @@ function scoreMoveInner(
   //
   // 放弃的那座不往里填人（守城的加分在下面也把它排除了），已经在附近的人
   // 往回走——兵可以丢，但不能丢在一个已经决定不要的地方。
-  if (all.mood.driveRaw.boom > 0.12 && def.category === 'combat' && def.domain !== 'water') {
+  if (all.mood.driveRaw.boom > 0.12 && def.category === 'combat' && !isNaval(def)) {
     const keep = citiesOf(s, unit.owner).filter(
       (c) => !c.ruined && c.id !== all.mood.abandonedCityId,
     );
@@ -2707,7 +2708,7 @@ function scoreMoveInner(
   // 城里有驻军且周边一圈没有敌人时才能修复。城墙护甲独立计算。
   // 只守"正在出事"的那一座（见 pickGuardCity），而且守军有上限：城里蹲四个人
   // 等于把野战兵力锁死，攻方换到别处去打就赢了。城墙掉过血守两个，满血只守一个。
-  if (all.guardCityId && def.category === 'combat' && def.domain !== 'water' && unitLayer(s, unit) === 'ground') {
+  if (all.guardCityId && def.category === 'combat' && !isNaval(def) && unitLayer(s, unit) === 'ground') {
     const gc = cityById(s, all.guardCityId);
     if (gc) {
       const mates = cityGarrison(s, gc).filter(a => a.id !== unit.id).length;
@@ -2728,7 +2729,7 @@ function scoreMoveInner(
  * 不需要"绕后"这套逻辑。
  */
 function isRaider(def: UnitTypeDef): boolean {
-  return def.category === 'combat' && def.domain !== 'water' && def.move >= 4 && def.range <= 3;
+  return def.category === 'combat' && !isNaval(def) && def.move >= 4 && def.range <= 3;
 }
 
 /* ---------------- 编队模板 ---------------- */
@@ -2815,7 +2816,7 @@ export function rosterOf(s: GameState, owner: PlayerId): RosterShare {
   let total = 0;
   for (const u of unitsOf(s, owner)) {
     const def = s.unitTypes[u.type];
-    if (!def || def.category !== 'combat' || def.domain === 'water') continue;
+    if (!def || def.category !== 'combat' || isNaval(def)) continue;
     if (def.summonedOnly) continue;
     counts[rosterRoleOf(def)] += 1;
     total += 1;
@@ -3939,7 +3940,7 @@ function unitCandidates(
 
   // ── 海军：装卸 ──
   // 只对运输船生成；别的船走上面的开火/走位就够了
-  if (def.domain === 'water' && hasHold(def) && !tasks?.handlesCarrier(def.id)) {
+  if (isNaval(def) && hasHold(def) && !tasks?.handlesCarrier(def.id)) {
     out.push(...navalTransferCandidates(s, unit, all));
   }
 
@@ -4024,7 +4025,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
     for (const u of unitsOf(s, me)) {
       if (u.id === unit.id || u.acted) continue;
       const d = utype(s, u.type);
-      if (d.domain === 'water' || d.category === 'building') continue;
+      if (isNaval(d) || d.category === 'building') continue;
       if (distance(unit, u) !== 1) continue;
       if (enemySideScore(s, me, u.x, u.y) > 0) continue;
       const landAdv = advanceDistance(s, me, u.x, u.y, all.land, all.focusCityId, true);
@@ -5542,7 +5543,7 @@ function recruitCandidate(
   // 但也不能全远程——远程没有肉盾顶着，被贴脸一样崩。所以两头都留阈值：
   // 远程不到七成就优先补远程，超过七成就反过来补近战。
   const landCombat = myUnits.filter(
-    (u) => utype(s, u.type).category === 'combat' && utype(s, u.type).domain !== 'water',
+    (u) => utype(s, u.type).category === 'combat' && !isNaval(utype(s, u.type)),
   );
   // 这里数的是"真远程"：射程 3 以上。射程 2 是长兵器（戟兵、长枪兵那一档），
   // 它能隔一格戳人，但顶不住远程对射——上一版按 range>=2 算，戟兵改了射程之后
@@ -5610,7 +5611,7 @@ function recruitCandidate(
       deny('无合适的前线任务', d.id);
       continue;
     }
-    if (!bid && d.domain === 'water' && wet < WATER_MIN_SHARE) {
+    if (!bid && isNaval(d) && wet < WATER_MIN_SHARE) {
       deny('水域太少', d.id);
       continue;
     }
@@ -5683,7 +5684,7 @@ function recruitCandidate(
         );
         if (plan.urgent) score += 15;
       }
-      if (d.domain === 'water') {
+      if (isNaval(d)) {
         /*
          * 减分按"这片水有多需要海军"缩放，不再是一刀切的 -8 / -18。
          *
@@ -5734,7 +5735,7 @@ function recruitCandidate(
       }
 
       // 高级：兵种搭配（见上面 rangedShare 的说明）
-      if (aiLevelOf(s) !== 'basic' && d.domain !== 'water') {
+      if (aiLevelOf(s) !== 'basic' && !isNaval(d)) {
         // 以前这里是"远程 / 长兵器 / 近战"三档手调（远程不到七成 +9，
         // 长兵器 +1~3，近战 -4~7）。它解决过一个问题——射程改 2 之后戟兵
         // 既拿远程奖励又把远程占比撑虚，火枪兵采用率掉到 6.8%——但阈值是
@@ -5982,7 +5983,7 @@ export function flankSplit(
     .filter((u) => {
       const d = utype(s, u.type);
       // 水军和空军有自己那套目标（临水港 / 直线过海），别混进陆军的翼
-      return d.domain !== 'water' && !airLayer(d);
+      return !isNaval(d) && !airLayer(d);
     })
     .map((u) => {
       const i = u.y * boardOf(s, EARTH).w + u.x;

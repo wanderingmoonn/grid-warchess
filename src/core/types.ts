@@ -922,12 +922,9 @@ export interface UnitTypeDef {
    * 和充能型技能用同一把尺子——按全局回合数会变成"先手方永远差一拍"。
    */
   hatch?: { into: string; turns: number };
-  /**
-   * 行动域。缺省是 land。
-   * water 单位只能待在水面格上（进不了城、上不了岸），
-   * 只能在临水的城市生产。
-   */
-  domain?: UnitDomain;
+  // domain 字段已删除（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）：
+  // 「水域行动」改由能力 `naval-surface` / `naval-underwater` 表达，
+  // 统一走 `core/naval.ts` 的 `isNaval(def)`（水面或水下）。`CarryAllow.domains` 仍用 UnitDomain。
   /**
    * 移动层。缺省 ground。
    *

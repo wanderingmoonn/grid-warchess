@@ -19,6 +19,7 @@
  * 于是每加一个扩展兵种都要改这个文件，rules.ts 慢慢变成了一张兵种清单。
  */
 import { campaignEconomyGold, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
+import { isNaval } from './naval.ts';
 import { CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
 import {
   ARMOR_STAGE,
@@ -614,7 +615,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -2293,7 +2294,7 @@ export function rebuildCost(city: City, free = false): number {
 export function cityCaptureProblem(s: GameState, unit: Unit, city: City): string | null {
   const def = utype(s, unit.type);
   if (unit.hp <= 0 || boardIdOf(unit) !== boardIdOf(city) || def.category === 'building' ||
-      def.domain === 'water' || def.move <= 0 || unitLayer(s, unit) !== 'ground') {
+      isNaval(def) || def.move <= 0 || unitLayer(s, unit) !== 'ground') {
     return '只有同一张图上能走动的地面部队可以入驻重建';
   }
   for (const h of hooksOfUnit(s, unit)) {
@@ -3588,7 +3589,7 @@ export function crossesWater(def: UnitTypeDef): boolean {
  * 只出现在**旁路判断**上：能走，但 AI 和预览都说不能走。
  */
 export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
-  if (def.domain === 'water') return terrainNavigable(terrain);
+  if (isNaval(def)) return terrainNavigable(terrain);
   if (terrainPassable(terrain)) return true;
   // 两栖（2026-12-20 巨型海鳗）：水/深水/浅水/陆地/桥/城全都能待
   if (hasFlag(def, 'amphibious')) return true;
@@ -3607,10 +3608,10 @@ export function terrainWalkable(def: UnitTypeDef, terrain: Terrain): boolean {
  * 判定 = 去掉 leapTerrain 之后这个兵种还能不能走这格（能走 = 本来就能站）。
  */
 function terrainBlockedForStand(def: UnitTypeDef, tile: Tile): boolean {
-  const terrain = def.domain === 'water' ? tile.terrain : surfaceTerrain(tile);
+  const terrain = isNaval(def) ? tile.terrain : surfaceTerrain(tile);
   /* 本来就能走的（可通行 / 水军可航行 / 两栖 / 穿墙 / 掠水或飞行）→ 能站。
      只有「原本不可通行、纯粹靠 leapTerrain 路过」的才不能站。 */
-  if (def.domain === 'water') return false;
+  if (isNaval(def)) return false;
   if (terrainPassable(terrain)) return false;
   if (hasFlag(def, 'amphibious') || hasFlag(def, 'terrainPhase')) return false;
   if (crossesWater(def) && (terrain === 'water' || terrain === 'deep')) return false;
@@ -3620,8 +3621,8 @@ function terrainBlockedForStand(def: UnitTypeDef, tile: Tile): boolean {
 
 /** 陆军走桥面，水军按河床和吃水通行。 */
 export function terrainWalkableOn(def: UnitTypeDef, tile: Tile, footprint: number = def.footprint ?? 1): boolean {
-  const terrain = def.domain === 'water' ? tile.terrain : surfaceTerrain(tile);
-  if (def.domain === 'water' && terrain === 'shallow' && footprint > 1) return false;
+  const terrain = isNaval(def) ? tile.terrain : surfaceTerrain(tile);
+  if (isNaval(def) && terrain === 'shallow' && footprint > 1) return false;
   return terrainWalkable(def, terrain);
 }
 
@@ -4885,7 +4886,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
   // 水面地形代价是 99（对陆军而言就是"走不了"），所以水军必须单独给价格：
   // 不然船一步都动不了 —— 这一条曾经真的漏过，测试也没抓住（可达格为空，
   // "所有可达格都是水"这种全称命题反而是成立的）。
-  const waterUnit = def.domain === 'water';
+  const waterUnit = isNaval(def);
 
   /** 锚点落在 (ax,ay) 时它占的那 n×n 格（n=1 时就是它自己） */
   const cellsAt = (ax: number, ay: number): Array<{ x: number; y: number }> => {
@@ -6914,7 +6915,7 @@ export function unitYieldAt(s: GameState, u: Unit, x: number, y: number): Resour
 export function canWorkMine(s: GameState, u: Unit): boolean {
   const def = s.unitTypes[u.type];
   return !!def && boardIdOf(u) === EARTH && u.hp > 0 && def.category !== 'building' &&
-    def.domain !== 'water' && def.move > 0 && !isAirborne(s, u);
+    !isNaval(def) && def.move > 0 && !isAirborne(s, u);
 }
 
 export function mineOccupant(s: GameState, site: MineSite): Unit | undefined {
@@ -8124,7 +8125,7 @@ function settleTerrainOccupants(
       delete u.stranded;
       continue;
     }
-    if (def.domain === 'water') {
+    if (isNaval(def)) {
       if (!u.stranded) say(u, `${def.name}搁浅了`);
       u.stranded = true;
       continue;
@@ -10192,7 +10193,7 @@ export function musouEvolutionRestriction(s: GameState, u: Unit, toType: string)
   }
   if (!canStandAt(s, u.x, u.y, toType, { moving })) {
     if (footprintOf(s, moving) > 1) return '请移到能容纳 2×2 占地的空位';
-    if (def.domain === 'water') return '请移到可通航的浅滩或桥面';
+    if (isNaval(def)) return '请移到可通航的浅滩或桥面';
     return airLayer(def) ? '此格上空已被占用，请先移开' : '当前格无法落脚，请先移到空地';
   }
   return null;
@@ -10354,7 +10355,7 @@ export function recruitSpawnCells(
 
   const city = cityId ? cityById(s, cityId) : undefined;
   if (!city || !isActiveCity(city)) return [];
-  if (def.domain === 'water') {
+  if (isNaval(def)) {
     // 水军要下到城边那一格空水面上去。浅滩也算水面（船浮得起来），
     // 桥面不算：桥是别人架的东西，新船不该直接刷在桥面上。
     return cityTiles(city)
@@ -10511,7 +10512,7 @@ export function musouRevivalOptions(s: GameState, city: City) {
     const reason = !allowed.ok ? allowed.reason
       : city.capturedTurn === s.turn ? '下回合可复活'
       : heroBlocked(s, owner, def) ?? (
-        !cells ? (def.domain === 'water' ? '城边没有空闲水面' : '城内没有空位')
+        !cells ? (isNaval(def) ? '城边没有空闲水面' : '城内没有空位')
         : gap > 0 ? '还差 ' + gap + ' 金' : '');
     return { def, cost, reason, cells };
   });
@@ -10594,7 +10595,7 @@ function doRecruit(
     slots = recruitSpawnCells(s, cityId, undefined, unitTypeId);
     priceSource = { kind: 'city', city };
     // 水军没有下水的位置时要说清原因：城不临水，还是水面已经站满了船
-    if (def.domain === 'water' && slots.length === 0) {
+    if (isNaval(def) && slots.length === 0) {
       return { ok: false, reason: '这座城市不临水（或水面已被占），造不了船' };
     }
   }

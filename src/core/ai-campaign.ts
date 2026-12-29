@@ -1,5 +1,6 @@
 /** 普通战役的前线和开支共用同一份判断。所有推断来自行动方视图。 */
 import { counterRecruit } from './ai-combined-arms.ts';
+import { isNaval } from './naval.ts';
 import { aiLevelOf } from './ai-meta.ts';
 import type { Choice } from './ai-recovery.ts';
 import type { TacticalMap } from './ai-tactics.ts';
@@ -26,7 +27,7 @@ function costAt(s: GameState, field: number[], cell: Cell): number {
 }
 function ground(s: GameState, u: Unit): boolean {
   const d = s.unitTypes[u.type];
-  return !!d && d.category === 'combat' && d.domain !== 'water' && unitLayer(s, u) === 'ground' &&
+  return !!d && d.category === 'combat' && !isNaval(d) && unitLayer(s, u) === 'ground' &&
     boardIdOf(u) === EARTH && u.hp > 0 && !u.stranded && d.move > 0;
 }
 
@@ -80,7 +81,7 @@ function investment(s: GameState, city: City, options: UnitTypeDef[], enemies: U
 function purchases(s: GameState, city: City, aim: CampaignOrder['aim'], foes: Unit[], horizon: number): string[] {
   const source = { kind: 'city', city } as const;
   const pool = Object.values(s.unitTypes).filter(d =>
-    !d.summonedOnly && !d.legacy && !d.hero && d.domain !== 'water' && !airLayer(d) &&
+    !d.summonedOnly && !d.legacy && !d.hero && !isNaval(d) && !airLayer(d) &&
     (d.category === 'economy' || (d.category === 'combat' && d.era === city.era)) &&
     eraWindowOk(s, d, city.era) && canUseType(s, s.current, d.id) && produceAt(s, source, d).ok &&
     canPay(s.players[s.current], recruitPriceOf(s, s.current, d, source).total));
@@ -108,7 +109,7 @@ function lineTroops(s: GameState, city: City) {
   const source = { kind: 'city', city } as const;
   return Object.values(s.unitTypes).filter(d =>
     d.era === city.era && d.category === 'combat' && !d.hero && !d.legacy && !d.summonedOnly && !d.armorFrame &&
-    d.domain !== 'water' && !airLayer(d) && canUseType(s, s.current, d.id) && produceAt(s, source, d).ok);
+    !isNaval(d) && !airLayer(d) && canUseType(s, s.current, d.id) && produceAt(s, source, d).ok);
 }
 
 function advancePrice(s: GameState, city: City): number | null {

@@ -266,7 +266,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 42,
     range: 1,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
 
   /*
@@ -512,8 +512,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 55,
     range: 2,
     vision: 4,
-    domain: 'water',
-    abilities: ['carry-hold'],
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 3 } },
   },
   {
@@ -1166,7 +1165,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     maxHp: 80,
     range: 4,
     vision: 4,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
 ];
 
@@ -1589,8 +1588,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 115,
     range: 7,
     vision: 7,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
   {
     // 重型迫击炮：便宜、射程近、胜在能跟着步兵走

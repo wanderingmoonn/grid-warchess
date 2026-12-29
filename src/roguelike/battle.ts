@@ -15,6 +15,7 @@
  * 我们**不碰规则层任何一行**：`createMatch` / `applyAction` / `ai.ts` 都是现成接口。
  */
 import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES } from '../core/config.ts';
 import { isPassiveSeat, maxHpOf, seatsOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
@@ -695,7 +696,7 @@ export function buildBattle(init: BattleInit): GameState {
   const defenseIds = [...init.enemyDefense, ...init.playerDefense, ...init.allyDefense].map((e) => e.type);
   const allUnits = [
     ...Object.values(UNIT_TYPES)
-      .filter((d) => d.category === 'combat' && d.domain !== 'water')
+      .filter((d) => d.category === 'combat' && !isNaval(d))
       .map((d) => d.id),
     // 不再按 `UNIT_TYPES` 过滤：四支史的外壳（gp_bastion 等）是扩展兵种，
     // 但它们的定义由 `LevelDef.units`（`DEFENSE_UNIT_DEFS`）带进来

@@ -346,8 +346,8 @@ export function addGeneralSpecialists(units: Record<string, UnitTypeDef>): void 
   if (units.ferry) {
     units.musou_ferry ??= {
       id: 'musou_ferry', name: '护航渡船', artId: 'ferry', short: '渡', category: 'combat', era: 2,
-      summonedOnly: true, domain: 'water', carry: { hold: { max: 3 } },
-      abilities: ['carry-hold'],
+      summonedOnly: true, carry: { hold: { max: 3 } },
+      abilities: ['carry-hold', 'naval-surface'],
       cost: 105, move: 4, atk: 9, armor: 5, maxHp: 47, range: 2, vision: 4,
     };
   }

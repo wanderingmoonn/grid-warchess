@@ -1,4 +1,5 @@
 import type { OrderSnapshot } from './unit-orders.ts';
+import { isNaval } from '../core/naval.ts';
 import { formatBindingParts, formatShortcut, getKeybinding, type ShortcutActionId } from './keybindings.ts';
 import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
@@ -2282,7 +2283,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
        <div class="hint">${
          cargo.length === 0
            ? mine
-             ? utype(s, selectedUnit.type).domain === 'water'
+             ? isNaval(utype(s, selectedUnit.type))
                ? '空船。贴着岸边走，把陆军接上来。'
                : '空的。点「装载」，再点一个贴身的己方单位。'
              : '空的。'
@@ -2799,7 +2800,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     <div class="hint">花双倍金币从初始兵种重新进化，下回合可行动。</div>
     ${revivals.map(({ def, cost, reason, cells }) => {
       const wait = reason || (!myTurn || input.replay ? '等待本方回合' : ordering && queueFull ? '队列已满' : '');
-      const prompt = def.domain === 'water' && cells > 1 ? '选择下水位置' : '复活';
+      const prompt = isNaval(def) && cells > 1 ? '选择下水位置' : '复活';
       return `<button class="btn btn-sm btn-block evolve-option" data-revive data-site="${escapeHtml(city.id)}" data-type="${escapeHtml(def.id)}"
         ${wait ? 'disabled' : 'data-act="' + (ordering ? 'order-add' : 'recruit') + '"'}>
         <span class="evolve-label"><strong>${escapeHtml(def.name)}</strong><b>${cost} 金</b></span>
@@ -2915,7 +2916,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     } else if (def.income) {
       extra = ` · +${campaignEconomyGold(s.config, def, def.income)} 金`;
     }
-    if (def.domain === 'water') {
+    if (isNaval(def)) {
       if (underwaterLayer(def)) extra += ' · 水下层';
       if (!hasPort) extra += ' · 需要临水';
       else if (!slotsOk) extra += ' · 没有可用出兵位置';
@@ -3307,7 +3308,7 @@ function recruitButton(
       ${estimate}
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
-  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : def.domain === 'water' ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
+  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : isNaval(def) ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
   const microStats = `<span class="recruit-micro" aria-hidden="true"><span>${uiIcon('hp', 'micro-ico')}${def.maxHp}</span>${
     def.atk > 0 ? `<span>${uiIcon('atk', 'micro-ico')}${def.atk}</span>` : ''
   }<span>${uiIcon('armor', 'micro-ico')}${def.armor}</span><span>${uiIcon('move', 'micro-ico')}${def.move}</span></span>`;
@@ -3428,7 +3429,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
         items.map((d) => {
           const slotsOk = slotsOf(d) > 0;
           const extra =
-            d.domain === 'water'
+            isNaval(d)
               ? waterSlots.length > 1
                 ? ` · ${waterSlots.length} 处水面可选`
                 : ' · 下水'

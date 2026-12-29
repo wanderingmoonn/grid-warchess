@@ -20,6 +20,7 @@
  */
 
 import { terrainNavigable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { earthW, earthTiles } from './query.ts';
 import { allOwnedUnits } from './stowed-units.ts';
@@ -517,7 +518,7 @@ export const CITY_WORKS: Expansion = {
        * 而且都是海战包的经济核心（按金/回合定的价），折成粮食等于把它推倒重来。
        * 所以水域经济单位直接放行，保持原样。
        */
-      if (def.domain === 'water') return yields;
+      if (isNaval(def)) return yields;
 
       // 经济建筑维持原口径：磨坊磨粮、工厂出材，折八成
       if (ecoBuilding) {

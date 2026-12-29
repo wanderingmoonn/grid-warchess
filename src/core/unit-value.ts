@@ -28,6 +28,7 @@
  *     没录进表的能力按 0.05 兜底——宁可低估，也不要给冷门能力凭空抬价。
  */
 import { allAbilities } from './ability-registry.ts';
+import { isNaval } from './naval.ts';
 import type { UnitTypeDef } from './types.ts';
 import { magicAtkOfDef, magicResOfDef } from './magic-fields.ts';
 
@@ -192,7 +193,7 @@ export const visionWeight = (ctx: ValueContext): number => {
  * 飞兵不吃这条：空中没有"地图不通"的问题。陆军同理。
  */
 export const domainFactor = (d: UnitTypeDef, ctx: ValueContext = NEUTRAL_CONTEXT): number => {
-  if (d.domain !== 'water') return 1;
+  if (!isNaval(d)) return 1;
   const wet = Math.max(0, Math.min(1, ctx.waterShare ?? 0.25));
   return 0.55 + 0.45 * wet;
 };

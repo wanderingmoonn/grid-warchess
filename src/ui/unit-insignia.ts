@@ -1,4 +1,5 @@
 import type { UnitTypeDef } from '../core/types.ts';
+import { isNaval } from '../core/naval.ts';
 import { airLayer, underwaterLayer } from '../core/rules.ts';
 
 export type UnitRole = 'melee' | 'ranged' | 'naval' | 'underwater' | 'air' | 'builder' | 'economy' | 'building';
@@ -17,7 +18,7 @@ const ROLE_PATHS: Record<UnitRole, string> = {
 export function unitRole(def: UnitTypeDef): UnitRole {
   if (def.category === 'building' || def.category === 'builder' || def.category === 'economy') return def.category;
   if (underwaterLayer(def)) return 'underwater';
-  if (def.domain === 'water') return 'naval';
+  if (isNaval(def)) return 'naval';
   // 空中是 layer，不是 domain（domain 只有 land / water）
   if (airLayer(def)) return 'air';
   return def.range > 1 ? 'ranged' : 'melee';
