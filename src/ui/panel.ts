@@ -178,6 +178,8 @@ export interface StarPanelInfo {
 export interface PanelInput {
   /** null 表示当前不可下令。独立面板未提供快照时由本方视图计算。 */
   orders?: OrderSnapshot | null;
+  /** 与棋盘共用的孵化提示，不能从裁剪过的可见单位反推落点。 */
+  eggHint?: { title: string; hint: string };
   reliefHint?: string;
   rogueUnit?: RosterUnit;
   view: PlayerView;
@@ -995,15 +997,12 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   // 不写在最上面的话，玩家会以为点了没反应。
   const egg = s.pendingEgg;
   const eggMine = !!egg && !readOnly && egg.owner === me && s.current === me;
+  const hatch = eggMine ? input.eggHint : undefined;
   const eggBanner = !egg
     ? ''
-    : `<div class="card" style="border-color:#c9a227">
-         <div class="card-title">${eggMine ? '选一格孵化' : '蛋在等着'}</div>
-         <div class="hint">${
-           eggMine
-             ? `不死鸟的蛋落在 ${String.fromCharCode(65 + egg.x)}${egg.y + 1} 附近。点棋盘上的橙格放它，孵化后带 ${Math.round(egg.hpRatio * 100)}% 生命。`
-             : `${s.players[egg.owner].name} 手里还有一枚没孵化的蛋。`
-         }</div>
+    : `<div class="card card-egg" style="border-color:#c9a227">
+         <div class="card-title">${hatch?.title ?? '蛋在等着'}</div>
+         <div class="hint">${hatch?.hint ?? `${escapeHtml(s.players[egg.owner].name)} 手里还有一枚没孵化的蛋。`}</div>
        </div>`;
 
   /* 2026-12-20 R2 / B 步：expansionIds 里可能有子条目 id（如 bloodbath），名字走 expansionNameOf */

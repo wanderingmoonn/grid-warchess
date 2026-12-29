@@ -37,8 +37,10 @@ export interface BoardUi {
   tutorialCityId?: string | null;
   /** 教程要指出的自家城（琥珀色框）：升级/造兵那两步靠它告诉玩家点哪 */
   tutorialOwnCityId?: string | null;
-  /** 处于野外建造模式时，可以放置建筑的空格 */
+  /** 建造、下水、卸载或孵化可用的橙格。 */
   placeable: number[];
+  /** 孵化按橙格表面选点，不让前排兵的立绘抢走落点。 */
+  placingEgg?: boolean;
   /**
    * 上帝模式的框选矩形（格索引）。只在沙盒里有值。
    *

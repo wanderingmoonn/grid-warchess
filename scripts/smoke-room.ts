@@ -5,7 +5,8 @@ import fs, { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } fr
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { reachableTiles } from '../src/core/rules.ts';
+import { eggSpots, reachableTiles } from '../src/core/rules.ts';
+import { eggPlacement } from '../src/ui/egg-placement.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
 import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
@@ -514,7 +515,37 @@ try {
   assert.ok('state' in await post<RoomUpdate>(bp + '/snapshot', {
     token: tokenB, sinceRevision: started.revision, turnOnly: true,
   }), '选卡不受等候合并影响');
-  console.log('联机回归通过：席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡。');
+  // 席位视图看不到雾后的飞行单位。落点以完整棋盘为准，不能把对方的兵发过来。
+  const nest = createMatch({
+    ...DEFAULT_CONFIG, size: 16, aiOpponent: false, aiAlly: false, aiSeats: [],
+    expansionIds: ['blackout', 'fantasy-core', 'fantasy-beasts', 'fantasy-heroes'],
+  }, 424202);
+  nest.current = 'A';
+  nest.fog = true;
+  nest.cities = [];
+  nest.tiles = nest.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+  nest.units = [
+    { ...a, x: 0, y: 0, type: 'militia' },
+    { ...b, x: 7, y: 8, type: 'militia' },
+    { ...b, id: 'unseen-flyer', x: 8, y: 8, type: 'harpy' },
+  ];
+  nest.pendingEgg = { owner: 'A', type: 'phoenix', x: 8, y: 8, radius: 2, hpRatio: 0.5 };
+  const hatchedRoom = await post<Opened>('/rooms', { mode: 'current', state: nest, token: tokenA });
+  const { code, state: mine, revision } = hatchedRoom.snapshot;
+  const nestRoute = '/rooms/' + code;
+  const theirs = await post<Claim>(nestRoute + '/claim', { seat: 'B', token: tokenB });
+  assert.ok(theirs.snapshot && !theirs.snapshot.state.pendingEgg);
+  assert.ok(!mine.units.some(u => u.owner === 'B'));
+  const cells = eggPlacement(mine)?.cells;
+  assert.ok(cells);
+  assert.deepEqual(cells, eggSpots(nest).map(p => p.y * nest.w + p.x));
+  assert.ok(!cells.includes(8 * nest.w + 8) && cells.includes(8 * nest.w + 7));
+  await post(nestRoute + '/action', { token: tokenA, revision, action: { type: 'PLACE_EGG', x: 8, y: 8 } }, 422);
+  const reborn = await post<RoomSnapshot>(nestRoute + '/action', {
+    token: tokenA, revision, action: { type: 'PLACE_EGG', x: 7, y: 8 },
+  });
+  assert.ok(!reborn.state.pendingEgg && reborn.state.units.some(u => u.reborn && u.x === 7 && u.y === 8));
+  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡与雾中孵化。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   if (previousFolder === undefined) delete process.env.WARCHESS_DATA;

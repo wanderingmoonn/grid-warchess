@@ -10195,28 +10195,28 @@ function castSkill(
  */
 export function eggSpots(s: GameState): Array<{ x: number; y: number }> {
   const egg = s.pendingEgg;
-  if (!egg) return [];
+  if (!egg || !s.unitTypes[egg.type] || !Number.isInteger(egg.x) || !Number.isInteger(egg.y) ||
+      !inBoundsOn(s, EARTH, egg.x, egg.y) || !Number.isSafeInteger(egg.radius) || egg.radius < 0) return [];
   const out: Array<{ x: number; y: number }> = [];
-  for (let dy = -egg.radius; dy <= egg.radius; dy++) {
-    for (let dx = -egg.radius; dx <= egg.radius; dx++) {
-      if (Math.abs(dx) + Math.abs(dy) > egg.radius) continue;
-      const x = egg.x + dx;
-      const y = egg.y + dy;
-      if (!inBoundsOn(s, EARTH, x, y)) continue;
+  const { w, h } = boardOf(s, EARTH);
+  // 联机投影也要列出落点。无论导入的半径多大，最多看一张棋盘。
+  for (let y = Math.max(0, egg.y - egg.radius); y <= Math.min(h - 1, egg.y + egg.radius); y++) {
+    const reach = egg.radius - Math.abs(y - egg.y);
+    for (let x = Math.max(0, egg.x - reach); x <= Math.min(w - 1, egg.x + reach); x++) {
       if (canStandAt(s, x, y, egg.type, {}, EARTH)) out.push({ x, y });
     }
   }
   return out;
 }
 
-/** 把蛋放到指定格并孵出来。范围外、格子上有人，都会被拒。 */
+/** 把蛋放到指定格并孵出来。范围外或同层位置被占用时拒绝。 */
 function doPlaceEgg(s: GameState, x: number, y: number): ActionResult {
   const egg = s.pendingEgg;
   if (!egg) return { ok: false, reason: '现在没有等待孵化的蛋' };
   if (egg.owner !== s.current) return { ok: false, reason: '这不是你的蛋' };
   const spots = eggSpots(s);
   if (!spots.some((p) => p.x === x && p.y === y)) {
-    return { ok: false, reason: `蛋只能放在原地 ${egg.radius} 格内的空地上` };
+    return { ok: false, reason: `请在原地 ${egg.radius} 格内选择空中没有单位的橙格` };
   }
   const def = utype(s, egg.type);
   const born = makeUnit(s, egg.owner, egg.type, x, y);

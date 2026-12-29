@@ -21,6 +21,7 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
+import { eggPlacement } from './ui/egg-placement.ts';
 import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
 import { createBuildTutorialMatch } from './core/tutorial-build-run.ts';
@@ -121,7 +122,6 @@ import {
   distBetweenUnits,
   distToUnit,
   disbandRefundOf,
-  eggSpots,
   heroBlocked,
   activeSkillsOf,
   maxHpOf,
@@ -1761,7 +1761,7 @@ function selectedCity(s: GameState): City | undefined {
  * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
  * `godUi()` 里不需要任何 panelInput 的东西。
  */
-function panelInput(known?: PlayerView): PanelInput {
+function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
@@ -1770,6 +1770,7 @@ function panelInput(known?: PlayerView): PanelInput {
   return {
     view,
     orders,
+    eggHint,
     reliefHint: picked && unitOrders.filter === 'relief' ? orders?.detail(picked) : undefined,
     me: me(),
     // 注意用 view.state 而不是 state：面板同样不该看到视野外的东西
@@ -2265,7 +2266,8 @@ function render(): void {
    */
   const view = viewNow();
   // 地图列表的待命数/敌人红点跟着视图走；签名没变就不重建 DOM
-  updateDrawer(view, selectedOrderCaption(view));
+  const hatch = choosingEgg() ? eggPlacement(state) : undefined;
+  updateDrawer(view, selectedOrderCaption(view), hatch);
   syncBoardList(view);
   // 星图：盖在棋盘上的一层。没开就不画，开了才按当前视图算一遍
   starMapEl.hidden = !starOpen;
@@ -2357,7 +2359,8 @@ function render(): void {
     skillThreatTiles, 
     siegeTargets: siege,
     selectedCityId: selection.kind === 'city' ? selection.id : null,
-    placeable: computePlaceable(),
+    placingEgg: !!hatch?.cells.length,
+    placeable: hatch?.cells ?? computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
     threat,
@@ -2464,11 +2467,11 @@ function render(): void {
      * 切到「战场概览」时自然显示。
      */
     renderGodBar();
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view, hatch), footerEl));
   } else {
     // 离开沙盒（新对局 / 导入 / 切回普通局）：签名作废，下次进上帝模式不拿旧签名挡重绘
     godSig = '';
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view, hatch), footerEl));
     renderCommander();
   }
 
@@ -3597,6 +3600,14 @@ function clearSelection(): void {
   sideDrawer.closeDesktopDock();
 }
 
+/** 玩家当前可以直接点地球格孵化。选址、笔刷或已明确选中的技能先照原指令处理。 */
+function choosingEgg(): boolean {
+  if (state.pendingEgg?.owner !== state.current || activeBoardId !== EARTH || replay || watching()) return false;
+  if (boardOperation.spawnPlan || boardOperation.buildPlan || boardOperation.loadPlan || boardOperation.unloadPlan ||
+      boardOperation.pendingSkill || boardOperation.pendingDevice || boardOperation.forceMode) return false;
+  return godMode() ? godMyTurn() && godBrush.kind === 'none' : myTurn() && !aiBusy();
+}
+
 /** 建造者周围哪些空格可以盖东西（桥是唯一能盖在水上的） */
 function computePlaceable(): number[] {
   // 上帝模式：只有"摆城"需要提前点亮格子（2×2 的角放哪儿是有讲究的，
@@ -3607,12 +3618,6 @@ function computePlaceable(): number[] {
   // 水军选下水点：把能下水的几格点亮，点哪格就从哪格出。
   // 放在最前面——它是个"已经上膛"的操作，别的选择都该让位。
   if (boardOperation.spawnPlan) return boardOperation.spawnPlan.cells;
-
-  // 蛋落位也复用这一层橙格：轮到我了、手里还有一枚蛋，就把可选格点亮。
-  // 它比"点错了再弹提示"友好得多——玩家一眼就知道能放哪儿。
-  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    return eggSpots(state).map((p) => p.y * earthW(state) + p.x);
-  }
 
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
@@ -5211,7 +5216,9 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
-  if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
+  const hatch = choosingEgg() ? eggPlacement(state) : undefined;
+  const placingEgg = !!hatch?.cells.length;
+  if (targets.length && (latched === 'attack' || !wantMove) && !placingEgg &&
     !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
     if (!keyed) coords = coordsFromEvent(e, targets);
   }
@@ -5243,7 +5250,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   const source = forceSource();
   if (source && coords && !coords.cityId && !wantMove && targets.length > 1 &&
       !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
-      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !state.pendingEgg) {
+      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !placingEgg) {
     const { x, y } = coords;
     const options = stackAt(x, y).filter(u => targets.includes(u.id));
     if (options.length > 1) {
@@ -5329,7 +5336,8 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     boardOperation.buildPlan ||
     boardOperation.loadPlan ||
     boardOperation.unloadPlan ||
-    (state.pendingEgg && state.pendingEgg.owner === state.current),
+    // 无合法橙格时要能正常移动和攻击，先腾出一个空中位置。
+    placingEgg,
   );
   const cell = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
   const stackHere = coords ? stackAt(coords.x, coords.y) : [];
@@ -5479,11 +5487,9 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   // 手里有蛋且点中合法落蛋格（橙格）：优先落蛋，不被悬停空军抢走
-  if (coords && state.pendingEgg && state.pendingEgg.owner === state.current) {
-    if (eggSpots(state).some((p) => p.x === coords.x && p.y === coords.y)) {
-      dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
-      return;
-    }
+  if (coords && hatch?.cells.includes(cell)) {
+    dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
+    return;
   }
 
   // 1) 可攻击的敌方目标（含同格压在友军/己方脚下或头顶的目标）→ 直接开火
@@ -5542,8 +5548,8 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   if (!coords) return;
-  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    toast(`蛋只能放在原地的 ${state.pendingEgg.radius} 格内（橙格）`);
+  if (hatch?.cells.length) {
+    toast(hatch.caption);
     return;
   }
 
@@ -11587,7 +11593,7 @@ let searchComposing = false;
  * 光标一律落在**末尾**——这两个框都是"边打边筛"，没有人在中间插入。
  */
 function repaintSearchPanel(act: string): void {
-  keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
+  keepSideScroll(() => renderPanel(sideEl, panelInput(undefined, choosingEgg() ? eggPlacement(state) : undefined), footerEl));
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);
   if (!again) return;

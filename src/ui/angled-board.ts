@@ -5604,6 +5604,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     steps: Generator<void>;
     faces: Face[];
     boxes: FaceBounds[];
+    surfaces: typeof cellSurfaces;
     symbols: NonNullable<typeof orbitSymbols>;
   } | undefined;
   let previewBounds: FaceBounds | undefined;
@@ -5634,7 +5635,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     if (refresh) renderScene(view, ui, undefined, terrainRelief, refresh).next();
     if (!orbitSymbols) return;
-    detail = { steps: renderScene(view, ui, undefined, terrainRelief, 'detail'), faces, boxes: faceBoxes, symbols: orbitSymbols };
+    detail = { steps: renderScene(view, ui, undefined, terrainRelief, 'detail'), faces, boxes: faceBoxes, surfaces: cellSurfaces, symbols: orbitSymbols };
     scheduleCanvasTick();
   }
 
@@ -6676,6 +6677,18 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       if (rect.width <= 0 || rect.height <= 0) return null;
       const x = (clientX - rect.left) * scene.w / rect.width;
       const y = (clientY - rect.top) * scene.h / rect.height;
+      const ui = latest?.ui;
+      if (ui?.placingEgg) {
+        // 只查这枚蛋的橙格，使用屏幕上那一帧的地形面。普通点兵和攻击仍按兵模判定。
+        const surfaces = detail?.surfaces ?? cellSurfaces;
+        let spot: Surface | undefined;
+        for (const i of ui.placeable) {
+          const tile = surfaces.get(i);
+          if (!tile || (spot && tile.order <= spot.order)) continue;
+          if (contains({ cell: tile, points: tile.points }, bounds(tile.points), x, y)) spot = tile;
+        }
+        if (spot) return { x: spot.x, y: spot.y };
+      }
       const preferred = !cam.topDown && preferredUnitIds?.length ? preferredUnitIds : undefined;
       const hitFaces = detail?.faces ?? faces;
       const hitBoxes = detail?.boxes ?? faceBoxes;
