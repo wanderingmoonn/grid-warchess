@@ -61,7 +61,7 @@ import {
 import { addItem } from '../src/core/items.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
 import { applyUiTheme, resolveUiMode, setUiMode, UI_MOTION_EVENT } from '../src/ui/theme.ts';
-import { openSettingsDialog, settingsHtml } from '../src/ui/settings.ts';
+import { settingsHtml } from '../src/ui/settings.ts';
 import { skillTargetPicked } from '../src/ui/skill-aim.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 
@@ -1408,16 +1408,17 @@ check('侧栏：内容没变就不重写，变了必须重写', () => {
     });
 
   paint();
-  const card = host.querySelector('.card');
-  assert.ok(card, '侧栏该有顶卡');
+  // 金币写在「席位卡」里（card-seats），盯它。
+  const card = host.querySelector('.card.card-seats');
+  assert.ok(card, '侧栏该有席位卡');
   paint();
-  assert.equal(host.querySelector('.card'), card, '内容一样时不该重建节点');
+  assert.equal(host.querySelector('.card.card-seats'), card, '内容一样时不该重建节点');
 
   // 金币变了就是内容真的变了——漏掉这一条，玩家会看到"钱不动"
   const before = st.players.A.gold;
   st.players.A.gold = before + 7;
   paint();
-  assert.notEqual(host.querySelector('.card'), card, '金币变了必须重写');
+  assert.notEqual(host.querySelector('.card.card-seats'), card, '金币变了必须重写');
   assert.ok((host.textContent ?? '').includes(`金币 ${before + 7}`), '新金币要显示出来');
 });
 
@@ -8759,48 +8760,16 @@ check('规则书开发者模式：有涂黑内容的册子带开发版文件，�
   }
 });
 
-check('规则书调试开关不再靠 URL 参数（观测永久开），但开发版默认仍是关的', () => {
-  // 2026-12-29 用户定：观测永久开、只有「显示」才看 ?debug=1。规则书的开发者模式入口
-  // 也跟这条走：不带 ?manualdev 也算「能打开开发版」；但默认看不看开发版仍由本机偏好决定
-  // （localStorage 里存 1 才算开，所以下面 url('') 时 loadManualDev 因 getItem 返回 '1' 才是 true）。
-  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => null } }) as unknown as Window;
-  assert.ok(manualToolsAvailable(url('')), '规则书开发者模式入口一直在（不再要求手动带 ?manualdev=1）');
-  assert.ok(manualToolsAvailable(url('?manualdev=1')));
-  assert.ok(!loadManualDev(url('')), '默认没开过偏好 → 开发版仍是关的');
-  assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('data-act="set-manual-dev"'));
+check('规则书开发者模式只认地址栏参数（?manualdev=1 / ?debug），设置里没有开关', () => {
+  // 2026-12-29 用户：开发者模式不放设置开关（玩家能轻易绕过涂黑），改回带参数启动。
+  const url = (search: string) => ({ location: { search }, localStorage: { getItem: () => '1' } }) as unknown as Window;
+  assert.ok(!manualToolsAvailable(url('')) && !loadManualDev(url('')), '普通入口不进开发者模式');
+  assert.ok(manualToolsAvailable(url('?manualdev=1')) && loadManualDev(url('?manualdev=1')), '?manualdev=1 进开发者模式');
+  assert.ok(manualToolsAvailable(url('?debug=1')) && loadManualDev(url('?debug=1')), '?debug 也进开发者模式');
+  assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('data-act="set-manual-dev"'), '设置里不再有开发者模式开关');
+  assert.ok(!settingsHtml({ theme: 'modern', motionPreference: 'system', chime: 0, chimeText: '' }).includes('set-manual-dev'), '连这颗按钮的影子都没有');
 });
 
-check('设置弹窗：开发者模式开关在「其它」组里，点了就地切文字并交回主程序', () => {
-  const html = settingsHtml({ theme: 'legacy', motionPreference: 'system', chime: 0.5, chimeText: '铃声 50%', manualDev: true });
-  assert.ok(html.includes('data-act="set-manual-dev"'), '设置里有开发者模式开关');
-  assert.ok(html.includes('data-dev="1"'), '开启时按钮值要对');
-  let saved: boolean | null = null;
-  const host = doc.createElement('div');
-  doc.body.appendChild(host);
-  try {
-    const dlg = openSettingsDialog(host, {
-      theme: 'legacy',
-      motionPreference: 'system',
-      chime: 0.5,
-      chimeText: '铃声 50%',
-      manualDev: true,
-    }, {
-      setAngle() {},
-      setRelief() {},
-      setVolume() {},
-      setManualDev(on) { saved = on; },
-      onAction() {},
-    });
-    const btn = dlg.mask.querySelector<HTMLElement>('[data-act="set-manual-dev"]')!;
-    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    assert.equal(saved, false, '开着时点一下 → 关闭并交回主程序');
-    assert.equal(btn.textContent, '关闭', '按钮文字就地切到关闭');
-    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-    assert.equal(saved, true, '再点 → 开启');
-  } finally {
-    host.remove();
-  }
-});
 
 console.log('\n启动兜底');
 
@@ -14339,6 +14308,35 @@ check('无双简报显示实际开局金和胜负条件，顶栏随援军更新�
     else storage.setItem(PROGRESS_KEY, original);
     click('[data-tab="battle"]');
     click('[data-tab="levels"]');
+  }
+});
+
+await checkAsync('通关记录里的回合数是「轮」（round）：两家局里不会因为两边各走一次而翻倍', async () => {
+  /*
+   * 2026-12-29 用户：「这里显示的『回合』是错的，回合数统计的是 round 不是 turn」。
+   * 通关记录 `turns` 以前写的是 `state.turn`（每次行动 +1，两家局里一轮 +2）——
+   * 卡片上容-2 的「83 回合」就是这么来的。这条守的是：通关时记的是 round。
+   */
+  const level = levelById('level:containment-02-wax')!;
+  let st = createMatch({ ...DEFAULT_CONFIG, level, expansionIds: ['containment'] }, 424242);
+  // 让两家各走 2 轮（turn 会涨到 5），当时记在通关记录里的「回合」应该是轮数 3 而不是 5
+  while ((st.round ?? 1) < 3) {
+    const r = applyAction(st, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    st = r.state;
+  }
+  const roundNow = st.round!;
+  assert.ok(st.turn >= roundNow + 1, '前置：两家局里行动序号 turn 比轮数 round 大');
+  const w = bootWith({ ...st, winner: 'A' }, '?loadSave=1', (win) => {
+    win.localStorage.setItem('warchess.setup.folded-chapters:v1', '["musou"]');
+    Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', { value: () => null });
+  });
+  try {
+    const rec = readProgress(w.localStorage)['containment-2'];
+    assert.ok(rec?.cleared, '赢了这一关要记通关');
+    assert.equal(rec!.turns, roundNow, `通关记录的回合要等于轮数（round=${roundNow}），不能是 turn=${st.turn}`);
+  } finally {
+    w.close();
   }
 });
 

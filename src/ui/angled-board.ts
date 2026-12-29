@@ -6,7 +6,7 @@ import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
-import { floorDropArtOf } from './floor-drop-art.ts';
+import { paintFloorDrops } from './floor-drop-art.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
@@ -6279,33 +6279,15 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           const onTile = state.drops.filter((d) => d.x === x && d.y === y && (d.board ?? 'earth') === view.board);
           const lootOn = state.lootOwner !== undefined;
           const hasKey = lootOn && onTile.some((d) => d.fromType === 'key');
-          const here = onTile.filter((d) => d.fromType.startsWith('item:') || (lootOn && d.fromType !== 'key')).length;
-          if (here > 0 || hasKey) {
+          const here = onTile.filter((d) => d.fromType.startsWith('item:') || (lootOn && d.fromType !== 'key'));
+          if (here.length > 0 || hasKey) {
             const [lx, ly] = project(x + 0.5, y + 0.5, elevation + 0.34);
-            /* 2026-12-21 美术接口：这一格有没有专属美术（以后升级用；现在都没注册 = 走兜底） */
-            const art = onTile.map((d) => floorDropArtOf(d.fromType)).find(Boolean);
-            targetCtx.save();
-            if (art?.paint && art.paint(targetCtx, lx, ly, { count: here, hasKey, ...art })) {
-              /* 专属美术已画完 */
-            } else {
-              targetCtx.beginPath();
-              targetCtx.ellipse(lx, ly, 3.6, 2.2, 0, 0, Math.PI * 2);
-              targetCtx.fillStyle = (art?.color ?? '#e0b04a') + 'cc';
-              targetCtx.fill();
-              targetCtx.fillStyle = '#7a5410';
-              targetCtx.font = 'bold 7px system-ui, sans-serif';
-              targetCtx.textAlign = 'center';
-              targetCtx.textBaseline = 'middle';
-              if (hasKey) {
-                targetCtx.beginPath();
-                targetCtx.arc(lx, ly, 1.4, 0, Math.PI * 2);
-                targetCtx.fillStyle = '#c9a227';
-                targetCtx.fill();
-              }
-              const label = art?.glyph ?? (here > 0 ? String(here) : '');
-              if (label) targetCtx.fillText(label, lx, ly + 0.2);
-            }
-            targetCtx.restore();
+            /* 2026-12-29 落地物品美术框架（见 ui/floor-drop-art.ts）：≤3 件散开画小图、
+             * >3 件画垃圾堆 + 前 3 个图标；没注册真美术的先用占位符布袋。格子像素边长用
+             * 同一高程的菱形对角线估一个（近大远小跟着相机走）。 */
+            const cell = Math.max(10, Math.hypot(project(x + 1, y, elevation)[0] - project(x, y, elevation)[0],
+              project(x + 1, y, elevation)[1] - project(x, y, elevation)[1]));
+            paintFloorDrops(targetCtx, lx, ly, cell, here, { hasKey });
           }
         }
 

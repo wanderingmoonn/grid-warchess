@@ -277,7 +277,7 @@ import { BUILD_VERSION } from './core/build-info.ts';
 import { openOnlinePanel } from './ui/online-panel.ts';
 import { openEncyclopedia } from './ui/encyclopedia.ts';
 import { hideContextTip, maybeShowContextTip } from './ui/context-tips.ts';
-import { loadManualDev, manualToolsAvailable, saveManualDev } from './ui/manual-dev.ts';
+import { manualToolsAvailable } from './ui/manual-dev.ts';
 import { autoReport } from './ui/diagnostics.ts';
 import { openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -2796,7 +2796,14 @@ function recordChapterClear(): void {
     const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
-      turns: state.turn,
+      /*
+       * 2026-12-29 用户：关卡卡片上显示的「N 回合」统计的应该是**轮**（round，
+       * 所有人都走过一遍才算一轮），不是 `turn`（每次行动 +1，两家局里会翻倍——
+       * 卡片上看容-2 变成 83 回合就是这么来的）。
+       * 老存档/个别局面没有 `round` 时，按席位数把行动序号折算成轮：
+       * ceil(turn / 席位数)——和顶栏「第 N 回合」的兜底算法同一口径。
+       */
+      turns: state.round ?? Math.max(1, Math.ceil(state.turn / Math.max(1, seatsOf(state).length))),
       myLosses,
       earnedStars: earned,
       challenges,
@@ -9825,7 +9832,8 @@ function importMatchFlow(): void {
  * 首页和顶栏的「规则书」共用这一条。
  */
 function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain' | 'books'; initialQuery?: string }): void {
-  const dev = loadManualDev(window);
+  /* 开发者模式只认地址栏参数（?manualdev=1 / ?debug），设置里不再有开关（见 ui/manual-dev.ts） */
+  const dev = manualToolsAvailable(window);
   openEncyclopedia({
     enabledExpansions: state.config.expansionIds,
     activeUnits: state.unitTypes,
@@ -13174,8 +13182,6 @@ function openSettings(): void {
     // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
     godMode: state.config.godMode === true,
     godQuick,
-    // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
-    manualDev: manualToolsAvailable(window) ? loadManualDev(window) : undefined,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -13191,9 +13197,6 @@ function openSettings(): void {
       saveGodQuick(on);
       godSig = '';
       render();
-    },
-    setManualDev: (on) => {
-      saveManualDev(window, on);
     },
     onAction: (action) => handleAction(action, document.body),
   });

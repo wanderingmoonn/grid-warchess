@@ -438,6 +438,7 @@ import {
 } from '../src/core/rules.ts';
 import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
+import { floorDropLayout, floorDropIconUrl, registerFloorDropIcon, clearFloorDropArt, FLOOR_DROP_SPREAD_MAX } from '../src/ui/floor-drop-art.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
@@ -17911,6 +17912,43 @@ test('对局报告：胜负写实，文件名给谁都打得开', () => {
 
   // 未分胜负也要有个名字，而不是空一段
   assert.ok(reportFileName(buildMatchReport(s, at)).length > 0);
+});
+
+test('落地物品摆位：3 件以内散开、超过 3 件改成垃圾堆且只放前 3 个图标', () => {
+  // 2026-12-29 用户定的落地物品美术规则（框架在 ui/floor-drop-art.ts，具体美术以后画）。
+  assert.equal(floorDropLayout(0).slots.length, 0, '空格子什么也不画');
+  for (let n = 1; n <= FLOOR_DROP_SPREAD_MAX; n++) {
+    const l = floorDropLayout(n);
+    assert.equal(l.mode, 'spread', `${n} 件（≤3）应散开摆`);
+    assert.equal(l.slots.length, n, '每一件都要有自己的位置');
+    assert.equal(l.shown, n, '≤3 件全部显示');
+    assert.deepEqual(l.slots.map((x) => x.index), Array.from({ length: n }, (_, i) => i), '位置按掉落顺序对应');
+    // 位置要真的散开（不重合）：两两之间要有距离
+    const pts = l.slots.map((x) => [x.dx, x.dy]);
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const d = Math.hypot(pts[i]![0]! - pts[j]![0]!, pts[i]![1]! - pts[j]![1]!);
+      assert.ok(d > 0.1, `第 ${i} 件和第 ${j} 件的图标不该叠在一起（距离 ${d}）`);
+    }
+  }
+  for (const n of [4, 5, 9]) {
+    const l = floorDropLayout(n);
+    assert.equal(l.mode, 'pile', `${n} 件（>3）应改成垃圾堆`);
+    assert.equal(l.shown, 3, '垃圾堆上只放前 3 个图标');
+    assert.equal(l.slots.length, 3, '垃圾堆上只有 3 个位置');
+    assert.equal(l.total, n, '总件数要记着（角标 +N 用）');
+    assert.deepEqual(l.slots.map((x) => x.index), [0, 1, 2], '放的是前 3 件（按掉落顺序）');
+    assert.ok(l.slots.every((x) => x.lift > 0), '垃圾堆上的图标要往上抬（压在堆上面）');
+  }
+  // 物品小图注册：注册了就能查到，没注册就是占位符
+  try {
+    clearFloorDropArt();
+    assert.equal(floorDropIconUrl('item:healing-pill'), undefined, '默认没有小图（走占位符）');
+    registerFloorDropIcon('healing-pill', '/ico/pill.png');
+    assert.equal(floorDropIconUrl('item:healing-pill'), '/ico/pill.png', '注册后 item:<id> 能查到小图');
+    assert.equal(floorDropIconUrl('item:other'), undefined, '别的物品不受影响');
+  } finally {
+    clearFloorDropArt();
+  }
 });
 
 test('逐回合摘要：按回合采帧、按方计数、封顶之后抽稀', () => {
