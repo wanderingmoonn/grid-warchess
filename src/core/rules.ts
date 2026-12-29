@@ -612,7 +612,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;

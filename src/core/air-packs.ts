@@ -309,6 +309,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     vision: 6,
     ...AIRFRAME,
     // 空运的舱位写在身上：改这一行就等于改了运力，不用再动规则。
+    abilities: ['carry-hold'],
     carry: { hold: { max: 2 } },
     // 空运：两个舱位，能把兵丢到任何一块相邻的陆地上（越过海峡也算）。
     // 卸载的落点判定和运输船是同一条（`blockedFor`），所以不会把坦克丢进海里。
@@ -489,6 +490,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 9,
     ...AIRFRAME,
+    abilities: ['carry-hold'],
     carry: { hold: { max: 4 } },
     // 四个舱位、移动 10：一次能把半个小队丢到地图另一头。
   },

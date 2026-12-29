@@ -1903,9 +1903,13 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
        * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
       const n = Number((selectedUnit.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY] ?? 0);
       const shownName = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1 ? `${a.name} ${n}` : a.name;
-      const title = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1
+      /* 2026-12-29：能力自带 valueLabel（在这个兵身上现算的数值，如货舱「上限 2」）时拼在标题后，
+       * 和规则书 traitsOf 走同一个函数——面板与规则书看到的数是同一个来源。 */
+      const value = a.valueLabel?.(def) ?? null;
+      const baseTitle = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1
         ? `${a.summary}（当前减伤 ${10 * n}）`
         : (a.summary || a.name);
+      const title = value ? `${baseTitle}（${value}）` : baseTitle;
       /* 悬停即出完整说明（hovertip）：`data-hover-tip` 宿主 + 里面藏一份 `.hover-tip` 数据，
        * 由 main.ts 的通用浮层搬到 body 上显示（不必点开）。点击仍然保留「查百科」。
        * 宿主用 span 包一层（button 的悬停事件在部分浏览器里不稳定；宿主不能是 disabled）。 */

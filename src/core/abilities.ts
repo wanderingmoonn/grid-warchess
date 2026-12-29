@@ -356,6 +356,37 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'attack',
     hooks: { reactionShot: true },
   },
+  /*
+   * 货舱 / 甲板（2026-12-29 兵种机制能力化 · 剩余字段第 1 项）：
+   * 以前是兵种表上的 `carry: { hold: {...}, deck: {...} }` 字段，原版 1 个（渡船）+ 扩展 19 个在用。
+   * 现在「有没有货舱 / 甲板」这个开关由能力表达；**数值参数**（容量、准入、起飞半径）还留在
+   * 兵种表的 `carry` 数据里（它是能力的参数，不是机制开关）——`carry.ts` 的入口函数
+   * （`carryOf` / `holdOf` / `deckCarryOf` / `isCarrier`）内部改成检查能力标志。
+   */
+  {
+    id: 'carry-hold',
+    name: '货舱',
+    summary: '能装载相邻的友军；登船消耗该单位本回合行动。舱内单位不占格、不受伤且无法作战，载具被毁时一并损失。',
+    group: 'support',
+    valueLabel: (def) => {
+      const hold = def.carry?.hold;
+      if (!hold || hold.max <= 0) return null;
+      return `上限 ${hold.max}`;
+    },
+    hooks: { carryHold: true },
+  },
+  {
+    id: 'carry-deck',
+    name: '甲板',
+    summary: '可停放舰载机，每回合能起飞、返航、整备。',
+    group: 'support',
+    valueLabel: (def) => {
+      const deck = def.carry?.deck;
+      if (!deck || deck.max <= 0) return null;
+      return `${deck.max} 个机位 · 起降半径 ${deck.launchRange} 格`;
+    },
+    hooks: { carryDeck: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

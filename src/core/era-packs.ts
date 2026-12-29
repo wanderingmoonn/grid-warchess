@@ -513,6 +513,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     range: 2,
     vision: 4,
     domain: 'water',
+    abilities: ['carry-hold'],
     carry: { hold: { max: 3 } },
   },
   {

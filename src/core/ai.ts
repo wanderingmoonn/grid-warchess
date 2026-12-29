@@ -3577,7 +3577,7 @@ function rawBuildScore(
    * 一堵墙——敌人压过来时花 420 金买一块永远飞不起来的场地。这是**护栏**，
    * 不是 AI 玩法：等 AI 那条线（别人负责）真的会登月了再放开。
    */
-  if (def.carry?.hold && !hasFlag(def, 'reactionShot') && !isProducer(def)) return -999;
+  if (hasHold(def) && !hasFlag(def, 'reactionShot') && !isProducer(def)) return -999;
 
   if (hasFlag(def, 'reactionShot')) {
     // 军事建筑：离敌人越近越有用，但不能贴在敌方主力脸上

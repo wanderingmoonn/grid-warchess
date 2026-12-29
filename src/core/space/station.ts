@@ -1414,6 +1414,7 @@ export const CARGO_POD: UnitTypeDef = {
    * 它自己就是一个"容器"（能装一仓货）——所以卸载按钮、`DockCargo` 那套
    * 一行都不用重写，`dockActions` 直接能用。
    */
+  abilities: ['carry-hold'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 
@@ -1445,6 +1446,7 @@ export const LANDING_PAD: UnitTypeDef = {
    * 玩家点它一个一个卸。这样"接驳站"才真的在接东西，
    * 而不只是"把落点挪到它旁边"。
    */
+  abilities: ['carry-hold'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 

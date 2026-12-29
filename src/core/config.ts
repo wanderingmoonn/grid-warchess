@@ -1122,6 +1122,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     vision: 3,
     domain: 'water',
     // 只有货舱、没有甲板：渡船运的是人和马，不是飞机。
+    abilities: ['carry-hold'],
     carry: { hold: { max: 2 } },
   },
   bridge: {

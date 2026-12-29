@@ -665,6 +665,7 @@ test('装卸按图：月球上装得上，跨图装不上', () => {
     id: 'test-lander',
     name: '登陆艇',
     move: 2,
+    abilities: ['carry-hold'],
     carry: { hold: { max: 2 } },
   };
   // 地球同一坐标上先放一个自己人：`place2` 按 (x,y) 去重，后摆会把月球那个人删掉

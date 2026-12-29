@@ -1468,6 +1468,13 @@ export interface AbilityHooks {
    */
   reactionShot?: boolean;
   /**
+   * 货舱（2026-12-29 能力化 · 剩余字段第 1 项）：有这条能力的单位带 `carry.hold`——
+   * 能装载相邻的友军。数值（容量 / 准入）仍在兵种表的 `carry` 数据里。
+   */
+  carryHold?: boolean;
+  /** 甲板（同上）：有这条能力的单位带 `carry.deck`——能停舰载机。 */
+  carryDeck?: boolean;
+  /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
    * null = 不表态。核心只负责问，不比深度。

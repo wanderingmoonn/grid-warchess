@@ -13,7 +13,6 @@ import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
-import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
 import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
@@ -219,20 +218,9 @@ export function describeUnit(
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
-  // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
-  const hold = holdOf(def);
-  if (hold) {
-    lines.push(
-      `货舱：可装载相邻的${describeAllow(hold.allow, nameOf)}（上限 ${hold.max}），登船消耗该单位本回合行动。`,
-    );
-    lines.push('舱内单位不占格、不受伤且无法作战；载具被毁时一并损失。');
-  }
-  const deck = deckCarryOf(def);
-  if (deck) {
-    lines.push(
-      `甲板：可停放 ${deck.max} 架舰载机，起降半径 ${deck.launchRange} 格（需开启空军扩展）。`,
-    );
-  }
+  // 货舱/甲板（2026-12-29 能力化）：这两段手写说明删掉了——
+  // 机制说明由能力「货舱」「甲板」的 summary 出（悬停能力词条可见），
+  // 数值（上限 / 机位 / 起降半径）由能力的 valueLabel 现算、面板与规则书共用。
   if (def.bridges) {
     /*
      * 文案从 `buildOn` 生成，不写死"水面"：桥现在也能架在沼泽上。
