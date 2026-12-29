@@ -108,6 +108,11 @@ export interface StatusTickCtx {
    * 返回实际扣掉的血（可能为 0）。
    */
   hurtPhysical(amount: number): number;
+  /**
+   * 这个状态自己的显示名：状态掉血时核心自动带上「来源名」= 状态名
+   * （灼烧、中毒、腐烂、衰朽……），渡劫者按「名字里含雷/电」判。不写 = 没名字。
+   */
+  statusName?: string;
   /** 这个单位此刻的生命上限（含境界加成、衰老等修正） */
   maxHpOf(unit: Unit): number;
   /** 兵种定义（状态要写"谁中毒了"，就得拿得到名字） */
@@ -241,6 +246,27 @@ export interface StatusDef {
    * 要扣血就调 `c.hurt(...)`，别自己改 `unit.hp`。
    */
   onTurnStart?: (c: StatusTickCtx) => string | null;
+
+  /**
+   * 状态从层数 1 **减到 0（被引擎删掉）之前**的钩子。
+   *
+   * 在 `tickStatuses` 的第 2 步（所有状态 −1）**之前**问：这一条马上要归零。
+   * 返回 `'doom'` = 把这个单位判死（`hp` 置 0，写「已寿尽」由状态自己定），
+   * 由核心把 `c.unit.hp = 0` 并写战报、`sweepDead` 走以前的死亡流程。
+   *
+   * 这样核心**不用认识**「天人五衰」这种具体状态（也不用写扩展的键名）：
+   * 判死规则由状态自己声明（修真包的 `heavenly-decay` 返回 `'doom'`）。
+   */
+  onExpire?: (c: StatusTickCtx) => 'doom' | null;
+
+  /**
+   * **不衰减**（占据面具「腐烂」用）：引擎回合末的状态 −1 跳过它。
+   *
+   * 这一条专门给「戴上就一直挂着、靠别的手段才消」的状态用（腐烂挂上 1 层后
+   * 永远不会自己到 0）：`tickStatuses` 的递减循环、以及「1 → 0 到期前 `onExpire`」
+   * 都会跳过带这个标志的状态。层数怎么加、怎么删由状态/能力自己管。
+   */
+  noDecay?: boolean;
 
   /** 修正移动力 */
   modifyMove?: (s: GameState, u: Unit, val: number, move: number) => number;
@@ -383,7 +409,16 @@ export interface StatusDef {
    * 读的地方仍然只有 `hasFlagOn` 一处：它先问兵种表和能力，
    * 再问身上有没有状态在贡献这个标记。
    */
-  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase' | 'amphibious'>;
+  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase' | 'amphibious' | 'leapTerrain'>;
+
+  /**
+   * **状态级的扩展沙盒**——和 `UnitTypeDef.traits` / `TerrainDef.traits` /
+   * `ItemDef.traits` 同一个约定：核心**不读、不写、不解释**，只负责透传；键名必须带命名空间。
+   *
+   * 目前约定：`traits['containment:infoDepth']?: number` —— 这条状态自己的**信息深度**
+   * （收容物给人挂上的状态用；比较在收容包的 `statusRemoveGate`）。
+   */
+  traits?: Record<string, unknown>;
 
 }
 
@@ -506,6 +541,55 @@ export function isDebuffStatus(id: string): boolean {
  * （读之前一律先查 status），但会一直堆在存档里。
  */
 export function purgeDebuffs(u: Unit, maxTier: number): number {
+  return purgeDebuffsWith(u, maxTier);
+}
+
+/**
+ * 一条状态**能不能被移除**——「状态移除前」裁决的注入口。
+ *
+ * 和 `putStatusImpl` 同一套路：本文件是扩展和核心都合法 import 的一层，
+ * `rules.ts` 加载时把 `statusRemoveGateInner` 塞进来；`purgeDebuffsWith` 在删每条
+ * 状态之前问一次。返回：
+ *   · `true`  → 否决（不许移除，这条状态留着）；
+ *   · `false` → 放行（移除方更深）；
+ *   · `undefined` → 不表态（没人挂钩子 / 平手 → 照常移除）。
+ */
+type StatusRemoveGateImpl = (c: {
+  state: GameState;
+  target: Unit;
+  status: string;
+  removerAbility?: string;
+  removerDepth?: number;
+  stateDepth?: number;
+}) => boolean | undefined;
+let statusRemoveGateImpl: StatusRemoveGateImpl | null = null;
+
+/** 一条状态自己的信息深度（`traits['containment:infoDepth']`；没写 = 0） */
+function statusTraitDepth(def: StatusDef | undefined): number {
+  const v = def?.traits?.['containment:infoDepth'];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/** 由 `rules.ts` 加载时登记「状态移除前」的裁决实现（全仓只有这一处调用点）。 */
+export function registerStatusRemoveGateImpl(impl: StatusRemoveGateImpl): void {
+  statusRemoveGateImpl = impl;
+}
+
+/**
+ * 清掉身上的负面状态（**带移除方信息**的版本，2026-12-22）。
+ *
+ * 每条状态删之前，先过「状态移除前」裁决（`registerStatusRemoveGateImpl` 注入的实现）：
+ * 由 `removerAbility`（如万能药瓶的能力）的**信息深度**对**状态自己**的深度（
+ * `StatusDef.traits['containment:infoDepth']`）比大小——移除方更深才放行。
+ *
+ * 没注入 / 没给 `state` / 没给 `removerAbility` 时，`gate` 恒放行（保持旧行为）：
+ * 只给单位、不带来源的旧调用（如测试里直接 `purgeDebuffs(u, n)`）完全不变。
+ */
+export function purgeDebuffsWith(
+  u: Unit,
+  maxTier: number,
+  opts?: { state?: GameState; removerAbility?: string; removerDepth?: number },
+): number {
   if (!u.status) return 0;
   const ids = Object.keys(u.status)
     .filter((k) => ((u.status?.[k] ?? 0) as number) > 0)
@@ -516,6 +600,14 @@ export function purgeDebuffs(u: Unit, maxTier: number): number {
     if (def?.polarity !== 'debuff') continue;
     const tier = def.tier ?? 999;
     if (tier > maxTier) continue;
+    /* 2026-12-22「状态移除前」裁决：有人否决就不删（如状态自己深度更深）。
+     * 把「状态自己的深度」（`traits['containment:infoDepth']`，没写 = 0）一起递过去；
+     * 能力钩子（diffStatusRemoval）也能做自己的判断（例如把状态揽在自己身上）。 */
+    if (opts?.state && statusRemoveGateImpl) {
+      const stateDepth = statusTraitDepth(def);
+      const veto = statusRemoveGateImpl({ state: opts.state, target: u, status: key, removerAbility: opts.removerAbility, removerDepth: opts.removerDepth, stateDepth });
+      if (veto === true) continue;
+    }
     delete u.status[key];
     dropStatusData(u, key);
     cleared += 1;

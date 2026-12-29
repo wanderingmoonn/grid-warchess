@@ -8,13 +8,15 @@
 import { pathToFileURL } from 'node:url';
 import { test, assert, fresh, place2, stats } from '../support.ts';
 import { expansionById } from '../../../src/core/expansions.ts';
-import { refreshMemory, attacksPerTurn, applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi, cloneState } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { effectiveStats } from '../../../src/core/rules.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
 import * as waxArtMod from '../../../src/core/containment/wax/art.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
+import { levelById } from '../../../src/core/level.ts';
+import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'], holdWinner: true });
@@ -41,20 +43,20 @@ export function run() {
     assert.ok(!d.splash && (d.splashRadius ?? 0) === 0, '没有溅射半径');
   });
 
-  test('出处：不可造、独立席位（不靠友伤/不受控补丁）、能力=增殖/同化/熔甲', () => {
+  test('出处：不可造、独立席位（不靠友伤/不受控补丁）、能力=增殖/同化/熔甲/锁血', () => {
     const s = flat();
     const d = s.unitTypes['wax-effigy'];
     assert.equal(d.summonedOnly, true, '不可造（只能由关卡生成）');
-    assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor'], '增殖 + 同化 + 熔甲');
+    assert.deepEqual(d.abilities, ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor', 'wax-ward'], '增殖 + 同化 + 熔甲 + 锁血');
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
     assert.equal(attacksPerTurn(s, w), 1, '每回合攻击次数 1');
   });
 
-  test('S0 扩展包登记：三个能力登记在收容包里（规则书/兵种面板能查到）', () => {
+  test('S0 扩展包登记：四个能力登记在收容包里（规则书/兵种面板能查到）', () => {
     const e = expansionById('containment');
     assert.ok(e, '收容包在');
     const ids = (e.abilities ?? []).map((a) => a.id);
-    for (const id of ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor']) {
+    for (const id of ['wax-proliferate', 'wax-assimilate', 'wax-melt-armor', 'wax-ward']) {
       assert.ok(ids.includes(id), `能力 ${id} 要在 CONTAINMENT.abilities 里`);
     }
     assert.ok((e.units ?? []).some((u) => u.id === 'wax-effigy'), '蜡像兵种要在 CONTAINMENT.units 里');
@@ -137,7 +139,7 @@ export function run() {
     const hp1 = r1.state.units.find((u) => u.id === w1.id)?.hp;
     assert.ok(hp1 !== undefined && hp1 < 30, `2 只时能掉血（hp=${hp1}）`);
     // 第 2 只死了（手动设 0 血，不经过伤害）→ 只剩 1 只 → 再打 w1 血不变
-    const st = structuredClone(r1.state);
+    const st = cloneState(r1.state); // state.itemTable 带函数不能 structuredClone
     st.units.find((u) => u.id === w2.id).hp = 0;
     const mm = st.units.find((u) => u.id === archer.id);
     mm.acted = false; mm.moved = false; mm.attacksLeft = undefined;
@@ -145,48 +147,42 @@ export function run() {
     assert.equal(r2.ok, true, r2.ok ? '' : r2.reason);
     assert.equal(r2.state.units.find((u) => u.id === w1.id)?.hp, hp1, '死到只剩 1 只 → 又锁血（血量不再变）');
   });
-  test('S3 同化：蜡像对非建筑单位打出实际掉血 → 原地变一只新蜡像；不破防（0 伤害）/ 建筑 / 非蜡像来源都不变', () => {
+  test('S3 同化：蜡像对非建筑单位打出实际掉血 → 贴「蜡像化」（信息深度 99）；不破防 / 建筑 / 非蜡像来源都不贴', () => {
     const s = flat();
     const wx = place2(s, 'A', 'wax-effigy', 5, 5);
     const m = place2(s, 'B', 'militia', 5, 4);
     // 直接调钩子（蜡像在独立席位 @wax-effigy，玩家不能给它下 ATTACK；这里只验同化规则）
     CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
-    assert.equal(s.units.some((u) => u.id === m.id), false, '被打出实际伤害的民兵没了');
-    // 2026-12-18 第 3.3 步：同化出来的新蜡像也认领自己的独立席位（`@wax-effigy`），不再挂原主人 B 名下
-    const born = s.units.find((u) => u.type === 'wax-effigy' && u.x === 5 && u.y === 4);
-    assert.ok(born, '民兵原地变成了新的蜡像');
-    assert.equal(born.owner, '@wax-effigy', '新蜡像归它自己的独立席位（@wax-effigy）');
-    assert.equal(born.x, 5); assert.equal(born.y, 4, '原地（民兵的格子）');
-    assert.equal(born.hp, 30, '满血');
+    assert.equal(s.units.some((u) => u.id === m.id), true, '民兵还在（不再当场变蜡像）');
+    assert.equal((m.status ?? {})['wax-petrify'] ?? 0, 1, '贴上「蜡像化」：1 回合');
 
     // 0 伤害（被甲吃光）→ 不同化
     const s2 = flat();
     const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
     const m2 = place2(s2, 'B', 'militia', 5, 4);
     CONTAINMENT.hooks.onUnitDamaged({ state: s2, unit: m2, amount: 0, source: wx2, api: abilityApi });
-    assert.equal(s2.units.some((u) => u.id === m2.id), true, '没实际掉血 → 不同化');
-    assert.equal(s2.units.filter((u) => u.type === 'wax-effigy').length, 1, '没多出蜡像');
+    assert.equal((m2.status ?? {})['wax-petrify'] ?? 0, 0, '没实际掉血 → 不贴');
 
-    // 建筑 → 不同化（tower 是建筑）
+    // 建筑 → 不同化
     const s3 = flat();
     const wx3 = place2(s3, 'A', 'wax-effigy', 5, 5);
     const b = place2(s3, 'B', 'tower', 5, 4);
     CONTAINMENT.hooks.onUnitDamaged({ state: s3, unit: b, amount: 8, source: wx3, api: abilityApi });
-    assert.equal(s3.units.some((u) => u.id === b.id), true, '城市/建筑不被同化');
+    assert.equal((b.status ?? {})['wax-petrify'] ?? 0, 0, '城市/建筑不贴');
 
     // 非蜡像来源 → 不同化
     const s4 = flat();
     const other = place2(s4, 'A', 'militia', 5, 5);
     const m4 = place2(s4, 'B', 'militia', 5, 4);
     CONTAINMENT.hooks.onUnitDamaged({ state: s4, unit: m4, amount: 8, source: other, api: abilityApi });
-    assert.equal(s4.units.some((u) => u.id === m4.id), true, '不是蜡像打的 → 不同化');
+    assert.equal((m4.status ?? {})['wax-petrify'] ?? 0, 0, '不是蜡像打的 → 不贴');
 
     // 蜡像打蜡像 → 不同化（同类不互相同化）
     const s5 = flat();
     const wa = place2(s5, 'A', 'wax-effigy', 5, 5);
     const wb = place2(s5, 'B', 'wax-effigy', 5, 4);
     CONTAINMENT.hooks.onUnitDamaged({ state: s5, unit: wb, amount: 8, source: wa, api: abilityApi });
-    assert.equal(s5.units.some((u) => u.id === wb.id), true, '蜡像打蜡像不同化');
+    assert.equal((wb.status ?? {})['wax-petrify'] ?? 0, 0, '蜡像打蜡像不贴');
   });
   test('S4 熔甲/蜡化：蜡像打到（不论破防）→ 目标 +1 层蜡化，护甲 ×0.5^n，持续 3 回合', () => {
     const s = flat();
@@ -298,6 +294,47 @@ export function run() {
     assert.equal(far.status?.decay, undefined, '半径外不加');
     assert.equal(el.status?.decay, undefined, '自己不加');
   });
+
+  test('S8 蜡像化：到期时受最大生命 101% 的无视护甲伤害；因此死亡就原地变成一只新的增殖蜡像（同美术），不是当场变', () => {
+    /* 蜡像化状态存在，回合 1 后到期 */
+    const st = abilityById('wax-assimilate');
+    assert.equal(st?.infoDepth, 99, '同化能力信息深度 99');
+    assert.ok((CONTAINMENT.statuses ?? []).some((x) => x.id === 'wax-petrify'), '蜡像化状态在收容包状态表里');
+    const pet = (CONTAINMENT.statuses ?? []).find((x) => x.id === 'wax-petrify');
+    assert.equal(pet?.traits?.['containment:infoDepth'], 99, '蜡像化状态信息深度 99');
+
+    /* 给一个 10 血的民兵贴蜡像化 → 到期：最大生命 101% = ceil(maxHp * 1.01) 的无视护甲伤害 → 死 → 原地变蜡像 */
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const m = place2(s, 'B', 'militia', 5, 4);
+    m.hp = 1;
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: m, amount: 8, source: wx, api: abilityApi });
+    assert.equal(m.status?.['wax-petrify'], 1, '贴上蜡像化 1 回合');
+    assert.equal(s.units.some((u) => u.id === m.id), true, '贴完还是民兵（不当场变）');
+    /* 跑一回合：B 的回合开始（状态结算在 B 回合开始）—— 让 B 走一次 END_TURN 进入 A 后再回 B */
+    s.current = 'A';
+    let st2 = applyAction(st0(s), { type: 'END_TURN' }).state; // A → B 开始：tickStatuses 结算 B 的单位
+    const died = st2.units.find((u) => u.x === 5 && u.y === 4);
+    assert.ok(died, '那格有单位');
+    assert.equal(died?.type, 'wax-effigy', '蜡像化到期打死 → 原地变成蜡像');
+    assert.equal(died?.hp, died?.maxHp ?? 30, '新蜡像满血');
+    void st2;
+  });
+
+  test('S9 蜡像化深度 99：雕像状态抗性 100 挡得住；卵壳 1 挡不住', () => {
+    /* 雕像：状态抗性 100 > 99 → 同化贴不上蜡像化 */
+    const s = flat();
+    const wx = place2(s, 'A', 'wax-effigy', 5, 5);
+    const statue = place2(s, 'B', 'statue', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s, unit: statue, amount: 8, source: wx, api: abilityApi });
+    assert.equal((statue.status ?? {})['wax-petrify'] ?? 0, 0, '雕像抵抗（100）挡住蜡像化（99）');
+    /* 卵：卵壳 1 < 99 → 贴得上 */
+    const s2 = flat();
+    const wx2 = place2(s2, 'A', 'wax-effigy', 5, 5);
+    const egg = place2(s2, 'B', 'chicken-egg', 5, 4);
+    CONTAINMENT.hooks.onUnitDamaged({ state: s2, unit: egg, amount: 8, source: wx2, api: abilityApi });
+    assert.equal((egg.status ?? {})['wax-petrify'] ?? 0, 1, '卵壳（1）挡不住蜡像化（99）');
+  });
 }
 
 /** 问蜡像的单兵 AI 要做什么（和 containment.test 的 askStatue 同一套） */
@@ -325,6 +362,87 @@ function st0(s) {
   s.current = 'A';
   return s;
 }
+
+
+test('锁血彻底：只剩 1 只时，毒/烧这类自己掉血也挡得住（血量补回），多只时不锁', () => {
+  const s = flat();
+  const w = place2(s, 'B', 'wax-effigy', 5, 5);
+  // 出场时记下锁定血量（onUnitSpawned 钩子）
+  CONTAINMENT.hooks.onUnitSpawned?.({ state: s, unit: w, api: abilityApi } as never);
+  // 损耗 = 毒/烧这类不走 absorbDamage 的伤害（attrition: true）
+  abilityApi.hurt(s, w, 8, { attrition: true });
+  assert.equal(w.hp, 30, '只剩 1 只：损耗掉的血被补回锁定值（彻底锁血）');
+  // 第 2 只出现 → 不再锁：损耗照常掉血
+  const s2 = flat();
+  const a = place2(s2, 'B', 'wax-effigy', 5, 5);
+  place2(s2, 'B', 'wax-effigy', 9, 9);
+  CONTAINMENT.hooks.onUnitSpawned?.({ state: s2, unit: a, api: abilityApi } as never);
+  abilityApi.hurt(s2, a, 8, { attrition: true });
+  assert.ok(a.hp < 30, '有 2 只时不锁血：损耗照常掉血');
+});
+
+test('蜡像寻路：按地形步耗走（浅流 2 步），不是按曼哈顿拉直线', () => {
+  /*
+   * 2026-12-27：蜡像以前用 `dist(target, sp)`（曼哈顿）挑落点，会把浅流当平地。
+   * 现在走核心距离场（`reachableTilesOn` → `searchMovement`），浅流是 2 步的代价。
+   *
+   * 局面：一条竖着的浅流（x=5, y=0..14），只留上下两头（y=0、y=15）能过；
+   * 蜡像在左岸 (4,5)，民兵在右岸 (6,5)。曼哈顿看目标就是 2 格、上/下/右都一样近；
+   * 真实步数：绕上下两头要 5 步，所以蜡像的第一格必须**往某头走**。
+   */
+  const s = flat();
+  for (let y = 1; y <= 14; y++) s.tiles[y * s.w + 5].terrain = 'shallow';
+  refreshMemory(s);
+  const wx = place2(s, 'A', 'wax-effigy', 4, 5);
+  place2(s, 'B', 'militia', 6, 5);
+  const a = askWax(s, wx);
+  const mv = a.actions.find((x) => x.type === 'MOVE') as { x: number; y: number } | undefined;
+  assert.ok(mv, '隔河够不着 → 要先移动');
+  // 第一格不能直扑对岸（踩浅流 x=5），必须先朝浅流两头绕（y=4 或 y=6）——曼哈顿的旧做法会选 (5,5)
+  assert.ok(mv.y !== 5, `第一格不能直扑浅流，实际 (${mv.x},${mv.y})`);
+  assert.ok(mv.x >= 4 && mv.x <= 5, `沿左岸/浅流边绕，实际 (${mv.x},${mv.y})`);
+});
+
+
+test('关卡摆的蜡像：建局时（onUnitSpawned）就拿到随机美术，不留「蜡」字方块', () => {
+  /*
+   * 2026-12-27 用户报的：关卡模式开局摆的蜡像没有美术（截图里是「蜡」字卡片）。
+   * 根因：`onUnitSpawned` 在建局那一刻跑，但给随机美术用的池子（`registerWaxArtPool`）是渲染层
+   * 懒加载时才注册的 → 挑空 → 没写 `wax:artId`；`unit:spawned` 标记已打上不会重试。
+   * 修法：池子随 `registerContainmentArtPools` 提前注册（main 的开局流程）/ 渲染后 `backfillContainmentArt` 补。
+   * 这条只用 core 侧逻辑：池子注册好之后建局，蜡像就该直接有美术。
+   */
+  const { registerWaxArtPool, waxArtOf } = waxArtMod;
+  registerWaxArtPool(() => ['militia', 'archer', 'knight']);
+  try {
+    const lv = levelById('level:containment-02-wax');
+    const s = createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'] }, 12345, {});
+    const waxes = s.units.filter((u) => u.type === 'wax-effigy');
+    assert.ok(waxes.length > 0, '关里有蜡像');
+    for (const w of waxes) {
+      assert.ok(waxArtOf(w), `蜡像 ${w.id} 建局时就该有美术（wax:artId），实际没有`);
+    }
+  } finally {
+    registerWaxArtPool(null);
+  }
+});
+
+test('战报「关键一步」：玩家捡起地上的法棍就记一条「拿到…」，不用关卡事件手写', () => {
+  /*
+   * 2026-12-27 用户：战报卡第 2 条要能外部改内容（这一关是"拿到世界上最锋利的法棍"）。
+   * 最准的来源就是**真的捡到的这一刻**：规则层在 `pickUpAt` 里记 `levelState.claim`。
+   */
+  const s = flat();
+  const u = place2(s, 'A', 'militia', 5, 5);
+  s.drops = [{ x: 6, y: 5, fromType: 'item:sharpest-baguette' }];
+  s.current = 'A';
+  const r = applyAction(s, { type: 'MOVE', unitId: u.id, x: 6, y: 5 });
+  assert.ok(r.ok, '能走过去');
+  const claim = r.state.levelState?.claim;
+  assert.ok(claim, '捡到地上的具体物品后应记下 claim');
+  assert.ok(claim!.text.includes('法棍'), `claim 文案应带物品名，实际：${claim!.text}`);
+  assert.ok(r.state.units.find((x) => x.id === u.id)?.items?.some((it) => it.id === 'sharpest-baguette'), '法棍进了背包');
+});
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run();

@@ -3,11 +3,12 @@ import { bridgeVisualKind } from './bridge-style.ts';
 import { boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { unitStatBits } from '../core/info.ts';
-import { unitLayer, cityTiles, footprintOf } from '../core/rules.ts';
+import { unitLayer, cityTiles, footprintOf, unitDisplayName } from '../core/rules.ts';
 import { unitActivity } from './tactical-marks.ts';
 import type { BoardUi } from './board.ts';
 import { stackRank, layerName } from './unit-stack.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
+import { paintFloorDrops } from './floor-drop-art.ts';
 
 interface Layers {
   grid: HTMLElement;
@@ -67,6 +68,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
   const skill = new Set(ui.skillThreatTiles);
   const tutorial = new Set(ui.tutorialTiles);
   const marquee = new Set(ui.marqueeTiles);
+  const searched = new Set(ui.searchTiles ?? []);
   const spanAt = (node: HTMLElement, x: number, y: number, size: number) => {
     node.dataset.x = String(x);
     node.dataset.y = String(y);
@@ -139,7 +141,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
     // 占地边长写到节点上：CSS 靠它把汉字卡片按占地等比放大（3×3 的海鳗卡片就是 3 倍大）
     node.dataset.footprint = String(fp);
     node.style.setProperty('--fp', String(fp));
-    node.title = `${def.name} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
+    node.title = `${unitDisplayName(state, unit)} · ${layerName(state, unit)} · ${unit.hp}/${def.maxHp} · ${unitStatBits(def).join(' · ')}`;
     const glyph = doc.createElement('span');
     glyph.className = 'unit-glyph';
     glyph.textContent = def.short;
@@ -173,21 +175,36 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       'tile', kind ? 't-' + kind : 'unknown', bridgeCls, out ? 'out' : '', memory ? 'remembered' : '',
       owner ? 'own-' + owner : '', reach.has(i) ? 'reach' : '', threat.has(i) && !reach.has(i) ? 'threat' : '',
       aim.has(i) ? 'aim' : '', place.has(i) ? 'placeable' : '', skill.has(i) ? 'skill-threat' : '',
-      tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '',
+      tutorial.has(i) ? 'tut-ring' : '', marquee.has(i) ? 'god-sel' : '', searched.has(i) ? 'search-ring' : '',
     ].filter(Boolean).join(' ');
     const income = ui.incomeHints?.get(i)?.gold ?? 0;
     const mine = state.mineSites?.some(m => m.y * w + m.x === i);
-    /* 2026-12-21：普通对局也要标出格子上的地上物品（兜底 = 黄圈数字，和斜俯视棋盘同一套） */
-    const dropCount = out ? 0 : (state.drops ?? []).filter((d) => (d.board ?? 'earth') === view.board && d.x === (i % w) && d.y === Math.floor(i / w) && (d.fromType.startsWith('item:') || state.lootOwner !== undefined)).length;
+    /* 普通对局也要标出格子上的地上物品。2026-12-29 起和斜俯视棋盘共用一套「落地物品美术框架」
+     * （ui/floor-drop-art.ts）：≤3 件散开画小图、>3 件垃圾堆 + 前 3 个图标，没真美术就画占位符布袋。
+     * 平面棋盘用一小块 <canvas> 画，尺寸跟着格子走（jsdom 下 getContext 返回 null，退回黄圈数字）。 */
+    const dropItems = out ? [] : (state.drops ?? []).filter((d) => (d.board ?? 'earth') === view.board && d.x === (i % w) && d.y === Math.floor(i / w) && (d.fromType.startsWith('item:') || state.lootOwner !== undefined));
     if (mine || income > 0) {
       const badge = doc.createElement('span');
       badge.className = mine ? 'tile-income tile-mine' : 'tile-income';
       badge.textContent = mine ? (income > 0 ? '矿 +' + income : '金矿') : '+' + income;
       node.replaceChildren(badge);
-    } else if (dropCount > 0) {
+    } else if (dropItems.length > 0) {
       const badge = doc.createElement('span');
-      badge.className = 'tile-drop';
-      badge.textContent = String(dropCount);
+      badge.className = 'tile-drop tile-drop-art';
+      const cell = 44;
+      const canvas = doc.createElement('canvas');
+      canvas.width = cell;
+      canvas.height = cell;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      const c2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+      if (c2d) {
+        if (paintFloorDrops(c2d, cell / 2, cell / 2, cell, dropItems, { window: doc.defaultView ?? undefined })) {
+          badge.appendChild(canvas);
+        }
+      } else {
+        badge.textContent = String(dropItems.length);
+      }
       node.replaceChildren(badge);
     } else if (node.firstChild) {
       node.replaceChildren();

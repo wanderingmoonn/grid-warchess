@@ -22,7 +22,7 @@ import { buildListOf } from '../core/build-list.ts';
 import { unitStatLine } from '../core/info.ts';
 
 import { paintTerrainsFor } from '../core/sandbox.ts';
-import { seatsOf } from '../core/types.ts';
+import { seatsOf, PLAYER_ORDER } from '../core/types.ts';
 import type { GameState, LogEntry, PlayerId, Terrain } from '../core/types.ts';
 import { packOk, packRow, eraChipRow, eraOk } from './packs.ts';
 import { matchRecruit } from './panel.ts';
@@ -76,6 +76,8 @@ export interface GodUi {
   running: boolean;
   /** 打到第几回合（running 时有意义） */
   round: number;
+  /** 正在让 AI 走的是哪一方的席位（工具栏那句「xx阵营AI正在走第 N 回合」用） */
+  runningSeat?: PlayerId;
   /** 上一次打完的结论，空串表示还没打过 */
   result: string;
   /** AI 每步之间的停顿档位（索引到 speedNames） */
@@ -103,6 +105,27 @@ export interface GodUi {
    * 多词按"且"处理。两个界面搜同一个词命中不同的东西，是最难解释的那种不一致。
    */
   query: string;
+  /**
+   * **场上搜索词**（2026-12-24 用户）：在兵种货架里按名字搜场上的单位——命中的单位所在格
+   * 会在棋盘上被框出来（类似攻击框）。和 `query`（筛货架列表）是两件事、两个框。
+   */
+  fieldQuery?: string;
+  /** 场上搜索命中的格子数（0 = 没搜或没命中；给搜索框旁边的计数用） */
+  fieldHits?: number;
+  /**
+   * **物品搜索词**（2026-12-24 用户）：在「细则修改」里按名字搜物品——持有这件物品的单位、
+   * 以及落在地上的这件物品所在格子会被框出来。
+   */
+  itemQuery?: string;
+  /** 物品搜索命中的格子数（0 = 没搜或没命中） */
+  itemHits?: number;
+  /**
+   * **能力搜索词**（2026-12-25 用户）：在「细则修改」里按名字搜场上的能力——带着匹配能力的单位
+   * 所在格会在棋盘上框出来（和场上单位搜索框 / 物品搜索框同一个样子）。
+   */
+  abilityQuery?: string;
+  /** 能力搜索命中的格子数（0 = 没搜或没命中） */
+  abilityHits?: number;
   /**
    * 看谁的视野（2026-12-14 G7）：`'off'` = 全图（关雾），或某一方的席位 id（雾按它算）。
    * 对应 `config.god.fogView`；工具栏「视野」那一组三选。
@@ -134,19 +157,41 @@ export interface GodUi {
    */
   pickedUnit?: { id: string; name: string } | null;
   /**
-   * 当前选中单位背包里的物品（给「物品增删」页签列出来 + 「移除」按钮用）。
+   * 当前选中单位背包里的物品（给「细则修改」页签列出来 + 「移除」按钮用）。
    * 没有选中/没有物品 → 空数组。
    */
-  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number }>;
+  pickedItems?: Array<{ uid: string; id: string; name: string; slot: string; left?: number; active?: boolean; consumable?: boolean }>;
   /**
    * 删一条物品：`data-act="god-item-del"`（`data-uid`）。由 main 调 `removeItem`。
    */
   /** 物品页签要的说明：本局物品按槽位分组（文案由 godItemsHtml 来拼） */
   /**
-   * 「物品增删」页里被收起来的来源组（按物品来源分类、可展开可收起）。
+   * 「细则修改」页里被收起来的来源组（按物品来源分类、可展开可收起）。
    * 键 = 物品的 `owner`（或 `'core'`）。空/不传 = 全展开。
    */
   itemGroupsClosed?: ReadonlySet<string>;
+  /**
+   * 当前选中的**空地**（上帝模式「细则修改」选中空地时改「落地的物品」——
+   * 那一格 `state.drops` 里的 `item:<id>` 条目）。没选单位而有选中格时给。
+   * 不传 = 没选中空地。
+   */
+  pickedTile?: { x: number; y: number; board?: string } | null;
+  /**
+   * 选中空地上落地的物品（和 `pickedItems` 同一个形状：id/name/slot/次数；给面板列出来 +
+   * 「移除」按钮 → `data-act="god-item-remove-drop"` 带 `data-drop-index`）。
+   * 每一条是 `state.drops` 里的一个 `item:` 条目（同一件可以出现多条 = 地上多件）。
+   */
+  pickedDrops?: Array<{ index: number; id: string; name: string; left?: number }>;
+  /**
+   * **地图管理**（2026-12-25 用户）：「世界修改」页里随意增删地图。
+   * 当前这一局的全部图（地球 + 各 `state.boards`），按 id；`name` 给按钮文字。
+   */
+  boards?: Array<{ id: string; name: string; glyph: string; active: boolean }>;
+  /**
+   * 可以「＋」出来的图（按声明/收容包挑的候选）：月球（太空包开了才有）、曲速泡（收容包开了才有）等。
+   * 每一项：`id` = 图 id；`name` = 按钮上的字；`kind` = `'planet' | 'space' | 'extra'`（`extra` = 额外造法，如曲速泡）。
+   */
+  boardAddable?: Array<{ id: string; name: string }>;
 }
 
 const chip = (on: boolean, act: string, label: string, extra = ''): string =>
@@ -174,16 +219,15 @@ export function godBarHtml(ui: GodUi): string {
   const s = ui.state;
 
   if (ui.running) {
+    // 是哪一方的 AI 在走：有席位名就写出来（多阵营局里光说"AI"不知道是谁）
+    const seat = ui.runningSeat ?? s.current;
+    const seatName = s.players[seat]?.name ?? seat;
     return `
       <div class="cmd-head">
         <b>上帝模式</b>
-        <span class="cmd-hint">AI 正在走第 ${ui.round} 回合</span>
+        <span class="cmd-hint">${seatName}阵营AI正在走第 ${ui.round} 回合</span>
       </div>
       <div class="god-group">
-        <div class="god-live">
-          <span class="god-count"><i class="side-dot a"></i>${s.players.A.name} ${countUnits(s, 'A')}</span>
-          <span class="god-count"><i class="side-dot b"></i>${s.players.B.name} ${countUnits(s, 'B')}</span>
-        </div>
         ${ui.speedNames
           .map((n, i) => chip(ui.speed === i, 'god-speed', n, `data-speed="${i}"`))
           .join('')}
@@ -415,9 +459,33 @@ function godSearchBox(q: string, shown: number, total: number): string {
 }
 
 /**
+ * 场上搜索框（2026-12-24 用户）：输入名字 → 把场上匹配到的单位所在格框出来
+ * （货架页用 `god-field-search`，细则修改页用 `god-item-search`）。
+ *
+ * 输入法组字保护和货架搜索框共用（`main.ts` 的 `SEARCH_ACTS` 里登记）。
+ * 值用 `ui.fieldQuery ?? ''` 回填，重绘后字还在。
+ */
+function godFieldSearchBox(act: string, q: string, hits: number, placeholder: string): string {
+  const qq = q ?? '';
+  const count = qq ? `${hits} 格` : '';
+  return `<div class="recruit-search">
+    <input
+      type="search"
+      class="recruit-search-input"
+      data-act="${act}"
+      value="${escapeHtml(qq)}"
+      placeholder="${escapeHtml(placeholder)}"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <span class="recruit-search-count">${count}</span>
+  </div>`;
+}
+
+/**
  * 货架页：**只有兵种货架**（2026-12-14 G4 收尾）。
  *
- * 属性卡 / 战报在「战场概览」那一页；「场上」挪去 `godFieldHtml`。
+ * 属性卡 / 战报在「战场概览」那一页；「场上」挪进「世界修改」页的阵营管理卡。
  */
 export function godShelfHtml(ui: GodUi): string {
   const s = ui.state;
@@ -513,7 +581,7 @@ export function godShelfHtml(ui: GodUi): string {
    * 以前这张卡里还塞着「手上这支兵」（属性卡）、「战报」、「场上」——
    * 那是"侧栏被货架整块替换"时代的旧 UI。现在侧栏有「战场概览」那一页，
    * 属性卡 / 战报都在那边；货架这一页只回答"还能摆什么"。
-   * 「场上」挪去 `godFieldHtml`（画在战场概览里）。
+   * 「场上」挪进世界修改页的阵营管理卡（`godSeatManageHtml`）。
    */
   return ui.running
     ? `<div class="card">
@@ -526,6 +594,7 @@ export function godShelfHtml(ui: GodUi): string {
          ${packRow(shelfDefs, ui.pack, 'god-pack')}
          ${eraChipRow(shelfDefs, ui.era, 'god-era')}
          ${godSearchBox(ui.query, pool.length, shelfDefs.length)}
+         ${godFieldSearchBox('god-field-search', ui.fieldQuery ?? '', ui.fieldHits ?? 0, '搜场上单位：名字（命中会在棋盘上框出来）')}
          <div class="god-shelf">${
            groups ||
            `<div class="hint">${
@@ -538,25 +607,94 @@ export function godShelfHtml(ui: GodUi): string {
 }
 
 /**
- * 「场上」卡（2026-12-14 G4 收尾）：两边各几个兵/几座城 + 撤走部队。
+ * **阵营管理卡**（上帝模式「世界修改」页的第一张卡）。
  *
- * 从旧的 `godShelfHtml` 里拆出来——它原来跟着货架一起画，现在货架页只放货架，
- * 这张卡归「战场概览」。
+ * 原来「场上」那张卡（兵数 / 撤走部队）挂在**普通面板**里（只在 `godTop === 'normal'`
+ * 时出现），而且写死只有红蓝两家——三家四家局、上帝模式加出来的
+ * 第三家之后，那两家之外的阵营根本看不到、也点不到「撤走部队」。用户 2026-12-23：
+ * 「或许应该在上帝面板的『世界修改』页签下放阵营管理，可以撤走部队、删除阵营、增加阵营」。
+ *
+ * 这张卡做四件事（都在上帝模式里、都是沙盒直改）：
+ *   1. 列出**当前在场的所有阵营**（`seatsOf(s)`，几家就列几行）：名字 + 兵/城数；
+ *   2. 每行「撤走部队」（`god-clear`，和原来一样：只清兵，城留着）；
+ *   3. 每行「删除阵营」（`god-seat-remove`：清兵 + 清城 + 从 `s.seats` 摘掉，至少留两家）；
+ *   4. 底部「增加阵营」（`god-seat-add`：用 `addSeatForGod` 取一个空座位 id，默认真人）。
+ *
+ * （2026-12-24 去掉「改归属」按钮 `god-seat-shift`：有 bug 而且很少用得上，作者要求直接去掉。）
+ *
+ * 删除阵营/增加阵营都走 `core/sandbox.ts` 的纯函数（`removeSeatWithThings` / `addSeatForGod`），
+ * 界面只负责点按钮。
  */
-export function godFieldHtml(ui: GodUi): string {
+/** 席位圆点的 inline 颜色：席位自己带 `color`（如烤面包机 `#c98a45`）就用它，没有就空串（走老 class 色） */
+function seatDotStyle(s: GameState, p: PlayerId): string {
+  const c = s.seats?.find((x) => x.id === p)?.color;
+  return typeof c === 'string' && c.length > 0 ? ` style="background:${escapeHtml(c)}"` : '';
+}
+
+function godSeatManageHtml(ui: GodUi): string {
   const s = ui.state;
-  const side = (p: PlayerId) => `
-    <div class="god-side-row">
-      <span class="vs-dot ${p.toLowerCase()}"></span>
-      <b>${s.players[p].name}</b>
+  const seats = seatsOf(s);
+  const canRemove = seats.length > 2;
+  const rows = seats
+    .map(
+      (p) => `
+    <div class="god-side-row god-seat-row" data-seat-row="${p}">
+      <span class="vs-dot ${p.toLowerCase()}"${seatDotStyle(s, p)}></span>
+      <b>${escapeHtml(s.players[p]?.name ?? p)}</b>
       <span class="hint" data-god-count="${p}">${godSideCountText(s, p)}</span>
-      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}">撤走部队</button>
-    </div>`;
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-clear" data-side="${p}" title="只清走这一家的兵，城还留着">撤走部队</button>
+      <button class="btn btn-sm btn-quiet-danger" data-act="god-seat-remove" data-side="${p}"
+        ${canRemove ? '' : 'disabled'} title="${canRemove ? '清走这一家的兵和城，并把它从阵营表里删掉' : '场上至少要留两家阵营'}">删除阵营</button>
+    </div>`,
+    )
+    .join('');
+  const full = seats.length >= PLAYER_ORDER.length;
   return `
-    <div class="card">
-      <div class="card-title">场上</div>
-      ${side('A')}
-      ${side('B')}
+    <div class="card god-seat-manage">
+      <div class="card-title">阵营管理</div>
+      <div class="hint">场上有几家就列几家。删除阵营 = 清走它的兵和城再摘掉这个席位（至少留两家）。</div>
+      <div class="god-seat-list">${rows}</div>
+      <div class="chip-row" style="margin-top:6px">
+        <button class="btn btn-sm" data-act="god-seat-add" data-side="next" ${full ? 'disabled' : ''}
+          title="${full ? 'A~F 六个座位 id 都被占用了' : '给这一局加一家（取一个空座位 id，默认真人操控）'}">增加阵营</button>
+      </div>
+    </div>`;
+}
+
+/**
+ * **地图管理**（2026-12-25 用户：「上帝模式加一个功能，在世界修改标签页里面，能够随意增加减少地图」）。
+ *
+ * 两段：
+ *   · 当前这一局的全部图：每行一个图（字 + 名字），非地球的行带「删除」按钮（`god-map-del`）；
+ *     点名字那一行（`god-map-go`）切过去看。
+ *   · 可「＋」的图（`god-map-add`）：按已开的扩展 / 收容包挑出来（月球 = 太空包声明；
+ *     曲速泡 = 收容包异空间）——以前地图列表角落里那个「＋ 月球」挪到了这里，并且统一成这一张卡。
+ */
+function godMapManageHtml(ui: GodUi): string {
+  const boards = ui.boards ?? [];
+  const addable = ui.boardAddable ?? [];
+  const rows = boards
+    .map((b) => {
+      const go = `<button class="btn btn-sm${b.active ? ' active' : ''}" data-act="god-map-go" data-board-id="${escapeHtml(b.id)}" title="${b.active ? '正在看这张图' : '切到这张图'}">${escapeHtml(b.glyph)} ${escapeHtml(b.name)}</button>`;
+      const del =
+        b.id === 'earth'
+          ? '<span class="hint">地球不能删</span>'
+          : `<button class="btn btn-sm" data-act="god-map-del" data-board-id="${escapeHtml(b.id)}" title="删掉这张图（图上的单位一起删）">删除</button>`;
+      return `<div class="chip-row" style="margin-top:4px">${go}${del}</div>`;
+    })
+    .join('');
+  const adds = addable
+    .map(
+      (a) =>
+        `<button class="chip" data-act="god-map-add" data-board-id="${escapeHtml(a.id)}" title="加一张「${escapeHtml(a.name)}」">＋ ${escapeHtml(a.name)}</button>`,
+    )
+    .join('');
+  return `
+    <div class="card god-map-manage">
+      <div class="card-title">地图</div>
+      <div class="hint">随便增删这一局的图。删图会把图上的人和东西一起删掉。</div>
+      <div class="god-map-list">${rows}</div>
+      ${addable.length > 0 ? `<div class="chip-row" style="margin-top:6px">${adds}</div>` : '<div class="hint" style="margin-top:6px">没有能加的地图（要有在地图声明里的包或收容物，比如太空包的月球、收容包的曲速泡）</div>'}
     </div>`;
 }
 
@@ -584,6 +722,18 @@ export function godWorldHtml(ui: GodUi): string {
   const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
 
   return `
+    ${godSeatManageHtml(ui)}
+
+    ${godMapManageHtml(ui)}
+
+    <div class="card god-exp-card">
+      <div class="card-title">扩展包</div>
+      <div class="hint">对局中途开 / 关世界规则（含子条目）。点按钮弹出扩展包修改窗口。</div>
+      <div class="chip-row" style="margin-top:6px">
+        <button class="btn btn-sm" data-act="god-exp-edit" title="打开扩展包修改窗口：勾选 / 取消本局启用的扩展包和子条目">修改扩展包…</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-title">地形</div>
       <div class="chip-row god-world-terrains">${terrains}</div>
@@ -611,17 +761,7 @@ export function godWorldHtml(ui: GodUi): string {
 
 
 /**
- * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
- *
- * 三段：
- *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
- *   2. 本局 `state.itemTable` 的全部物品（按槽位分组，每件「＋塞入」按钮 → `god-item`）；
- *   3. 没选中时提示"先在棋盘上选中一个单位"。
- *
- * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
- */
-/**
- * 「物品增删」页签：上帝模式塞物品的功能从工具栏搬到这儿。
+ * 「细则修改」页签（2026-12-25 由「物品增删」改名；见 `ui/ability-edit.ts` 的能力管理弹窗）。
  *
  * 三段：
  *   1. 选中单位 + 它现在的背包（每件一行「移除」按钮 → `god-item-del`，`data-uid`）；
@@ -633,13 +773,28 @@ export function godWorldHtml(ui: GodUi): string {
  * 折叠状态放在 `GodUi.itemGroupsClosed`（main 记着，面板每帧重建也不丢）。
  * 塞的逻辑仍是 `sandbox.placeItem`（免费、不算槽位上限、槽位类型仍认）；移除 = `items.removeItem`。
  */
+/**
+ * 「细则修改」页顶部：**能力管理**（2026-12-25 用户；当天下午改成弹窗版）。
+ *
+ * 选中单位时（`ui.pickedUnit` 有值）才出现一颗按钮「能力管理…」（`data-act="god-ability-edit"`）：
+ * 点它打开能力管理弹窗（`ui/ability-edit.ts` 的 `openAbilityEdit`，勾选先改草稿、点「完成」才生效）。
+ * 没选中单位 → 什么都不画（原有物品模板照旧）。
+ */
+function godAbilityBlock(ui: GodUi): string {
+  if (!ui.pickedUnit) return '';
+  return `<div class="god-group">
+      <span class="god-label">能力<span class="hint">（${escapeHtml(ui.pickedUnit.name)}）</span></span>
+      <button class="chip" data-act="god-ability-edit" title="打开能力管理窗口：给这个单位加能力、删能力（点「完成」才生效）">能力管理…</button>
+    </div>`;
+}
+
 export function godItemsHtml(ui: GodUi): string {
   const s = ui.state;
-  /* 验收探针（hidden 物品）不该出现在上帝模式「物品增删」面板里 */
+  /* hidden 的测试物品（`ItemDef.hidden`）不该出现在上帝模式「细则修改」面板里 */
   const items = Object.values(s.itemTable ?? {}).filter((d) => d.hidden !== true);
   if (items.length === 0) {
     return `<div class="card">
-      <div class="card-title">物品增删</div>
+      <div class="card-title">细则修改</div>
       <div class="hint">这一局启用的扩展没有物品。</div>
     </div>`;
   }
@@ -647,6 +802,8 @@ export function godItemsHtml(ui: GodUi): string {
   const pickedFull = picked ? s.units.find((x) => x.id === picked.id && x.hp > 0) : undefined;
   const pickedArmor = !!(pickedFull && s.unitTypes[pickedFull.type]?.armorFrame);
   const mine = ui.pickedItems ?? [];
+  const pickedTile = ui.pickedTile ?? null;
+  const pickedDrops = ui.pickedDrops ?? [];
   const closed = ui.itemGroupsClosed ?? new Set<string>();
   const GOD_SLOT_CHAR: Record<string, string> = { main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
   /* 按来源（owner）分组：core 排最前，其余按扩展名排序 */
@@ -663,13 +820,36 @@ export function godItemsHtml(ui: GodUi): string {
     if (b === 'core') return 1;
     return srcLabel(a).localeCompare(srcLabel(b), 'zh');
   });
+  /*
+   * 细则修改不只看单位背包——**点空地时改的是「落地的物品」**：
+   * 选中空地（没有选中单位）→ 本格 `state.drops` 里的 `item:` 掉落列出来、每件「移除」；
+   * 下面「塞物品」的按钮落到这一格（`data-act="god-drop-item"`）。
+   * 选中单位 → 还是原来的「背包」；两者都没选 → 提示。
+   */
+  const tileHead = pickedTile
+    ? `<div class="god-group">
+         <span class="god-label">选中格子（${pickedTile.x}, ${pickedTile.y}）的落地物品</span>
+         ${
+           pickedDrops.length === 0
+             ? `<div class="hint">这一格地上没有物品。</div>`
+             : `<div class="chip-row">${pickedDrops
+                 .map(
+                   (d) =>
+                     `<span class="chip god-item-chip">${escapeHtml(d.name)}${
+                       d.left !== undefined ? ` ×${d.left}` : ''
+                     }<button class="btn btn-xs" data-act="god-item-remove-drop" data-drop-index="${d.index}" title="从这一格地上移除">移除</button></span>`,
+                 )
+                 .join('')}</div>`
+         }
+       </div>`
+    : '';
   const armorShortcut = pickedArmor
     ? `<div class="hint" style="margin:6px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
          <span>装甲素体可直接按 6 类插槽免费装拆模块</span>
          <button type="button" class="btn btn-xs" data-act="god-open-armor">打开插槽装配 →</button>
        </div>`
     : '';
-  const head = picked
+  const unitHead = picked
     ? `<div class="god-group">
          <span class="god-label">当前单位<span class="hint">（${escapeHtml(picked.name)}）</span></span>
          ${armorShortcut}
@@ -681,12 +861,18 @@ export function godItemsHtml(ui: GodUi): string {
                    (it) =>
                      `<span class="chip god-item-chip" title="${escapeHtml(it.slot)}">${escapeHtml(it.name)}${
                        it.left !== undefined ? ` ×${it.left}` : ''
-                     }<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
+                     }${it.active ? `<button class="btn btn-xs" data-act="unit-action" data-id="${escapeHtml(picked.id)}" data-action="use:${escapeHtml(it.uid)}" title="使用这件物品（和背包页的「使用」同一个动作）">${it.consumable ? '使用' : '启用'}</button>` : ''}<button class="btn btn-xs" data-act="god-item-del" data-uid="${escapeHtml(it.uid)}" title="从背包移除">移除</button></span>`,
                  )
                  .join('')}</div>`
          }
        </div>`
-    : `<div class="hint">先在棋盘上点选一个单位，再给它塞物品。</div>`;
+    : '';
+  const head = picked ? unitHead : pickedTile ? tileHead : `<div class="hint">先在棋盘上点选一个单位（塞进背包）或点一格空地（放到地上）。</div>`;
+  /* 选中单位 → 塞进背包（god-item）；选中空地 → 放到地上（god-drop-item，带格坐标） */
+  const canPlace = !!picked || !!pickedTile;
+  const placeLabel = pickedTile && !picked
+    ? `放到地上（${pickedTile.x}, ${pickedTile.y}）`
+    : '塞进背包';
   const groupHtml = ordered.map((key) => {
     const list = groups.get(key)!;
     const isClosed = closed.has(key);
@@ -696,19 +882,34 @@ export function godItemsHtml(ui: GodUi): string {
         ${list
           .map((d) => {
             const tag = GOD_SLOT_CHAR[d.slot] ? `[${GOD_SLOT_CHAR[d.slot]}] ` : '';
-            return `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
-              picked ? '' : ' disabled'
+            if (picked) {
+              return `<button class="chip" data-act="god-item" data-item="${escapeHtml(d.id)}" title="${escapeHtml(d.summary)}"${
+                canPlace ? '' : ' disabled'
+              }>＋${tag}${escapeHtml(d.name)}</button>`;
+            }
+            const x = pickedTile?.x ?? 0;
+            const y = pickedTile?.y ?? 0;
+            return `<button class="chip" data-act="god-drop-item" data-item="${escapeHtml(d.id)}" data-x="${x}" data-y="${y}" title="${escapeHtml(d.summary)}"${
+              canPlace ? '' : ' disabled'
             }>＋${tag}${escapeHtml(d.name)}</button>`;
           })
           .join('')}
       </div>
     </details>`;
   }).join('');
+  const placeHint = picked
+    ? '免费、不算槽位上限'
+    : pickedTile
+      ? '放到这一格上'
+      : '免费、不算槽位上限';
   return `<div class="card">
-      <div class="card-title">物品增删</div>
+      <div class="card-title">细则修改</div>
+      ${godAbilityBlock(ui)}
+      ${godFieldSearchBox('god-ability-search', ui.abilityQuery ?? '', ui.abilityHits ?? 0, '搜场上能力：名字（带着它的单位所在格会在棋盘上框出来）')}
+      ${godFieldSearchBox('god-item-search', ui.itemQuery ?? '', ui.itemHits ?? 0, '搜物品：名字（持有者 / 掉在地上所在格会在棋盘上框出来）')}
       ${head}
       <div class="god-group">
-        <span class="god-label">塞物品<span class="hint">（免费、不算槽位上限 · 按来源分组，点标题收起/展开）</span></span>
+        <span class="god-label">${placeLabel}<span class="hint">（${placeHint}）</span></span>
         ${groupHtml}
       </div>
     </div>`;

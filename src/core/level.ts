@@ -293,6 +293,25 @@ export type LevelDo =
   /** 刷兵：不看钱、不看产线，只看"这一格站不站得住"*/
   | { kind: 'spawn'; owner: PlayerId; units: DeployUnit[] }
   /**
+   * **往战报卡的「关键一步」里写一条**（2026-12-27 用户：关键一步要能外部修改内容）。
+   *
+   * 战报卡的三条步骤默认是自动推断的（开场、破城、定局）。作者想让某件事上卡
+   * （比如"拿到世界上最锋利的法棍"），就在对应事件里加 `{ kind: 'claim', key: 'baguette', text: '…' }`。
+   * 同一个 `key` 一局只记第一次；记在 `state.levelState.claim`（AI 试走也走同一套，放外面会被演练改乱）。
+   * 战报卡优先用它、没有再用破城那套自动推断。
+   */
+  | { kind: 'claim'; key: string; text: string }
+  /**
+   * **把物品摆到地上**（2026-12-27 用户：关卡放物品做成通用动作，不要每关写特例）。
+   *
+   * 和 `spawn` 对称：不归谁所有、不看钱，只看坐标；落到 `state.drops`（`item:<id>`），
+   * 谁走过去谁就能捡（普通对局已有拾取入口）。`items` 的 id 必须是已知物品
+   * （`itemDefOf` 查得到；查不到校验直接报错）。
+   *
+   * 典型用法：开局在地上摆一把法棍、几瓶药；事件里定时"补给到了"。
+   */
+  | { kind: 'drop'; items: Array<{ id: string; x: number; y: number }> }
+  /**
    * **只进战报，不挡屏**（2026-12-06，取代原来的 `say`）。
    *
    * 用它的情况：这一句"看到更好、错过也不影响"——
@@ -551,7 +570,7 @@ export type LevelTerrain = Exclude<Terrain, 'city' | 'void' | 'bridge'>;
  */
 export const LEVEL_TERRAINS: readonly LevelTerrain[] = (
   Object.values(TERRAIN_DEFS)
-    .filter((d) => d.hidden !== true) /* 2026-12-21：验收探针地形（hidden）不进关卡编辑器的地形下拉 */
+    .filter((d) => d.hidden !== true) /* hidden 的测试地形不进关卡编辑器的地形下拉 */
     .map((d) => d.id)
 ).filter((t) => t !== 'city' && t !== 'void' && t !== 'bridge');
 
@@ -4102,6 +4121,48 @@ function normalizeDo(
     const units = normUnits(a.units, `事件「${id}」刷的兵`, map, new Set(), errors);
     if (units.length === 0) return undefined;
     return { kind: 'spawn', owner, units };
+  }
+
+  if (kind === 'claim') {
+    const ckey = typeof a.key === 'string' ? a.key.trim() : '';
+    const text = typeof a.text === 'string' ? a.text.trim() : '';
+    if (!ckey) {
+      errors.push(`事件「${id}」的 claim 要写 key（同 key 只记第一次）`);
+      return undefined;
+    }
+    if (!text) {
+      errors.push(`事件「${id}」的 claim 要写 text（写进战报的关键一步）`);
+      return undefined;
+    }
+    if (text.length > 40) {
+      errors.push(`事件「${id}」的 claim 文案太长（最多 40 字，卡面一行放得下）`);
+      return undefined;
+    }
+    return { kind: 'claim', key: ckey, text };
+  }
+
+  if (kind === 'drop') {
+    if (!Array.isArray(a.items) || a.items.length === 0) {
+      errors.push(`事件「${id}」的 drop 要写 items（[{id, x, y}, …]）`);
+      return undefined;
+    }
+    const out: Array<{ id: string; x: number; y: number }> = [];
+    for (const raw of a.items as unknown[]) {
+      const it = (raw ?? {}) as Record<string, unknown>;
+      const iid = typeof it.id === 'string' ? it.id.trim() : '';
+      if (!iid || !itemDefOf(iid)) {
+        errors.push(`事件「${id}」的 drop 写了一个不认识的物品「${String(it.id)}」`);
+        return undefined;
+      }
+      const x = Number(it.x);
+      const y = Number(it.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= map.w || y >= map.h) {
+        errors.push(`事件「${id}」的 drop 物品「${iid}」坐标 (${String(it.x)}, ${String(it.y)}) 在棋盘外`);
+        return undefined;
+      }
+      out.push({ id: iid, x, y });
+    }
+    return { kind: 'drop', items: out };
   }
 
   /*

@@ -14,14 +14,20 @@ export function built(type: string, cell: string): DeployUnit {
   return { ...place(type, cell), built: true };
 }
 
-/** 两方、红先。用第几次轮到玩家描述，避免把“回合”误读为双方各动一次。 */
+/**
+ * 两方、红先。用第几次轮到玩家描述，避免把“回合”误读为双方各动一次。
+ *
+ * 2026-12-29 合并冲突：main 写的是旧口径 `maxTurns`（按行动序号，2×round−1），
+ * 本分支 12-27 已按用户要求改成 `maxRounds`（按「轮」，双方各动一次算一轮）。
+ * 原来「第 round 轮我方回合内」= 行动序号 2*round−1，正好就是第 round 轮
+ * （state.round = ceil((turn+1)/2) 口径下 round 内结束），所以 max = round。
+ */
 export function deadline(id: string, title: string, round: number): LevelChallenge {
-  const max = 2 * round - 1;
   return {
     id, title,
-    desc: `最迟在第 ${round} 轮我方回合内取胜（总回合 ${max}）。`,
+    desc: `最迟在第 ${round} 轮我方回合内取胜。`,
     hint: `第 ${round} 轮内获胜`,
-    check: { kind: 'maxTurns', max },
+    check: { kind: 'maxRounds', max: round },
   };
 }
 

@@ -15,10 +15,11 @@ import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
-import { bridgeAt, migrateBridges } from './bridges.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
-import { cityTiles, isHiddenFrom, visibleTilesOn, visionOf } from './rules.ts';
+import { cityTiles, isHiddenFrom, unitHeightOf, visibleTilesOn, visionOf } from './rules.ts';
+import { terrainHeightOf } from './terrain-defs.ts';
 import { isAirborneUnit } from './height-terrain.ts';
 import { terrainBlocksSight } from './sight.ts';
 import type { BoardId, City, GameState, KnownCity, KnownUnit, PlayerId, Terrain, Unit } from './types.ts';
@@ -215,6 +216,31 @@ export function playerView(
   const scoped = focus && !reveal && (s.fog || clipByVision)
     ? { ...cloneSrc, aiFocus: focus[p] ? { [p]: focus[p] } : {} } : cloneSrc;
   const cloned = migrateRuins(migrateBridges(structuredClone(scoped)));
+
+  /*
+   * 「反侦察」地形伪装：扩展的 `hideTerrain` 钩子可以让某一格在
+   * **这个视角下看起来是另一种地形**（真身 `tile.terrain` 不动，规则/移动/可见性照旧）。
+   *   · 只在 `reveal === false`（玩家 / AI 视角）时问——上帝关雾的全图视角（reveal=true）
+   *     看到的是真身；
+   *   · 装问的是 `cloned`（下发的那一份），不是原 state；所以只影响"看到的"。
+   * 第一个用户：螺旋路（玩家看是平原）。
+   */
+  if (!reveal) {
+    const hideExps = activeExpansions(s);
+    for (const id of boardIds(s)) {
+      const cb = boardOf(cloned, id);
+      for (let i = 0; i < cb.tiles.length; i++) {
+        const tile = cb.tiles[i];
+        if (!tile) continue;
+        for (const e of hideExps) {
+          const h = e.hooks.hideTerrain;
+          if (!h) continue;
+          const seen = h({ state: s, board: id, x: i % cb.w, y: Math.floor(i / cb.w), terrain: tile.terrain, viewer: p });
+          if (seen && seen !== tile.terrain) tile.terrain = seen;
+        }
+      }
+    }
+  }
 
   /*
    * 隐藏信息：有些"底牌"和视野无关，是设计上就不给对面看的。
@@ -427,13 +453,15 @@ export function visibleTilesForUnit(s: GameState, u: Unit): Set<number> {
   const r = visionOf(s, u);
   const unblocked = (s.unitTypes[u.type]?.abilities ?? []).includes('super-sense');
   const airborne = isAirborneUnit(s, u);
+  // 这个单位自己的高度修正（unitHeightOf − 脚下地形高度）
+  const obsDelta = unitHeightOf(s, u) - terrainHeightOf(surfaceTerrain(board.tiles[u.y * board.w + u.x]) ?? 'plain');
   for (let dy = -r; dy <= r; dy++) {
     for (let dx = -r; dx <= r; dx++) {
       if (Math.abs(dx) + Math.abs(dy) > r) continue; // 曼哈顿圆（和 inVisionRange 同口径？先按曼哈顿）
       const x = u.x + dx;
       const y = u.y + dy;
       if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
-      if (!airborne && !unblocked && terrainBlocksSight(s, id, u.x, u.y, x, y)) continue;
+      if (!airborne && !unblocked && terrainBlocksSight(s, id, u.x, u.y, x, y, obsDelta)) continue;
       out.add(y * board.w + x);
     }
   }

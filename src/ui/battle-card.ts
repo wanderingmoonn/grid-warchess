@@ -86,13 +86,15 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   g.fillText(head, pad, 90);
 
   /*
-   * 破城回合：卡面上最想被看到的那一个，所以给最大字号。
+   * 破城轮数：卡面上最想被看到的那一个，所以给最大字号。
    *
    * 三档要分清，别图省事合成一档：
    *   · 有胜负、破过城 → 大号数字（赢了写「破城」，输了写「对方破城」，
    *     因为那座城未必是我的——对方可能先拿了中立城，写「被破城」会撒谎）；
-   *   · 有胜负、没破城 → 这局赢法不是攻城，写"撑到第几回合"；
-   *   · 平局 → 没有"破城回合"这回事，只写打了多久。
+   *   · 有胜负、没破城 → 这局赢法不是攻城，写"撑到第几轮"；
+   *   · 平局 → 没有"破城轮数"这回事，只写打了多久。
+   * 2026-12-27 用户：卡面上写「轮」不写「回合」——回合数和顶栏的轮数对不上
+   * （两家局里 `turn` 一轮涨两下）。
    * 之前把平局也塞进第二档，`by` 会退化成"我"，卡上就出现了"对方破城"配着
    * 我自己那一刀——同一张卡自相矛盾。
    */
@@ -100,7 +102,8 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   if (bigTurn !== null) {
     g.fillStyle = d.iWon ? '#b8433a' : '#6b7280';
     g.font = '800 64px system-ui, "Microsoft YaHei", sans-serif';
-    const num = typeof bigTurn === 'string' ? bigTurn : `第${bigTurn}回合`;
+    /* 轮数口径（12-27 用户）：数字写「第 N 轮」；main 的战役 time（字符串）原样显示 */
+    const num = typeof bigTurn === 'string' ? bigTurn : `第${bigTurn}轮`;
     const wNum = Math.min(g.measureText(num).width, W - 2 * pad - 110);
     g.fillText(num, pad, 146, wNum);
     g.fillStyle = '#9a9287';
@@ -109,7 +112,7 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
   } else {
     g.fillStyle = '#6b6459';
     g.font = '600 22px system-ui, "Microsoft YaHei", sans-serif';
-    const result = d.time ?? (d.winner ? `第 ${d.turns} 回合${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 回合，没分出胜负`);
+    const result = d.time ?? (d.winner ? `第 ${d.turns} 轮${d.iWon ? '取胜' : '失利'}` : `打了 ${d.turns} 轮，没分出胜负`);
     g.fillText(result, pad, 160, W - 2 * pad);
   }
 
@@ -185,26 +188,9 @@ export function drawBattleCard(d: BattleCardData, doc: Document): HTMLCanvasElem
     });
   }
 
-  // 页脚：双方比分 + 种子
+  // 页脚：种子 / 版本（2026-12-27 用户：不再印各阵营多少兵多少城那行——卡面只留关键信息）
   g.fillStyle = '#9a9287';
   g.font = '500 14px system-ui, "Microsoft YaHei", sans-serif';
-  /*
-   * 两边的比数之间要有**看得见的分隔**。
-   *
-   * 原来只用一个全角空格，两人局读起来是"我 9 兵 / 时代 5　电脑·高级 3 兵 / 时代 4"——
-   * 扫一眼会以为是一整串。竖线是卡面上最便宜的分界，不比加行高更占地方。
-   * 玩家名是自己起的，四人局四条拼起来能长到溢出，所以量着缩，别让字顶出卡片。
-   */
-  g.fillText(
-    fitText(
-      g,
-      d.sides.map((x, i) => `${x.name}${i && d.limitedView ? '（可见）' : ''} ${x.units} 兵 / ${x.cities} 城` +
-        (x.era ? ' / 时代 ' + x.era : '')).join('　|　'),
-      innerW,
-    ),
-    pad,
-    cardH - 90,
-  );
   g.fillText(fitText(g, `${d.campaignRule ? d.campaignRule + ' · ' : ''}${d.board} · 种子 ${d.seed} · v${d.build}`, innerW), pad, cardH - 66);
 
   return canvas;
@@ -325,7 +311,7 @@ export function openBattleCard(
       ${celebHtml}
       ${data.limitedView ? '<p class="bc-visibility">战场记录仅显示当时可见的敌情。</p>' : ''}
       ${data.moments?.length ? `<section class="bc-moments" aria-label="关键一手">
-        <div class="bc-moments-head"><b>关键一手</b><small>轮次 · 行动方 · 复盘步数</small></div>
+        <div class="bc-moments-head"><b>关键一手</b><small>轮次（双方各行动一次算一轮） · 行动方 · 复盘步数</small></div>
         <div class="bc-entries">${data.moments.map(e => `
           <div class="bc-event event-${e.kind}">
             <span class="bc-event-turn">${e.time ? esc(e.time).replace(' · ', '<br>') : `第 ${e.round} 轮`}<small>第 ${e.step} 步</small></span>

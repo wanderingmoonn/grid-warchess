@@ -25,6 +25,7 @@ import { stackRank, layerName, chooseStackTarget } from '../ui/unit-stack.ts';
 import { earthW, earthH } from '../core/query.ts';
 import { aiEngines } from '../core/ai-loader.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey, aiProgressFingerprint, aiStallGuard } from '../core/ai-meta.ts';
+import { aiNextCheckedAction } from '../core/ai-action.ts';
 import type { AiBudget } from '../core/ai-meta.ts';
 import { EARTH } from '../core/board.ts';
 import { eggPlacement } from '../ui/egg-placement.ts';
@@ -53,7 +54,7 @@ import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
 import { resetMatchBgm, syncBgmForState } from '../ui/bgm.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
 import { manualBooks, openManualChooser } from '../ui/books.ts';
-import { loadManualDev } from '../ui/manual-dev.ts';
+import { manualToolsAvailable } from '../ui/manual-dev.ts';
 import { openFeedbackPanel } from '../ui/feedback.ts';
 import { uiIcon } from '../ui/icons.ts';
 import type { BoardUi } from '../ui/board.ts';
@@ -377,7 +378,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       onAction: (action) => {
         if (action === 'manual') {
           const books = manualBooks(state.config.expansionIds);
-          const dev = loadManualDev(window);
+          const dev = manualToolsAvailable(window);
           if (books.length === 1) {
             const b = books[0]!;
             window.open(`./${dev && b.devFile ? b.devFile : b.file}`, '_blank', 'noopener');
@@ -592,7 +593,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
    * 城市生产/联机/回放那些字段根本不传，面板自己就不会画。
    */
   /**
-   * 单位侧栏页签（2026-12-21）：战役那边有「基础信息｜动作｜背包」三页，肉鸽战斗屏也共用同一份 panel ——
+   * 单位侧栏页签：战役那边有「基础信息｜动作｜背包」三页，肉鸽战斗屏也共用同一份 panel ——
    * 这一份是它自己的页签状态（技能/单位动作在「动作」页，和战役一致）。
    */
   let unitTab: 'base' | 'action' | 'pack' = 'base';
@@ -996,7 +997,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
             await waitWhilePaused();
             if (aiFrozen || skipRequested) break;
             if (disposed || finished || state.current !== seat || outcomeOf(state, init)) break;
-            const action = engine.aiNextAction(state, budget, rejected);
+            const action = aiNextCheckedAction(state, engine, budget, rejected);
             if (!action || action.type === 'END_TURN') break;
             const key = aiActionKey(action);
             const result = applyAction(state, action);

@@ -8,10 +8,11 @@
  *   第 1 条死亡复活在 revive.ts（onUnitKilled）
  */
 import type { ExpansionHooks } from '../../expansions.ts';
+import { sameTeam } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
 import { LIZARD } from './data.ts';
 import { addDmgTaken } from './ai.ts';
-import { splashThresholdOf } from './adapt.ts';
+import { onSplashCountReached } from './adapt.ts';
 import {
   adaptOf,
   flushNextTurnAttacks,
@@ -19,6 +20,7 @@ import {
   onDamagedBySourceType,
   resistMulAgainst,
 } from './adapt.ts';
+import { counterDepthOf, lizardResistCounterId, grantCounter, bumpCounter } from './counter.ts';
 
 /*
  * 2026-12-19：当前有效射程/移动/视野/护甲统一走 `api.effectiveStats`（含地形、光环、
@@ -102,10 +104,22 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
     if (defender.type === LIZARD) dmg = Math.round(dmg * resistMulAgainst(defender, attacker.type));
     return dmg;
   },
+  /* 「xx单位抗性」这条减伤的信息深度：按攻击者兵种报 */
+  damageReduceDepth: ({ attacker, defender }) => {
+    if (defender.type !== LIZARD) return 0;
+    return counterDepthOf(defender, lizardResistCounterId(attacker.type));
+  },
+  /* 这条抗性被「攻击不能减小伤害」无效化了（法棍压过它）→ 无限适应把它的信息深度翻倍 */
+  damageReduceDenied: ({ attacker, defender }) => {
+    if (defender.type !== LIZARD) return;
+    const id = lizardResistCounterId(attacker.type);
+    if (counterDepthOf(defender, id) > 0) bumpCounter(defender, id);
+  },
 
   // ── 带副作用：触发成长 ──
   /**
-   * 第 8 条：每回合开始（当前行动方）数“射程里可攻击的单位数” ≥ ceil(射程面积/4) → 溅射 +1。
+   * 第 8 条：每回合开始（当前行动方）数「视野内可攻击目标数」，
+   * 一旦 > n²（n = 当前溅射半径 + 1）→ 溅射半径长到 n。
    * （纯函数钩子里不能写状态，所以放 onTurnStart。）
    */
   onTurnStart: ({ state, player, api }) => {
@@ -119,26 +133,29 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
       flushNextTurnAttacks(u, state.seatTurn?.[player] ?? 0);
       // 2026-12-18 用户新增：每回合初，射程大于视野时把视野提到射程 + 1
       ensureVisionBeyondRange(state, u, api);
-      const range = effRange(api, state, u);
+      const vision = effVision(api, state, u);
       const myBoard = u.board ?? 'earth';
-      const inRange = state.units.filter(
+      // 视野内可攻击的目标（不分敌我、不含建筑、不含自己）
+      const inVision = state.units.filter(
         (f) => f.id !== u.id && f.hp > 0 && (f.board ?? 'earth') === myBoard &&
-          Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= range &&
+          !sameTeam(state, f.owner, u.owner) &&
+          Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= vision &&
           state.unitTypes[f.type]?.category !== 'building',
       ).length;
-      if (inRange >= splashThresholdOf(range)) {
-        const a = adaptOf(u);
-        a.splashPlus += 1;
-        u.custom = { ...(u.custom ?? {}), 'lizard:adapt': a };
-      }
+      onSplashCountReached(u, inVision);
     }
   },
   onUnitDamaged: ({ state, unit, amount, source, api }) => {
     if (unit.type !== LIZARD || amount <= 0) return;
     // AI 的累计伤害账（打伤害最多的单位）
     if (source) addDmgTaken(unit, source.id, amount);
-    // 第 9 条：被攻击导致掉血 → 对来源兵种抗性 +1
-    if (source) onDamagedBySourceType(unit, source.type);
+    // 第 9 条：被攻击导致掉血 → 对来源兵种抗性 +1；首次获得这条抗性能力（深度 1）
+    if (source) {
+      const had = (adaptOf(unit).resist[source.type] ?? 0) > 0;
+      onDamagedBySourceType(unit, source.type);
+      if (!had) grantCounter(unit, lizardResistCounterId(source.type));
+      else if (counterDepthOf(unit, lizardResistCounterId(source.type)) === 0) grantCounter(unit, lizardResistCounterId(source.type));
+    }
     // 第 2 条：损失血量 > 当前护甲 → 护甲翻倍
     // 2026-12-19：用 effectiveStats（含地形/光环/状态/自己 armorMul）取「当前护甲」，
     // 以前是 round(基础 armor × armorMul)——没算地形光环，和面板显示的护甲对不上。

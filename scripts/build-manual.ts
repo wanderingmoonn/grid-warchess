@@ -35,10 +35,8 @@ import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
 // 修真那一册的正文要从这些地方取数字，一个都不许在文案里手打。
 import {
-  AGING_DEATH_AGE,
   EXP_GROWTH_FLAT,
   LOW_RANK_GROWTH,
-  LIFESPAN_BASE,
   LIFESPAN_PER_RANK,
   MAX_RANK,
   REALMS,
@@ -57,8 +55,6 @@ import {
   DRILL_STOCK_PER_RANK,
   DRILL_CONV_SWORD,
   DRILL_CONV_BLOOD,
-  drillDigestCap,
-  drillStockCap,
   SPIRIT_ARMOR_MUL,
   SPIRIT_ATK_MUL,
   SPIRIT_MOVE_MUL,
@@ -75,7 +71,6 @@ import {
   trueDamageForRank,
 } from '../src/core/cultivation/stats.ts';
 import { SPIRIT_ASCENSION_RANK } from '../src/core/cultivation/identity.ts';
-import { BODY_WARD_BASE, BODY_WARD_TIERS } from '../src/core/cultivation/abilities/body-ward.ts';
 import {
   BLOOD_RITE_RADIUS_BASE,
   BLOOD_RITE_RADIUS_STEP,
@@ -100,7 +95,6 @@ import {
 } from '../src/core/cultivation/skills/index.ts';
 import { SPELLS, researchCostOf } from '../src/core/cultivation/spells.ts';
 import { SPIRIT_HP_BONUS_KEEP } from '../src/core/cultivation/abilities/spirit-ascension.ts';
-import { ANOMALY_MIN_RANK } from '../src/core/cultivation/abilities/anomaly.ts';
 import {
   KILL_AURA_BASE_PCT,
   KILL_AURA_RADIUS,
@@ -160,31 +154,6 @@ import {
 } from '../src/core/cultivation/pills.ts';
 import { MANA_REGEN, manaLimitForRank } from '../src/core/cultivation/mana.ts';
 import {
-  PALM_THUNDER_BASE,
-  PALM_THUNDER_COST,
-  PALM_THUNDER_PER_RANK,
-  PALM_THUNDER_RANGE,
-  PALM_THUNDER_SKILL,
-} from '../src/core/cultivation/skills/bolt.ts';
-import {
-  SPIRIT_BREATH_COST,
-  SPIRIT_BREATH_DRAIN,
-  SPIRIT_BREATH_EXP_PER_RANK,
-  SPIRIT_BREATH_MIN_QI,
-  SPIRIT_BREATH_QI_PER_EXP,
-  SPIRIT_BREATH_SKILL,
-} from '../src/core/cultivation/skills/spirit-breath.ts';
-import {
-  GANG_WIND_BASE,
-  GANG_WIND_COST,
-  GANG_WIND_MIN_RANK,
-  GANG_WIND_PER_RANK,
-  GANG_WIND_RADIUS,
-  GANG_WIND_RANGE,
-  GANG_WIND_RESEARCH_COST,
-  GANG_WIND_SKILL,
-} from '../src/core/cultivation/skills/blast.ts';
-import {
   SPRING_FLOOR_HEAL,
   SPRING_HEAL_RATIO,
   SPRING_HP_PER_STONE,
@@ -235,7 +204,7 @@ const TERRAIN_TABLE: Array<{ id: string; name: string; cost: string; def: string
 
 /** 槽位中文名（规则书物品表用；和面板 `slotNameOf` 同口径，这里不 import UI 侧） */
 const MANUAL_SLOT_NAMES: Record<string, string> = {
-  gear: '装备', pill: '丹药', sea: '识海', book: '藏书',
+  gear: '装备', pill: '丹药', sea: '识海', book: '藏书', anomaly: '收容物',
   main: '主武器', sub: '副武器', plate: '装甲板', system: '系统', device: '设备',
 };
 
@@ -494,6 +463,25 @@ function dynamicTerm(key: string, name: string, brief: string, more?: string): s
 }
 
 /**
+ * 技能（`SkillDef`）的词条键：**按技能 id**（`sk-<id>`），不再带兵种名。
+ *
+ * 以前键是 `sk-<兵种 id>-<技能名>`——同一个技能（「暗影跳跃」有 12 个兵、还有「御空」…）
+ * 在每个兵下面各登记一条，机制词条表里就出现十几条一模一样的「暗影跳跃」。
+ * 「相同词条要去重」。同名同 id 的技能只登记一条。
+ *
+ * 冷却缺省（`undefined`）的（如「吞噬」）不再印 `冷却 undefined 回合`——没写冷却就是没有冷却。
+ */
+function skillTermKey(skill: { id: string }): string {
+  return `sk-${slug(skill.id)}`;
+}
+
+function skillTerm(skill: { id: string; name: string; summary: string; cooldown?: number; multiCast?: boolean }): string {
+  const cd = typeof skill.cooldown === 'number' ? skill.cooldown : 0;
+  const more = `冷却 ${cd} 回合；不占移动与攻击。`;
+  return dynamicTerm(skillTermKey(skill), skill.name, skill.summary, more);
+}
+
+/**
  * 把任意文字压成锚点能用的形状。
  *
  * 技能名里出现空格或引号时，`href="#t-..."` 会被浏览器编码成 %20 之类，
@@ -530,7 +518,23 @@ function ref(key: string, label?: string): string {
   const t = termOf(key);
   if (!t) throw new Error(`规则书引用了不存在的词条：${key}`);
   noteTerm(key);
-  return `<a class="ref" href="#t-${esc(key)}">${esc(label ?? t.name)}</a>`;
+  /*
+   * 「衰败 n」类能力词条合并到「衰败」：正文里的链接直接改指到合并后的那条
+   * （词条表里只印一条，见 termTable）。这里在调用 ref 时就决定，因为正文表格
+   * 先于词条表渲染——等 termTable 登记就晚了。
+   */
+  let target = idRedirect.get(key) ?? key;
+  if (key.startsWith('ab-') && !idRedirect.has(key)) {
+    const merged = t.name.replace(/\s+\d+$/, '');
+    if (merged !== t.name) {
+      // 没有叫「衰败」的基础能力（只有 decay-3/4/5）→ 取同基名的那批里**第一个**（id 序）
+      const same = allAbilities()
+        .filter((a) => a.name.replace(/\s+\d+$/, '') === merged)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (same.length > 0) target = `ab-${same[0].id}`;
+    }
+  }
+  return `<a class="ref" href="#t-${esc(target)}">${esc(label ?? t.name)}</a>`;
 }
 
 /* ---------------------------------------------------------------------------
@@ -684,6 +688,36 @@ function headingBody(src: string): string {
 }
 
 /**
+ * 一条子条目的 `manualNotes` 渲染（2026-12-24 R4 / D 步）。
+ *
+ * 和包自己的 `manualNotes` 走**同一套**约定：`## ` 开头是小标题（h4），
+ * 其余行是条目（`<ul class="pack-notes"><li>`），行尾 `<!-- unlock: … -->` 照旧管涂黑。
+ * 子条目没有 `manualNotes` 就返回空串（不影响别的包）。
+ */
+function subRuleNotesHtml(r: Exp): string {
+  const notes = r.manualNotes ?? [];
+  if (notes.length === 0) return '';
+  const sections: Array<{ title: string | null; lines: string[] }> = [];
+  for (const n of notes) {
+    const m = /^##\s+(.+)$/.exec(n.trim());
+    if (m) sections.push({ title: m[1]!, lines: [] });
+    else {
+      if (sections.length === 0) sections.push({ title: null, lines: [] });
+      sections[sections.length - 1]!.lines.push(n);
+    }
+  }
+  return sections
+    .map((sec) => {
+      const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+      const list = sec.lines.length
+        ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
+        : '';
+      return `${head}${list}`;
+    })
+    .join('');
+}
+
+/**
  * 本册的词条表。
  *
  * 只收传进来的那几条，顺序也按传入顺序——调用方按"表格里出现的先后"收集，
@@ -692,16 +726,63 @@ function headingBody(src: string): string {
  * `abilities: false` 给核心册用：那本书第 13 章已经是一张带锚点的能力总表，
  * 再印一遍等于承认"解释可以重复"，这一册就没资格说别人啰嗦。
  */
+/** 合并进同名词条的那些 key → 实际印出来的词条 key（正文里的 href 改写到这一条） */
+const idRedirect = new Map<string, string>();
+
 function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}): string {
   const withAbilities = opts.abilities !== false;
   const seen = new Set<string>();
   const rows: string[] = [];
+  /*
+   * 「相同词条要去重，另一方面类似这种『衰败 n』的词条也不需要印这么多条，
+   * 印 n 就行了不需要具体数字。」
+   *
+   *   · 同一 **显示名** 只印一条（以前按 key 去重，技能键带兵种名 → 「暗影跳跃」印 12 遍）；
+   *   · 名字形如「衰败 3 / 衰败 4 / 衰败 5」的（同基名 + 末尾数字）合并成一条「衰败」，
+   *     说明取第一份、名字变基名——具体数字由正文里各自那句「衰败：第 N 回合起加速」交代。
+   *     词条的 id 仍是第一条的，所以正文里其它几条的链接点过去仍能落在表上。
+   */
+  const shownName = new Map<string, string>(); // 显示名 → 已印过的词条 key
   for (const k of keys) {
     if (seen.has(k)) continue;
     seen.add(k);
     if (!withAbilities && k.startsWith('ab-')) continue;
     const t = termOf(k);
     if (!t) continue;
+    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复
+    const nameForTable = t.name.replace(/\s+\d+$/, '');
+    /*
+     * 同名去重**只吃同类的**（技能 ↔ 技能、常用词 ↔ 常用词、能力 ↔ 能力）：
+     * 但能力与常用词/技能撞名很常见（能力的「分裂 / 召唤 / 隐匿」与常用词的
+     * 「分裂 / 召唤 / 隐匿」），那两条说的不是一回事，**不能因为同名把其中一条吞掉**
+     * （否则正文里指向它的链接会变成死链，自检会报「指向不存在词条」）。
+     */
+    const kindOf = (key: string): string => {
+      if (key.startsWith('ab-')) return 'ab';
+      if (key.startsWith('sk-')) return 'sk';
+      if (key.startsWith('near')) return 'near';
+      return 'gen';
+    };
+    const slot = `${kindOf(k)}\u0000${nameForTable}`;
+    const dupOf = shownName.get(slot);
+    /*
+     * 同名同类 → 只有「被合并的条目」（名字带数字的衰败 n）才允许指向已存在的词条：
+     * 把它的链接 href 改写成已印那条的 id（`idRedirect`），正文里 `衰败 4` 照样能点。
+     * 其它同名（技能撞技能……）不重定向，按原 key 印——宁可多一条也不吞链接。
+     */
+    if (dupOf) {
+      if (t.name !== nameForTable) idRedirect.set(k, dupOf);
+      continue;
+    }
+    shownName.set(slot, k);
+    // 合并词缀：先把以它开头的条目登记好重定向，正文里的链接在词条表之后才渲染也能用
+    for (const other of keys) {
+      if (other === k) continue;
+      const ot = termOf(other);
+      if (ot && ot.name !== ot.name.replace(/\s+\d+$/, '') && ot.name.replace(/\s+\d+$/, '') === nameForTable && kindOf(other) === kindOf(k)) {
+        idRedirect.set(other, k);
+      }
+    }
     const gate = lockTermGate(k);
     const body = `${rich(t.brief)}${t.more ? ` <span class="more">${rich(t.more)}</span>` : ''}`;
     if (gate) {
@@ -712,11 +793,11 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
        */
       const attr = esc(gateAttr(gate));
       rows.push(
-        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(t.name)}">${maskText(t.name)}</dt>` +
+        `<dt id="t-${esc(k)}" class="m-locked" data-gate="${attr}" data-orig="${esc(nameForTable)}">${maskText(nameForTable)}</dt>` +
           `<dd class="m-locked" data-gate="${attr}">${maskHtml(body)}<template>${body}</template></dd>`,
       );
     } else {
-      rows.push(`<dt id="t-${esc(k)}">${esc(t.name)}</dt><dd>${body}</dd>`);
+      rows.push(`<dt id="t-${esc(k)}">${esc(nameForTable)}</dt><dd>${body}</dd>`);
     }
   }
   if (rows.length === 0) return '<p class="era-meta">这一册没有需要单独解释的机制。</p>';
@@ -756,8 +837,9 @@ for (const e of EXPANSIONS) {
  *
  * 注意 `ALL_UNIT_DEFS` 上面那一行**不过滤**：查名字时仍需要它们。
  */
-const liveUnits = (p: { units?: UnitTypeDef[] }): UnitTypeDef[] =>
-  (p.units ?? []).filter((u) => !u.legacy);
+const liveUnits = (p: { units?: UnitTypeDef[]; subRules?: readonly { units?: UnitTypeDef[] }[] }): UnitTypeDef[] =>
+  /* 2026-12-24 R4 / D 步：子条目也能带兵种（「破晓之时」的凝胶团块）——兵种表把它一起列出来 */
+  [...(p.units ?? []), ...(p.subRules ?? []).flatMap((r) => r.units ?? [])].filter((u) => !u.legacy);
 
 const manualNameOf = (id: string): string => ALL_UNIT_DEFS[id]?.name ?? id;
 
@@ -802,14 +884,10 @@ function traitsOf(u: UnitTypeDef): string {
   // 自带技能也要印：魔修、剑修、散灵台的本体价值全在这条上，
   // 光看攻/血那一行会以为它们只是"弱一点的兵"。
   for (const k of u.skills ?? []) {
-    // 技能没有全局表：现登记一条，键用"兵种 + 技能名"，稳定可复现
-    const key = dynamicTerm(
-      `sk-${slug(u.id)}-${slug(k.name)}`,
-      k.name,
-      k.summary,
-      `冷却 ${k.cooldown} 回合；不占移动与攻击。`,
-    );
-    parts.push(ref(key, `${k.name} CD${k.cooldown}`));
+    // 技能没有全局表：按技能 id 登记一条（同名同 id 共用一个词条）
+    const key = skillTerm(k);
+    const cd = typeof k.cooldown === 'number' ? k.cooldown : 0;
+    parts.push(ref(key, `${k.name} CD${cd}`));
   }
   /*
    * 装甲素体：**插槽是它最重要的一列**（2026-11-12 补）。
@@ -857,10 +935,12 @@ function traitsOf(u: UnitTypeDef): string {
     const near = specs.map(nearText).filter(Boolean);
     if (near.length > 0) {
       const label = near.join('，或 ');
+      /* 类似「产地 xx」的合并，不要列这么多条。
+       * 全册共用一条「产地」词条（键 `near`），各法器的具体条件写在这条链接的文字上。 */
       const key = dynamicTerm(
-        `near-${slug(u.id)}`,
-        `产地 ${label}`,
-        `造它的时候，产兵点的占地和四邻里必须有${label}。`,
+        'near',
+        '产地',
+        '造它的时候，产兵点的占地和四邻里必须有对应地形 / 建筑。',
         '它是法器：只能由产兵建筑（炼器炉）造出来，城市产线不供。条件不满足时，产兵面板会把它灰着列出来并写明缺什么。',
       );
       parts.push(ref(key, `产地 ${label}`));
@@ -1133,12 +1213,12 @@ function expansionTable(): string {
             // 冲突同理——两包一起勾，后勾的那个直接被拒
             const req = [
               (e.requires ?? []).length
-                ? `需先开 ${(e.requires ?? [])
+                ? `依赖 ${(e.requires ?? [])
                     .map((id) => EXPANSIONS.find((x) => x.id === id)?.name ?? id)
                     .join('、')}`
                 : '',
               conflictIdsOf(e.id).length
-                ? `不能同开 ${conflictIdsOf(e.id)
+                ? `冲突 ${conflictIdsOf(e.id)
                     .map((id) => EXPANSIONS.find((x) => x.id === id)?.name ?? id)
                     .join('、')}`
                 : '',
@@ -3066,12 +3146,7 @@ function fantasyRules(): string {
 
 /** 大包各自的补充说明：这包和别的包玩法上差在哪儿。key 是扩展 id */
 const PACK_NOTES: Record<string, string> = {
-  'dark-turmoil': `<p>剧情向扩展，依赖<b>修真</b>。它讲一位<b>会老死</b>的仙帝，
-        和它为了续命掀起的浩劫：平时缩在沉眠地延缓衰老，寿元将尽时出山清洗天地，
-        缺"食物"时连自己人一起吃。</p>
-      <p>手下分三支<b>诡异</b>：<b>影</b>（暗影领域、视野压制）、<b>血</b>（越打越多）、
-        <b>骨</b>（能拼出前两支）。所有诡异都不听指挥、按固定倾向行动——
-        具体倾向见本册「特殊规则」。</p>`,
+  'dark-turmoil': `<p>剧情向扩展。它讲一位<b>会老死</b>的仙帝，和它为了续命掀起的浩劫：平时缩在沉眠地延缓衰老，寿元将尽时出山清洗天地，缺"食物"时连自己人一起吃。</p>`,
   'fantasy-core': `<p>这本册子讲的是<b>机制</b>：它自己不带兵，是另外四包的前置。下面的"新规则"
         在你开任何一个奇想子包时都会生效。</p>`,
   'fantasy-heroes': `<p>英雄是<b>全场唯一</b>的：同一方在盘上只能有一个同名英雄。第一次招募要在造价之外
@@ -3080,10 +3155,7 @@ const PACK_NOTES: Record<string, string> = {
         身边有人伤得重就降临；不死鸟倒下后留下的蛋，轮到它时 AI 会自己挑地方孵。</p>`,
   'fantasy-arcane': `<p>召唤物（骷髅、僵尸犬、土元素这类）和土墙<b>不占编制</b>：它们不算进
         "最多多少个单位"那道门槛，所以不会把你自己的产线堵死。召唤师被杀，已经召出来的还在场上。</p>`,
-  'cultivation': `<p>这个包引入了全新的<b>修士</b>体系。
-        修士不按传统兵种升级，而是通过战斗和打坐积累修为，不断突破境界。
-        作为系列的首个包，目前开放了<b>炼气士</b>（远古体系的探索者）与<b>剑修</b>（时代2解锁的新流派）。
-        未来将有更多拥有独特机制的流派加入。</p>`,
+  'cultivation': `<p>这个包引入了全新的<b>修士</b>体系。修士不按传统兵种升级，而是通过战斗和打坐积累修为，不断突破境界。</p>`,
   'city-works': `<p>这个包动的是<b>骨架</b>，六条要记住：</p>
         <ul class="bullets">
           <li><b>主城 3×3</b>：城市占九格，耐久 +50%。城墙更厚，攻城就成了苦差事。</li>
@@ -3236,14 +3308,14 @@ function eraRange(eras: readonly number[]): string {
 function packsOverview(packs: readonly Exp[]): string {
   return `
     <table class="overview">
-      <thead><tr><th>包</th><th>兵种</th><th>时代</th><th>关系</th><th>它解决什么</th></tr></thead>
+      <thead><tr><th>包</th><th>兵种</th><th>时代</th><th>关系</th><th>内容</th></tr></thead>
       <tbody>
         ${packs
           .map((p) => {
             const us = liveUnits(p);
             const eras = [...new Set(us.map((u) => u.era))].sort((a, b) => a - b);
             /*
-             * 关系一列写三件事：前置（不开就不进场）、冲突（不能同开）、
+             * 关系一列写三件事：前置（不开就不进场）、冲突（冲突）、
              * 联动（一起开才完整）。只写简称（"法则"而不是"奇想·法则"）：
              * 这一列本来就只有一指宽。
              */
@@ -3252,9 +3324,9 @@ function packsOverview(packs: readonly Exp[]): string {
               return r ? shortPackName(r) : id;
             };
             const req = [
-              (p.requires ?? []).length ? `需先开 ${(p.requires ?? []).map(shortOf).join('、')}` : '',
+              (p.requires ?? []).length ? `依赖 ${(p.requires ?? []).map(shortOf).join('、')}` : '',
               conflictIdsOf(p.id).length
-                ? `不能同开 ${conflictIdsOf(p.id).map(shortOf).join('、')}`
+                ? `冲突 ${conflictIdsOf(p.id).map(shortOf).join('、')}`
                 : '',
               (p.recommends ?? []).length
                 ? `联动 ${(p.recommends ?? []).map(shortOf).join('、')}`
@@ -3385,7 +3457,9 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
   const rest = items.filter((d) => !EQUIP.has(d.slot));
   const row = (d: ItemDef): string => {
     const mods = itemModsText(d);
-    const note = [d.useProblem ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
+    /* 「需条件」不只看 `ItemDef.useProblem`，还要看物品能力的 `canUse` */
+    const needsCond = !!d.useProblem || !!abilityById(d.ability ?? '')?.hooks?.canUse;
+    const note = [needsCond ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
       .filter(Boolean).join(' · ');
     return `<tr data-item="${esc(d.id)}">
       <td class="name">${esc(d.name)}</td>
@@ -3429,7 +3503,7 @@ function itemsForExpansion(expansionId: string): ItemDef[] {
     const own = e.id === expansionId ? (e.items ?? []) : [];
     const subs = (e.subRules ?? []).filter((r) => r.id === expansionId).flatMap((r) => r.items ?? []);
     for (const d of [...own, ...subs]) {
-      /* 2026-12-21：验收探针物品（hidden）不进规则书物品表 */
+      /* 验收探针物品（hidden）不进规则书物品表 */
       if (d.hidden === true) continue;
       if (seen.has(d.id)) continue;
       seen.add(d.id);
@@ -3504,11 +3578,22 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
         })
         .join('')
     : '';
+  /*
+   * 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`，世界规则型收容物）现在也要
+   * 能带 `manualNotes`——以前只印子条目的 `summary`，`manualNotes` 直接被丢掉，
+   * 「半衰期」这类规则在规则书上就只剩一句话。子条目的 `notes` 接在包自己的 notes 之后，
+   * 每条一个小标题（h4，跟包自己的 `## 标题` 同一套 `headingBody` / `noteBody`、
+   * 同一套 `<!-- unlock: … -->` 标记）；不带 `manualNotes` 的子条目不出任何东西。
+   */
+  const subNotesHtml = (e.subRules ?? [])
+    .map((r) => subRuleNotesHtml(r))
+    .join('');
+  const allNotesHtml = `${notesHtml}${subNotesHtml}`;
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
   /*
-   * R3 物品层 J 步（2026-12-21）：本扩展的**物品表**（`Expansion.items` + 标了 packId 的远征装备）。
+   * R3 物品层 J 步：本扩展的**物品表**（`Expansion.items` + 标了 packId 的远征装备）。
    * 装甲两包除了上面的模块表，还有一件"核心装备"（外骨骼反应框架 / 微型聚变核心）；修真/奇幻在
    * 合册里由 groupBook 统一出。这里只出这一个扩展自己的。
    */
@@ -3536,7 +3621,7 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
   const body = `
     <section id="pack-intro">
       <h2><span class="sec-num">01</span>简介</h2>
-      <p>${rich(e.summary)}</p>${notesHtml}
+      <p>${rich(e.summary)}</p>${allNotesHtml}
       <dl class="kv">
         <dt>兵种数量</dt><dd>${units.length} 个</dd>
         <dt>覆盖时代</dt><dd>${eras.length ? eras.map((n) => `${n}（${esc(ERAS[n - 1]?.name ?? '')}）`).join('、') : '—（不带兵种）'}</dd>
@@ -3624,13 +3709,20 @@ interface BookGroup {
 /** 境界 → 这一级解锁了什么（御空、灵体道果…） */
 function cultivationUnlocksByRank(): Map<number, string[]> {
   const out = new Map<number, string[]>();
-  const put = (rank: number, name: string) => {
+  const put = (rank: number, html: string) => {
     const box = out.get(rank) ?? [];
-    box.push(name);
+    box.push(html);
     out.set(rank, box);
   };
-  for (const { rank, skill } of CULTIVATOR_SKILL_UNLOCKS) put(rank, skill.name);
-  for (const { rank, name } of CULTIVATOR_ABILITY_UNLOCKS) put(rank, name);
+  /*
+   * 「这里列了会获得的能力和技能，但是能力没有超链接到下面的机制词条」
+   * ——这一列过去是纯文本（技能叫「御空」、能力叫「逆天者」），点了没反应；而逆天者 / 万邪不侵
+   * 当时也没有词条。现在：
+   *   · 能力 → `ref('ab-<id>')`（锚点在下面机制词条表的 t-ab-<id>，由 noteTerm 登记）；
+   *   · 技能 → 动态词条（键 = 技能 id，等同名技能只登记一条，见 skillTerm）。
+   */
+  for (const { rank, skill } of CULTIVATOR_SKILL_UNLOCKS) put(rank, ref(skillTerm(skill), skill.name));
+  for (const { rank, abilityId } of CULTIVATOR_ABILITY_UNLOCKS) put(rank, ref(`ab-${abilityId}`));
   return out;
 }
 
@@ -3695,20 +3787,12 @@ function cultivationRules(): string {
 
   return `
       <h3>修士流派</h3>
-      <p>修士是一类特殊的单位，他们不依赖时代的科技，而是靠自身修为的提升获得力量。所有修士都共享<b>境界加成</b>、<b>真元</b>与<b>寿元限制</b>，但不同的流派在获取修为和战斗方式上大相径庭。</p>
+      <p>修士是一类特殊的单位，靠自身修为的提升获得力量。所有修士的晋升之路大致相同，但不同的流派在获取修为和战斗方式上大相径庭。</p>
       <ul>
-        <li><b>炼气士（时代 1）</b>：古老修炼体系的探索者。他们没有花哨的招式，获取修为缓慢，是修真体系的基础模板。</li>
-        <li><b>剑修（时代 2）</b>：以杀证道的新流派。他们极度擅长战斗，普攻的境界加成只有 ${SWORD_BASE_MUL} 倍，但能通过施展剑技和击杀敌人快速成长。</li>
-        <li><b>体修（时代 2）</b>：用身体硬抗的一支。招牌是「金刚不坏」——受到的伤害按剩余血量减免
-          ${Math.round(BODY_WARD_BASE * 100)}%~${Math.round(BODY_WARD_TIERS[3] * 100)}%，血越少越硬；
-          但真元与中毒、灼烧这类持续伤害<b>不受影响</b>，所以炼气士和剑修天生克它。
-          境界加成也偏科：攻击 ×${BODY_ATK_MUL}，真元、移动、射程各 ×${BODY_TRUE_DAMAGE_MUL}，
-          于是它永远比同伴慢半步、近一格。</li>
-        <li><b>魔修（时代 3）</b>：以生灵为薪柴的一支。它几乎不靠打坐（每回合只有
-          ${EXP_GROWTH_BLOOD} 点），战斗历练的<b>转化效率也只有 ${DRILL_CONV_BLOOD} 倍</b>
-          （同样攒一份原料，只换出别人一半的修为）——所以它主要的成长来自主动技能「血祭」，
-          那条路直接给修为、不走历练仓库，代价是每次都要烧掉
-          ${BLOOD_RITE_LIFESPAN_COST} 年寿元，而且境界越高，同样的伤害折出的修为越少。</li>
+        <li><b>炼气士</b>：古老修炼体系的探索者。他们没有花哨的招式，获取修为缓慢，是修真体系的基础模板。</li>
+        <li><b>剑修</b>：以杀证道的新流派。他们极度擅长战斗，普攻的境界加成只有 ${SWORD_BASE_MUL} 倍，但能通过施展剑技和击杀敌人快速成长。</li>
+        <li><b>体修</b>：用身体硬抗的一支。招牌是「金刚不坏」，受到的伤害按剩余血量减免，血越少越硬；境界加成也偏科：攻击 ×${BODY_ATK_MUL}，真元、移动、射程各 ×${BODY_TRUE_DAMAGE_MUL}，</li>
+        <li><b>魔修</b>：以生灵为薪柴的一支。它几乎不靠打坐，战斗历练的<b>转化效率也只有 ${DRILL_CONV_BLOOD} 倍</b>，它主要的成长来自主动技能「血祭」，代价是每次都要烧掉−${BLOOD_RITE_LIFESPAN_COST} 年寿元，而且境界越高，同样的伤害折出的修为越少。</li>
       </ul>
 
       <h3>境界与修为</h3>
@@ -3721,63 +3805,28 @@ function cultivationRules(): string {
           <span class="c">炼气士与体修：境界 + ${EXP_GROWTH_FLAT} 点，<b>0~2 期另有起步加成
           +${LOW_RANK_GROWTH[0]} / +${LOW_RANK_GROWTH[1]} / +${LOW_RANK_GROWTH[2]} 点</b>。
           剑修：上面那个数 ÷ 2（向下取整，最少 1 点）。魔修：固定 ${EXP_GROWTH_BLOOD} 点——他们不靠打坐。</span>
-          <div style="margin-top:6px;color:#6b6459;font-size:13px">
-            起步加成只给 0~2 期：修士的成长是"前期慢、后期陡"，不加成的话
-            从 0 期练到 3 期要三十多个回合，而那时候本体的科技早换两代了。
-            但它<b>不动天花板</b>——纯打坐仍然到 5 期封顶，再往上必须靠打仗续命。
-          </div>
         </li>
-        <li><b>战斗历练</b>：<b>造成伤害</b>就攒历练（不用打死），然后每回合自动转化一部分成修为。
+        <li><b>战斗历练</b>：<b>造成伤害</b>就攒历练值，然后每回合自动转化一部分成修为。
           详见下面那一节。<br/>
           <span class="c">伤害 × ${DRILL_PER_DAMAGE} = 历练值；每回合最多转化 ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点。</span>
         </li>
       </ul>
 
       <h4>战斗历练与消化</h4>
-      <p>战斗不直接给修为，它给<b>原料</b>。原料要经过每一回合的<b>消化</b>才变成修为——这是两件事，也是这套机制的全部要点。</p>
+      <p>战斗给<b>历练值</b>。历练值要经过每一回合的<b>消化</b>才变成修为。</p>
       <ol>
-        <li><b>打出伤害 → 攒历练</b>。每点伤害换 ${DRILL_PER_DAMAGE} 点历练，主目标和溅射都算。
-          打得多攒得多，<b>但仓库有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界，满了再打就溢出。</li>
-        <li><b>每回合消化 → 变修为</b>。自己回合开始时，自动把仓库里最多
+        <li><b>伤害 → 历练值</b>。每点伤害换 ${DRILL_PER_DAMAGE} 点历练，主目标和溅射都算。
+          打得多攒得多，<b>但历练值有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界。</li>
+        <li><b>消化历练值 → 修为</b>。自己回合开始时，自动把仓库里最多
           ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点历练转成修为经验。</li>
       </ol>
-      <p class="c">所以<b>升级速度由"每回合能消化多少"决定，不由"这一回合杀了多少"决定</b>。
-        一波清场不会让你直接跳级——它只会把仓库填满，然后慢慢转化。
-        这正是这套设计要挡的东西：高阶修士清杂兵刷不出更多。</p>
 
-      <h4>转化效率（流派差异）</h4>
+      <h4>转化效率</h4>
       <ul>
         <li><b>炼气士 / 体修</b>：1 点历练 → 1 点修为。</li>
-        <li><b>剑修</b>：1 点历练 → ${DRILL_CONV_SWORD} 点修为。以杀证道：同样是攒原料，他消化得更透。</li>
-        <li><b>魔修</b>：1 点历练 → ${DRILL_CONV_BLOOD} 点修为。他的路是血祭，历练只是副产物。</li>
+        <li><b>剑修</b>：1 点历练 → ${DRILL_CONV_SWORD} 点修为。</li>
+        <li><b>魔修</b>：1 点历练 → ${DRILL_CONV_BLOOD} 点修为。</li>
       </ul>
-      <p class="c">注意：<b>历练仓库和消化上限对所有流派是一样的</b>，区别只在"从历练里榨出多少修为"。
-        这个区别不会和上限互相抵消——剑修攒一样多的原料，转化出双倍的修为；魔修反过来。</p>
-
-      <table>
-        <thead><tr><th>境界</th><th>每回合消化上限</th><th>历练仓库上限</th><th>打一回合能攒多少（够不够消化）</th></tr></thead>
-        <tbody>
-          ${[...Array(MAX_RANK + 1).keys()].map((r) => {
-            const digest = drillDigestCap(r);
-            const stock = drillStockCap(r);
-            /*
-             * 最后一列是"要造成多少伤害才喂满这一回合的消化"：
-             * 消化上限 ÷ 每点伤害的历练产出。给玩家一个直观的尺子——
-             * 比如 3 级要 130 点伤害，就是"打掉一个三代兵"的量级。
-             */
-            const needDmg = Math.ceil(digest / DRILL_PER_DAMAGE);
-            return `<tr>
-            <td class="name">${r} ${REALMS[r]}</td>
-            <td>${digest}</td>
-            <td>${stock}</td>
-            <td>${needDmg} 点伤害</td>
-          </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
-      <p class="c">最后一列：这一级的消化上限对应多少伤害。低于这个数，这一回合就消化不满。</p>
-
-      </p>
 
       <div class="callout">
         <b>境界顿悟：</b>境界提升不仅是数值的暴涨，更是对天地法则的明悟。修士达到特定境界时会自动领悟新的技能、获得新的能力——具体几级解锁什么，见下一张表的最后一列。
@@ -3801,17 +3850,14 @@ function cultivationRules(): string {
       <p class="era-meta">注：「次数」写的是总数，已含基础的 1 次。「真元」「溅射」见下方各自的段落。
         0 级（${REALMS[0]}）没有列出：那一行几乎全是 0，只有「次数」是 1。</p>
 
-      <h3>异象</h3>
-      <p>修士突破时天象外泄，藏不住。带「异象」的修士（<b>${ANOMALY_MIN_RANK} 级</b>起自动获得，也就是获得它的下一次突破起）
-        每突破一次，<b>下一个敌方回合</b>它的位置会在地图上被点亮一格：</p>
+      <h3>逆天者与天人五衰</h3>
+      <p>修士突破时天象外泄，藏不住。带「逆天者」的修士每突破一次，它的位置会在地图上被点亮一格一回合：</p>
+      <h4>天人五衰</h4>
+      <p>逆天者的修士同时背负「<b>天人五衰</b>」——一个 <b>3 级负面状态</b>，层数就是寿元的倒计时：</p>
       <ul>
-        <li><b>点亮的是哪一格</b>：突破时所在的那一格。突破后原地不动，对面就连人带位置一起看见；
-          挪走了，那一格只剩"刚才有人在这儿"的信息——异象是痕迹，不是雷达。</li>
-        <li><b>只亮一个敌方回合</b>：轮到对面时亮起，对面回合结束就熄。</li>
-        <li><b>战报也会公开</b>：带异象的修士突破时，「突破至某期」这条战报对面也看得见；
-          不带异象的修士突破，只有自己知道。</li>
-        <li><b>为什么要有这个</b>：修士越打越强，前期必须给对手一个"来劫杀"的理由。
-          你每突破一次，就等于向全场报一次坐标。</li>
+        <li><b>层数 = 当前境界的寿元长度</b>。</li>
+        <li><b>每回合 −1</b>，层数到 <b>0 立刻寿尽</b>。</li>
+        <li><b>晋级拖延倒计时</b>：每次晋级，层数按寿元增量增加（一般 +${LIFESPAN_PER_RANK} 层）。</li>
       </ul>
 
       <h3>御空</h3>
@@ -3848,11 +3894,7 @@ function cultivationRules(): string {
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
           ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
           （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
-        <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 年寿元。寿元就是这一支的油表：
-          烧完就坐化，而境界提升会把油表加长——所以它总是在"多烧一点"和"活久一点"之间选。</li>
-        <li><b>魔修的历练转化效率只有 ${DRILL_CONV_BLOOD} 倍</b>：他照样打、照样攒历练，
-          但换出来的修为只有别人的一半。所以想靠"疯狂刷"把魔修堆到 8 级是走不通的——
-          8 级得靠血祭。</li>
+        <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」。</li>
       </ul>
 
       <h3>阵法</h3>
@@ -3890,8 +3932,7 @@ function cultivationRules(): string {
           所以得轮换守阵的人。没有「弃守」按钮，<b>把修士挪走，阵立刻断粮</b>。</li>
       </ul>
       <p class="era-meta">注：多个光环阵法重叠不叠乘，取最强的一条；「守阵者」取相邻的<b>自家</b>修士里
-        <b>境界最高</b>的那个（同境界取血量最多的），不是按人数算——一堆 0 级修士围上来不该比一个大修士更强，
-        敌方修士路过也不算替你守阵。
+        <b>境界最高</b>的那个（同境界取血量最多的），
         传送阵自己也在「阵周围」的范围里，所以它<b>会跟着一起挪到落点</b>；两片区域重叠时，
         同时挨着两边的单位只算在源侧（加矢量，不减矢量）。</p>
 
@@ -3955,25 +3996,6 @@ function cultivationRules(): string {
           站在旁边的修士可以<b>忘掉</b>一门已学的法术，<b>腾出法术位</b>。
           这一步会弹确认框；忘掉之后回藏经阁还能<b>重新学</b>（研发没丢），
           所以"换一门法术"的代价是走两趟路，不是重练。</li>
-        <li><b>${PALM_THUNDER_SKILL.name}</b>（补刀）：射程 ${PALM_THUNDER_RANGE} 格，
-          对一名敌人造成 <b>${PALM_THUNDER_BASE} + 境界 × ${PALM_THUNDER_PER_RANK}</b> 点伤害，
-          <b>无视护甲</b>；耗 <b>${PALM_THUNDER_COST}</b> 灵力。
-          <b>不限每回合一次</b>：灵力够就能连着放（9 期一回合能放两发），
-          所以"什么时候把这池子烧掉"是玩家自己的决定；它不占攻击次数，也不占移动。
-          它打不了城池，也打不了自己人。</li>
-        <li><b>${SPIRIT_BREATH_SKILL.name}</b>（成长）：抽走<b>脚下这一格</b>
-          ${Math.round(SPIRIT_BREATH_DRAIN * 100)}% 的环境灵气，每 <b>${SPIRIT_BREATH_QI_PER_EXP}</b> 点换
-          <b>1 点修为</b>，单次最多 <b>${SPIRIT_BREATH_EXP_PER_RANK} × 境界</b>；耗
-          <b>${SPIRIT_BREATH_COST}</b> 灵力。脚下少于 <b>${SPIRIT_BREATH_MIN_QI}</b> 点灵气就抽不出东西。
-          <b>它和灵力抢同一口灵气</b>——吐纳抽掉的，正是下一回合要吸来补灵力的那部分，
-          想练级就别想连放法术。灵气不分敌我，所以它也能用来抽干对面脚下的灵气。
-          同一格连抽会自己衰减（100 → 50 → 25），不需要额外限制次数。</li>
-        <li><b>${GANG_WIND_SKILL.name}</b>（面积）：射程 <b>${GANG_WIND_RANGE}</b> 格，
-          对落点 <b>${GANG_WIND_RADIUS}</b> 格内<b>所有敌人</b>（含建筑）造成
-          <b>${GANG_WIND_BASE} + 境界 × ${GANG_WIND_PER_RANK}</b> 点伤害，<b>无视护甲</b>；
-          耗 <b>${GANG_WIND_COST}</b> 灵力。<b>${GANG_WIND_MIN_RANK} 期以上</b>才学得会，
-          研发要 <b>${GANG_WIND_RESEARCH_COST}</b> 灵石。
-          它是修士面对重甲与围攻时的主力手段——甲越厚越赚，圈里的人越多越赚。</li>
       </ul>
 
       <!--
@@ -4196,18 +4218,17 @@ function cultivationRules(): string {
       <h3>真元（真实伤害）</h3>
       <p>每次攻击额外附带一段<b>无视护甲</b>的真实伤害，数值见上表的「真元」列。它是修士打重甲单位的唯一手段，境界越高越明显。</p>
 
-      <h3>寿元与衰老</h3>
-      <p>凡人只有 ${LIFESPAN_BASE} 年寿元，境界每高一级多 ${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元不再是限制。</p>
-      <div class="callout">
-        <b>注意坐化倒计时：</b>年龄超过寿元后，每多活一年<b>攻击力 −2、护甲 −1、神识 −1</b>。
-        超出寿元 <b>${AGING_DEATH_AGE} 年</b>就会血量归零，此时任何风吹草动或者回合结束就会正式死亡。
-      </div>
+      <h3>寿元</h3>
+      <p>修士的寿元由「<b>天人五衰</b>」状态承载（见上文「逆天者与天人五衰」）：层数 = 剩余回合，每回合 −1，到 0 立刻寿尽。
+        境界每高一级寿元 +${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元 ∞，不再是限制，并获得「<b>万邪不侵</b>」
+        （清除并抵抗 3 级及以下负面状态）。</p>
 
       <h3>灵体道果与重生</h3>
-      <p>当修士的境界达到 <b>${SPIRIT_ASCENSION_RANK} 级（${REALMS[SPIRIT_ASCENSION_RANK]}期）</b> 时，他们将初步参悟“灵体道果”。此时若他们在战场上被击杀（非寿元耗尽坐化），强大的元神会强行挣脱肉体的束缚，化作<b>灵体</b>存活下来，等待重塑肉身的机会。</p>
+      <p>当修士的境界达到 <b>${SPIRIT_ASCENSION_RANK} 级（${REALMS[SPIRIT_ASCENSION_RANK]}期）</b> 时，他们将初步参悟“灵体道果”。此时若他们在战场上被击杀（非寿元耗尽），强大的元神会强行挣脱肉体的束缚，化作<b>灵体</b>存活下来，等待重塑肉身的机会。</p>
 
       <div class="callout">
-        <b>注意：</b>若是由于寿元耗尽（坐化）而死亡，修士的元神同样会枯竭，无法化作灵体。
+        <b>注意：</b>若是由于寿元耗尽（天人五衰到 0）而死亡，修士的元神同样会枯竭，无法化作灵体。灵体只继承「天人五衰」这一种状态，
+        灵体重塑肉身时也会把它原样带回来。
       </div>
 
       <h4>灵体形态</h4>
@@ -4239,7 +4260,7 @@ function cultivationRules(): string {
       <p>灵体形态下，单位将获得主动技能<b>「重生」</b>，消耗行动机会重塑肉身：</p>
       <ul>
         <li><b>代价</b>：重塑肉身会透支本源，修为按"降至那一境升回来的门槛 ÷ ${SPIRIT_REBIRTH_EXP_DIV}"重算，且<b>强制跌落 ${SPIRIT_REBIRTH_RANK_DROP} 个境界</b>（若因此跌破 ${SPIRIT_ASCENSION_RANK} 级，将彻底失去「灵体道果」）。</li>
-        <li><b>恢复</b>：变回原本的修士形态，并恢复 <b>${pct(SPIRIT_REBIRTH_HP_RATIO)}%</b> 的最大生命值。寿元不会因降级而减少。</li>
+        <li><b>恢复</b>：变回原本的修士形态，并恢复 <b>${pct(SPIRIT_REBIRTH_HP_RATIO)}%</b> 的最大生命值。「天人五衰」层数原样继承（不因降级减少）。</li>
         <li><b>虚弱</b>：重生当回合肉身虚弱，无法移动和攻击。</li>
       </ul>
 

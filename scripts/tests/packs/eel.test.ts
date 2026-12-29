@@ -6,7 +6,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/eel.test.ts`
  */
 import { test, assert, fresh, place2, stats } from '../support.ts';
-import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePower, searchMovement, canStrike } from '../../../src/core/rules.ts';
+import { refreshMemory, attacksPerTurn, applyAction, abilityApi, addSeat, movePower, searchMovement, canStrike, cloneState } from '../../../src/core/rules.ts';
 import { footprintOf, tilesOfUnit, coversTile, distBetweenUnits } from '../../../src/core/query.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
@@ -18,7 +18,6 @@ import {
   EEL_DEF,
   EEL_AI,
   EEL_ORIGIN_KEY,
-  EEL_FEAR_SEAL_KEY,
   EEL_FORAGE_LEFT_KEY,
   EEL_FORAGE_KEY,
   EEL_AURA_RADIUS,
@@ -26,9 +25,9 @@ import {
   settleEelTurnStart,
   settleMemoryAura,
   settleFearAura,
+  settleEelFearOnTurnStart,
   refreshEelLayer,
   eelFullySubmerged,
-  isEelFearSealed,
   bestEelWater,
   reviveEel,
   rememberEelState,
@@ -172,7 +171,7 @@ function run() {
     const before = new Set([a1.owner, a2.owner, b1.owner]);
     let changedA = false, changedB = false;
     for (let seed = 1; seed <= 30; seed += 1) {
-      const s2 = structuredClone(s);
+      const s2 = cloneState(s); // state.itemTable 带函数不能 structuredClone
       s2.seed = seed * 7919;
       const eel2 = s2.units.find((u) => u.type === EEL);
       const old = new Map(s2.units.filter((u) => u.type === 'militia').map((u) => [u.id, u.owner]));
@@ -190,11 +189,15 @@ function run() {
       }
       const st2 = s2.units.find((x) => x.id === statue.id);
       assert.equal(st2.owner, '@statue', '收容物单位不被改阵营');
+      // 也不要把普通单位改成收容物阵营
+      for (const u of s2.units.filter((x) => x.type === 'militia')) {
+        assert.notEqual(u.owner, '@statue', '普通单位不会被改成收容物阵营');
+      }
     }
     assert.ok(changedA && changedB, '多组种子下 A/B 都有被改的');
   });
 
-  test('E5 恐惧光环：半径 3 内除自己席位外的单位被赶到可达格里离海鳗最远那格；走完不能动也不能打', () => {
+  test('E5 恐惧光环（2026-12-22 新口径）：受影响的单位在「自己的回合开始」自动远离海鳗；逐格走、不封攻击', () => {
     const s = flat();
     const eel = place2(s, '@giant-eel', EEL, 8, 8);
     toEelSeat(s, eel);
@@ -213,23 +216,15 @@ function run() {
     const inf = place2(s2, 'A', 'militia', 8, 10); // 在光环内
     const far = place2(s2, 'B', 'militia', 18, 1);  // 光环外、远离
     const beforeX = inf.x, beforeY = inf.y;
-    s2.turn = 5;
-    const n = settleFearAura(s2, eel2);
-    assert.ok(n >= 1, '光环里的人被赶走');
-    assert.ok(inf.x !== beforeX || inf.y !== beforeY, '被赶的人位置变了');
-    assert.equal(distBetweenUnits(s2, inf, eel2), wantFar, '赶到了可达格里离海鳗最远的那格');
-    assert.equal(inf.moved, true, '走完本回合已移动');
-    assert.equal(inf.acted, true, '走完本回合不能攻击');
-    assert.equal(isEelFearSealed(inf), true, '恐惧封解记住了');
+    // 只结算「当前行动方 A」的单位（自己的回合开始）
+    s2.current = 'A';
+    const n = settleEelFearOnTurnStart(s2, 'A');
+    assert.ok(n >= 1, '光环里的人被吓跑了');
+    assert.ok(inf.x !== beforeX || inf.y !== beforeY, '被吓的人位置变了');
+    assert.equal(distBetweenUnits(s2, inf, eel2), wantFar, '跑到了走得到、离海鳗最远的那格');
+    // 新口径：不影响攻击和反击（不置 moved/acted）
+    assert.notEqual(inf.acted, true, '不算「这回合已经行动过」');
     assert.equal(far.x, 18, '光环外单位不动');
-    // 不能攻击（含反击）
-    const s3 = flat();
-    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8);
-    toEelSeat(s3, eel3);
-    const a3 = place2(s3, 'A', 'militia', 8, 10);
-    s3.turn = 5;
-    settleFearAura(s3, eel3);
-    assert.equal(canStrike(s3, a3, eel3), false, '被吓到的单位不能攻击（含反击）');
   });
 
   test('E6 超速恢复：每自己方回合初回满血；死亡原地满血复活并保留 custom', () => {
@@ -279,10 +274,13 @@ function run() {
     assert.equal(bestEelWater(s2, eel2), null, '没有能装下它的水域');
     // 产出生觅食配额：视野内最近的 3 个非建筑单位
     const s3 = flat();
-    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8);
+    // 先铺水再放海鳗（海鳗站在水里 → 有栖息水域，走的是「觅食」分支；以前水在它 3×3 之外，
+    // 会被当成没有栖息水域 → 狂暴）
+    fillWater(s3, 1, 1, 6, 6, 'water'); // 有一片水域（3×3 能完全装下）
+    const eel3 = place2(s3, '@giant-eel', EEL, 8, 8); // 3×3 占 8..10
     toEelSeat(s3, eel3);
-    fillWater(s3, 1, 1, 6, 6, 'water'); // 有一片水域（让 water 存在）
-    const prey = place2(s3, 'A', 'militia', 9, 8);
+    // 目标放在北边 9,7（不能压在 3×3 身上）；寻路可达且能打
+    const prey = place2(s3, 'A', 'militia', 9, 7);
     eel3.custom = { ...(eel3.custom ?? {}), [EEL_FORAGE_LEFT_KEY]: 3 };
     // AI 要读「最近一次真局」（雾图投影里看不到远处水域）；这里照真流程先登记
     rememberEelState(s3);
@@ -305,6 +303,27 @@ function run() {
     assert.equal(atk.targetId, prey.id, '目标是最近的那个');
     if (claim.actions.length > 1) assert.equal(claim.actions[0].type, 'MOVE', '先走再打：MOVE 在 ATTACK 前面');
     assert.equal(EEL_AI.id, 'eel-stalk', 'AI profile id');
+  });
+
+  test('E7b 先移动再攻击（2026-12-22）：觅食时目标已在射程内，也先挪一步到「更近且能打」的落点再打', () => {
+    const s = flat();
+    // 目标放在海鳗北面「距离 3、且海鳗能一步挪到更近处再打」的位置：(9,5) 距 3×3 边缘 3。
+    // 海鳗 3×3 铺水（让它有栖息水域，走觅食分支）；目标那一格保持平地（不能在水里？militia 不能站水）。
+    fillWater(s, 7, 6, 5, 5, 'water'); // 7..11 × 6..10，海鳗 8..10 全在水里
+    const eel = place2(s, '@giant-eel', EEL, 8, 8);
+    toEelSeat(s, eel);
+    const prey = place2(s, 'A', 'militia', 9, 5); // 目标在地面（x=9,y=5）
+    eel.custom = { ...(eel.custom ?? {}), [EEL_FORAGE_LEFT_KEY]: 3 };
+    rememberEelState(s);
+    const claim = unitAiClaimsOf({
+      view: s, unit: eel, def: s.unitTypes[EEL], api: abilityApi, own: [], rejected: new Set(),
+      foes: [prey], allies: [], visible: new Set(),
+    });
+    assert.ok(claim, '有动作');
+    assert.equal(claim.actions[0]?.type, 'MOVE', '能原地打也先挪一步（先移动再攻击）');
+    assert.ok(claim.actions.some((a) => a.type === 'ATTACK' && a.targetId === prey.id), '挪完接攻击，目标是这个猎物');
+    // 南侧 (8,9) 不是朝目标方向（gap 不会更小），不该选它
+    if (claim.actions[0]?.type === 'MOVE') assert.notEqual(claim.actions[0].y, 9, '往目标更近的方向挪，不往后退');
   });
 
   test('E8 AI 平时：已在 3×3 水里栖息 → 不动；被打了只反击（不主动索敌）', () => {
@@ -385,14 +404,59 @@ function run() {
     // 锚点 (4,4) 的 3×3 占 x∈[4,6]；x=9 的 1×1 到身体右缘 = 9-6 = 3（算在光环里）
     // 若只看锚点 (4,4)，距离是 5 → 会被误判在光环外
     const inEdge = place2(s, 'A', 'militia', 9, 5);
-    const outEdge = place2(s, 'A', 'militia', 10, 5);
-    // 用恐惧光环看谁被赶走：x=9 被赶、x=10 不被赶（不被赶的人位置不动）
+    // 光环外单位放另一行（同行 x=10 会挡住 inEdge 往右逃的路，逐格走时需要一条空路）
+    const outEdge = place2(s, 'A', 'militia', 10, 6);
+    // 用恐惧光环看谁被吓跑：x=9 被吓、x=10 不被吓（不被吓的人位置不动）
     const posIn = { x: inEdge.x, y: inEdge.y };
     const posOut = { x: outEdge.x, y: outEdge.y };
-    settleFearAura(s, eel);
+    s.current = 'A';
+    settleEelFearOnTurnStart(s, 'A');
     assert.ok(inEdge.x !== posIn.x || inEdge.y !== posIn.y, '身体右缘 3 格内 → 在光环内被吓跑');
     assert.equal(outEdge.x, posOut.x, '离身体 4 格 → 光环外不动');
     assert.equal(outEdge.y, posOut.y, '离身体 4 格 → 光环外不动');
+  });
+
+  test('E5b 恐惧光环（B 方案）：逐格经过螺旋路会触发 onUnitStep（高度/计数），被孽蜥空间抗性挡得住（逐格过 askDisplaceGate）', () => {
+    // 1) 螺旋路：militia 在螺旋路格上、海鳗光环形里 → 吓跑时路径经过的螺旋路格会加高度/计数
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 4, 4);
+    toEelSeat(s, eel);
+    const u = place2(s, 'A', 'militia', 9, 5);
+    // 给 (10,5)(11,5) 铺螺旋路（往右逃时经过）
+    setTerrain(s, 10, 5, 'spiral-road');
+    setTerrain(s, 11, 5, 'spiral-road');
+    s.current = 'A';
+    const before = { x: u.x, y: u.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.ok(u.x !== before.x || u.y !== before.y, '被吓跑了');
+    assert.ok(u.custom && Object.keys(u.custom).length > 0, '逐格走过 → 螺旋路的 onUnitStep 留下了痕迹');
+  });
+
+  test('E5c 恐惧光环（心智扭曲）**不走位移裁决**：孽蜥的空间抗性挡不住（心智扭曲只由心灵坚壁挡）', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 4, 4);
+    toEelSeat(s, eel);
+    const u = place2(s, 'A', 'militia', 9, 5);
+    // 给目标挂一个很高的「空间抗性」对策：它只挡「强制位移」（askDisplaceGate），
+    // **不挡心智扭曲**（心跳迈步走 applyAction(MOVE)，不经过 askDisplaceGate）。
+    u.extraAbilities = [...(u.extraAbilities ?? []), 'lizard-counter-displace'];
+    u.custom = { ...(u.custom ?? {}), 'lizard:counter': { 'lizard-counter-displace': 10000 } };
+    s.current = 'A';
+    const before = { x: u.x, y: u.y };
+    settleEelFearOnTurnStart(s, 'A');
+    assert.ok(u.x !== before.x || u.y !== before.y, '空间抗性不挡心智扭曲 → 照样被吓跑');
+  });
+
+  test('E5d 恐惧光环不豁免收容物阵营：其他收容物席的单位在自己回合开始照样被驱赶', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', EEL, 8, 8);
+    toEelSeat(s, eel);
+    addSeat(s, { id: '@statue', controller: { kind: 'ai' }, priority: -1, team: '@statue', name: '雕像', custom: { 'containment:seat': true } });
+    const st = place2(s, '@statue', 'statue', 8, 10); // 在光环内
+    const before = { x: st.x, y: st.y };
+    s.current = '@statue';
+    settleEelFearOnTurnStart(s, '@statue');
+    assert.ok(st.x !== before.x || st.y !== before.y, '收容物阵营单位照样被恐惧光环驱赶（不豁免）');
   });
 
   test('E13 溅射伤城：溅射范围盖到的敌方城市掉城墙耐久（所有单位的溅射都一样）', () => {
@@ -423,7 +487,7 @@ function run() {
     let newSeat: string | null = null;
     let unitId = '';
     for (let seed = 1; seed <= 200 && !newSeat; seed += 1) {
-      const s2 = structuredClone(s);
+      const s2 = cloneState(s); // state.itemTable 带函数不能 structuredClone
       s2.units = s2.units.filter((u) => u.type === EEL);
       const fresh = place2(s2, 'A', 'militia', 9, 9);
       s2.seed = seed * 104729;
@@ -472,7 +536,7 @@ function run() {
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
     const due = e2.custom?.[EEL_FORAGE_KEY];
     assert.equal(typeof due, 'number', '记下到期轮');
-    assert.ok(due >= 3 + 10 && due <= 3 + 20, `到期轮在 10~20 轮后（现 ${due}，开局 round=3）`);
+    assert.ok(due >= 3 + 20 && due <= 3 + 40, `到期轮在 20~40 轮后（现 ${due}，开局 round=3；2026-12-22 起上下限翻倍）`);
     // 过了 10 轮（round 13）也不算早于 10 轮就觅食：before due 不触发
     s2.round = due - 1;
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
@@ -481,6 +545,34 @@ function run() {
     s2.round = due;
     settleEelTurnStart({ state: s2, player: e2.owner, api: abilityApi });
     assert.equal(e2.custom?.[EEL_FORAGE_LEFT_KEY], 3, '到期轮开始觅食（配额 3）');
+  });
+
+  test('E18 觅食击杀计数：海鳗苏醒期杀满 3 个就回休眠（配额归零、重新排下次觅食）', () => {
+    /* 苏醒捕猎时击杀超过 3 个就回到休眠期。 */
+    const s = flat();
+    fillWater(s, 1, 1, 6, 6, 'water');
+    const eel = place2(s, '@giant-eel', EEL, 2, 2);
+    toEelSeat(s, eel);
+    s.round = 5;
+    /* 正在觅食：配额 3 */
+    eel.custom = { [EEL_FORAGE_LEFT_KEY]: 3, [EEL_FORAGE_KEY]: 5 };
+    /* 造 3 个被杀的单位（死掉后会走 onUnitKilled → 海鳗扣配额）。
+     * 先确认 1 个：配额 3 → 2 */
+    const killOne = (id: string) => {
+      const v = place2(s, 'A', 'militia', 12, 12);
+      // 直接调钩子（onUnitKilled 的入口是 EXPANSIONS 的 eel 钩子）
+      const hook = CONTAINMENT.hooks.onUnitKilled!;
+      hook({ state: s, victim: v, killer: eel, killerOwner: eel.owner, api: abilityApi, sweepDead: () => {} } as never);
+      return v;
+    };
+    killOne('k1');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 2, '杀 1 个 → 配额 3 → 2');
+    killOne('k2');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 1, '杀 2 个 → 配额 1');
+    killOne('k3');
+    assert.equal(eel.custom?.[EEL_FORAGE_LEFT_KEY], 0, '杀满 3 个 → 配额归零（回休眠）');
+    assert.ok(typeof eel.custom?.[EEL_FORAGE_KEY] === 'number' && (eel.custom![EEL_FORAGE_KEY] as number) > 5,
+      '回休眠 → 重新排了下次觅食的轮（> 当前 round）');
   });
 
   test('E16 栖息走位：沿岸/废墟旁的海鳗这一回合能走进水里时，选水里的落点而不是废墟/城格', () => {

@@ -13,6 +13,7 @@
  */
 
 import { AI_MAX_STEPS, aiNextAction } from '../src/core/ai.ts';
+import { aiNextCheckedAction } from '../src/core/ai-action.ts';
 import { UNIT_TYPES } from '../src/core/config.ts';
 import { applyAction, citiesOf, unitsOf } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
@@ -93,7 +94,7 @@ function playOne(combo: Combo, seed: number): Result {
     turns += 1;
 
     for (let step = 0; step < AI_MAX_STEPS * 2; step++) {
-      const a = aiNextAction(s, budget);
+      const a = aiNextCheckedAction(s, { aiNextAction }, budget, new Set());
       if (!a) break;
       if (a.type === 'SIEGE') sieges += 1;
       if (a.type === 'ATTACK') attacks += 1;

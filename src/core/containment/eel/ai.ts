@@ -1,5 +1,5 @@
 /**
- * 巨型海鳗 · 单兵 AI（2026-12-20 作者定）。
+ * 巨型海鳗 · 单兵 AI。
  *
  * 口径：
  *   · **平时**：寻找**最大的水域**走过去**栖息**——能完全装下它 3×3 的、连成片的
@@ -106,6 +106,9 @@ function visibleUnits(s: import('../../types.ts').GameState, eel: Unit, radius: 
 
 /** 当前能打到的敌方单位（按射程 + 溅射：以射程 3 + 3×3 身体算够得着） */
 function inReach(s: import('../../types.ts').GameState, eel: Unit, u: Unit): boolean {
+  // 移形探针（`{...eel, x, y}` 只挪坐标）：同队判断要按探针仍属原主来算——
+  // 以前写的是 `sameTeam(s, eel.owner, u.owner)`，探针 owner 没变但 eel.owner 是原主，
+  // 只要 eel 与 u 同队就 false，而探针移动后仍应允许打。
   if (sameTeam(s, eel.owner, u.owner)) return false;
   const range = Math.max(1, Math.floor(Number(s.unitTypes[eel.type]?.range ?? 1)));
   return distBetweenUnits(s, eel, u) <= range;
@@ -134,7 +137,7 @@ function spotsOf(real: import('../../types.ts').GameState, realMe: Unit): Array<
 }
 
 /**
- * 「先移动，再攻击」（2026-12-20 作者）：引擎里攻击同时置 moved（不能先打再走、只能先走再打），
+ * 「先移动，再攻击」：引擎里攻击同时置 moved（不能先打再走、只能先走再打），
  * 而且攻击这一下会吃掉 moved。目标当前就在射程里也**先挪到打完能站的水域/更优位置**——
  * 这里按优先级：① 能站到「打完就栖息在水域里」的位置 → 走过去再打；
  * ② 否则走一步能打着的落点（离目标最近的）→ 走过去再打；
@@ -165,18 +168,47 @@ function approachAndAttack(
       .filter((sp) => alreadyInWaterAt(real, realMe, sp.x, sp.y))
       .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
     if (habitat) {
-      if (habitat.x === realMe.x && habitat.y === realMe.y) {
-        return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
+      /*
+       * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * —— 哪怕现在就在栖息水域里（能原地打），也要**先挪一步再打**。
+       * 原地不算「移动」：从其它能打的落点里挑一个（优先也是水域、步耗小的）。
+       */
+      if (habitat.x !== realMe.x || habitat.y !== realMe.y) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: habitat.x, y: habitat.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `${label}（先游到水域再打）`,
+          },
+        };
       }
-      return {
-        claim: {
-          actions: [
-            { type: 'MOVE', unitId: me.id, x: habitat.x, y: habitat.y } as Action,
-            { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
-          ],
-          reason: `${label}（先游到水域再打）`,
-        },
-      };
+      // 已经在栖息水域里、但还有能打的其它落点 → 挪过去再打
+      const otherHabitat = hitSpots
+        .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
+        .filter((sp) => alreadyInWaterAt(real, realMe, sp.x, sp.y))
+        .filter((sp) => {
+          const n = footprintOf(real, realMe);
+          const g = (x: number, y: number) => {
+            const gx = Math.max(0, Math.max(target.x - (x + n - 1), x - target.x));
+            const gy = Math.max(0, Math.max(target.y - (y + n - 1), y - target.y));
+            return gx + gy;
+          };
+          return g(sp.x, sp.y) < g(realMe.x, realMe.y);
+        })
+        .sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x)[0];
+      if (otherHabitat) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: otherHabitat.x, y: otherHabitat.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `${label}（先挪一步再打）`,
+          },
+        };
+      }
     }
   }
   // ② 走一步能打着的落点：离目标最近（同距取步耗小的）
@@ -186,10 +218,15 @@ function approachAndAttack(
     const gy = Math.max(0, Math.max(target.y - (y + n - 1), y - target.y));
     return gx + gy;
   };
+  const curGap = gapOf(realMe.x, realMe.y);
   const moveHit = hitSpots
     .filter((sp) => !(sp.x === realMe.x && sp.y === realMe.y))
     .sort((a, b) => gapOf(a.x, a.y) - gapOf(b.x, b.y) || a.d - b.d || a.y - b.y || a.x - b.x)[0];
-  if (moveHit && (!canAttackNow || gapOf(moveHit.x, moveHit.y) < gapOf(realMe.x, realMe.y))) {
+  /*
+   * 能原地打也先挪一步，但只挑「离目标更近（gap 更小）」的能打落点——
+   * 否则会跳到 gap 更大的那侧、下一手又被拉回来 → 横跳。
+   */
+  if (moveHit && gapOf(moveHit.x, moveHit.y) < curGap) {
     return {
       claim: {
         actions: [
@@ -320,7 +357,7 @@ export const EEL_AI: UnitAiProfile = {
 
     /*
      * 1）觅食：只在**觅食期**（配额 > 0，每 10~20 轮才开一次，见 hooks）主动猎杀视野内
-     *    最近的 3 个非建筑单位。2026-12-20 作者：**平时栖息休息时谁靠近都不主动攻击**
+     *    最近的 3 个非建筑单位。作者：**平时栖息休息时谁靠近都不主动攻击**
      *    （挨打只有引擎自带的反击，不是这里主动去杀）。
      */
     const quota = Number(realMe.custom?.[EEL_FORAGE_LEFT_KEY] ?? 0);
@@ -340,12 +377,13 @@ export const EEL_AI: UnitAiProfile = {
     // 3）走向最大水域；路上有挡路的先打（能打到就顺手打掉）
     const blocker = blockerOnPath(real, realMe, water);
     if (blocker && canHit(real, realMe, blocker)) {
-      return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: blocker.id } as Action], reason: `巨型海鳗：清掉挡路的 ${blocker.type}` } };
+      // 先移动再攻击——走 approachAndAttack（走一步能打到就 MOVE 再 ATTACK）
+      return approachAndAttack(c, blocker, real, realMe, water, `巨型海鳗：清掉挡路的 ${blocker.type}`);
     }
     if (atWater(realMe, water)) return { claim: { actions: [], reason: '巨型海鳗：已到水域' } };
 
     /*
-     * 2026-12-20 作者：**直接把这一回合能走到的「水里的落点」排进来**，别只给一个
+     * 作者：**直接把这一回合能走到的「水里的落点」排进来**，别只给一个
      * 「朝某格挪一步」的坐标——
      *   · 原来的 `moveToward` 只挑「离目标锚点最近的一步」，不看落点是不是水；
      *     它走到水边时会一脚踩进「离水域更近的废墟/城/岸」，看起来像"喜欢往废墟上走"；

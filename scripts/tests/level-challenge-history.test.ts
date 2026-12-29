@@ -10,7 +10,7 @@ import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../../src/core/state-file.ts';
 import type { GameState } from '../../src/core/types.ts';
 import { CHAPTERS } from '../../src/levels/chapters.ts';
-import { markCleared, starGradesOf, type ChapterProgress } from '../../src/storage/chapter-progress.ts';
+import { earnedStarsOf, markCleared, starGradesOf, type ChapterProgress } from '../../src/storage/chapter-progress.ts';
 
 function match(id: string, enable = true) {
   const level = levelById(id);
@@ -56,7 +56,7 @@ export function run() {
       assert.deepEqual(activeChallengesOf(enabled).map(c => c.id), all.map(c => c.id));
       for (const c of all) {
         const context = level.name + ' / ' + c.id;
-        if (c.check?.kind === 'maxTurns') assert.ok(c.check.max >= earliestVictory(level), context);
+        if (c.check?.kind === 'maxRounds') assert.ok(c.check.max >= earliestVictory(level), context);
         if (!c.check || c.check.kind === 'clearWithModifier') {
           assert.ok(Object.keys(c.modifier ?? {}).length ||
             level.events?.some(e => JSON.stringify(e).includes(JSON.stringify(c.id))), context);
@@ -156,56 +156,50 @@ export function run() {
     assert.ok(!granted(restored));
   });
 
-  test('蜡像只在交接时计数，之后变化不改历史，普通胜利不保证拿到交接星', () => {
-    for (const excess of [false, true]) {
-      const s = match('level:containment-02-wax');
-      const challenge = activeChallengesOf(s).find(c => c.check?.kind === 'waxHandover');
-      const event = s.config.level?.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === 'A'));
-      assert.ok(challenge?.check?.kind === 'waxHandover' && event && 'kind' in event.when && event.when.kind === 'turn');
-      const origin = s.units.find(u => u.type === 'wax-effigy')!;
-      const count = challenge.check.max + Number(excess);
-      s.units = s.units.filter(u => u.type !== origin.type);
-      for (let i = 0; i < count; i++) s.units.push({ ...origin, x: s.w - 1 - i, id: 'wax-test-' + i });
-      s.turn = event.when.at - 1;
-      s.current = 'A';
-      refreshMemory(s);
-      const end = applyAction(s, { type: 'END_TURN' });
-      assert.ok(end.ok);
-      const after = roundTrip(end.state);
-      assert.equal(after.levelState?.historic?.waxAtHandover, count);
-      assert.equal(s.levelState?.historic?.waxAtHandover, undefined);
-      after.units = after.units.filter(u => u.type !== origin.type);
-      if (!excess) for (let i = 0; i <= challenge.check.max; i++)
-        after.units.push({ ...origin, x: s.w - 1 - i, id: 'wax-later-' + i });
-      assert.equal(earnedChallengeIds({ ...after, winner: 'A' }, 'A').includes(challenge.id), !excess);
-      assert.equal(earnedChallengeIds({ ...after, winner: 'B' }, 'A').includes(challenge.id), false);
-    }
-  });
-
-  test('临时托管只扣实际走完的本方回合，不能在第一次接手时提前扣掉一轮', () => {
-    let s = match('level:containment-02-wax', false);
-    const event = s.config.level?.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === 'A'));
-    assert.ok(event && 'kind' in event.when && event.when.kind === 'turn');
-    const action = event.do.find(a => a.kind === 'aiControl');
-    assert.ok(action && action.kind === 'aiControl');
-    s.turn = event.when.at - 1;
+  test('aiControl 临时托管只扣实际走完的本方回合，到 0 自动收回', () => {
+    /* 2026-12-27：容-2 改版后不再用 aiControl；机制本身还在（通用事件动作），这里用一份自造关卡测它 */
+    const level: LevelDef = {
+      ...levelById('level:containment-02-wax')!,
+      goals: [{ kind: 'survive', seat: 'A', untilTurn: 99 }],
+      events: [{ id: 'h', when: { kind: 'turn', at: 2 }, do: [{ kind: 'aiControl', seat: 'A', turns: 2 }] }],
+    };
+    const config = applyLevelToConfig(DEFAULT_CONFIG, level);
+    config.levelChallenges = [];
+    let s = createMatch(config, 42);
+    s.turn = 1;
     s.current = 'A';
     s = endTurn(s);
-    assert.equal(s.aiAutoTurns?.A, action.turns);
+    assert.equal(s.aiAutoTurns?.A, 2);
     let own = 0;
-    while (s.aiControl?.A && !s.winner && s.turn < event.when.at + action.turns * 3) {
-      assert.equal(s.aiAutoTurns?.A, action.turns - own);
+    while (s.aiControl?.A && !s.winner && s.turn < 12) {
       if (s.current === 'A') own++;
       s = endTurn(s);
     }
-    assert.equal(own, action.turns);
+    assert.equal(own, 2);
     assert.ok(!s.aiControl?.A);
-    assert.equal(s.levelState?.historic?.waxAtHandover, undefined);
   });
 
   test('旧存档的交接星和城防星保持原 ID，单星重打不降低已有的材质', () => {
+    /*
+     * 2026-12-27：容-2 换了困难三星（多一只蜡像 / 开局少兵 / 产能过热），
+     * 旧的默认星 `def-fast` 不再存在——旧存档里记着它的那颗不该再算进新的 3 颗里；
+     * 已发出去的材质（awards）按 id 记着，重打旧 id 也不会把别的星顶掉。
+     */
+    const wax = resolveLevelChallenges(levelById('level:containment-02-wax'));
+    assert.equal(wax.length, 3, '容-2 现在有自己的 3 颗星');
+    assert.ok(!wax.some((c) => c.id === 'def-fast'), '旧的默认速战星已换掉');
+    const waxNode: ChapterProgress = {
+      node: {
+        cleared: true,
+        at: 1,
+        stars: ['def-fast', wax[0]!.id],
+        awards: [{ ids: ['def-fast'], grade: 'gold' }, { ids: [wax[0]!.id], grade: 'bronze' }],
+      },
+    };
+    assert.deepEqual(starGradesOf(waxNode, 'node', wax), ['bronze'], '只认还在的星；旧 id 不占新的星位');
+    assert.ok(!earnedStarsOf(waxNode, 'node', wax).has('def-fast'), '旧存档里的旧 id 不再算已获');
+
     const legacy = [
-      ['level:containment-02-wax', 'def-fast'],
       ['level:main-ch2-hold', 'hold-wall'],
       ['level:main-ch3-hold-bridge', 'hold-wall'],
       ['level:main-ch4-hold-iron', 'holdiron-wall'],

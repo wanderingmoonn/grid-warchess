@@ -60,7 +60,7 @@ export const musouStoneHarbor = musouDefense({
     },
     {
       id: 'harbor-fast', title: '赶在落潮前', desc: '挡住西岸最后一波，最迟在第 47 回合全歼来敌。',
-      check: { kind: 'maxTurns', max: 47 },
+      check: { kind: 'maxRounds', max: 47 },
     },
     {
       id: PINCER, title: '两翼夹击', hint: '敌舰 +2', desc: '石门冲开时，南北水道各多一艘风帆巡航舰。',

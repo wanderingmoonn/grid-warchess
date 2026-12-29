@@ -147,6 +147,12 @@ export interface BoardUi {
   hpDrops?: ReadonlyMap<string, number>;
   /** 当前视角的席位，用于行动状态和地面标记。 */
   me: PlayerId;
+  /**
+   * **搜索高亮**（格索引）：上帝模式「兵种货架」「物品增删」的搜索框打中之后，
+   * 把匹配到的单位/物品所在的格子框出来（2026-12-24 用户）。
+   * 用的是和框选矩形（`marqueeTiles`）同一套画法：同格号、同图（按当前图算）。
+   */
+  searchTiles?: number[];
 }
 
 export const BOARD_PAD = 12;
@@ -329,37 +335,10 @@ function ensureExpansionArtForState(
   }
   if (needCont) {
     schedule('containment', async () => {
+      /* 2026-12-27：雕像/蜡像的随机美术池已并进 registerContainmentArt（`ui/containment/index.ts`），
+       * 并且 main.ts 在开局前就调它——这里只负责画笔本体的注册。 */
       const { registerContainmentArt } = await import('./containment/index.ts');
       registerContainmentArt();
-      const { registerStatueArtPool, registerHasUnitArt } = await import('../core/containment/statue/art.ts');
-      const { listAngledUnitArtIds, hasAnimatedArt, hasAngledUnitArt } = await import('./angled-units.ts');
-      registerHasUnitArt((artId) => hasAngledUnitArt(artId));
-      const { activeExpansions } = await import('../core/expansions.ts');
-      registerStatueArtPool((s) => {
-        const openUnitIds = new Set<string>();
-        for (const e of activeExpansions(s)) for (const u of e.units ?? []) openUnitIds.add(u.id);
-        const out: string[] = [];
-        for (const id of listAngledUnitArtIds()) {
-          if (hasAnimatedArt(id)) continue;
-          const def = s.unitTypes[id];
-          if (!def || !openUnitIds.has(id) || def.category === 'building') continue;
-          out.push(id);
-        }
-        return out;
-      });
-      const { registerWaxArtPool, registerHasWaxUnitArt } = await import('../core/containment/wax/art.ts');
-      registerHasWaxUnitArt((artId) => hasAngledUnitArt(artId));
-      registerWaxArtPool((s) => {
-        const openUnitIds = new Set<string>();
-        for (const e of activeExpansions(s)) for (const u of e.units ?? []) openUnitIds.add(u.id);
-        const out: string[] = [];
-        for (const id of listAngledUnitArtIds()) {
-          const def = s.unitTypes[id];
-          if (!def || !openUnitIds.has(id) || def.category === 'building') continue;
-          out.push(id);
-        }
-        return out;
-      });
     });
   }
 }

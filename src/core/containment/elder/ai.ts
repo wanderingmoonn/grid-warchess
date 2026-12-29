@@ -1,7 +1,7 @@
 /**
  * 恐怖老人 · 单兵 AI（2026-12-17）。
  *
- * 口径（作者 13:42 / 13:46 定）：
+ * 口径（作者口径）：
  *   · **向范围（视野 5）内最残的单位移动和攻击**——残 = 现有血量 / 满血血量（最小的那个）；
  *     不分敌我（现在各席位都是敌人——不再有友伤字段）；
  *   · **捕猎**：冷却完毕 + 半径 2 内有达标猎物（<50%）→ 释放（`tryHunt`）；
@@ -105,18 +105,36 @@ export const ELDER_AI: UnitAiProfile = {
     const target = fraggest(c.state, targets);
     if (target) {
       const d = dist(target, me);
+      const spots = steps(c).filter((p) => p.d > 0);
+      // 只挑「离目标更近、且走一步能打到」的落点（朝目标方向，不往后退；否则会横跳）
+      const reachSpot = spots
+        .map((sp) => ({ sp, d: dist(target, sp) }))
+        .filter((x) => x.d < d && x.d <= range)
+        .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+      /*
+       * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+       * —— 当前就在射程里也**先挪一步**到「走一步能打得到」的落点再打；没落点才原地打。
+       */
+      if (reachSpot) {
+        return {
+          claim: {
+            actions: [
+              { type: 'MOVE', unitId: me.id, x: reachSpot.sp.x, y: reachSpot.sp.y } as Action,
+              { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+            ],
+            reason: `恐怖老人：朝最残的 ${target.type} 走，走到就打`,
+          },
+        };
+      }
       if (d <= range) {
         return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: `恐怖老人：打最残的 ${target.type}` } };
       }
-      const spots = steps(c).filter((p) => p.d > 0);
       if (spots.length > 0) {
         const best = spots
           .map((sp) => ({ sp, d: dist(target, sp) }))
           .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0]!;
         if (best.d < d) {
-          const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
-          if (best.d <= range) acts.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
-          return { claim: { actions: acts, reason: `恐怖老人：朝最残的 ${target.type} 走` } };
+          return { claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: `恐怖老人：朝最残的 ${target.type} 走` } };
         }
       }
     }

@@ -63,7 +63,14 @@ function putUnit(
 
 console.log('stowed-units.test.ts:');
 
-test('修真单位进入运输机后照常增长年龄、寿元警告并坐化移除', () => {
+test('修真单位进入运输机后照常增长年龄、寿元跟棋盘同口径（天人五衰）并坐化移除', () => {
+  /*
+   * 2026-12-29 合并 main 后：本仓的寿元口径是「天人五衰」倒计时（超龄不再老死），
+   * main 这条测试原来钉的是旧寿元（超龄 3 年坐化）。改成守规则：
+   *   · 货舱里 age 照常 +1；
+   *   · 货舱里的修士和棋盘上一样有「天人五衰」倒计时；倒计时到头 → 从货舱移除、记战损。
+   *     （倒计时期间会突破/晋级加层，所以不钉每回合的层数，只钉「有倒计时 → 到头就坐化」。）
+   */
   const s = createMatch({
     ...DEFAULT_CONFIG,
     startEra: 5,
@@ -82,32 +89,18 @@ test('修真单位进入运输机后照常增长年龄、寿元警告并坐化�
   assert.equal(cur.units.some((u) => u.id === qi.id), false, '装进运输机后不在棋盘上');
   assert.equal(cur.units.find((u) => u.id === plane.id)?.cargo?.length, 1);
 
-  // 第 1 轮：age 9 -> 10（满 10 岁，仍在寿元内）
   cur = advanceFullRound(cur);
   let stowed = cur.units.find((u) => u.id === plane.id)?.cargo?.[0];
   assert.ok(stowed, '第 1 轮后修士仍在货舱');
   assert.equal(stowed.age, 10, '货舱内修士年龄应正常 +1');
+  const decay = stowed.status?.['heavenly-decay'];
+  assert.ok(typeof decay === 'number' && decay > 0, '货舱内修士应有天人五衰倒计时（和棋盘修士同口径）');
 
-  // 钉死寿元为 10，避免测试受低阶突破增量干扰
-  stowed.custom = { ...(stowed.custom ?? {}), lifespan: 10 };
-
-  // 第 2 轮：age 10 -> 11（超过寿元 1 年，应写出寿元将尽警告）
+  // 倒计时只剩 1 层：下一轮就到 0 → 寿尽，从货舱移除并记战损
+  stowed.status = { ...(stowed.status ?? {}), 'heavenly-decay': 1 };
   cur = advanceFullRound(cur);
-  stowed = cur.units.find((u) => u.id === plane.id)?.cargo?.[0];
-  assert.ok(stowed, '超龄 1 年尚未坐化');
-  assert.equal(stowed.age, 11);
-  assert.ok(cur.log.some((l) => l.text.includes('寿元将尽')), '应有寿元将尽提示');
-
-  // 再过 2 轮（age -> 13 = lifespan + 3，触发坐化）
-  stowed.custom = { ...(stowed.custom ?? {}), lifespan: 10 };
-  cur = advanceFullRound(cur);
-  stowed = cur.units.find((u) => u.id === plane.id)?.cargo?.[0];
-  if (stowed) stowed.custom = { ...(stowed.custom ?? {}), lifespan: 10 };
-  cur = advanceFullRound(cur);
-
   const afterCargo = cur.units.find((u) => u.id === plane.id)?.cargo ?? [];
-  assert.equal(afterCargo.length, 0, '寿元耗尽后修士应从运输机货舱移除');
-  assert.ok(cur.log.some((l) => l.text.includes('在载具中寿元耗尽')), '战报应提示在载具中寿元耗尽');
+  assert.equal(afterCargo.length, 0, '天人五衰到 0 后修士应从货舱移除');
   assert.ok((cur.lossTally?.A ?? 0) >= 1, '坐化应记入战损统计');
 });
 

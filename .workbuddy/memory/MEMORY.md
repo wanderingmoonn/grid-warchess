@@ -13,12 +13,28 @@
 - **重构期不 push、不在 main 上做**（AGENTS.md 二·五）；一次只做一个模块，做完停下等人验收。
 - **测试只盯规则，不钉数值和文案**（AGENTS.md 二·二）：标题要能读成一句规则；钉具体数字/整句文案的测试是错的。
 
-## 分支现状（2026-12-21 更新）
+## 分支现状（2026-12-25 更新）
 
-- **当前操作分支 `liuks-branch`**（= origin/liuks-branch）：已合入 main v0.9.210（含 BGM/动画/主线）+ 地形重构 R1 + 世界规则重构 R2 + **R3 物品层（0 + A~K 全完成，`npm run ci` exit 0）**；`docs/ROADMAP.md` 的 R3 行已删（做完的线不留）。
-- `Space-Age`、`The-Age-of-Cultivation`、`Feat/containment` 等均已包含在 `liuks-branch`；旧分支已删，找回按 hash。
-- **下一步（新窗口）= ① UI 调整 + 修积攒的 bug（用户自己排）；② 收容扩展 R4 无兵种收容物** → `docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md` §5。R4 的活样本：R2 的 `subRules`+`probe-rule`、R3 的 `probe-item`/`silt-probe`。
-- 物品层细节：`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §三~§五 做法、**§七·五 收尾坑清单**（克隆要摘 `itemTable`、`#g:` 兼容别删、同类只生效一件、加 `Expansion.items` 要重生成手册、`picked` 是旧账别再写、服用按钮在背包页、三家验收物位置）。
+- **当前操作分支 `Containment`**（= origin/Containment，最新 HEAD `b21ed6a3`）：含主线（v0.9.234）+ R1 地形 + R2 世界规则 + R3 物品层 + **R4 无兵种收容物（地形 / 物品 / 世界规则 / 能力 全做完，2026-12-25）**；`npm run ci` 上一轮退出码 0。
+- **下一步（新窗口）=「异空间」类收容物**（R4 新加的一类）→ 先读讨论稿 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`（§三 7 个待拍板问题）、入口 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` **§十 交接**。只讨论、未动代码。`docs/ROADMAP.md` 已指这一棒。
+- R4 已完成四种形式：地形（螺旋路/献祭池）、物品（9 只）、世界规则（半衰期/破晓之时/常态/死亡终结）、能力（幸运儿/勺子/渡劫者）；验收探针已清（F 步）、收尾 G 步 ci 过。E 步细节 → PLAN §九；`lucky-veto.test.ts` 9 项、`test:rules` 1977 + 搜打撤 38。
+- **幸运儿随机重抽 = 「动作后置校验」**（2026-12-25 晚定，不是候选组钩子、也不是 rng 拦截）：口子 `src/core/ai-action.ts` 的 `aiNextCheckedAction`（被否 → 不执行 + 推进 `s.seed` + 记 rejected + 重抽，上限 1000）；收容包判断 `containment/lucky/reroll.ts`（经 `veto-hook.ts` 注册）；调用方 main / 肉鸽战斗屏 / 关卡编辑器 / sim-ai / bench / diag-mechanics 都走它；网络内核 `netNextAction` 不走。
+- S1 随机数收口：`src/core/rng.ts` 唯一入口 `roll`；`hashPick`/`aiNoise`/`nextRandom` 全是薄包装；`setRollVeto` 是预留口子（现在没人用）。
+- 物品层细节：`docs/PLAN-ITEM-REFACTOR-2026-12-20.md` §三~§五 做法、**§七·五 收尾坑清单**（克隆要摘 `itemTable`、`#g:` 兼容别删、同类只生效一件、加 `Expansion.items` 要重生成手册、`picked` 是旧账别再写、服用按钮在背包页）。
+
+## 收容 R4（2026-12-25 交接窗口用）
+
+- **四种无兵种收容物**（`ContainmentModule` 可写 `units: []`）：**地形 → 物品 → 世界规则 → 能力** —— 四种都已在 2026-12-25 前做完。
+  **下一个窗口做「异空间」类**（新加的一类）：把「口袋次元」那种懒创建的新棋盘变成收容物的一种形式；缺 `ContainmentModule.spaces` 字段（讨论稿 §2.1）。
+- 文档入口：`PLAN-CONTAINMENT-R4-2026-12-21.md`（§十 交接 = 新窗口入口）；**`DESIGN-CONTAINMENT-SPACES-2026-12-25.md` = 异空间讨论稿（§三 7 个待拍板问题）**；冲突 `AUDIT-CONTAINMENT-CONFLICTS-2026-12-22.md`；AI 流 `DESIGN-TURN-AI-FLOW-2026-12-22.md`。
+- 这次地形线新增的核心能力（后面几类会用）：
+  - `forcedWalk`（逐格走，过 `onUnitStep` + `askDisplaceGate` + `askMindGate`）、`changeTerrain` / `terrainChangeVeto`（改地形前裁决，异常场）、
+    `askKillVeto`（死亡前裁决）、`askMindGate` / `notifyMindApplied` + `GameState.actCtx`（心智扭曲）、
+    `stagedFor`（已修：会连 `extraAbilities` 一起算）。
+- 交接口径（用户 2026-12-22 定）：
+  - 恐惧光环**不**豁免收容物阵营（收容物照样被驱赶）；**记忆修改光环**豁免收容物（不改收容物阵营、也不把普通单位改成收容物阵营）；
+  - 收割者是飞行单位，生成只挑空献祭池格；
+  - 献祭池即死深度 1 + 死亡前裁决；异常场 螺旋路 1000 / 献祭池 100。
 
 ## 当前状态（2026-12-18 核对）
 

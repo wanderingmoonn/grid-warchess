@@ -38,7 +38,7 @@ export const musouDesertCommand = musouDefense({
     },
     {
       id: 'desert-hunt', title: '快马擒王', desc: '抢先截击，最迟在第 43 回合击毁所有指挥坦克并取胜。',
-      check: { kind: 'maxTurns', max: 43 },
+      check: { kind: 'maxRounds', max: 43 },
     },
     {
       id: KINGS, title: '双王并立', hint: '击毁两辆', desc: '第六波北谷额外出现一辆指挥坦克。两辆全部击毁才能取胜。',

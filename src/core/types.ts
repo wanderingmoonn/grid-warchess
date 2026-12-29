@@ -604,7 +604,8 @@ export interface NearSpec {
  * 口径（用户 2026-12-20 拍板）：
  *   · `activate`：`'passive'` = 进背包就生效；`'active'` = 要点一下才生效；
  *   · `visible`：`'always'` = 一直可见；`'never'` = 永不可见；`'whenActive'` = 激活时可见；
- *   · 效果不写函数：要带能力就写 `grantsAbility`，要改规则写钩子（后续步骤接）；
+ *   · 效果不写函数：物品的机制挂在**能力**上（`ItemDef.ability` 指过去的能力的 `hooks`），
+ *     物品定义只留数据（`grantsAbility` 已删除）；
  *   · 双形态（现在只有法器用）：`unitForm`——放出来是单位（`'unit'`）还是掉地上（`'drop'`）。
  */
 export interface ItemDef {
@@ -629,8 +630,23 @@ export interface ItemDef {
    * 在背包里变成 `ItemDef`；放出来 = 在修士旁边生成那个单位。
    */
   unitForm?: { type: string; onRelease: 'unit' | 'drop' };
-  /** 带上就有的能力 id（效果走能力，不写函数） */
-  grantsAbility?: string[];
+  /**
+   * **这件物品是「哪条能力」的载体**。
+   *
+   * 物品的机制挂在**这条能力**上（`AbilityDef.hooks` 的 `onUse` / `canUse` /
+   * `onEquip` / `onUnequip`），物品定义本身不写函数。
+   *
+   * 两种写法：
+   *   · 普通物品（药瓶 / 糖 / 法棍 / 面具）：物品**自己**就是这条能力的「载体」——
+   *     写 `ability: '能力 id'`；**物品生效中时**核心会把这条能力算进单位的
+   *     能力表（`abilitiesOf` 并入，见 `items.ts` 的 `itemAbilityDefOf`）；
+   *   · 特殊物品（比如「法棍」按用户原话的模型）：也可以把物品的**触发能力**写在
+   *     `ability` 上，由它在 `onEquip` 里把「真正生效的能力」赋予单位
+   *     （`unit.extraAbilities`）+ `onUnequip` 去掉。
+   *
+   * 不写 `ability` = 这件物品没挂能力（数值型 / 纯数据物品）。
+   */
+  ability?: string;
   /** 用一次后消失（`left` 用完 = 移出背包） */
   consume?: boolean;
   /**
@@ -652,9 +668,17 @@ export interface ItemDef {
    */
   onDrop?: 'drop' | 'destroy';
   /**
-   * **验收探针 / 测试物品**（探针不该泄漏到上帝模式「物品增删」面板）。
-   * 只是链路验收用、不是真内容——规则照常认它（`itemTableFor` 查得到），
-   * 但界面（上帝模式物品增删等）不列它。和 `Expansion.hidden` / 验收子条目同一个写法。
+   * **物品级的扩展沙盒**——和 `UnitTypeDef.traits` / `TerrainDef.traits`
+   * 同一个约定：核心**不读、不写、不解释**，只负责透传；键名必须带命名空间。
+   *
+   * 第一个用户：收容包的「同一只收容物的多种形态」——物品写
+   * `traits: { 'containment:anomaly': 'xxx' }`，和同属那一只的兵种/地形归成一条
+   * （螺旋路扫描"未进场"时按它判"这只收容物在不在场"）。
+   */
+  traits?: Record<string, unknown>;
+  /**
+   * **测试物品**：不算真内容——规则照常认它（`itemTableFor` 查得到），
+   * 但界面（上帝模式物品增删等）不列它。和 `TerrainDef.hidden` / `Expansion.hidden` 同一个写法。
    */
   hidden?: boolean;
   /**
@@ -693,6 +717,13 @@ export interface ItemDef {
    * ⚠️ 钩子只应改「这一件的效果」，别在这里扣/删物品本身（那是规则层的活）。
    */
   onUse?: (s: GameState, u: Unit, inst: ItemInstance) => string | null;
+  /**
+   * 用一下**不占行动**（缺省 `false` = 占一次非移动动作，和 `USE_DEVICE` 同口径）。
+   *
+   * 万能药瓶做成不占行动——用完还能动、还能打。
+   * 只影响 `useItemAction` 里 `unit.acted = true` 那一行（`consume` 的扣次/移除不变）。
+   */
+  noActionCost?: boolean;
 }
 
 /**
@@ -711,6 +742,10 @@ export interface ItemInstance {
   left?: number;
   /** 是否"生效中"（`active` 物品点了才 true；`passive` 恒视为生效） */
   on?: boolean;
+  /** 扩展沙盒（和 `Unit.custom` 同理：只存不读、键带命名空间）。
+   *  2026-12-25：现实稳定锚「单兵现实稳定锚」物品用它记自己的信息深度
+   *  （`custom['reality-anchor:depth']`），和母体升级后的深度一致。 */
+  custom?: Record<string, unknown>;
 }
 
 /**
@@ -1216,6 +1251,20 @@ export interface UnitTypeDef {
   aiProfile?: string;
 
   /**
+   * 收容物的**独立席位声明**：这个兵种生成时去认领哪个席位。
+   *
+   * 以前是一张手写的兵种 id 名单（收容包的 `CONTAINMENT_TEAMS`），加一只收容物要记得去名单里
+   * 补一行；现在改成兵种自己声明：`onUnitSpawned` 只读这个字段，读到就 `adoptContainmentSeat`
+   * 开席（同种同席 = 同队不互打，别的席位 = 敌人）。
+   *   · `key`：席位 id（缺省 = `@<兵种 id>`，例如 `@statue`）。同一种收容物的多个兵种
+   *     要**同席**时（鸡人和卵）写同一个 `key`；
+   *   · `name`：席位的显示名（开席时定一次；不写 = 兵种名）。
+   *
+   * 没有收容物单位（只有物品 / 地形 / 能力）的收容物就不写它——它本来就不需要席位。
+   */
+  seat?: { key?: string; name?: string };
+
+  /**
    * **兵种级的扩展沙盒**。核心**不读、不写、不解释**，只负责透传。
    *
    * ── 这是干什么的 ──────────────────────────────────────────────
@@ -1642,6 +1691,13 @@ export interface Unit extends BoardPiece {
    */
   extraAbilities?: string[];
   /**
+   * 被上帝模式「能力管理」关掉的**先天能力**（兵种自带 `def.abilities` 里的 id）：
+   * 单位能力合并时（`abilitiesOf` / `unitAbilityIdsOf` / `hooksOfUnit`）把这里列出的先天性过滤掉。
+   * 后天能力（`extraAbilities`）直接删数组元素，不用这张名单。
+   * 2026-12-25 用户：上帝模式要能把先天能力也拿掉（和后天一视同仁）。存档字段，老存档没有 = 空。
+   */
+  abilitiesOff?: string[];
+  /**
    * 临时能力（2026-11-22）：带到期回合，由引擎统一发、统一收。
    *
    * 和 `extraAbilities` 的分工：那个是**永久**附着（模块、关卡、存档），
@@ -2060,6 +2116,11 @@ export interface MatchConfig {
   godMode?: boolean;
   /** 上帝模式的能力开关（见 `GodAbilities`）；`godMode` 为真而它缺省时用默认组 */
   god?: GodAbilities;
+  /**
+   * **测试/模拟开关**：为真时「甜味空气糖」的生物力场不扣维护费
+   * （有这条能力就直接算本回合有效）。只给测试/模拟用；默认关。
+   */
+  candyIgnoreUpkeep?: boolean;
   /**
    * 记录逐回合摘要（默认关）。
    *
@@ -2818,7 +2879,7 @@ export type BoardId = string;
  * TS 技巧——真正的校验放在 `BOARD_KINDS` 和 `boardKindOf()` 的运行期检查里，
  * 而调用方写字面量时仍然能拿到自动补全。
  */
-export type BoardKind = 'planet' | 'station' | 'orbit' | 'shadow';
+export type BoardKind = 'planet' | 'station' | 'orbit' | 'space';
 
 /**
  * 一张棋盘。
@@ -2930,9 +2991,25 @@ export interface PlanetSpec {
   attrs?: BoardAttrs;
 }
 
+/**
+ * 异空间声明（2026-12-25 · 异空间类收容物）。
+ *
+ * 形状和 `PlanetSpec` 一样（核心不必认第二种形状）——语义只有一条不同：
+ * **这是收容物，建出来才算进场**。声明只告诉核心"我有一张这样的图、它叫什么"；
+ * 图由收容物自己的 `onSpaceEnteredFromOutside` 钩子（或关卡）建出来。
+ * 没声明的话它永远不会出现在地图列表里（`declaredBoardIds` 不列）、
+ * 未进场扫描也找不到它。
+ */
+export type SpaceDef = PlanetSpec;
+
 export interface Board {
   id: BoardId;
   kind: BoardKind;
+  /**
+   * **周期边界**（无限空间，2026-12-26）：这张图的边界是连通的——走出边界从对面回来
+   * （走 / 视线 / 射程都绕）。核心按它判「坐标越界怎么算」；缺省 = 普通图（不绕）。
+   */
+  wrap?: boolean;
   /**
    * 口袋次元：下一次“把里面所有非恐怖老人单位随机传回地球”的回合（2026-12-17）。
    * 建口袋时随机 10~20 回合后；到点传一次、再排下一个 10~20 回合。
@@ -3199,7 +3276,7 @@ export interface RevealMark {
 export interface LootDrop {
   x: number;
   y: number;
-  /** 掉在哪张图（2026-12-21：普通对局的物品掉落要按图区分；不写 = 地球，老存档兼容） */
+  /** 掉在哪张图 */
   board?: BoardId;
   /**
    * 掉落的来源兵种 id（结算时折算成物品）。
@@ -3402,6 +3479,24 @@ export interface GameState {
    * 到 0 自动把 `aiControl[seat]` 收回。键 = 席位，值 = 剩余回合。
    */
   aiAutoTurns?: Partial<Record<PlayerId, number>>;
+  /**
+   * **动作上下文**：
+   * 这一次动作的「发出者」与「源头」。
+   *
+   *   · `actorUnitId`  —— 发出者：这次动作是**哪个单位**发出的（谁自己的回合/谁的动作）；
+   *   · `originUnitId` —— 源头：这次改动真正是**哪个单位**弄的（恐惧光环的源头是海鳗）。
+   *
+   * **比较两者就知道是不是「心智扭曲」**：`originUnitId` 有值且 ≠ `actorUnitId` →
+   * 单位自己的动作被别人的东西操控了（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营）。
+   * 恐怖老人捕猎是「恐怖老人自己」发出的（actor = origin = 恐怖老人）→ 不是心智扭曲。
+   * `applyAction` 进来时清空（缺省 = 发出者与源头都是「这步的单位自己」）。
+   */
+  actCtx?: {
+    actorUnitId?: string;
+    originUnitId?: string;
+    /** 源头的能力 id（深度比较用，比如恐惧光环 `eel-fear-aura`） */
+    originAbility?: string;
+  };
   /**
    * 指挥官模式的生产序列：每方一份，队首是"这一回合要造的兵种 id"。
    *
@@ -3610,6 +3705,14 @@ export interface GameState {
       /** 仅同回合挑战记录指定事件的首次触发。未触发时不存在。 */
       challengeEvents?: Record<string, { turn: number; seat: PlayerId }>;
     };
+    /**
+     * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。
+     *
+     * 由**关卡事件动作 `claim`**（`{ kind: 'claim', key, text }`）写进来——作者在事件里点名
+     * "这件事值得写进战报"。同 key 只记第一次；记在局面里（AI 试走也走同一套 applyAction，
+     * 放外面会被演练改乱）。战报卡优先用它、没有再用"破城回合"那套自动推断。
+     */
+    claim?: { key: string; turn: number; text: string };
   };
   /**
    * 指挥官模式（双人热座）：这一批计划谁已经交了。
@@ -3832,6 +3935,13 @@ export interface GameState {
   itemTable?: Record<string, ItemDef>;
   /** 下一个物品实例的序号（`i1`、`i2`…）。和 nextMarkSeq 一个套路 */
   nextItemSeq?: number;
+  /**
+   * 整局级的**扩展沙盒**（和 `Unit.custom` / `Tile.custom` / `Seat.custom` 同一个约定：
+   * 核心**不读、不写、不解释**，只负责让它跟着存档/回放走；**键带自己的命名空间**）。
+   * 2026-12-24 R4 / D3「常态」用它存计时与历史最高（`custom['normal:state']）；
+   * 字段可选：老存档没有它 = undefined（读出来按全 0 处理，不加存档版本号、不加迁移）。
+   */
+  custom?: Record<string, unknown>;
 }
 
 /** 一条"谁在什么时候倒下了"。只记复活需要的字段，不存整个单位对象。 */

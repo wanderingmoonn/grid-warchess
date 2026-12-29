@@ -9,11 +9,14 @@ import { expansionById } from '../../../src/core/expansions.ts';
 import { refreshMemory, attacksPerTurn, effectiveStats, applyAction, applyUnitAiAction, abilityApi, maxHpOf, unitSeesTarget, attackableTargets, computeDamage, canSiegeAt, siegeTargets, adoptContainmentSeat } from '../../../src/core/rules.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { CONTAINMENT } from '../../../src/core/containment-packs.ts';
-import { adaptOf, setAdapt, rangeAreaOf, splashThresholdOf, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
-import { counterDepthOf, setCounterDepth, bumpCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { adaptOf, setAdapt, rangeAreaOf, splashUpgradeN, flushNextTurnAttacks, pendingAttacksOf } from '../../../src/core/containment/lizard/adapt.ts';
+import { counterDepthOf, setCounterDepth, bumpCounter, lizardResistCounterId, grantCounter } from '../../../src/core/containment/lizard/counter.ts';
+import { addItem } from '../../../src/core/items.ts';
+import { BAGUETTE } from '../../../src/core/containment/baguette/index.ts';
 import { tryHunt, setHuntCooldown } from '../../../src/core/containment/elder/hunt.ts';
 import { primeUnitClaims, nextClaimedAction } from '../../../src/core/unit-ai-turn.ts';
 import { playerView, visibleTilesForUnit } from '../../../src/core/fog.ts';
+import { settleEelFearOnTurnStart, settleMemoryAura } from '../../../src/core/containment/eel/index.ts';
 import { unitAiClaimsOf } from '../../../src/core/unit-ai.ts';
 
 function flat() {
@@ -157,22 +160,33 @@ export function run() {
       const live = { ...view, units: view.units.map((u) => (u.id === l.id ? real : u)) };
       return unitAiClaimsOf({ view: live, unit: real, def: view.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: view.units.filter((u) => u.owner !== 'B'), allies: [], visible: new Set(pv.visible) });
     };
-    // 无伤害账 → 打最近的 a（同距离按坐标排序，a=(5,6) 的 y 更小？ 5,6 vs 6,5 → 先比 y：b 的 y=5 小 → b 在前?）
+    /*
+     * 2026-12-22 先移动再攻击：贴脸时优先「挪一步（能打到且不会横跳的落点）」再打；
+     * 被左右夹住、两个方向都没有更靠前的能打落点时 → 原地打（不赌原地来回跳）。
+     * 所以这里断言的是「先 MOVE 则必带 ATTACK；不能挪时直接 ATTACK 且仍按伤害账选人」。
+     */
     let c = ask();
-    assert.ok(c.actions.some((x) => x.type === 'ATTACK'), '有攻击动作');
-    const first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(c.actions.length > 0, '有动作');
+    assert.ok(c.actions.every((x) => x.type === 'MOVE' || x.type === 'ATTACK'), '只有移动/攻击');
+    if (c.actions[0].type === 'MOVE') assert.ok(c.actions.some((x) => x.type === 'ATTACK'), '先挪一步就顺手打');
+    let first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(first, '有攻击动作');
     assert.ok(first.targetId === a.id || first.targetId === b.id, '无伤害账打射程内最近的（同距离二选一）');
     // 给 b 记累计伤害 → 改为打 b（伤害最多）
     l.custom = { ...(l.custom ?? {}), 'lizard:dmgTaken': { [b.id]: 30 } };
     refreshMemory(s);
     c = ask();
-    assert.ok(c.actions.some((x) => x.type === 'ATTACK' && x.targetId === b.id), '有伤害账 → 打累计伤害最多的 b');
+    assert.ok(c.actions[0].type === 'MOVE' || c.actions[0].type === 'ATTACK', '先移动再攻击或原地打');
+    first = c.actions.find((x) => x.type === 'ATTACK')!;
+    assert.ok(first && first.targetId === b.id, '有伤害账 → 打累计伤害最多的 b');
   });
 
-  test('L2 射程面积/阈值：R=1 → 5 格 → 阈值 2；射程内 2 个单位 → 溅射 +1', () => {
-    assert.equal(rangeAreaOf(1), 5);
-    assert.equal(rangeAreaOf(2), 13);
-    assert.equal(splashThresholdOf(1), 2);
+  test('L2 第 8 条（2026-12-22 改）：视野内可攻击目标数 > n² → 溅射半径长到 n', () => {
+    // n = 当前溅射半径 + 1：溅射 0 → 阈值 1²=1（要 >1，即 ≥2 个）；溅射 1 → 阈值 2²=4（要 ≥5 个）
+    assert.equal(splashUpgradeN(0, 1), null, '溅射 0、视野内 1 个 → 不够（要 > 1）');
+    assert.equal(splashUpgradeN(0, 2), 1, '溅射 0、视野内 2 个 → 长到 1');
+    assert.equal(splashUpgradeN(1, 4), null, '溅射 1、视野内 4 个 → 不够（要 > 4）');
+    assert.equal(splashUpgradeN(1, 5), 2, '溅射 1、视野内 5 个 → 长到 2');
     const s = flat();
     const l = place2(s, 'B', 'immortal-lizard', 5, 5);
     place2(s, 'A', 'militia', 5, 6);
@@ -181,7 +195,38 @@ export function run() {
     s.current = 'A';
     const r = applyAction(s, { type: 'END_TURN' }); // → B 回合开始 → onTurnStart 第 8 条
     const u = r.state.units.find((x) => x.id === l.id);
-    assert.equal(adaptOf(u).splashPlus, 1, '射程内 2 单位 → 溅射 +1');
+    assert.equal(adaptOf(u).splashPlus, 1, '视野（2）内 2 个可攻击目标 → 溅射长到 1');
+  });
+  test('L2 第 8 条：阈值看「视野内」不是「射程内」——射程 1 但视野 2，2 格外也算', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    place2(s, 'A', 'militia', 5, 6); // 射程 1 内
+    place2(s, 'A', 'militia', 7, 5); // 射程 1 外、视野 2 内
+    refreshMemory(s);
+    s.current = 'A';
+    const r = applyAction(s, { type: 'END_TURN' });
+    const u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 1, '视野内 2 个（虽然射程内只有 1 个）→ 溅射长到 1');
+  });
+  test('L2 第 8 条：溅射 1 时视野内 4 个不够，5 个才长到 2', () => {
+    const s = flat();
+    const l = place2(s, 'B', 'immortal-lizard', 5, 5);
+    setAdapt(l, { ...adaptOf(l), splashPlus: 1 });
+    place2(s, 'A', 'militia', 5, 6);
+    place2(s, 'A', 'militia', 6, 5);
+    place2(s, 'A', 'militia', 4, 5);
+    place2(s, 'A', 'militia', 5, 4);
+    refreshMemory(s);
+    s.current = 'A';
+    let r = applyAction(s, { type: 'END_TURN' });
+    let u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 1, '视野内 4 个 → 不够（要 > 4），溅射还是 1');
+    place2(r.state, 'A', 'militia', 6, 6); // 第 5 个（视野 2 内：距 2）
+    refreshMemory(r.state);
+    r.state.current = 'B';
+    r = applyAction(r.state, { type: 'END_TURN' }); // A 席回合 → 轮到 B → onTurnStart
+    u = r.state.units.find((x) => x.id === l.id);
+    assert.equal(adaptOf(u).splashPlus, 2, '视野内 5 个 → 溅射长到 2');
   });
   test('L3 修复（2026-12-17）：复活后最大生命也翻倍（用 maxHpBonus，修真同款）——40/40、80/80', () => {
     const s = flat();
@@ -261,7 +306,14 @@ export function run() {
     }
     refreshMemory(s);
     const c = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [l], visible: new Set() });
-    assert.ok(c.actions.some((x) => x.type === 'SIEGE'), '视野里没单位时也要砸城（有 SIEGE 动作）');
+    // 2026-12-22 先移动再攻击：能走到「砸得到城」的落点就先去（MOVE），走完那手再 SIEGE
+    if (c.actions[0]?.type === 'MOVE') {
+      l.moved = true;
+      const c2 = unitAiClaimsOf({ view: s, unit: l, def: s.unitTypes['immortal-lizard'], api: abilityApi, own: [], rejected: new Set(), foes: [], allies: [l], visible: new Set() });
+      assert.ok(c2.actions.some((x) => x.type === 'SIEGE'), '走到能砸城的位置 → 砸城（SIEGE）');
+    } else {
+      assert.ok(c.actions.some((x) => x.type === 'SIEGE'), '视野里没单位时也要砸城（有 SIEGE 动作）');
+    }
   });
 
   test('L3 修复（2026-12-17）：视野里没人也没城 → 随机移动的落点在这一回合不再变（不横跳）', () => {
@@ -290,15 +342,18 @@ export function run() {
     assert.equal(attacksPerTurn(s, l), 3, '攻击次数 3');
     const rejected = new Set<string>();
     let attacks = 0;
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const a = nextClaimedAction(s, rejected);
       if (!a) break;
-      if (a.type !== 'ATTACK') break;
+      // 先移动再攻击——贴脸也先挪一步（MOVE）再开打；MOVE 执行掉，继续下一手
+      if (a.type !== 'ATTACK' && a.type !== 'MOVE') break;
       const r = applyUnitAiAction(s, a);
       if (!r.ok) { rejected.add(JSON.stringify(a)); continue; }
       Object.assign(s, r.state);
-      attacks += 1;
-      assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
+      if (a.type === 'ATTACK') {
+        attacks += 1;
+        assert.ok(s.units.some((u) => u.id === 'own1'), '同阵营单位受到伤害（孽蜥独立席位，别的席位都是敌人）');
+      }
     }
     assert.equal(attacks, 3, '一回合把 3 次攻击全部打出去（修复前只打 1 次就停）');
     const cur = s.units.find((u) => u.id === l.id)!;
@@ -342,11 +397,21 @@ export function run() {
     adoptLizard(s, l);
     refreshMemory(s);
     const rejected = new Set<string>();
-    const a = nextClaimedAction(s, rejected);
-    assert.ok(a && a.type === 'ATTACK', '贴脸敌人要打');
-    if (a && a.type === 'ATTACK') {
-      assert.equal(a.targetId, own.id, '目标就是那个邻居');
-      const r = applyUnitAiAction(s, a);
+    // 先移动再攻击——第一手 MOVE 挪到离目标更近的能打落点（同一手只发 MOVE），
+    // 执行后下一手再 ATTACK；没有更近落点才原地 ATTACK
+    const first = nextClaimedAction(s, rejected);
+    assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
+    if (first && first.type === 'MOVE') {
+      assert.equal(first.x !== 5 || first.y !== 5, true, '挪到别的落点（不是原地）');
+      const r0 = applyUnitAiAction(s, first);
+      assert.equal(r0.ok, true, `移动要能执行（${r0.ok ? '' : r0.reason}）`);
+      if (r0.ok) Object.assign(s, r0.state);
+    }
+    const atk = nextClaimedAction(s, rejected);
+    assert.ok(atk && atk.type === 'ATTACK', '挪完就打');
+    if (atk && atk.type === 'ATTACK') {
+      assert.equal(atk.targetId, own.id, '目标就是那个邻居');
+      const r = applyUnitAiAction(s, atk);
       assert.equal(r.ok, true, `要能执行（${r.ok ? '' : r.reason}）`);
       if (r.ok) {
         assert.ok((r.state.units.find((u) => u.id === own.id)?.hp ?? 99) < own.hp, '邻居掉血');
@@ -362,9 +427,13 @@ export function run() {
     s.current = 'B';
     refreshMemory(s);
     const rejected = new Set<string>();
-    const a = nextClaimedAction(s, rejected);
-    assert.ok(a && a.type === 'ATTACK', '射程内有人就打，不逃');
-    if (a && a.type === 'ATTACK') assert.ok(a.targetId);
+    const first = nextClaimedAction(s, rejected);
+    // 先移动再攻击——给出 MOVE 就先挪一步，紧接着必是 ATTACK；夹住不能挪时直接 ATTACK
+    assert.ok(first && (first.type === 'MOVE' || first.type === 'ATTACK'), '有动作');
+    if (first && first.type === 'MOVE') assert.equal(first.x !== 5 || first.y !== 5, true, '挪到别的落点（不是原地）');
+    const atk = first && first.type === 'ATTACK' ? first : nextClaimedAction(s, rejected);
+    assert.ok(atk && atk.type === 'ATTACK', '射程内有人就打，不逃');
+    if (atk && atk.type === 'ATTACK') assert.ok(atk.targetId);
   });
 
   test('L4 修复（2026-12-18）：先向优先目标移动、再攻击（不会因为身边有贴脸小兵就站着打）', () => {
@@ -399,7 +468,7 @@ export function run() {
     const rejected = new Set<string>();
     let moved = false;
     let hit = false;
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 16; i += 1) {
       const cur = s.units.find((u) => u.id === l.id)!;
       cur.moved = false; cur.acted = false; delete (cur as any).attacksLeft; delete (cur as any).moveSpent;
       s.aiUnitClaims = undefined;
@@ -482,6 +551,58 @@ export function run() {
     assert.ok(depth >= 128, '一直没挡住就一直翻倍');
     assert.ok(caughtCount < 12, '深度超过施加方(100)后就再没被拖走');
     assert.equal(l.board, 'earth', '最后留在原地（捕猎被挡住）');
+  });
+
+  test('对策·心灵坚壁（2026-12-22）：被恐惧光环吓跑第一次长出深度 1；之后深度够就挡住；记忆修改光环改阵营也能挡', () => {
+    const s = flat();
+    const eel = place2(s, '@giant-eel', 'giant-eel', 8, 8);
+    if (!s.players['@giant-eel']) {
+      adoptContainmentSeat(s, eel);
+    }
+    eel.owner = '@giant-eel';
+    eel.custom = { ...(eel.custom ?? {}), 'containment:seat': '@giant-eel' };
+    const l = place2(s, 'A', 'immortal-lizard', 8, 10);
+    /* 孽蜥认领自己的独立席位（真实流程里它一开始就在自己席位；不认的话第一次 applyAction
+     * 后 fireUnitSpawnedForNew 会把它改到 @immortal-lizard，第二次就筛不到它了） */
+    adoptContainmentSeat(s, l);
+    const who = l.owner;
+    refreshMemory(s);
+    s.current = who;
+    // 第一次被吓跑：还没长心灵坚壁 → 被挪走，长出深度 1
+    const before = { x: l.x, y: l.y };
+    settleEelFearOnTurnStart(s, who);
+    assert.ok(l.x !== before.x || l.y !== before.y, '第一次没挡住：被吓跑了');
+    assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 1, '长出「心灵坚壁」深度 1');
+    assert.ok((l.extraAbilities ?? []).includes('lizard-counter-mind'), '心灵坚壁挂进 extraAbilities');
+    // 第二次：心灵坚壁深度 1 vs 恐惧光环深度 45 → 挡不住（45 更深），还会被吓跑、深度翻倍
+    // （模拟新回合：moved/acted/moveSpent 已被上一回合的惊吓置真，新回合 resetUnitsFor 会清掉；
+    //  且把单位放回光环内——一次 applyAction(MOVE) 会走到最远格、出了光环）
+    l.x = 8; l.y = 10; l.moved = false; l.acted = false; delete l.moveSpent;
+    const p2 = { x: l.x, y: l.y };
+    settleEelFearOnTurnStart(s, who);
+    assert.ok(l.x !== p2.x || l.y !== p2.y, '心灵坚壁深度 1 比恐惧光环 45 浅 → 挡不住');
+    assert.equal(counterDepthOf(l, 'lizard-counter-mind'), 2, '没挡住 → 心灵坚壁翻倍到 2');
+    // 记忆修改光环：给深度 10 的心灵坚壁 → 改不动
+    const s2 = flat();
+    const eel2 = place2(s2, '@giant-eel', 'giant-eel', 8, 8);
+    if (!s2.players['@giant-eel']) adoptContainmentSeat(s2, eel2);
+    eel2.owner = '@giant-eel';
+    const liz2 = place2(s2, 'A', 'immortal-lizard', 8, 10);
+    liz2.extraAbilities = ['lizard-counter-mind'];
+    liz2.custom = { ...(liz2.custom ?? {}), 'lizard:counter': { 'lizard-counter-mind': 10 } };
+    const mil = place2(s2, 'B', 'militia', 8, 9);
+    refreshMemory(s2);
+    /* 记忆修改光环深度 117 vs 心灵坚壁深度 10 → 117 更深：改得动（测试框架：用强个心灵坚壁挡住） */
+    const ownerBefore = liz2.owner;
+    settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
+    assert.notEqual(liz2.owner, ownerBefore, '心灵坚壁 10 比记忆修改光环 117 浅 → 改得动');
+    /* 把心灵坚壁长到比 117 深（128）就挡得住 */
+    const liz3 = place2(s2, 'A', 'immortal-lizard', 9, 10);
+    liz3.extraAbilities = ['lizard-counter-mind'];
+    liz3.custom = { ...(liz3.custom ?? {}), 'lizard:counter': { 'lizard-counter-mind': 128 } };
+    const owner3 = liz3.owner;
+    settleMemoryAura(s2, eel2, { convert: abilityApi.convert, addSeat: abilityApi.addSeat });
+    assert.equal(liz3.owner, owner3, '心灵坚壁 128 > 117 → 挡得住：阵营不变');
   });
 
   test('不灭孽蜥能砸任何城（它在 @immortal-lizard 席，谁的城都是敌人）；普通兵仍不能砸自己阵营的城', () => {
@@ -594,6 +715,60 @@ export function run() {
     const r2 = applyAction(s2, { type: 'MOVE', unitId: l2.id, x: 5, y: 4 });
     assert.equal(r2.ok, false, '玩家不能给孽蜥下命令');
     assert.ok(/不是你的单位/.test(r2.ok ? '' : r2.reason), `不应因「不受控制」被拒：${r2.ok ? '' : r2.reason}`);
+
+  test('B2 换阵营永远过心灵坚壁：不传 mind:true 的 convert 也会被挡（改阵营本身就是心智扭曲）', () => {
+    const s = flat();
+    const l = place2(s, 'A', 'immortal-lizard', 5, 5);
+    /* 给心灵坚壁深度 100：普通换阵营（无来源=深度 0）挡得住 */
+    setCounterDepth(l, 'lizard-counter-mind', 100);
+    /* 不传 mind 字段，直接 api.convert */
+    abilityApi.convert(s, l, 'B', '测试换阵营');
+    assert.equal(l.owner, 'A', '心灵坚壁挡住换阵营（不传 mind:true 也挡）');
+    /* 深度 0 的普通心灵坚壁够挡「无来源」的换阵营，但挡不住更深的（如 234 的面具换阵营） */
+    const s2 = flat();
+    const l2 = place2(s2, 'A', 'immortal-lizard', 5, 5);
+    setCounterDepth(l2, 'lizard-counter-mind', 10);
+    abilityApi.convert(s2, l2, 'B', '测试换阵营', { sourceAbility: 'possession-mask-convert' });
+    assert.equal(l2.owner, 'B', '面具换阵营 234 比心灵坚壁 10 深 → 改得动');
+  });
+
+  test('C3 单位抗性：法棍 101 vs 孽蜥抗性——抗性浅（深度1）被无效化并翻倍；深度够高就挡得住', () => {
+    const s = flat();
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const l = place2(s, 'B', 'immortal-lizard', 5, 6);
+    const a = adaptOf(l); a.resist['militia'] = 4; setAdapt(l, a); // 4 层 = 100% 抗性
+    grantCounter(l, lizardResistCounterId('militia')); // 深度 1
+    refreshMemory(s);
+    addItem(s, m, BAGUETTE);
+    const dmg1 = computeDamage(s, m, l, false);
+    assert.ok(dmg1 > 0, '法棍 101 压过深度 1 的抗性 → 照样掉血');
+    assert.equal(counterDepthOf(l, lizardResistCounterId('militia')), 2, '抗性被无效化 → 深度翻倍到 2');
+    /* 深度翻到 200（> 101）→ 抗性生效（法棍压不过它） */
+    setCounterDepth(l, lizardResistCounterId('militia'), 200);
+    assert.equal(computeDamage(s, m, l, false), 0, '抗性深度 200 > 法棍 101 → 抗性照常生效（4 层 = 100% 减伤）');
+  });
+
+  test('C3 特异性免疫被破就翻倍：每被打穿一次深度翻倍，翻过攻方深度后挡住（199）', () => {
+    /* 用户 2026-12-26：孽蜥的特异性免疫也有「每次被破就深度翻倍」。 */
+    const s = flat();
+    const m = place2(s, 'A', 'militia', 5, 5);
+    const l = place2(s, 'B', 'immortal-lizard', 5, 6);
+    const a = adaptOf(l); a.resist['militia'] = 4; setAdapt(l, a); // 4 层 = 100% 抗性
+    grantCounter(l, lizardResistCounterId('militia')); // 深度 1
+    refreshMemory(s);
+    addItem(s, m, BAGUETTE);
+    const id = lizardResistCounterId('militia');
+    let depth = counterDepthOf(l, id);
+    // 连续被打穿：深度翻倍，每次都被法棍 101 压过（直到 ≥ 101）
+    for (let k = 0; k < 7; k += 1) {
+      const dmg = computeDamage(s, m, l, false);
+      assert.ok(dmg > 0, `深度 ${depth} < 101 → 法棍压过抗性，照样掉血`);
+      depth = counterDepthOf(l, id);
+    }
+    assert.ok(depth >= 101, `连续被破 7 次后深度翻到 ≥101（实际 ${depth}）`);
+    assert.equal(computeDamage(s, m, l, false), 0, '深度 ≥ 101 → 抗性生效（法棍压不过，4 层 = 100% 减伤）');
+  });
+
   });
 }
 

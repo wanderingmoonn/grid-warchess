@@ -80,7 +80,7 @@ export const mainCh5Ferry: LevelDef = {
     },
     {
       ...deadline('last-trip', '只走一班', 4),
-      desc: '调走南边的渡船。最迟在第 4 轮我方回合内完成会合（总回合 7）。',
+      desc: '调走南边的渡船。最迟在第 4 轮我方回合内完成会合。',
       hint: '仅一船 · 第 4 轮内',
       modifier: { removePlayerUnits: [{ type: 'ferry' }] },
     },

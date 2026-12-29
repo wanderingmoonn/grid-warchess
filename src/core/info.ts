@@ -8,9 +8,8 @@
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
-import { abilityById, abilityNames } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, heightOfTerrain, nearSpecText } from './rules.ts';
+import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
@@ -125,16 +124,13 @@ export function describeUnit(
   const nameOf = (id: string): string => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id;
 
   /*
-   * ── 「特殊能力」总览 + 每条说明 ────────────────────────────────
+   * ── 特殊能力─────────────────
+   *
+   * 单位面板上方本来就有一排**能点的能力词条**（`unit-ab-chips`，点了查百科），
+   * 这里又列一遍「特殊能力：X、Y、Z」再把每个能力的 summary 抄一行——同一个信息
+   * 出现两次，还把说明区拉得很长。用户说：说明这里用不上写这堆能力了，用上面的
+   * 词条按钮就行。所以这一段整块去掉（和 2026-12-01 技能那段同一种删法）。
    */
-  const names = abilityNames(def);
-  if (names.length > 0) {
-    lines.push(`特殊能力：${names.join('、')}`);
-    for (const id of def.abilities ?? []) {
-      const a = abilityById(id);
-      if (a) lines.push(`　${a.name} — ${a.summary}`);
-    }
-  }
 
   for (const expansion of activeExpansions(s)) {
     const description = expansion.unitDescription?.(s, owner);
@@ -266,9 +262,6 @@ export function describeUnit(
     const on = (def.buildOn ?? []).map((t) => TERRAIN_INFO[t].name).join('或');
     if (on) lines.push(`只能扎在${on}上`);
   }
-  if (def.campOnly) {
-    lines.push('只能由产兵建筑制造：城市产线里没有它。');
-  }
   if (def.produceNear) {
     // 和选址要求同构：产兵点的每一格连同四邻都算。
     // 多条 spec 之间是**或**（青木剑：相邻森林 或 2 块灵田），
@@ -378,14 +371,6 @@ export function describeUnit(
     );
   }
 
-  if (def.range > 1) {
-    lines.push(`远程攻击，射程 ${def.range} 格`);
-  }
-
-  if (def.range === 1) {
-    lines.push('近战：攻击后会遭到对方反击（除非一击必杀）');
-  }
-
   lines.push(`来自「${eraDef(def.era).name}」，造价 ${def.cost}`);
 
   // 扩展包兵种要说清出处：不然玩家在列表里看见"九头蛇"，
@@ -397,16 +382,6 @@ export function describeUnit(
 }
 
 /**
- * 这一局有没有"高度"这回事。
- *
- * 高度是「地形高差」扩展带来的：没勾这个扩展，所有地形一样高，
- * 面板上就不该出现"高 2 层"这种没有对应规则的数字。
- */
-function heightRuleOn(s: GameState): boolean {
-  return activeExpansions(s).some((e) => typeof e.hooks.terrainHeight === 'function');
-}
-
-/**
  * 属性在「属性精研」下的实际效果，一句话版（面板上那行小字）。
  *
  * 数值的真相在 `fantasy-packs.ts` 的 `element-mastery` 里，这里只负责
@@ -415,41 +390,18 @@ function heightRuleOn(s: GameState): boolean {
  */
 export const ELEMENT_EFFECT: Partial<Record<Element, string>> = {
   fire: '命中再点一层火',
-  water: '命中挂霜缚（移动 −1）',
+  water: '命中挂霜缚',
   nature: '攻击时回自己 10% 生命',
   dark: '魔法段 ×1.5',
 };
 
-/** 地形说明，直接给面板用。传了 state 才会算高度（高度是扩展给的）。 */
+/** 地形说明，直接给面板用。 */
 export function describeTerrain(t: Terrain, s?: GameState): string[] {
   const info = TERRAIN_INFO[t];
   const note = t === 'water' && s && riverEconomy(s.config)
     ? '相邻的经济单位和经济建筑产金翻倍。多格水域不叠加。' : info.note;
-  const lines = [`进入消耗：${info.cost}`, `防御：${info.defense}`, note];
-
-  if (s && heightRuleOn(s)) {
-    const h = heightOfTerrain(s, t);
-    const base = heightOfTerrain(s, 'plain');
-    const d = h - base;
-    lines.push(
-      d === 0
-        ? `高度：${h} 层（与平原同高）`
-        : `高度：${h} 层（比平原${d > 0 ? '高' : '低'} ${Math.abs(d)} 层）`,
-    );
-    lines.push('俯射：比目标高 2 层以上，远程兵射程 +1；低 2 层以上 -1');
-    lines.push('爬坡：从更低处走进来，每高 1 层多花 1 点移动力（最多算 2 层）；下坡不加价');
-  }
-
-  // 这个地形适合谁，从兵种表里现查，改了数值这里自动跟着变
-  const fit = Object.values(UNIT_TYPES).filter((d) => {
-    const v = d.incomeByTerrain?.[t];
-    return typeof v === 'number' && v > 0;
-  });
-  if (fit.length > 0) {
-    const names = fit.map((d) => `${d.name} +${s ? campaignEconomyGold(s.config, d, d.incomeByTerrain?.[t] ?? 0) : d.incomeByTerrain?.[t] ?? 0}`).join('、');
-    lines.push(`适合布置：${names}`);
-  }
-
+  const lines = [note];
+  // 高度不放在地形说明里了——和进入消耗/防御一样做成上面的小卡片（见 panel.ts）
   return lines;
 }
 

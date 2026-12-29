@@ -2,7 +2,7 @@ import type { PlayerView } from '../core/fog.ts';
 import type { Action, ActionResult, BoardUnit, City, CombatAction, CombatDefeats, GameState, PlayerId, Unit } from '../core/types.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
 import { bridgeCombatTarget } from '../core/bridges.ts';
-import { canSiegeAt, cityName, cityTiles, simulateCombat, utype, type ActionTrace } from '../core/rules.ts';
+import { canSiegeAt, cityName, cityTiles, simulateCombat, unitDisplayName, utype, type ActionTrace } from '../core/rules.ts';
 import { returnedFire } from './combat-events.ts';
 import { extraHpOf } from '../core/armor.ts';
 
@@ -168,7 +168,7 @@ function combatHealth(
 
 function health(s: GameState, before: Unit, after?: Unit): CombatHealth {
   return {
-    name: utype(s, before.type).name,
+    name: unitDisplayName(s, before),
     before: before.hp,
     after: Math.max(0, after?.hp ?? 0),
     removed: !after,
@@ -268,7 +268,7 @@ export function actionFeedback(
   before: PlayerView, after: PlayerView, action: Action, defeats?: CombatDefeats, trace?: ActionTrace,
 ): string | null {
   const unit = 'unitId' in action ? before.state.units.find((entry) => entry.id === action.unitId) : undefined;
-  const name = unit ? utype(before.state, unit.type).name : '单位';
+  const name = unit ? unitDisplayName(before.state, unit) : '单位';
   if (action.type === 'MOVE') {
     const tile = `${String.fromCharCode(65 + action.x)}${action.y + 1}`;
     const now = after.state.units.find((u) => u.id === action.unitId);
@@ -291,7 +291,7 @@ export function actionFeedback(
     const remaining = combatTargetOf(after.state, action);
     const city = isCityUnit(target);
     const defeated = !remaining && !city && defeats?.target === true;
-    const targetName = city ? cityName(target) : utype(before.state, target.type).name;
+    const targetName = city ? cityName(target) : unitDisplayName(before.state, target);
     const current = remaining ? Math.max(0, remaining.hp) : defeated ? 0 : '当前不可见';
     const self = unit ? after.state.units.find((entry) => entry.id === unit.id) : undefined;
     const selfLoss = unit && (self || defeats?.attacker)

@@ -1,6 +1,6 @@
 import type { PlayerView } from '../core/fog.ts';
 import { evolutionsFrom } from '../core/musou/rules.ts';
-import { citiesOf, cityName, musouEvolutionRestriction, utype } from '../core/rules.ts';
+import { citiesOf, cityName, musouEvolutionRestriction, unitDisplayName } from '../core/rules.ts';
 import type { City, GameState, PlayerId, Unit } from '../core/types.ts';
 import { logEventSays } from './log-fold.ts';
 import { extraResourceSummary } from './panel.ts';
@@ -173,7 +173,7 @@ export function createSideDrawer(deps: {
     const godShelf = godMode() && godTab === 'shelf';
     const godWorld = godMode() && godTab === 'world';
     const godItems = godMode() && godTab === 'items';
-    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? utype(view.state, unit.type).name : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : godItems ? '物品增删' : '战场概览';
+    const title = state.winner ? '战局结算' : starOpen ? '星图详情' : unit ? unitDisplayName(view.state, unit) : city ? cityName(city) : selectedKind === 'tile' ? '地形详情' : godShelf ? '沙盒兵种库' : godWorld ? '世界修改' : godItems ? '物品增删' : '战场概览';
     /*
      * 2026-12-14 G4：`godMode()` 不再**无条件**短路成 'god'。
      *
@@ -183,7 +183,7 @@ export function createSideDrawer(deps: {
      * 现在 godMode 只当**兜底**（什么都没选、没开 dock 时的展开态）——
      * 选中单位 → 'unit'、点 dock → 'dock' 都按普通对局的规则来。
      */
-    // 2026-12-21：收起态在"又选了什么 / 星图 / 结算 / 主动开了快捷入口"时自动重新展开。
+    // 收起态在"又选了什么 / 星图 / 结算 / 主动开了快捷入口"时自动重新展开。
     // 上帝模式不自动展开（不然收起后又弹回来）——要看得点棋盘或右下角。
     if (panelClosed && (unit || city || selectedKind === 'tile' || starOpen || state.winner || desktopDockOpen)) {
       panelClosed = false;

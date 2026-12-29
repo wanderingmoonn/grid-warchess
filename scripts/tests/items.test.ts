@@ -8,6 +8,7 @@
 import { test, assert, fresh, place2, stats } from './support.ts';
 import { EXPANSIONS } from '../../src/core/expansions.ts';
 import { playerView } from '../../src/core/fog.ts';
+import { abilityApi, isHiddenFrom } from '../../src/core/rules.ts';
 import {
   registerItem,
   itemDefOf,
@@ -25,8 +26,15 @@ import {
   removeItem,
   bagOf,
   activeItemsOf,
+  itemActiveAbilityIdsOf,
+  SLOT_ANOMALY,
   DEFAULT_GEAR_SLOTS,
 } from '../../src/core/items.ts';
+import { CONTAINMENT_MODULES, assembleContainment } from '../../src/core/containment/index.ts';
+import { unfieldedContainmentOf } from '../../src/core/containment/spiral-road/index.ts';
+import { BAGUETTE } from '../../src/core/containment/baguette/index.ts';
+import { OMNIPOTENT_POTION } from '../../src/core/containment/potion/index.ts';
+import { useItemAction, dropItemAction } from '../../src/core/item-actions.ts';
 
 /** 一个假扩展：声明两件物品（被动 / 手动）和一个按单位算上限的槽 */
 function withFakeExpansion(fn: (id: string) => void): void {
@@ -223,4 +231,166 @@ export function run(): void {
       if (at >= 0) EXPANSIONS.splice(at, 1);
     }
   });
+
+  /* ── A 步：物品层地基 ───────────────────── */
+
+  test('不占槽的物品（slot: anomaly）：槽满也放得进，不挤 gear 的 3 格，任何单位都有这类槽', () => {
+    const id = 'item-probe-anomaly';
+    EXPANSIONS.push({
+      id, name: '收容物物品探针', summary: '测试用', hooks: {},
+      items: [
+        { id: 'anomaly-item', name: '不占槽的东西', summary: '', owner: id, slot: SLOT_ANOMALY, activate: 'passive', visible: 'always' },
+        { id: 'gear-item', name: '占 gear 的东西', summary: '', owner: id, slot: 'gear', activate: 'passive', visible: 'always' },
+      ],
+    });
+    try {
+      const s = fresh({ expansionIds: [id] });
+      const u = place2(s, 'A', 'militia', 5, 5);
+      /* 先把 gear 塞满（3 格）——不占槽的东西照样放得进 */
+      for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) assert.equal(typeof addItem(s, u, 'gear-item'), 'object');
+      assert.ok(typeof canAddItem(s, u, s.itemTable['gear-item']) === 'string', 'gear 已满');
+      assert.equal(canAddItem(s, u, s.itemTable['anomaly-item']), null, '不占槽的物品不受 gear 满的影响');
+      assert.equal(typeof addItem(s, u, 'anomaly-item'), 'object', '槽满也能放得进');
+      assert.equal(typeof addItem(s, u, 'anomaly-item'), 'object', '放几件都行（不设上限）');
+      assert.equal(slotUsedOf(u, 'gear'), DEFAULT_GEAR_SLOTS, '不占槽的不算进 gear');
+      assert.equal(slotUsedOf(u, SLOT_ANOMALY), 2, '它们自己那组数得到');
+      /* 背包按槽位分组：单独成「收容物」一组 */
+      const bag = bagOf(s, u);
+      const group = bag.find((g) => g.slot === SLOT_ANOMALY);
+      assert.ok(group && group.items.length === 2, '收容物物品单独成组');
+      assert.equal(slotCapOf(s, u, SLOT_ANOMALY), Number.POSITIVE_INFINITY, '这类槽没有上限');
+    } finally {
+      const at = EXPANSIONS.findIndex((e) => e.id === id);
+      if (at >= 0) EXPANSIONS.splice(at, 1);
+    }
+  });
+
+  test('物品的 traits 沙盒：和兵种/地形同一个写法，组装时原样带出来；写 containment:anomaly 的物品在未进场扫描里按 anomaly id 归并', () => {
+    /* assembleContainment 只拼「每件的独立零件」——traits 是定义自己的字段，拼完仍在 */
+    const fakeItem = {
+      id: 'merge-item', name: '归并探针', summary: '', owner: 'containment', slot: SLOT_ANOMALY,
+      activate: 'passive' as const, visible: 'always' as const, traits: { 'containment:anomaly': 'merge-anomaly' },
+    };
+    const pick = assembleContainment([{ units: [], items: [fakeItem] }]);
+    assert.equal(pick.items[0].traits?.['containment:anomaly'], 'merge-anomaly', 'traits 跟着物品定义一起带出来');
+    /* 真收容包里挂上这只假物品（模块清单是可导出、可临时改的），跑真正的未进场扫描 */
+    CONTAINMENT_MODULES.push({ units: [], items: [fakeItem] });
+    try {
+      const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+      s.cities = [];
+      s.units = [];
+      const un = unfieldedContainmentOf(s);
+      const entry = un.find((c) => c.forms?.some((f) => f.kind === 'item' && f.id === 'merge-item'));
+      assert.ok(entry, '候选清单里出现这个物品形态');
+      assert.equal(entry!.id, 'merge-anomaly', '归并键用 traits 里写的 anomaly id，不是物品 id');
+      assert.equal(entry!.forms!.filter((f) => f.kind === 'item').length, 1, '同一个物品只列一次');
+    } finally {
+      const i = CONTAINMENT_MODULES.findIndex((m) => (m.items ?? []).some((it) => it.id === 'merge-item'));
+      if (i >= 0) CONTAINMENT_MODULES.splice(i, 1);
+    }
+  });
+
+  test('物品挂的能力（`ItemDef.ability`）：生效中物品的那条能力算进单位能力表；拿掉 / 没生效 → 不在表里', () => {
+    const id = 'item-probe-grant';
+    const ctx = fresh({ expansionIds: [id] });
+    /* 能力注册表在模块加载时就定了（`abilityById` 只认 `EXPANSIONS` 里当时的能力）→ 用真实能力
+     * 「潜行」（stealth）当被挂的那条（不新造能力 id，测试才查得到）。 */
+    EXPANSIONS.push({
+      id, name: '物品挂能力探针', summary: '测试用',
+      hooks: {},
+      items: [
+        {
+          id: 'grant-item', name: '带能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
+          activate: 'passive', visible: 'always', ability: 'stealth',
+        },
+        {
+          id: 'grant-active-item', name: '点了才给能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
+          activate: 'active', visible: 'always', ability: 'stealth',
+        },
+      ],
+    });
+    try {
+      const s = fresh({ expansionIds: [id] });
+      const u = place2(s, 'A', 'militia', 5, 5);
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '背包里没有 → 没有能力');
+      const inst = addItem(s, u, 'grant-item');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), true, '装上（生效中）→ 拥有这条能力');
+      assert.ok(itemActiveAbilityIdsOf(s, u).includes('stealth'), '「生效中的物品挂了哪些能力」列得出来');
+      /* 主动物品：没点之前不算生效 */
+      removeItem(u, inst.uid, s);
+      const act = addItem(s, u, 'grant-active-item');
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '主动物品没激活 → 没能力');
+      act.on = true;
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), true, '激活后 → 有');
+      /* 拿掉物品 → 能力跟着没了 */
+      removeItem(u, act.uid, s);
+      assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '拿掉物品 → 能力消失');
+      void ctx;
+    } finally {
+      const at = EXPANSIONS.findIndex((e) => e.id === id);
+      if (at >= 0) EXPANSIONS.splice(at, 1);
+    }
+  });
+
+  test('物品授予的能力走的是单位能力主查询：装上带「隐匿」钩子的物品 → 规则层真的按「藏起来了」处理（拿掉就现形）', () => {
+    /* 能力注册表（`byId`）在模块加载时就定了，之后再往 EXPANSIONS 里 push 的能力不会被它看到——
+     * 所以这里借一个真实存在的带 `hidden` 钩子的能力（潜行），把它挂到物品上验证：
+     * 兵种自带 vs 物品授予，走的是同一条 `abilitiesOf` 主查询。 */
+    const id = 'item-probe-grant-hook';
+    EXPANSIONS.push({
+      id, name: '物品授予能力钩子探针', summary: '测试用', hooks: {},
+      items: [{
+        id: 'grant-hidden-item', name: '带隐匿能力的物品', summary: '', owner: id, slot: SLOT_ANOMALY,
+        activate: 'passive', visible: 'always', ability: 'stealth',
+      }],
+    });
+    try {
+      const s = fresh({ expansionIds: [id], fog: true });
+      /* 挑一个不带隐身能力的兵，放在林子上（stealth 的成立条件是站在森林/丘陵上）
+       * ——`fresh` 的 clearDecor 把森林全刷成平原了，这里手动铺一格。 */
+      assert.ok(s.tiles.every((t) => t.terrain !== 'forest'), 'clearDecor 后没有森林');
+      s.tiles[5 * s.w + 5].terrain = 'forest';
+      const u = place2(s, 'A', 'militia', 5, 5);
+      assert.equal(isHiddenFrom(s, u, 'B'), false, '没装物品 → 看得见');
+      const inst = addItem(s, u, 'grant-hidden-item');
+      assert.equal(isHiddenFrom(s, u, 'B'), true, '装上物品（生效中）→ 规则层问到了它授予的能力：藏起来了');
+      removeItem(u, inst.uid);
+      assert.equal(isHiddenFrom(s, u, 'B'), false, '拿掉物品 → 能力消失、又现形');
+    } finally {
+      const at = EXPANSIONS.findIndex((e) => e.id === id);
+      if (at >= 0) EXPANSIONS.splice(at, 1);
+    }
+  });
+
+  /* ── 物品能力的 4 个钩子（onEquip / onUnequip / onUse / canUse）── */
+
+  test('物品能力的 onEquip 只在**第一次生效**触发一次（法棍）；onUnequip 在放下 / 拿走时触发、再去掉', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.cities = []; s.units = []; s.drops = [];
+    const u = place2(s, 'A', 'militia', 5, 5);
+    assert.equal(u.custom?.['baguette:equipped'], undefined, '没装备时没有记号');
+    const inst = addItem(s, u, BAGUETTE);
+    assert.equal(u.custom?.['baguette:equipped'], inst.uid, 'onEquip 在物品第一次生效时触发（记账）');
+    /* 再放一件同种（另一件）也触发；但同一件不再触发（幂等） */
+    const inst2 = addItem(s, u, BAGUETTE);
+    assert.equal(u.custom?.['baguette:equipped'], inst2.uid, '另一件再次装备 → 再触发（记账换成它）');
+    dropItemAction(s, u, inst2.uid);
+    assert.equal(u.custom?.['baguette:equipped'], undefined, '放下（不再生效）→ onUnequip 触发、记号去掉');
+    assert.equal(typeof inst !== 'string' && itemsOf(u).some((it) => it.uid === inst.uid), true, '另一件还在背包里');
+  });
+
+  test('物品能力的 onUse / canUse：药瓶走的是能力的 onUse（清负面+回满）与 canUse（满血无状态拒绝）', () => {
+    const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+    s.cities = []; s.units = []; s.drops = [];
+    const u = place2(s, 'A', 'militia', 5, 5);
+    const inst = addItem(s, u, OMNIPOTENT_POTION);
+    /* 满血且无负面 → canUse 拒绝 */
+    assert.ok(typeof useItemAction(s, u, inst.uid) === 'string', '满血无负面 → canUse 说用不上');
+    /* 有负面 → onUse 清掉 + 回满 */
+    u.hp = 1; u.status = { slow: 2 };
+    assert.equal(useItemAction(s, u, inst.uid), null, '有负面时能用');
+    assert.equal(u.hp >= 5, true, '生命回满');
+    assert.equal(u.status?.slow ?? 0, 0, '负面状态清掉');
+  });
 }
+

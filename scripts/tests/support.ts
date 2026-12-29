@@ -167,5 +167,3 @@ export function arena(s) {
   for (const t of s.tiles) t.cityId = null;
   return s;
 }
-
-

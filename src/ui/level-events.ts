@@ -17,6 +17,7 @@
 
 import { terrainNameOf } from '../core/terrain-defs.ts';
 import { deploymentAt } from '../core/level-deployment.ts';
+import { allItemDefs, itemDefOf } from '../core/items.ts';
 import { DEFAULT_PLAYER_NAMES as SEAT_NAME } from '../core/setup.ts';
 import {
   LEVEL_TERRAINS,
@@ -52,6 +53,8 @@ const DO_KIND_NAME: Record<string, string> = {
   card: '弹一张卡（剧情）',
   log: '只写进战报（不挡屏）',
   spawn: '刷一批兵',
+  drop: '把物品摆到地上',
+  claim: '写进战报的关键一步',
   doctrine: '换这一家的打法',
   addSeat: '让某一家中途加入',
   terrain: '改一片地形',
@@ -93,7 +96,8 @@ type PickTarget =
       actKey?: string;
       path?: string;
     }
-  | { kind: 'spawn'; ev: number; actKey: string };
+  | { kind: 'spawn'; ev: number; actKey: string }
+  | { kind: 'drop'; ev: number; actKey: string };
 
 export function openLevelEvents(opts: LevelEventsOptions): void {
   const level = opts.level;
@@ -222,6 +226,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
 
   const defaultDo = (kind: LevelDo['kind']): LevelDo => {
     if (kind === 'spawn') return { kind: 'spawn', owner: seats[1] ?? 'B', units: [] };
+    if (kind === 'drop') return { kind: 'drop', items: [] };
+    if (kind === 'claim') return { kind: 'claim', key: 'step-' + Math.random().toString(36).slice(2, 8), text: '发生了值得记住的事' };
     if (kind === 'doctrine') return { kind: 'doctrine', seat: seats[1] ?? 'B', strategy: 'rush' };
     if (kind === 'addSeat') {
       const seat = unseated[0] ?? 'C';
@@ -502,6 +508,34 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           <button class="btn btn-sm" data-pick-spawn="${key}">在地图上点位置</button>
         </span>
         <div class="level-spawn-chips">${chips}</div>`;
+    }
+    if (act.kind === 'drop') {
+      const allItems = allItemDefs().filter((d) => !d.hidden);
+      const chips =
+        act.items.length === 0
+          ? '<span class="level-spawn-empty">还没摆物品——选好物品，点下面的按钮，然后在地图上点位置</span>'
+          : act.items
+              .map(
+                (it, k) =>
+                  `<span class="level-spawn-chip">${esc(itemDefOf(it.id)?.name ?? it.id)} (${it.x},${it.y})
+                     <button data-drop-del="${key}:${k}" title="删掉这个落点">×</button></span>`,
+              )
+              .join('');
+      const itemSel = `<select class="level-mini-select" data-drop-item="${key}">${allItems
+        .map((d) => `<option value="${esc(d.id)}" ${((act as { lastItem?: string }).lastItem ?? allItems[0]?.id) === d.id ? 'selected' : ''}>${esc(d.name)}</option>`)
+        .join('')}</select>`;
+      return `${kindSel}
+        <span class="level-when-arg">
+          摆 ${itemSel}
+          <button class="btn btn-sm" data-pick-drop="${key}">在地图上点位置</button>
+        </span>
+        <div class="level-spawn-chips">${chips}</div>`;
+    }
+    if (act.kind === 'claim') {
+      return `${kindSel}<span class="level-when-arg">
+          写进战报第 2 条的「关键一步」：
+          <input class="level-say-input" data-claim-text="${key}" value="${esc(act.text)}" placeholder="比如：拿到世界上最锋利的法棍">
+        </span>`;
     }
     if (act.kind === 'doctrine') {
       return `${kindSel}<span class="level-when-arg">
@@ -885,6 +919,12 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         if (act.kind === 'damage' && outOfBounds(act.zone)) {
           out.push(`${at}：伤害区域整块在地图外`);
         }
+        if (act.kind === 'drop') {
+          if (act.items.length === 0) out.push(`${at}：摆物品没有落点（至少在地图上点一个位置）`);
+          for (const it of act.items) {
+            if (outOfBounds({ x0: it.x, y0: it.y, x1: it.x, y1: it.y })) out.push(`${at}：物品落点 (${it.x},${it.y}) 在棋盘外`);
+          }
+        }
         if (act.kind === 'spawn') {
           if (act.units.length === 0) out.push(`${at}：刷兵没有落点（至少在地图上点一个位置）`);
           for (const u of act.units) {
@@ -928,6 +968,14 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (!cell) return;
     ev.preventDefault();
     const act = doNode(pick.actKey);
+    if (act?.kind === 'drop') {
+      const iid = (act as { lastItem?: string }).lastItem ?? allItemDefs().find((d) => !d.hidden)?.id;
+      if (!iid) return;
+      act.items = [...act.items, { id: iid, x: cell.x, y: cell.y }];
+      renderAll();
+      footEl.textContent = `落点 (${cell.x}, ${cell.y}) 已加。继续点，或者再点一次「在地图上点位置」结束。`;
+      return;
+    }
     if (!act || act.kind !== 'spawn') return;
     const def = catalog[(act as { lastType?: string }).lastType ?? firstCombat];
     if (!def) return;
@@ -1179,6 +1227,19 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       if (act && act.kind === 'spawn') (act as { lastType?: string }).lastType = val;
       return;
     }
+    const dropItem = el.getAttribute('data-drop-item');
+    if (dropItem) {
+      const act = doNode(dropItem.split(':')[0]!);
+      // 同 spawn：只记界面状态（下一个落点摆什么物品），不写进 JSON
+      if (act && act.kind === 'drop') (act as { lastItem?: string }).lastItem = val;
+      return;
+    }
+    const claimText = el.getAttribute('data-claim-text');
+    if (claimText) {
+      const act = doNode(claimText.split(':')[0]!);
+      if (act && act.kind === 'claim') act.text = val as string;
+      return;
+    }
     const goldSeat = el.getAttribute('data-gold-seat');
     if (goldSeat) {
       const act = doNode(goldSeat.split(':')[0]!);
@@ -1267,6 +1328,22 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
       pick = { kind: 'spawn', ev: -1, actKey: pickSpawn.dataset.pickSpawn ?? '' };
       pickHintEl.textContent = '在地图上点位置，点一次加一个兵；再点一次这个按钮结束。';
       renderMap();
+      return;
+    }
+    const pickDrop = t.closest<HTMLElement>('[data-pick-drop]');
+    if (pickDrop) {
+      pick = { kind: 'drop', ev: -1, actKey: pickDrop.dataset.pickDrop ?? '' };
+      pickHintEl.textContent = '在地图上点位置，点一次摆一件物品；再点一次这个按钮结束。';
+      renderMap();
+      return;
+    }
+    const dropDel = t.closest<HTMLElement>('[data-drop-del]');
+    if (dropDel) {
+      const raw = (dropDel.dataset.dropDel ?? '').split(':');
+      const act = doNode(raw[0] ?? '');
+      const k = Number(raw[1]);
+      if (act && act.kind === 'drop') act.items = act.items.filter((_it, idx) => idx !== k);
+      renderAll();
       return;
     }
 

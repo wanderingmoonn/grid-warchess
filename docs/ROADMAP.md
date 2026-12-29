@@ -15,7 +15,7 @@
 > 上帝模式重构（普通战役 + 能力开关）→ `PLAN-GOD-REFACTOR-2026-12-14.md`；
 > 地形重构（R1，已做完）→ `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；
 > 世界规则重构（R2，已做完）→ `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；
-> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4，未开工）→ `HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md`。
+> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4）→ `PLAN-CONTAINMENT-R4-2026-12-21.md`（进度表 §一）；**2026-12-23 交接 → `HANDOVER-CONTAINMENT-2026-12-23.md`**（地形类 + 物品类共 4 只都做完了——螺旋路 / 献祭池 / 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）；**冲突清点已清完**（A/B/C/D 四类见 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`）；**新一批 3 只收容物第一版已实现**（烤面包机 / 绝对排斥动力装甲 / 现实稳定锚）+ 弹力球 / 资料卷 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`；**物品能力化**（`ItemDef.ability` + `onEquip`/`onUnequip`/`onUse`/`canUse` → `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）；**R4 D 世界规则型收容物已全部做完**（半衰期 / 破晓之时 / 常态 / 死亡终结，2026-12-24~25 → `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`）；**R4 F 步验收探针已清、G 步 ci 过**；下一步：R4 E 能力型收容物（待作者定内容）；**R4 E 能力型收容物已全部做完（2026-12-25，幸运儿/勺子/渡劫者）→ `PLAN-CONTAINMENT-R4-2026-12-21.md` §九**；**下一棒（新窗口）=「异空间」类收容物 → 讨论稿 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md` · 交接 `PLAN-CONTAINMENT-R4-2026-12-21.md` §十**；`test:rules` 1977 项全过。
 
 ---
 
@@ -34,7 +34,26 @@
 
 ```
   （收容扩展 R3 物品层已做完：2026-12-21，A~K 全绿；留档 → docs/PLAN-ITEM-REFACTOR-2026-12-20.md）
-      │  下一步 R4 无兵种收容物 → docs/HANDOVER-CONTAINMENT-REFACTOR-2026-12-20.md
+      │  R4 无兵种收容物：地形类（螺旋路 / 献祭池）+ 物品类（万能药瓶 / 法棍 / 甜味空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 现实稳定锚 / 弹力球 / 资料卷）**全部做完**（2026-12-23）
+      │  → docs/HANDOVER-CONTAINMENT-2026-12-23.md · 进度表 → docs/PLAN-CONTAINMENT-ITEMS-2026-12-22.md §一
+      │  R4 D 世界规则型收容物 **全部做完**（2026-12-24~25）：D1 半衰期 ✅、D2 破晓之时 ✅、D3 常态 ✅、D4 死亡终结 ✅；F 步清理验收探针 ✅、G 步收尾 ✅（`npm run ci` 退出码 0，2026-12-25）
+      │  R4 E 能力型收容物 **全部做完**（2026-12-25）：幸运儿·不可选 ✅、勺子 ✅、伤害来源上下文 ✅、渡劫者 ✅、随机数收口 ✅、幸运儿·随机重抽 ✅
+      │  → 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一 · 方案 §九
+      │  R4 H 异空间类收容物 **第一只「曲速泡」已落地**（2026-12-25）：`ContainmentModule.spaces` + `ExternalKind` 收口（六类含 `space`）+ 曲速泡（6×6 全浅流、传送点复制、离开传送点抹杀，能力深度 9999）
+      │    · 方案与拍板：docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md（§三 7 问已答；§九 6×6 浅流 + 传送点说明）
+      │    · 代码：src/core/containment/warp-bubble/ · 测试：scripts/tests/packs/warp-bubble.test.ts
+      │  R4 H 异空间类收容物 **第二只「死境之门」已落地**（2026-12-26，A~K 全完成）：三单位同席位 @death-gate + 巢穴地形 + 心脏/心脏缺失 + 黑色人影 AI + 摧毁联动
+      │    · 方案与进度表：docs/PLAN-CONTAINMENT-DEATH-GATE-2026-12-26.md（§五 落地情况）
+      │    · 代码：src/core/containment/death-gate/ · 测试：scripts/tests/packs/death-gate.test.ts（17 项）
+      │    · 下一步（新窗口）：实机验收死境之门（无限空间的方案已定，见下一行）
+      │  R4 H 异空间类收容物 **第三只「无限空间」已落地（2026-12-26，A~G 全完成）**：和地球一样大的周期边界空间 + 吞人 + 视野外地形刷新 + 出口；四条能力深度 93
+      │    · 方案与进度表：docs/PLAN-CONTAINMENT-INFINITE-SPACE-2026-12-26.md（§五 落地情况）
+      │    · 代码：src/core/containment/infinite-space/ · 测试：scripts/tests/packs/infinite-space.test.ts（17 项）
+      │    · 核心改动：Board.wrap 字段 + searchMovement/visibleTilesOn/terrainBlocksSight/canStrike 绕圈
+      │    · 下一步：实机验收无限空间（周期边界的射程/溅射/AI 已接全，103dc6a7）
+      │  → 2026-12-27：收容扩展**关卡设计**开始（先 10~15 关，方案 → `docs/PLAN-CONTAINMENT-LEVELS-2026-12-27.md`）；第一只多收容物情景 = 改容-2「蜡」（去掉 waxBelow/aiControl，改杀蜡像 + 法棍破锁血教学）；下一步从改容-2 开工
+      │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
+      │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │
       ▼
   ★ 下一棒：初见玩家试玩和两台实体设备实测（见 PLAYTEST-2026-12-26.md）

@@ -98,7 +98,13 @@ export function snapshotHeadline(s: GameState): string {
   const names = seats.map((p) => s.players[p]?.name ?? p).join(' vs ');
   const who = seats.length > 2 ? `${seats.length} 家` : names;
   const now = s.players[s.current]?.name ?? s.current;
-  return `第 ${s.turn} 回合 · ${earthW(s)}×${earthH(s)} · ${who} · 当前 ${now}`;
+  /*
+   * 回合数写轮（state.round），不写行动序号 s.turn：两人局里一轮涨两下，
+   * 拿行动序号当"第几回合"会看着像翻倍（2026-12-27）。
+   * 和 s.turn 一样，没记轮号（老档）就按行动序号兜底。
+   */
+  const roundNo = s.round && s.round > 0 ? s.round : s.turn;
+  return `第 ${roundNo} 回合 · ${earthW(s)}×${earthH(s)} · ${who} · 当前 ${now}`;
 }
 
 /**

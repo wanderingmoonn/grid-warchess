@@ -1,3 +1,4 @@
+import { aiNoise } from './rng.ts';
 import { fieldOrders, needsFieldMission, type FieldOrders } from './ai-field.ts';
 import { combinedAction, type Offer } from './ai-combined-arms.ts';
 import {
@@ -9,7 +10,7 @@ import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
-import { idxOn, xyOn, inBoundsOn, tileAtOn } from './query.ts';
+import { idxOn, xyOn, inBoundsOn, tileAtOn, initDistance } from './query.ts';
 /**
  * ⚠️ **实验 AI（v3，目标状态机）—— 老 AI 的完整副本，2026-11-21 fork。**
  *
@@ -144,7 +145,7 @@ import {
 import { terrainArmorOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
-import type { Action, AiFocus, AiIntent, City, GameState, KnownUnit, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, AiFocus, AiIntent, BoardId, City, GameState, KnownUnit, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
 // 档位 / 托管判定 / 预算这几个"元信息"住在 ai-meta.ts：它们要给界面用，
 // 不该为了两行判断把整个引擎拉进首屏。这里只是转手引用（并继续对外导出）。
 import type { AiBudget } from './ai-meta.ts';
@@ -219,7 +220,7 @@ interface Candidate {
 
 /* ---------------- 随机性：从状态派生，不碰 Math.random ---------------- */
 
-/** 32 位混合，用来把 (seed, turn, step) 搅成一个稳定的数 */
+/** 32 位混合，用来把 (seed, turn, step) 搅成一个稳定的数；`aiNoise` 走 `rng.ts` 唯一入口（原样搬过去） */
 function mix32(n: number): number {
   let h = n >>> 0;
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
@@ -228,16 +229,13 @@ function mix32(n: number): number {
 }
 
 /**
- * 本步的随机值（0~1）。
+ * 本步的随机值（0~1）——走 `rng.ts` 唯一入口（S1 收口：原来这里的公式已搬进去，结果逐位不变）。
  *
  * 关键点：它不是"每次调用随机一次"，而是 (种子, 回合, 已推进步数) 的纯函数。
  * 同一局面调用两次结果相同 —— 这是存档、回放、双 AI 观战能对上的前提。
  * `s.log.length` 正好是"这回合已经走了几步"的天然计数：每个动作都会写日志。
  */
-export function aiNoise(s: GameState, salt = 0): number {
-  const h = mix32(mix32(s.seed ^ 0x9e3779b9) ^ (s.turn * 2654435761) ^ ((s.log.length + salt) * 40503));
-  return h / 4294967296;
-}
+export { aiNoise };
 
 /**
  * 三种战术。
@@ -9255,13 +9253,28 @@ function aiNextActionCore(
   strategist: Strategist = NULL_STRATEGIST,
 ): Action | null {
   const owner = enterMemoScope();
+  /* 周期边界（无限空间）：AI 里所有的「距离」改走绕圈后的最短差（只对 wrap 图生效）。 */
+  initDistance((a, b) => wrapAwareDistance(s, a, b));
   try {
     const action = aiNextActionCoreInner(s, budget, rejected, depth, strategist);
     if (depth === 0 && action?.type === 'REBUILD') noteRebuild(s, action.cityId);
     return action;
   } finally {
+    initDistance(null);
     if (owner) exitMemoScope();
   }
+}
+
+/** 周期边界（无限空间）：两个坐标之间的距离——wrap 图按绕圈后的最短差，其它图就是曼哈顿距离。 */
+function wrapAwareDistance(s: GameState, a: { x: number; y: number; board?: BoardId }, b: { x: number; y: number }): number {
+  const g = boardOf(s, a.board ?? EARTH);
+  if ((g as { wrap?: boolean }).wrap !== true) return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  const fold = (v: number, size: number) => {
+    if (size <= 0) return v;
+    const m = ((v % size) + size) % size;
+    return m > size / 2 ? size - m : m;
+  };
+  return fold(a.x - b.x, g.w) + fold(a.y - b.y, g.h);
 }
 
 function aiNextActionCoreInner(

@@ -30,7 +30,7 @@
  *     既不特意放行也不特意否决，结果由引擎自己给出。
  *   · 施加来源缺失（没有 `sourceAbility`，比如状态自己回合叠的）→ 深度按 0 兜底。
  */
-import type { StatusApplyGateCtx } from '../../ability-hooks.ts';
+import type { StatusApplyGateCtx, KillGateCtx } from '../../ability-hooks.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import { lookupAbility } from './ability-lookup-hook.ts';
 
@@ -61,4 +61,93 @@ export function depthGate(c: StatusApplyGateCtx, resistDepth: number): boolean |
   if (attackDepth > resistDepth) return false; // 更深：压过抗性，放行
   if (attackDepth < resistDepth) return true;  // 更浅：抗性生效，否决
   return undefined;                            // 平手：不表态，交回引擎
+}
+
+/**
+ * 「死亡前」裁决的通用比较：
+ * 把「杀人的那条能力的深度」和「目标身上那条挡死能力的深度」比大小。
+ *
+ * 由挂了 `diffKill` 钩子的能力调用（瘦长鬼影「不死之身」、蜡像「锁血」）：
+ *   `diffKill: (c) => killGate(c, 自己的能力深度)`
+ *
+ * 规则和 `depthGate` 一致：杀人方更深 → 放行（false），更浅 → 挡下（true），
+ * 平手 → 不表态（undefined，照常死）。
+ *
+ * @param c        核心递过来的死亡裁决上下文
+ * @param ownDepth 这条挡死能力自己的信息深度
+ */
+export function killGate(c: KillGateCtx, ownDepth: number): boolean | undefined {
+  const killDepth = c.killerAbility !== undefined ? abilityInfoDepth(c.killerAbility) : 0;
+  if (killDepth > ownDepth) return false; // 更深：压过挡死，放行
+  if (killDepth < ownDepth) return true;  // 更浅：挡死生效，否决
+  return undefined;                       // 平手：不表态，交回引擎
+}
+
+/**
+ * 「状态移除前」裁决的通用比较。
+ *
+ * 把「移除方那条能力的深度」和「被移除状态/挡住移除那条能力的深度」比大小。
+ * 规则同 `depthGate` / `killGate`：移除方更深 → 放行（false），更浅 → 否决（true），
+ * 平手 → 不表态（undefined，照常移除）。
+ *
+ * @param removerDepth 移除方能力的深度（如万能药瓶 10000）
+ * @param stateDepth   被移除那条状态的深度（`StatusDef.traits['containment:infoDepth']`）
+ */
+export function statusRemoveGate(removerDepth: number, stateDepth: number): boolean | undefined {
+  if (removerDepth > stateDepth) return false; // 更深：压过，放行（清掉）
+  if (removerDepth < stateDepth) return true;  // 更浅：状态生效，否决（留着）
+  return undefined;                            // 平手：不表态，照常清
+}
+
+/** 读一条状态自己的信息深度（`StatusDef.traits['containment:infoDepth']`；没写 = 0） */
+export function statusInfoDepthOf(def: { traits?: Record<string, unknown> } | undefined): number {
+  const v = def?.traits?.['containment:infoDepth'];
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/**
+ * 「攻击不能减小伤害」裁决的通用比较。
+ *
+ * 把「攻方那条能力的深度」（如法棍 101）和「被这一刀打中的人身上那条减伤修正的深度」
+ * 比大小。规则同 `depthGate` / `killGate` / `statusRemoveGate`：
+ *   · 攻方更深 → 放行（false = 这条减伤不许生效，伤害保持原值）；
+ *   · 攻方更浅 → 否决（true = 照常减）；
+ *   · 平手 → 不表态（undefined，交回核心照常减）。
+ *
+ * @param attackerDepth 攻方能力的深度（如法棍 101）
+ * @param reduceDepth   那条减伤修正的深度（能力自己的 `infoDepth`；护甲等无来源 = 0）
+ */
+export function damageReduceGate(attackerDepth: number, reduceDepth: number): boolean | undefined {
+  if (attackerDepth > reduceDepth) return false; // 攻方更深：这一刀不许减小 → 减伤被否决
+  if (attackerDepth < reduceDepth) return true;  // 攻方更浅：减伤照常生效 → 放行
+  return undefined;                              // 平手：不表态，交回核心
+}
+
+/**
+ * 「攻击不能减小伤害」守则：
+ * 这一刀算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都会先拿
+ * 它的深度和攻方这条能力的深度比一次；攻方更深 → 这一条修正不许生效（伤害保持原值）。
+ *
+ * 是给挂在能力上的 `diffDamageReduce` 用的工厂：只要读 `c.reduceDepth`、和自己比，
+ * 返回 `true`（放行）/ `false`（否决）/ `undefined`（不表态）。
+ */
+export function makeDamageReduceGate(attackerDepth: number): (c: { reduceDepth?: number }) => boolean | undefined {
+  return (c) => damageReduceGate(attackerDepth, c.reduceDepth ?? 0);
+}
+
+
+/**
+ * 「方向相反的两股心智拉扯」裁决：
+ * 恐惧光环（45，把人往远处赶）vs 面具吸引（35，把人往面具拉）——如果同一个单位
+ * 同时被两边拉，就只能有一个起效。
+ *
+ * 比大小的规则和别处一致：深度大的赢；平手不表态（按「双方各自照常」处理？——
+ * 这里定「平手时谁都不让，交给调用方顺序」——目前两股拉力深度不等，不会走到）。
+ *
+ * @param aDepth 一方能力的深度（如恐惧光环 45）
+ * @param bDepth 另一方能力的深度（如面具吸引 35）
+ * @returns true = a 方赢（a 该起效、b 该跳过）；false = b 方赢
+ */
+export function pullConflictWins(aDepth: number, bDepth: number): boolean {
+  return aDepth >= bDepth;
 }

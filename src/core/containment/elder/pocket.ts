@@ -1,7 +1,7 @@
 /**
  * 恐怖老人 · 「口袋次元」（2026-12-17）：一张**懒创建**的新棋盘。
  *
- * 口径（作者 13:42 / 13:46 定）：
+ * 口径（作者口径）：
  *   · **新棋盘**（懒创建：没人进过就不建）——照 `cultivation/shadow-world.ts` 的 `ensureShadowWorld`；
  *   · 边长 = **地球边长的一半，下限 4**：`max(4, floor(earthSize / 2))`；
  *   · 地图 = **平原 / 丘陵 / 高原**组成的**随机迷宫**（用种子随机；生成一次写进 tiles，之后不变）；
@@ -13,7 +13,7 @@ import type { Board, GameState, PlayerId, Tile, Unit } from '../../types.ts';
 import { seatsOf } from '../../types.ts';
 import { earthW, earthH } from '../../query.ts';
 import { boardOf } from '../../board.ts';
-import { nextRandom } from '../../rng.ts';
+import { nextRandom, nextRandomValue } from '../../rng.ts';
 import { addDecayTurns } from './decay.ts';
 import { ELDER, ELDER_AURA } from './data.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
@@ -67,14 +67,14 @@ export function ensurePocket(s: GameState): string {
     ...(s.boards ?? {}),
     [POCKET_BOARD]: {
       id: POCKET_BOARD,
-      kind: 'shadow',
+      kind: 'space',
       name: '口袋次元',
       w: size,
       h: size,
       tiles,
       // 每 10~20 回合把里面非恐怖老人单位随机传回地球（2026-12-17）
       // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）算，不是行动序号
-      pocketNextPulseTurn: elderTurnOf(s) + 10 + Math.floor(nextRandom(seed >>> 0).value * 11),
+      pocketNextPulseTurn: elderTurnOf(s) + 10 + Math.floor(nextRandomValue(seed) * 11),
     } as Board,
   };
   return POCKET_BOARD;
@@ -131,7 +131,7 @@ export function pocketPulseOf(s: GameState): void {
   const b = s.boards?.[POCKET_BOARD];
   if (!b) return;
   if (b.pocketNextPulseTurn === undefined) {
-    b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(nextRandom(s.seed >>> 0).value * 11);
+    b.pocketNextPulseTurn = elderTurnOf(s) + 10 + Math.floor(nextRandomValue(s.seed >>> 0) * 11);
   }
   // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）判，不是行动序号 s.turn
   if (elderTurnOf(s) < b.pocketNextPulseTurn) return;

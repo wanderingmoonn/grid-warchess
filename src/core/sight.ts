@@ -186,11 +186,40 @@ export function terrainBlocksSight(
   oy: number,
   tx: number,
   ty: number,
+  /**
+   * 观察者单位的高度修正：
+   * 观察者真实高度 = 地形高度(脚下) + 这个数（`unitHeightOf − 地形高度` 的口径）。
+   * 缺省 0 = 与今天一致（纯地形高度）。
+   */
+  observerHeightDelta = 0,
+  /** 只在这批单位里找挡视线的单位（寻路/视野求并集时预筛好的列表）；缺省 = 全图单位 */
   blockers: readonly Unit[] = s.units,
 ): boolean {
   const g = boardOf(s, board);
   const oTile = g.tiles[oy * g.w + ox] ?? null;
-  const oh = oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0;
+  const oh = (oTile ? terrainHeightOf(surfaceTerrain(oTile) ?? 'plain') : 0) + observerHeightDelta;
+  /* 周期边界（无限空间）：视线按「从对面绕过来」的短向量算（tx-ox 绕一圈）。 */
+  if ((g as { wrap?: boolean }).wrap === true) {
+    const wdx = wrapDelta(tx - ox, g.w);
+    const wdy = wrapDelta(ty - oy, g.h);
+    if (wdx === 0 && wdy === 0) return false;
+    /* 视线沿「最短绕圈路径」走：用 non-wrap 的 visionLineCells 走负坐标（它本来只
+     * 用相对差，不做边界检查），再按 mod 折回图内。这样在算遮挡时，别处那一层
+     * 平地的地形高度若大于观察者高度，照样会挡住（和普通图的规则一致）。 */
+    const line = visionLineCells(0, 0, wdx, wdy);
+    for (let i = 1; i < line.length - 1; i++) {
+      const { x: lx, y: ly } = line[i]!;
+      const x = mod(ox + lx, g.w);
+      const y = mod(oy + ly, g.h);
+      const tile = g.tiles[y * g.w + x];
+      if (!tile) continue;
+      if (tile.cityId) continue;
+      const terrainH = terrainHeightOf(surfaceTerrain(tile) ?? 'plain');
+      if (terrainH > oh) return true;
+      if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
+    }
+    return false;
+  }
   const line = visionLineCells(ox, oy, tx, ty);
   for (let i = 1; i < line.length - 1; i++) {
     const { x, y } = line[i]!;
@@ -202,6 +231,19 @@ export function terrainBlocksSight(
     if (terrainH + 1 > oh && blockers.length && unitBlocksAt(s, board, x, y, blockers)) return true;
   }
   return false;
+}
+
+/** 周期边界用：把坐标差折回 [-size/2, size/2]（走哪边近就哪边） */
+function wrapDelta(d: number, size: number): number {
+  if (size <= 0) return d;
+  const m = ((d % size) + size) % size;
+  return m > size / 2 ? size - m : m;
+}
+
+/** 周期边界用：取模（任意整数 → [0, size)） */
+function mod(v: number, size: number): number {
+  if (size <= 0) return v;
+  return ((v % size) + size) % size;
 }
 
 /** 曼哈顿圆（和 `query.ts` 的 `inVisionRange` 是同一个判据） */
@@ -222,10 +264,13 @@ export function visionSourceSees(
   y: number,
   airborne = false,
   unblocked = false,
-  blockers?: readonly Unit[],
+  /** 观察者单位的高度修正（收容 R1：高处看得更远/低处被地形挡） */
+  observerHeightDelta = 0,
+  /** 只在这批单位里找挡视线的单位（寻路/视野求并集时预筛好的列表）；缺省 = 全图单位（main 侧加的） */
+  blockers: readonly Unit[] = s.units,
 ): boolean {
   if (airborne || unblocked) return true;
-  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, blockers);
+  return !terrainBlocksSight(s, source.board, source.x, source.y, x, y, observerHeightDelta, blockers);
 }
 
 /** 这一格（`cx,cy` 半径 `r` 的曼哈顿圆里、图内）看得见的格子（已扣除遮挡） */
@@ -239,14 +284,23 @@ export function visionCircleCells(
 ): SightCell[] {
   const g = boardOf(s, source.board);
   const out: SightCell[] = [];
+  const wrap = (g as { wrap?: boolean }).wrap === true;
+  const seen = new Set<number>();
   for (let dy = -source.r; dy <= source.r; dy++) {
     for (let dx = -source.r; dx <= source.r; dx++) {
       if (!inSightCircle(dx, dy, source.r)) continue;
-      const x = source.x + dx;
-      const y = source.y + dy;
+      const x = wrap ? ((source.x + dx) % g.w + g.w) % g.w : source.x + dx;
+      const y = wrap ? ((source.y + dy) % g.h + g.h) % g.h : source.y + dy;
       if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue;
+      /* 绕圈的圆会在另一侧重合（视野比半张图还大时）：同一格只出一份；
+       * main 侧多处比较视野时传了 scan.seen（本图已见格）先跳过，这里两套都认 */
       if (scan?.seen.has(y * g.w + x)) continue;
-      if (!visionSourceSees(s, source, x, y, airborne, unblocked, scan?.blockers)) continue;
+      if (wrap) {
+        const k = y * g.w + x;
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
+      if (!visionSourceSees(s, source, x, y, airborne, unblocked, 0, scan?.blockers)) continue;
       out.push({ x, y });
     }
   }

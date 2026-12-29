@@ -53,8 +53,10 @@ export interface SlotRoomInfo {
 
 /** 槽的摘要：画槽列表用（存档文本本身是完整局面） */
 export interface SlotSummary {
-  /** 第几回合 */
+  /** 行动序号（`state.turn`，每结束一次回合 +1） */
   turn: number;
+  /** 第几轮（`state.round`，走完一圈才 +1）——列表上显示的「第 N 回合」用它 */
+  round?: number;
   w: number;
   h: number;
   /** 关卡名（关卡模式）；普通对局 / 战役为 undefined */
@@ -77,7 +79,7 @@ export interface SlotRecord {
   /** 保存时间（毫秒时间戳） */
   savedAt: number;
   room: SlotRoomInfo | null;
-  /** 玩家给这个槽起的名字（2026-12-21：默认空，空着时界面显示自动摘要） */
+  /** 玩家给这个槽起的名字 */
   name: string;
 }
 
@@ -87,7 +89,7 @@ interface SlotsMeta {
   current: number;
   savedAt: Record<string, number>;
   room: Record<string, SlotRoomInfo>;
-  /** 槽号 → 玩家起的名字（2026-12-21） */
+  /** 槽号 → 玩家起的名字 */
   names: Record<string, string>;
 }
 
@@ -164,6 +166,7 @@ function summarize(state: GameState, room: SlotRoomInfo | null): SlotSummary {
   for (const c of state.cities ?? []) if (c.owner) seats.add(c.owner);
   return {
     turn: state.turn,
+    round: state.round ?? state.turn,
     w: earthW(state),
     h: earthH(state),
     ...(state.config?.level?.name ? { levelName: state.config.level.name } : {}),
@@ -265,17 +268,33 @@ export function listSlots(storage: Storage): SlotRecord[] {
   return SLOT_INDICES.map((n) => slotInfo(storage, n));
 }
 
-/** 只提供能够直接恢复的本机局。房间依赖服务器，远征依赖对应的出勤记录。 */
+/**
+ * 只提供能够直接恢复的本机局。房间依赖服务器，远征依赖对应的出勤记录。
+ *
+ * 2026-12-29：**当前槽（`warchess:slots:v1` 的 `current`，即自动存档 0 号）优先**。
+ * 用户报「关卡中途退出后首页『继续』显示关卡第 x 回合，点了却跑到别的存档、自动存档也消失」：
+ * 首页「继续」以前取的是「`savedAt` 最新的那一槽」，而自动存档的 `savedAt` 只在
+ * 真正落盘（`noteSlotSaved`）时更新——如果手动槽 1~6 里有更晚保存的一局（或两边
+ * 时间戳正好相同、槽号比较靠前），首页「继续」就会拿错槽（不是关卡那局），
+ * 点继续还会把 `current` 改写成那一槽（`switchSaveSlot`），从此自动存档不再写 0 号
+ * ——表现正是「跑到别的存档 + 关卡自动存档消失」。
+ * 现在先看当前槽（`current`）：它是一局没打完的本机局就直接用它；没有/不合条件
+ * 才退回按时间找。
+ */
 export function resumableLocalSlot(storage: Storage): { n: number; state: GameState } | null {
-  const candidates = listSlots(storage)
-    .filter(r => r.present && !r.room && r.summary && !r.summary.winner)
-    .sort((a, b) => b.savedAt - a.savedAt || a.n - b.n);
-  for (const { n } of candidates) {
-    const state = readSlot(storage, n);
-    if (state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide)
-      return { n, state };
-  }
-  return null;
+  /*
+   * 2026-12-29 用户定：
+   *   · 默认只读 **0 号自动存档**（首页「继续」= 自动存档，没有别的入口）；
+   *   · 手动槽 1~6 **只能从存档槽里读**（点「继续」）——别的入口一律不许读它们。
+   * 所以这里永远只检查 0 号，不再按 savedAt 去扫 1~6（那个做法让首页「继续」会变成
+   * 手动槽里的某一局，点进去还把 current 改掉——就是「关卡读档跑错存档」）。
+   */
+  const ok = (state: GameState | null): state is GameState =>
+    !!state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide;
+  const info = slotInfo(storage, SLOT_AUTO);
+  if (!info.present || info.room || !info.summary || info.summary.winner) return null;
+  const state = readSlot(storage, SLOT_AUTO);
+  return ok(state) ? { n: SLOT_AUTO, state } : null;
 }
 
 export function currentSlot(storage: Storage): number {

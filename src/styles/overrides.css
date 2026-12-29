@@ -998,55 +998,25 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
   color: var(--text-3);
 }
 
-/* 扩展配置页沿用战役的扩展卡片与远征营地的兵种包。 */
-.pack-scopes {
-  display: flex;
-  gap: 6px;
-  margin-top: 12px;
+/* 共用「扩展配置」弹层（战役 / 关卡简报 / 远征营地 同一个窗口）：
+ * 窗口壳沿用 .picker-*（选图 / 简报同一套）；里面是战役的扩展卡片或远征营地的兵种包。 */
+.pack-picker { width: min(760px, 100%); }
+.pack-picker .picker-body { flex: 1; min-height: 0; }
+.pack-picker-locks {
+  padding: 8px 16px;
   border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
 }
-.pack-scopes button {
-  padding: 10px 20px;
-  color: var(--text-2);
-  font: inherit;
-  font-weight: 600;
-  background: transparent;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: var(--radius) var(--radius) 0 0;
-  cursor: pointer;
-}
-.pack-scopes button:hover { background: var(--surface-hover); }
-.pack-scopes button[aria-pressed="true"] {
-  color: var(--text);
-  background: var(--a-soft);
-  border-bottom-color: var(--a);
-}
-.pack-level {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.pack-feedback { font-size: var(--fs-sm); color: var(--text-2); }
+.pack-picker-locks .field-hint { margin: 0; }
+.pack-picker .exp-entry { margin-bottom: 10px; }
+.pack-feedback { font-size: var(--fs-sm); color: var(--text-2); margin-right: auto; }
 .pack-feedback.is-bad { color: var(--danger-strong); }
-.pack-link {
-  border: 0;
-  background: none;
-  padding: 0;
-  font: inherit;
-  color: var(--a);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
 .setup-packs .exp-groups { margin-top: 12px; }
-.setup-packs [data-expedition-packs] { width: 100%; }
+.pack-picker [data-expedition-packs] { width: 100%; }
 .setup-packs .expansion-item:focus-within { outline: 2px solid var(--a); }
 @media (max-width: 640px) {
-  .pack-scopes button { flex: 1; padding: 8px 4px; }
-  .setup-packs + .start-foot { flex-wrap: nowrap; }
-  .setup-packs + .start-foot .btn { flex: none; }
+  .pack-picker .picker-foot { flex-wrap: nowrap; }
+  .pack-picker .picker-foot .btn { flex: none; }
 }
 
 /*
@@ -1971,13 +1941,42 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     gap: 0;
   }
 
+  /*
+   * 2026-12-29 用户：「我上帝模式开了一下，现在右上角这个卡片还是空行……能不能直接用
+   * 相对位置坐标来计算，让右侧卡片永远靠近顶栏」（截图读数：pos=relative top=0px
+   * maxH=94px，抽屉被 margin-top: var(--tool-head)=62px 推到工具栏下面去了）。
+   * 大图/上帝模式给 .main 加了 board-docked（变成两列网格）时，侧栏原来被改成
+   * relative + margin-top 62px 放进第二列，于是卡片顶边 = 顶栏 + 工具栏 + 62 —— 顶上
+   * 空出一大条、还受网格行高影响（不同浏览器/窗口高度下多少还不一样）。
+   * 现在侧栏**永远和普通状态一样是 fixed 贴视口右上角**（top = --chrome + 12），
+   * 不再参与网格、不再读工具栏高度；宽度沿用普通状态的 336/300/… 那一套。
+   * 只保留：在网格里不占列（grid-area 覆盖到第一列）、给一个兜底 max-height 不压到底部按钮。
+   */
+  /*
+   * 2026-12-29 用户：「我上帝模式开了一下，现在右上角这个卡片还是空行……能不能直接用
+   * 相对位置坐标来计算，让右侧卡片永远靠近顶栏」（截图读数：pos=relative top=0px
+   * maxH=94px，抽屉被 margin-top: var(--tool-head)=62px 推到工具栏下面去了）。
+   *
+   * 大图/上帝模式给 .main 加了 board-docked（两列网格）时，侧栏原来被改成
+   * relative + margin-top: 62px 放进第二列 → 卡片顶边 = 顶栏 + 工具栏 + 62，
+   * 顶上空出一大条、还随网格行高/窗口高度变（不同浏览器下量出来还不一样）。
+   * 现在侧栏**永远和普通状态一样是 fixed 贴视口右上角**（top = --chrome + 12，
+   * --chrome = 顶栏 + 上帝工具栏的实际高度，由 fitBoard 的 ResizeObserver 更新），
+   * 不再参与网格、不再读 --tool-head。宽度沿用普通状态那一套。
+   */
   .main.board-docked > .side-drawer {
-    position: relative;
-    inset: auto;
+    /* 2026-12-29 用户：「让右侧卡片永远靠近顶栏」。board-docked（上帝模式/大图放大）下
+     * 侧栏同样是 fixed 贴视口右上角，top 用 --chrome（顶栏 + 上帝工具栏的实际高度）+
+     * 12px 的间隙；不再学网格那样往下 margin-top 62px。--chrome 由 fitBoard 的
+     * ResizeObserver 在顶栏/工具栏变化时更新，缺省按 50px 兜底。 */
+    position: fixed;
+    top: calc(var(--chrome, 50px) + 12px);
+    right: 16px;
+    bottom: auto;
+    left: auto;
     align-self: start;
-    justify-self: end;
+    margin: 0;
     max-width: calc(100% - 28px);
-    margin: var(--tool-head) 16px 0 12px;
   }
 
   #replay:not([hidden]) + .main:not(.board-docked) > .side-drawer {
@@ -4635,50 +4634,17 @@ button.chapter-node.is-done.active {
   .main.board-docked:has(.tactical-minimap:not([hidden], .is-collapsed)):has(.card-egg) {
     --tool-head: 252px;
   }
+  /*
+   * 2026-12-27 用户：桌面宽屏（≥921px）常驻工具保持左下角，只有窄屏（≤920px）才挪到
+   * 底部 / 右上角。main 的 board-docked 把大图放大态的战术图 / 缩放条 / 地图列表
+   * 挪进了右侧工具栏列，桌面宽屏也被挪走了 → 这里的侧栏固定贴视口（见上面
+   * board-docked > .side-drawer 的 fixed 规则），高度上限按视口算，底边别压到
+   * 右下角「结束回合」坞（约 130px 高 + 16 边距）。
+   */
   .main.board-docked > .side-drawer:not([data-context='idle']),
   #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
-    max-height: max(94px, calc(100% - var(--tool-head) - 140px));
+    max-height: calc(100dvh - var(--chrome, 50px) - 152px);
   }
-  .main.board-docked .action-feedback:not([data-inline]) {
-    left: calc(100% + 12px);
-    bottom: 114px;
-    width: max-content;
-    max-width: calc(var(--tool-rail) - 28px);
-    padding: 3px 8px;
-    font-size: var(--fs-sm);
-    z-index: 53;
-  }
-  .main.board-docked .zoom-bar {
-    position: absolute;
-    left: calc(100% + 12px);
-    right: calc(16px - var(--tool-rail));
-    top: 10px;
-    bottom: auto;
-    justify-content: space-evenly;
-    gap: 2px;
-    min-height: 44px;
-    padding: 3px 5px;
-  }
-  .main.board-docked .zoom-bar .zoom-btn { min-width: 0; padding-inline: 6px; justify-content: center; }
-  .main.board-docked .zoom-bar .zoom-btn-icon { width: 32px; padding-inline: 0; flex-shrink: 0; }
-  .main.board-docked .zoom-bar .angle-reset-btn [data-label],
-  .main.board-docked .zoom-bar:has(.angle-rot-btn:not([hidden])) :is(.idle-unit-dot, [data-act='zoom-fit'] .ui-ico) { display: none; }
-  .main.board-docked .board-list {
-    position: absolute;
-    top: 62px;
-    left: calc(100% + 12px);
-    opacity: 1;
-  }
-  .main.board-docked .bl-current { max-width: 188px; }
-  .main.board-docked .bl-current .bl-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .main.board-docked .tactical-minimap {
-    left: auto;
-    right: calc(16px - var(--tool-rail));
-    top: 62px;
-    bottom: auto;
-    z-index: 52;
-  }
-  .main.board-docked .mm-toggle { min-height: 24px; }
   .main.board-docked .side-drawer[data-context='idle']:not(:has(.card:not(.card-log, .card-detail, .card-seats))) {
     border-color: transparent;
     background: transparent;

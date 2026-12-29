@@ -1,7 +1,7 @@
 /**
  * 雕像的单兵 AI：朝自己视野内最近的目标走，攻击它；不打城市 / 不打雕像。
  *
- * 口径（作者 2026-12-16 23:37 定）：打视野里所有「不是雕像、不是城市」的单位（现在
+ * 口径（作者口径）：打视野里所有「不是雕像、不是城市」的单位（现在
  * 同类都在 `@statue` 席、天然互不打；别的席位都是敌人）。排除三样：自己、雕像
  * （`type === 'statue'`）、城市/建筑（`category === 'building'`）。仍在**同一张图**、
  * **自己视野（9 格）内**。
@@ -88,6 +88,29 @@ export const STATUE_AI: UnitAiProfile = {
     )[0]!;
 
     const dist = Math.abs(target.x - me.x) + Math.abs(target.y - me.y);
+    /*
+     * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+     * —— 当前就能打（dist ≤ 射程）也**先挪一步**到「走一步能打得到」的落点再打；
+     * 实在没有能打的可走落点，才原地打。
+     */
+    const spots = reachableSpots(c);
+    // 只挑「离目标更近、且走一步能打到」的落点（朝目标方向，不往后退；否则会横跳）
+    const hitSpots = spots
+      .map((sp) => ({ sp, d: Math.abs(target.x - sp.x) + Math.abs(target.y - sp.y) }))
+      .filter((x) => x.d < dist && x.d <= range)
+      .sort((a, b) => a.d - b.d || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x);
+    if (hitSpots.length > 0) {
+      const h = hitSpots[0]!;
+      return {
+        claim: {
+          actions: [
+            { type: 'MOVE', unitId: me.id, x: h.sp.x, y: h.sp.y } as Action,
+            { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+          ],
+          reason: `雕像：挪一步再打最近的 ${target.type}`,
+        },
+      };
+    }
     if (dist <= range) {
       return {
         claim: {
@@ -98,7 +121,6 @@ export const STATUE_AI: UnitAiProfile = {
     }
 
     // 够不着 → 找离目标最近的可走落点
-    const spots = reachableSpots(c);
     if (spots.length === 0) {
       return { claim: { actions: [], reason: '雕像：走不动（被注视？）' } };
     }
@@ -112,11 +134,8 @@ export const STATUE_AI: UnitAiProfile = {
       // 走了也没更近（比如被围住）→ 原地
       return { claim: { actions: [], reason: '雕像：没有更近的落点' } };
     }
-    const actions: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action];
-    // 走完能打（射程 1 贴着）就顺手打
-    if (best.d <= range) actions.push({ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action);
     return {
-      claim: { actions, reason: `雕像：朝 ${target.type} 走` },
+      claim: { actions: [{ type: 'MOVE', unitId: me.id, x: best.sp.x, y: best.sp.y } as Action], reason: `雕像：朝 ${target.type} 走` },
     };
   },
 };

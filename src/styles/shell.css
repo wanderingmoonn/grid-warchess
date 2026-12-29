@@ -295,6 +295,13 @@ body {
   font-weight: 700;
 }
 
+/* 困难详情弹层里的「重新开始」（2026-12-27）：单独一行，别跟说明文字挤在一起 */
+.level-goal-restart {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+}
+
 @supports not selector(:popover-open) {
   .level-goal-info { display: none; }
 }

@@ -30,7 +30,8 @@ import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.
 
 import { holdOf } from './core/carry.ts';
 import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
-import { coversTile, skillsOf, underConstruction } from './core/query.ts';
+import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
+import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
 import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
@@ -44,10 +45,11 @@ import type { BoardView } from './core/expansions.ts';
 import {
 
   DEFAULT_BUDGET, aiActionKey, aiLevelOf, aiNameOf, aiProgressFingerprint, aiStallGuard, aiStepCap,
-  anyAiSide, engineForAi, isAiSide, viewerSeatOf,
+  anyAiSide, engineForAi, isAiSide, isContainmentSeat, viewerSeatOf,
 } from './core/ai-meta.ts';
 import type { AiBudget } from './core/ai-meta.ts';
 import { aiEngines } from './core/ai-loader.ts';
+import { aiNextCheckedAction } from './core/ai-action.ts';
 import { CITY, CONFIG, eraDef, ORDER_IDLE, ORDER_UPGRADE } from './core/config.ts';
 import { GOLD, RESOURCES, resourceName } from './core/resources.ts';
 import { devicesOf, isArmorFrame, patchArmorState } from './core/armor.ts';
@@ -145,6 +147,9 @@ import {
   utype,
 } from './core/rules.ts';
 import {
+  addBoardForGod,
+  addExtraAbility,
+  addSeatForGod,
   clearUnits,
   deleteUnitsInRect,
   fillUnitsInRect,
@@ -157,12 +162,15 @@ import {
   rectOf,
   rectW,
   removeAt,
+  removeBoardForGod,
+  removeExtraAbility,
+  removeSeatWithThings,
   sandboxCityProblem,
   translateUnitsInRect,
   unitsInRect,
 } from './core/sandbox.ts';
 import type { Rect, SandboxResult } from './core/sandbox.ts';
-import { itemTableFor, removeItem } from './core/items.ts';
+import { itemTableFor, removeItem, itemDefIn } from './core/items.ts';
 /*
  * 上帝模式的「纬度」旋钮要用它：纬度是从种子散列出来的，而沙盒里想试
  * "赤道图长什么样"就得能读出当前是几度、点一下换一条。
@@ -186,6 +194,8 @@ import {
   setAngledBoardHover,
 } from './ui/board.ts';
 import { bindBoardKeys } from './ui/board-keys.ts';
+import { registerContainmentArtPools } from './ui/containment/index.ts';
+import { backfillContainmentArt } from './core/containment/index.ts';
 import { bindBoardScrollControls } from './ui/board-scroll-controls.ts';
 import { renderBoardList } from './ui/board-list.ts';
 import { bindReplayFileInput } from './ui/replay-file-input.ts';
@@ -211,8 +221,9 @@ import { combatMotion, type CombatMotion } from './ui/combat-motion.ts';
 import { volleyMotion, type VolleyMotion } from './ui/combat-volley.ts';
 import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
-import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
-import { ensureBoardBuilt, ensureStarmap } from './core/space/planets.ts';
+import { boardIdOf, boardKindOf, boardName, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
+import { WARP_BUBBLE, ensureWarpBubble } from './core/containment/warp-bubble/index.ts';
+import { declaredPlanets, ensureBoardBuilt, ensureStarmap, makePlanetBoard } from './core/space/planets.ts';
 import { tileAtOn } from './core/query.ts';
 import { peekStarmap } from './core/space/starmap.ts';
 import { renameStation } from './core/space/station.ts';
@@ -250,8 +261,11 @@ import {
   sealTimeline,
   type MatchTimeline,
 } from './core/timeline.ts';
-import { godBarHtml, godFieldHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
+import { openAbilityEdit } from './ui/ability-edit.ts';
+import { searchUnitTiles, searchItemTiles, searchAbilityTiles } from './ui/god-search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
+import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { installUiClickSfx, playActionSfx, playSfx } from './ui/sfx.ts';
 import { classifyJuiceSeverity, triggerCombatJuice } from './ui/combat-juice.ts';
@@ -276,7 +290,7 @@ import {
   matchesShortcut,
   subscribeKeybindings,
 } from './ui/keybindings.ts';
-import { loadManualDev, manualToolsAvailable, saveManualDev } from './ui/manual-dev.ts';
+import { manualToolsAvailable } from './ui/manual-dev.ts';
 import { autoReport } from './ui/diagnostics.ts';
 import { openFeedbackPanel } from './ui/feedback.ts';
 import {
@@ -671,7 +685,7 @@ if (new URLSearchParams(location.search).has('fresh')) {
  * 否则这局占位会立刻覆盖掉真正的存档（那才是灾难）。
  */
 /*
- * 存档槽（2026-12-21）：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
+ * 存档槽：第一次启动先把旧单槽（warchess:match:v1）和旧房间草稿
  * 搬进 1 号槽，再把「当前槽」对齐到上一次用的那个（清单里记着）。
  */
 try {
@@ -749,12 +763,17 @@ function v4Forced(): boolean {
 }
 
 function examActionsWanted(): boolean {
-  if (new URLSearchParams(location.search).has('debug')) return true;
-  /* 局面自己带的考卷标记：覆盖「导入对局」那条路（URL 上看不出来） */
-  if (state.config.examId) return true;
-  /* 关卡里试玩（从「编辑器」进来）：勾了「记录详细数据」就能导出，
-   * 那样作者不必特意去记 ?exam= 的链接。玩家正常打关卡不会勾这个。 */
-  return !!state.config.level && state.config.recordDetail === true;
+  /*
+   * 2026-12-29 用户定：**观测永久开**，不再看 URL 参数。
+   *
+   * 起因：容-2 的 AI「没开 ?debug=1 就每走一步要人点一下格子，开了就正常；
+   * 加 ?aitrace=1 或随便点一格也是同样效果」。这种「只要观测就没事」的毛病
+   * 不靠复现来找——**一直开着观测，让问题不再出现，同时也让后来人能看到日志**。
+   * 所以这里不再判 `?debug`：任何对局都按「观测中」处理，动作记录一直在记、
+   * 导出动作永远可用。只是「显示」仍由 `?debug=1` 控制（见 renderDebugHud），
+   * 观测本身不占屏幕。
+   */
+  return true;
 }
 /*
  * 题号有两种写法：内置关 `lone-city`（补成 `level:lone-city`）、
@@ -1226,6 +1245,7 @@ let aiToken = 0;
 
 function invalidateAiRun(): number {
   godRunning = false;
+  godRunningSeat = null;
   godPassing = false;
   return ++aiToken;
 }
@@ -1346,11 +1366,17 @@ function noSeat(): boolean {
 
 // ---------- 存档槽 ----------
 
-/** 切到某个槽并同步「当前槽」清单：写自动存档就写到这个槽里了 */
+/**
+ * 切「这次读哪个槽」。
+ *
+ * 2026-12-29 用户定：**默认只读 0 号自动存档**；手动槽 1~6 只能在存档槽里点「继续」读。
+ * 所以这里不再把 `current`（首页「继续」看的那个槽）改写成手动槽——`saveSlotNo` 永远
+ * 只表示「这次是从哪个槽读出来的」（读槽内那局时临时指向它；下次开新局自动回到 0）。
+ */
 function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
   saveSlotNo = n;
   setSaveSlot(n, roomInfo);
-  rememberCurrentSlot(localStorage, n);
+  rememberCurrentSlot(localStorage, SLOT_AUTO);
 }
 
 /**
@@ -1437,6 +1463,8 @@ async function continueSlot(n: number): Promise<void> {
   resetZoom();
   clearSelection();
   suspendSaves(false);
+  /* 2026-12-29：手动槽只能在存档槽里读；读出来之后这局就进了 0 号自动存档
+   * （saveMatch 固定写 0 号，saveSlotNo 只是「这次从哪个槽读的」，下一次开局自动回 0）。 */
   persistMatch('immediate');
   hasRealSave = true;
   if (!stored.winner) mountGuideIfNeeded();
@@ -1485,7 +1513,7 @@ function describeSlotRecord(rec: SlotRecord): string {
   if (!sm) return '存档损坏';
   const parts: string[] = [];
   if (rec.room?.code) parts.push(rec.room.spectator ? `房间 ${rec.room.code} 观战` : `房间 ${rec.room.code} · 你执 ${rec.room.seat}`);
-  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignTime ?? `第 ${sm.turn} 回合`);
+  parts.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignTime ?? `第 ${sm.round ?? sm.turn} 回合`);
   if (sm.winner) parts.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
   return parts.join(' · ');
 }
@@ -1754,7 +1782,7 @@ function selectedCity(s: GameState): City | undefined {
 /**
  * 面板输入。
  *
- * 上帝模式的两段侧栏片段（`godShelf` 货架、`godField` 场上）在这里拼好。
+ * 上帝模式的侧栏片段（`godShelf` 货架）在这里拼好。
  *
  * ⚠️ 别在 `godUi()` 里调 `panelInput()`：`panelInput` → `godShelfHtml(godUi())` →
  * `godUi()` 是个回路（2026-12-14 G4 踩过：`godUi().detail = godDetailHtml()` →
@@ -1786,7 +1814,7 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
     selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
-    /* 2026-12-21：选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
+    /* 选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
     selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
     activeBoard: activeBoardId,
     star: starPanelInfo(),
@@ -1813,6 +1841,9 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
      * 面板本身早就有"只读"这一档（`readOnly`），缺的只是把复盘也算进去。
      */
     spectator: watching() || replay !== null,
+    /* 这一眼是不是看全图（双 AI 观战 / showAll / 上帝模式 fogView=off）→ 扩展的格子说明据此给隐藏信息 */
+    reveal: Boolean(replay) || spectating() || state.showAll === true,
+    god: state.config.godMode === true,
     roomStatus: roomStatus(),
     replay: replay !== null,
     limitedReplay: !!replaySeat,
@@ -1847,18 +1878,17 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
      */
     battleCard: state.winner !== null && replay === null,
     /*
-     * 上帝模式（2026-12-14 G4）：侧栏做成「标签页 + 当前页」。
+     * 上帝模式：侧栏做成「标签页 + 当前页」。
      * 三个字段只在上帝模式传；普通对局面板没有标签页（`godTab === undefined`）。
      *
      *   · `godShelf` — 货架页的内容（godShelfHtml）；
-     *   · `godField` — 战场概览页里那张 god 专属的「场上」卡（godFieldHtml：
-     *     两边兵数/城数 + 撤走部队）。
+     *   · `godWorld` — 世界修改页（地形 / 纬度手数 / **阵营管理**：兵数·撤走部队·删除阵营·增加阵营）；
+     *   · `godItems` — 物品增删页（godItemsHtml）。
      *
-     * 两段 HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
-     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释），
-     * 同时省的也是这两段。
+     * HTML 在这里拼好——panel.ts 不认识 god-panel（方向反过来）。
+     * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释）。
      */
-    /* 单位侧栏页签（2026-12-21）：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
+    /* 单位侧栏页签：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
     ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
       ? {
           unitTab: unitTabFor === picked.id ? unitTab : 'base',
@@ -1879,7 +1909,6 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
           godTab,
           godTop,
           godShelf: godShelfHtml(godUi()),
-          godField: godFieldHtml(godUi()),
           godWorld: godWorldHtml(godUi()),
           godItems: godItemsHtml(godUi()),
         }
@@ -2017,7 +2046,15 @@ const renderV4Hud = createV4HudRenderer({ getState: () => state, hidden: () => !
  * 轮到的席位、AI 席位表、暂停标记、令牌、以及房间里的进度号。
  */
 function renderDebugHud(): void {
-  if (!new URLSearchParams(location.search).has('debug')) return;
+  /*
+   * 观测永久开（见 examActionsWanted 的说明）；**这里只决定显不显示浮层**：
+   * 地址栏带 `?debug=1` 才把观测到的东西打到屏幕上，不带就不显示、不占画面，
+   * 但观测和记录一直在跑。排查时加 `?debug=1` 就能看到这一屏内容。
+   */
+  if (!new URLSearchParams(location.search).has('debug')) {
+    document.getElementById('debug-hud')?.remove();
+    return;
+  }
   if (replaySeat) {
     document.getElementById('debug-hud')?.remove();
     return;
@@ -2044,10 +2081,27 @@ function renderDebugHud(): void {
     `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${roomSession.pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
+    `aiLoop running=${aiLoopState.running} token=${aiLoopState.token} settled=${aiLoopState.settledCount} since=${aiLoopState.startedAt ? Math.round((Date.now() - aiLoopState.startedAt) / 1000) + 's' : '-'} beat=${aiLoopState.lastBeatAt ? Math.round((Date.now() - aiLoopState.lastBeatAt) / 1000) + 's前' : '-'} kicks=${aiLoopState.kicks} aiTrace.len=${aiTrace.length}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
     `快照=${lastSnapUpdated ? `${Math.round((Date.now() - Date.parse(lastSnapUpdated)) / 1000)}秒前` : '-'}` +
       ` 拉取=${lastSnapAt ? `${Math.round((Date.now() - lastSnapAt) / 1000)}秒前` : '-'} 远端=${lastSnapHead || '-'}`,
+    // 布局读数（2026-12-29 用户：换浏览器右侧卡片与顶部的空白就没了——「坐标计算在不同浏览器不一样」）。
+    // 排查这类"只在某个浏览器出现的位置怪"：截图里能看到视口、顶栏高、drawer 的屏幕位置/样式，
+    // 和另一台浏览器一比就知道是 --chrome 没算对、还是 fixed 定位基准不同、还是 dvh 不同。
+    renderDebugHudLayout(),
   ].join('\n');
+}
+
+/** debug-hud 最后一行：给「位置怪、换浏览器就正常」类问题用的布局读数（只读，不改任何样式）。 */
+function renderDebugHudLayout(): string {
+  const drawer = document.getElementById('side-drawer');
+  if (!drawer) return 'layout: (无 #side-drawer)';
+  const header = drawer.ownerDocument.querySelector<HTMLElement>('.battle-header');
+  const r = drawer.getBoundingClientRect();
+  const hr = header?.getBoundingClientRect();
+  const cs = getComputedStyle(drawer);
+  const vv = window.visualViewport;
+  return `layout: vp=${innerWidth}x${innerHeight} vv=${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)}@${Math.round(vv.offsetTop)}` : '-'} dpr=${Math.round(devicePixelRatio * 100) / 100} header=${hr ? Math.round(hr.height) : '-'} chrome=${getComputedStyle(document.documentElement).getPropertyValue('--chrome') || '(无)'} drawer=(${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}) pos=${cs.position} top=${cs.top} maxH=${cs.maxHeight} ctx=${drawer.dataset.context ?? '-'} exp=${drawer.dataset.expanded ?? '-'}`;
 }
 
 /**
@@ -2363,6 +2417,8 @@ function render(): void {
     placeable: hatch?.cells ?? computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
+    // 搜索高亮（2026-12-24）：货架「搜场上单位」或物品增删「搜物品」命中的格子
+    searchTiles: searchHighlightTiles(),
     threat,
     heat,
     // 扩展染的那一层（灵气浓度等）。只在视图打开时有值，且按视野裁过。
@@ -2438,6 +2494,8 @@ function render(): void {
   // 路线只演一次：下一次重绘不该再播一遍
   pendingMovePath = null;
   syncMinimap(view);
+  /* 2026-12-27：把还没分到美术的蜡像/雕像补上（建局时池还没好 / 老存档带上来的「蜡」字方块） */
+  if (!replay) backfillContainmentArt(state);
   syncCampaignBriefing();
   syncCurrentMusic(view);
 
@@ -2507,8 +2565,9 @@ function render(): void {
   const topbarChanged = updateTopbar(topbarEl, {
     fog: state.fog,
     blackout: hidesTerrainInFog(state.config.expansionIds),
-    // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时退回 turn
-    round: state.round ?? state.turn,
+    // 顶栏「第 N 回合」显示回合数（`round`，走完一圈 +1）；老存档没有 round 时按席位数反推
+    round: state.round ?? Math.max(1, Math.ceil(state.turn / Math.max(1, seatsOf(state).length))),
+    seats: seatsOf(state).length,
     campaign: !!campaignLabel,
     turn: state.turn,
     current: state.current,
@@ -2516,7 +2575,12 @@ function render(): void {
     aiCurrent: isAiSide(state, state.current),
     timedControl: !!state.aiAutoTurns,
     aiLevelName: aiNameOf(state),
-    aiAny: anyAiSide(state),
+    // 上帝模式不走顶栏那套「暂停 AI / 速度」——它有自己工具栏里的速度与停止。
+    // 收容物席（@statue 等）controller 是 ai，anyAiSide 会为真 → 顶栏那两颗按钮
+    // 冒出来；点「暂停 AI」会 invalidateAiRun 把正在跑的「打到全灭」令牌抢走，
+    // 循环半路退出、工具栏却还停在「正在走」。
+    // 上帝模式里一律不显示这两颗（aiAny 只用来决定它们的可见性）。
+    aiAny: state.config.godMode === true ? false : anyAiSide(state),
     paused: aiPaused,
     speedName: AI_SPEED_NAME[aiSpeed] ?? '快',
     roomCode: room?.code ?? null,
@@ -2895,7 +2959,14 @@ function recordChapterClear(): void {
     const prevStars = earnedStarsOf(before, progressKey, challenges);
     const newlyLit = earned.filter((id) => !prevStars.has(id));
     const after = markCleared(before, progressKey, {
-      turns: state.turn,
+      /*
+       * 2026-12-29 用户：关卡卡片上显示的「N 回合」统计的应该是**轮**（round，
+       * 所有人都走过一遍才算一轮），不是 `turn`（每次行动 +1，两家局里会翻倍——
+       * 卡片上看容-2 变成 83 回合就是这么来的）。
+       * 老存档/个别局面没有 `round` 时，按席位数把行动序号折算成轮：
+       * ceil(turn / 席位数)——和顶栏「第 N 回合」的兜底算法同一口径。
+       */
+      turns: state.round ?? Math.max(1, Math.ceil(state.turn / Math.max(1, seatsOf(state).length))),
       myLosses,
       earnedStars: earned,
       challenges,
@@ -3348,6 +3419,10 @@ function addMoonBoard(): void {
   refreshMemory(state);
   switchBoard('moon');
 }
+/* 2026-12-25：「＋ 月球」按钮从地图列表挪到了「上帝模式 → 世界修改 → 地图管理」
+ * （见上面的 `case 'god-map-add'` + `godBoardAddablesForUi`）；`addMoonBoard` 暂时留着
+ * 给老的热键/别的调用方，别再往界面挂新按钮到这里。 */
+void addMoonBoard;
 
 /**
  * 把"整局"的高亮缩到这张图（纯换算，实现在 ui/board-scope.ts，可被测试直接调）。
@@ -4521,8 +4596,37 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     toast('请先阅读当前说明并点击「继续」');
     return false;
   }
+  /*
+   * 上帝模式里点「结束回合」、而当前方是**收容物阵营**：
+   *
+   * 收容物席的 controller 是 ai → `aiBusy()` 会为真 → 以前被拦一句「这一方正由 AI 行动」，
+   * 点不动。用户口径：**收容物阵营在上帝模式里也可以点结束回合**——点了就是「让这个阵营
+   * 执行自己的单兵 AI，然后结束回合」，语义等价于点工具栏的「交给 AI · 一回合」
+   *（`runGodFight('round')` 就是让 AI 把当前这一方走完再交还）。
+   *
+   * ⚠️ 只拦**收容物阵营**（`isContainmentSeat`：席位自己报的 `custom['containment:seat']`）。
+   * 海鳗「记忆修改光环」造出来的新阵营（`custom['eel:newSeat']`）**不是收容物阵营**——
+   * 它只是个普通的 AI 阵营，上帝模式里点结束回合就该正常翻过去（旧逻辑会把它拦在
+   * 「这一方正由 AI 行动」上，因为它的 controller 也是 ai）。
+   */
+  if (godMode() && state.current && isContainmentSeat(state, state.current) && !(godRunning || godPassing)) {
+    if (action.type === 'END_TURN') {
+      void runGodFight('round');
+      return false;
+    }
+    // 收容物阵营这一手不归你点：除了「结束回合（=交给 AI）」之外，别的点击一律不生效
+    if (aiBusy()) {
+      toast('这一方是收容物阵营：点「结束回合」让它的 AI 走完这一手');
+      return false;
+    }
+  }
+  /*
+   * 上帝模式里**普通 AI 阵营**（海鳗光环造出来的新阵营等）：controller 是 ai 但不算收容物，
+   * 不拦——上帝模式本来就是你自己摆自己看，点结束回合就翻过去。
+   * 下面这条 `aiBusy()` 只对**非上帝模式**生效。
+   */
   // AI 正在走这一方：玩家的点击一律不生效，不然会出现两边同时改同一个状态
-  if (aiBusy()) {
+  if (aiBusy() && !godMode()) {
     toast('当前方正由 AI 行动，请稍候');
     return false;
   }
@@ -5207,7 +5311,10 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   //
   // 对手思考、走子、开火，这一段能持续十几秒；以前整块 return，
   // 玩家在这段时间里点什么都没反应，只能干等。
-  if (aiBusy()) {
+  //
+  // 上帝模式里**不拦**——那里 `state.current` 是收容物席（controller=ai）时
+  // 你也该能点棋盘看看；真要让收容物走手，点「结束回合」就行（见 dispatch 里那段）。
+  if (aiBusy() && !godMode()) {
     inspectAt(coords);
     return;
   }
@@ -5716,6 +5823,24 @@ function handleAction(act: string, el: HTMLElement): void {
     if (pt) locateObjective(pt.x, pt.y);
     return;
   }
+  /*
+   * 困难详情弹层里的「重新开始」（2026-12-27 用户）：挑战失败时快捷重开。
+   * 重开同一关、同配置（含已勾的困难项）、同种子——和战报卡的「同图重试」同一条路。
+   * 放在复盘闸之前：复盘里这个按钮本来也不出现（面板只在 challengeProgress 有值且不是复盘时给）。
+   */
+  if (act === 'restart-challenge') {
+    topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
+    if (room || replay || state.config.godMode || state.config.examId || state.lootOwner || state.config.extractZoneId) return;
+    /*
+     * 和战报卡的「同图重试」同一条路：用本局开局那份配置重开（同种子），不是拿当前局面。
+     * `recordingStart` 只有开了「详细数据」才存；没开时退回当前 `state.config`
+     * （配置本身不会随着对局被改写，困难挑战勾选、关卡 id 都在里面）。
+     */
+    const cfg = recordingStart?.config ?? state.config;
+    launchMatch(cfg, state.seed);
+    toast('已重新开始这一关');
+    return;
+  }
   if (act.startsWith('idle-')) return handleOrder(act, el);
   if (act === 'next-idle' || act === 'focus-ready') {
     focusNextIdleUnit();
@@ -5866,11 +5991,11 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
     case 'item-pickup-at': {
-      /* 2026-12-21：点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
+      /* 点格子面板里的「拾取」——这一格地上的物品塞进我方第一个能装的单位 */
       if (!myTurn() || state.winner) return;
       const idx = Number(el.dataset.dropIndex);
       if (!Number.isFinite(idx)) return;
-      /* 2026-12-21：选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
+      /* 选中单位时面板里也有这颗按钮（单位卡的「地上的物品」）→ 格子取**单位站的那一格** */
       let gx: number;
       let gy: number;
       if (selection.kind === 'tile') {
@@ -6089,7 +6214,7 @@ function handleAction(act: string, el: HTMLElement): void {
        * 只查兵种表的话，一个 `targeting: 'point'` 的法术会被当成"不需要选点"
        * 直接派发出去——点一下按钮就白放，而且永远点不到目标。
        */
-      const skillDef = unit ? skillsOf(state, unit).find(s => s.id === skillId) : null;
+      const skillDef = unit ? (() => { const base = skillsOfQuery(state, unit); const ids = [...(state.unitTypes[unit.type]?.abilities ?? []), ...(unit.extraAbilities ?? []), ...(unit.tempAbilities ?? []).flatMap((t: any) => t.ids ?? [])]; const seen = new Set(base.map((k: any) => k.id)); const out = [...base]; for (const id of new Set(ids)) for (const sk of abilityGrantedSkills(id)) { if (seen.has(sk.id)) continue; seen.add(sk.id); out.push(sk); } return out; })().find(s => s.id === skillId) : null;
 
       // 如果数据里声明了需要选点/选方向，就进入等待状态
       if (skillDef && (skillDef.targeting === 'point' || skillDef.targeting === 'direction')) {
@@ -6356,6 +6481,11 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'ai-pause': {
+      // 上帝模式有自己工具栏里的速度/停止；顶栏这颗按钮在上帝模式里已经藏掉，
+      // 若还有别的路把它点出来，一律当作"上帝模式不听这颗"——否则 invalidateAiRun
+      // 会把正在跑的「打到全灭」令牌抢走，循环半路退出、工具栏卡在「正在走」
+      // 。
+      if (godMode()) return;
       aiPaused = !aiPaused;
       if (!aiPaused) {
         render();
@@ -6369,6 +6499,7 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'ai-speed': {
+      if (godMode()) return;
       aiSpeed = (aiSpeed + 1) % AI_SPEED_MS.length;
       render();
       toast(`AI 速度：${AI_SPEED_NAME[aiSpeed]}`);
@@ -6418,7 +6549,8 @@ function handleAction(act: string, el: HTMLElement): void {
           const lv = state.config.level?.name;
           const mine = state.units.filter((u) => u.owner === me()).length;
           const cv = state.cities.filter((c) => c.owner === me()).length;
-          return `${campaignTime(state) ?? `第 ${state.turn} 回合`} · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
+          /* 回合数写轮（state.round）：和顶栏一致，不拿行动序号 s.turn 充数（2026-12-27） */
+          return `${campaignTime(state) ?? `第 ${state.round ?? Math.max(1, Math.ceil(state.turn / 2))} 回合`} · ${earthW(state)}×${earthH(state)} · ${lv ? `关卡「${lv}」` : '普通对局'} · 我 ${mine} 兵 ${cv} 城`;
         },
         newGame: () => newGameFlow(),
         prepareRoom: () => {
@@ -6499,7 +6631,7 @@ function handleAction(act: string, el: HTMLElement): void {
         return;
       }
       const text = exportMatch(state);
-      // 2026-12-21：旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
+      // 旧的 `navigator.clipboard?.writeText` 在 HTTP 页面上静默失败，统一走 copyText
       void copyText(text).then((result) => {
         if (result === 'ok') toast('对局已复制到剪贴板，可以直接发给对方');
         else showManualCopy(text, '对局');
@@ -6783,7 +6915,7 @@ function handleAction(act: string, el: HTMLElement): void {
      * 纯界面切换，不碰局面；切到「战场概览」时把 dock 收起（不然会停在 dock 态）。
      */
     case 'unit-tab': {
-      /* 单位侧栏页签（2026-12-21）：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
+      /* 单位侧栏页签：详情 ↔ 背包 / 装备。纯界面切换，不碰局面 */
       const tab = el.dataset.tab === 'pack' ? 'pack' : el.dataset.tab === 'action' ? 'action' : 'base';
       const curId = selectedUnitId();
       if (unitTab === tab && unitTabFor === curId) return;
@@ -6972,6 +7104,53 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    case 'god-drop-item': {
+      /* 上帝模式「物品增删」——选中的是**空地**时，点物品 → 塞到这一格地上
+         （state.drops 加一条 item:<id>）。免费；不检查槽位（地上没有槽位）。 */
+      const itemId = el.dataset.item;
+      const x = Number(el.dataset.x);
+      const y = Number(el.dataset.y);
+      if (!itemId || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (!itemDefIn(state, itemId)) {
+        toast('这一局没有这种物品');
+        return;
+      }
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('放置失败：这一局的状态没法复制');
+        return;
+      }
+      const b = activeBoardId;
+      next.drops = next.drops ?? [];
+      next.drops.push({ x, y, ...(b !== 'earth' ? { board: b } : {}), fromType: `item:${itemId}` });
+      godApply({ ok: true, state: next });
+      return;
+    }
+
+    case 'god-item-remove-drop': {
+      /* 上帝模式「物品增删」——选中空地时，从这一格地上移除一条 item: 掉落 */
+      const idx = Number(el.dataset.dropIndex);
+      if (!Number.isFinite(idx)) return;
+      const d = (state.drops ?? [])[idx];
+      if (!d || !isItemDrop(d.fromType)) return;
+      let next: GameState;
+      try {
+        const { itemTable: _drop, ...rest } = state as GameState & { itemTable?: unknown };
+        next = structuredClone(rest as GameState);
+        if ('itemTable' in state) next.itemTable = itemTableFor(next.config.expansionIds);
+      } catch {
+        toast('移除失败：这一局的状态没法复制');
+        return;
+      }
+      next.drops = (next.drops ?? []).filter((_, i) => i !== idx);
+      godApply({ ok: true, state: next });
+      return;
+    }
+
     case 'god-item-del': {
       /* 物品增删页签：从当前选中单位的背包里移除一件（上帝模式免费操作）。
          state.itemTable 里是带函数的物品定义，structuredClone 会抛
@@ -6994,8 +7173,181 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
+    /*
+     * 能力管理：上帝模式「细则修改」页选中单位时的一颗按钮 → 弹出窗口（仿「修改扩展包」弹窗，
+     * 改草稿、点「完成」才生效）。窗口里勾选/取消的是这个单位的 `extraAbilities`。
+     * AI 正在跑的时候不许开，和地图上传同一套拦法。
+     */
+    case 'god-ability-edit': {
+      if (godRunning || godPassing) {
+        toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+        return;
+      }
+      const u = selectedUnit(state);
+      if (!u) return;
+      const uid = u.id;
+      openAbilityEdit({
+        unit: u,
+        state,
+        applyAdd: (abilityId) => {
+          const r = addExtraAbility(state, uid, abilityId);
+          if (!r.ok) return r;
+          undoStack.push(state);
+          if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+          state = r.state;
+          persistMatch();
+          render();
+          return { ok: true };
+        },
+        applyRemove: (abilityId) => {
+          const r = removeExtraAbility(state, uid, abilityId);
+          if (!r.ok) return r;
+          undoStack.push(state);
+          if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+          state = r.state;
+          persistMatch();
+          render();
+          return { ok: true };
+        },
+      });
+      return;
+    }
+
     case 'god-clear': {
-      godApply(clearUnits(state, el.dataset.side === 'B' ? 'B' : 'A'));
+      /* 席位 id 开放后按「这一局在场席位」认（不再只认红蓝两家）：找不到就当 A */
+      const who = seatsOf(state).find((seat) => seat === el.dataset.side) ?? 'A';
+      godApply(clearUnits(state, who));
+      return;
+    }
+
+    /*
+     * 阵营管理（上帝模式「世界修改」页）：删除阵营 / 增加阵营。
+     * 两个都走 core/sandbox.ts 的纯函数（清兵清城再摘席 / addSeat 取空座位）；失败把原因 toast 出来。
+     */
+    case 'god-seat-remove': {
+      const who = seatsOf(state).find((seat) => seat === el.dataset.side);
+      if (!who) {
+        toast('没有这个阵营');
+        return;
+      }
+      godApply(removeSeatWithThings(state, who));
+      return;
+    }
+
+    case 'god-seat-add': {
+      const r = addSeatForGod(state);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      godApply(r);
+      return;
+    }
+
+    /*
+     * 地图管理（2026-12-25 用户）：上帝模式「世界修改」页里随意增删地图。
+     *   · god-map-add：按 data-board-id 造一张图（月球 → 按声明造；曲速泡 → ensureWarpBubble）；
+     *   · god-map-del：删掉一张图（图上的单位/物品一起删），正在看这张图就切回地球；
+     *   · god-map-go：切过去看那张图。
+     */
+    case 'god-map-add': {
+      const id = el.dataset.boardId ?? '';
+      if (!id) return;
+      if (id === WARP_BUBBLE) {
+        ensureWarpBubble(state, abilityApi.hashPick);
+        // 2026-12-26 修（用户实机报「点了曲速泡画出来一张地球副本」）：
+        // `ensureWarpBubble` / `ensureBoardBuilt` 是**原地**往 `state.boards` 里塞图（不换 state 引用），
+        // 而 `viewNow()` 缓存的 `cachedView` 是按 state 引用判断的 —— 缓存里 `view.state` 是
+        // 旧一次 `structuredClone` 的快照，**没有这张新图**；不清缓存，`viewOnBoard` 查不到图
+        // 就只能退回地球（`boardOf` 兜底），画出来就是一张「地球副本」。
+        cachedView = null;
+        godSig = '';
+        refreshMemory(state);
+        persistMatch();
+        switchBoard(WARP_BUBBLE);
+        return;
+      }
+      // 其它：先看声明（月球…）
+      ensureStarmap(state);
+      if (ensureBoardBuilt(state, id)) {
+        cachedView = null; // 同上：原地加图之后旧视图快照里没有它
+        godSig = '';
+        refreshMemory(state);
+        persistMatch();
+        switchBoard(id);
+        return;
+      }
+      // 收容物异空间（未来的 spaces）：按 create 造
+      const sp = activeExpansions(state).flatMap((e) => e.spaces ?? []).find((x) => x.id === id);
+      if (sp) {
+        const r = addBoardForGod(state, makePlanetBoard(sp, state));
+        if (!r.ok) {
+          toast(r.reason);
+          return;
+        }
+        godApply(r);
+        switchBoard(id);
+        return;
+      }
+      toast('找不到这张图的造法');
+      return;
+    }
+
+    case 'god-map-del': {
+      const id = el.dataset.boardId ?? '';
+      if (!id) return;
+      const r = removeBoardForGod(state, id);
+      if (!r.ok) {
+        toast(r.reason);
+        return;
+      }
+      undoStack.push(state);
+      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+      state = r.state;
+      if (activeBoardId === id) activeBoardId = EARTH;
+      clearSelection();
+      cachedView = null;
+      refreshMemory(state);
+      persistMatch();
+      render();
+      return;
+    }
+
+    case 'god-map-go': {
+      const id = el.dataset.boardId ?? '';
+      if (!id || id === activeBoardId) return;
+      if (hasBoard(state, id)) switchBoard(id);
+      return;
+    }
+
+    /*
+     * 修改扩展包：上帝模式「世界修改」页的按钮 → 弹出扩展包修改窗口。
+     *
+     * 对局中途开 / 关扩展包和子条目：改完用 `applyAction(TOGGLE_RULE)` 落回规则层
+     * （规则层自己会改 `config.expansionIds` + 补表），这里只负责记进撤销栈、重绘。
+     * AI 正在跑的时候不许开，和地图上传同一套拦法。
+     */
+    case 'god-exp-edit': {
+      if (godRunning || godPassing) {
+        toast(godRunning ? 'AI 正在打，先按「停止」' : '对面那一边在走，等它走完');
+        return;
+      }
+      openExpansionEdit({
+        getState: () => state,
+        toggleRule: (ruleId, on) => {
+          const before = state.config.expansionIds.join('|');
+          const r = applyAction(state, { type: 'TOGGLE_RULE', ruleId, on });
+          if (!r.ok) return { ok: false, reason: r.reason };
+          // 幂等 no-op（本来就是这个状态）不记撤销步、不刷新
+          if (r.state.config.expansionIds.join('|') === before) return { ok: true, state: r.state };
+          undoStack.push(state);
+          if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+          state = r.state;
+          persistMatch();
+          render();
+          return { ok: true, state: r.state };
+        },
+      });
       return;
     }
 
@@ -7120,6 +7472,68 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 /** 测试服调试开关：冻结敌方 AI，开启后轮到 AI 席位时自动秒过回合（正式服恒为 false）。 */
 let betaAiFrozen = false;
 
+/*
+ * 2026-12-28 用户报：容-2「蜡」轮到蜡像 AI 时，每一步都要点一下格子才会动（开 ?debug=1 反而正常）。
+ * 这类只在真实浏览器里出现的"停一步"最难查，所以在循环旁边留一个只读的活状态：
+ * 最近一次 runAiLoop 的 token、是否在跑、以及它的 Promise 有没有 settled。
+ * `?aitrace=1` 时写进 debug-hud，方便截图；`__aiLoopState` 给回归测试读。
+ */
+let aiLoopState: {
+  token: number; running: boolean; settledCount: number; startedAt: number;
+  /** 最近一次「真走了一步」的时间（看门狗用：loop 还在跑但心跳太久没动 = 卡在半路） */
+  lastBeatAt: number;
+  /** 看门狗因为心跳超时而强行重新驱动的次数（正常应为 0；>0 说明曾经卡过） */
+  kicks: number;
+  lastKickAt: number;
+  /** 最近一次看门狗重新驱动时，当时循环的状态（排查用） */
+  lastKickReason: string;
+} = {
+  token: 0, running: false, settledCount: 0, startedAt: 0,
+  lastBeatAt: 0, kicks: 0, lastKickAt: 0, lastKickReason: '',
+};
+(window as unknown as { __aiLoopState?: () => typeof aiLoopState }).__aiLoopState = () => ({ ...aiLoopState });
+/**
+ * 测试口子（只在无头测试用的 `?aitest=1` 下挂）：把局面推到「轮到 AI 但循环不在跑」。
+ * 只给冒烟测试模拟"循环半路没了"的现场用，玩家正常玩碰不到（和 __rogueTest 同一手法）。
+ */
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('aitest')) {
+  (window as unknown as Record<string, unknown>).__aiTest = {
+    /**
+     * 模拟"循环半路没了"的现场（只给冒烟测试用）。
+     *
+     * 把画面翻到 AI 席 → 立刻把循环标成「已退出」→ **把这一刻算作轮次已经停了 10 秒**：
+     * 看门狗 500ms 一拍、要求局面 1.5s 没动才动手；翻完回合后 1.5 秒内 AI 的那一手
+     * 早跑完了（没东西真的卡住），所以要让测试不空等这一手，就把看门狗的计时器
+     * 拨到"已经过去 10s"——这等价于真卡住时「局面一直没动」。
+     * 不动**规则**，只动看门狗的计时（`aiWatchAt`）。
+     */
+    forceStuckAiTurnForTest: (): boolean => {
+      const r = applyAction(state, { type: 'END_TURN' });
+      if (!r.ok) return false;
+      state = r.state;
+      cachedView = null;
+      render();
+      aiLoopState.running = false;
+      aiLoopState.settledCount += 1;
+      // 看门狗计时器重置只发生一次：把签名同步成新局面的，并把上次变动时间拨到 10 秒前。
+      // 但「模拟卡住」必须真的停住 1.5 秒——若这里直接放行，旧的异步 AI 循环尾巴
+      // （还在跑的 runAiTurn 收尾）会在看门狗第一拍之前把回合交回去，看门狗再也不会补脚。
+      // 所以先暂停再解冻：AI 循环被挡住，真实闹钟照样走 1.5 秒，看门狗到点才动手。
+      aiWatchSig = [
+        state.turn,
+        state.current,
+        state.units.length,
+        state.units.reduce((n, u) => n + (u.moved ? 1 : 0) + (u.acted ? 1 : 0), 0),
+        state.winner ?? '-',
+      ].join('|');
+      aiWatchAt = Date.now() - 10000;
+      aiPaused = true;
+      window.setTimeout(() => { aiPaused = false; }, 1600);
+      return isAiSide(state, state.current);
+    },
+  };
+}
+
 async function runAiLoop(openingShotMs = 0): Promise<void> {
   if (replay) return;
   if (room) {
@@ -7129,6 +7543,22 @@ async function runAiLoop(openingShotMs = 0): Promise<void> {
   const token = invalidateAiRun();
   aiLog(`loop+ token=${token} cur=${state.current}`);
   clearSelection();
+  /* 活状态（见上方注释）：先记上，函数无论怎么 return 都在 finally 里落回 */
+  const loopInfo = aiLoopState;
+  loopInfo.token = token;
+  loopInfo.running = true;
+  loopInfo.startedAt = Date.now();
+  loopInfo.lastBeatAt = Date.now();
+  try {
+    await runAiLoopInner(token, openingShotMs);
+  } finally {
+    if (loopInfo.token === token) loopInfo.running = false;
+    loopInfo.settledCount += 1;
+    aiLog(`loop-settled token=${token}/${aiToken} running=${loopInfo.running} cur=${state.current}`);
+  }
+}
+
+async function runAiLoopInner(token: number, openingShotMs = 0): Promise<void> {
 
   /*
    * 观战位**不在本地跑 AI**（2026-11-16）。
@@ -7269,8 +7699,40 @@ async function runAiTurn(
     ...overrides,
   };
   const delay = delayOverride ?? AI_SPEED_MS[aiSpeed] ?? 70;
-  const alive = () =>
-    token === aiToken && !aiPaused && !state.winner && state.current === player;
+  /*
+   * 排查 AI 卡住用的日志：记下每一步的等待、以及异步回来后 alive() 为什么不算数。
+   *
+   * 2026-12-29 用户定：**观测永久开**——「只要观测（加 ?debug=1 / ?aitrace=1 / 点一下格子）
+   * 就没有 AI 停一步的问题」，那就一直观测着，不再等 URL 参数；`?aitrace=1` 只是把这个
+   * 开关显式写出来，效果和默认一样。日志照写不放（控制台里看得到）；这只是观测，
+   * 不改变任何规则动作。它现在永远为真，别再加回「只有带参数才记」的门。
+   */
+  const traceOn = true;
+  const alive = () => {
+    const ok = token === aiToken && !aiPaused && !state.winner && state.current === player;
+    if (!ok && traceOn) console.log(`[aitrace] exit token=${token}/${aiToken} paused=${aiPaused} winner=${state.winner ?? '-'} current=${state.current} player=${player}`);
+    return ok;
+  };
+  /*
+   * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出来）：
+   * 这个函数里每一处「alive() 不成立就 return」以前都是静默的——玩家只看到
+   * 工具栏一闪回到按钮，不知道是"被停止了""被暂停了""已经分出胜负"还是
+   * "回合已经交给别人"。这里统一记下最后一次为什么退出（只弹一次）。
+   */
+  let quietExitWhy = '';
+  let quietExitShown = false;
+  const noteQuietExit = (): void => {
+    if (quietExitWhy || quietExitShown) return;
+    if (token !== aiToken) quietExitWhy = 'AI 被停止或换了新对局';
+    else if (aiPaused) quietExitWhy = 'AI 被暂停了';
+    else if (state.winner) quietExitWhy = `已经分出胜负（${state.players[state.winner]?.name ?? state.winner} 胜）`;
+    else if (state.current !== player) quietExitWhy = `回合已经交给${state.players[state.current]?.name ?? state.current}`;
+    if (quietExitWhy && godMode() && !godRunning) {
+      // 只弹在上帝模式手动托管（不是正常走棋）里：正常对局玩家点暂停/停止不需要解释
+      quietExitShown = true;
+      toast(`AI 停下了：${quietExitWhy}`);
+    }
+  };
   const rejected = new Set<string>();
   /*
    * 内核选择走 core 的 `engineForAi`（2026-11-22）：
@@ -7294,12 +7756,12 @@ async function runAiTurn(
   if (state.config.aiBrain === 'net' && !state.config.commanderMode) {
     try {
       brain = await netBrain();
-      if (!alive()) return;
+      if (!alive()) { noteQuietExit(); return; }
       netPolicy = await brain.loadNetPolicy();
     } catch (err) {
       if (alive()) aiLog(`net-load: ${String(err)}`);
     }
-    if (!alive()) return;
+    if (!alive()) { noteQuietExit(); return; }
     if (!netPolicy) {
       toast(`测试 AI 没加载起来（${brain?.netLoadError() ?? '无法加载'}），本回合使用手写 AI`);
     }
@@ -7317,7 +7779,7 @@ async function runAiTurn(
       return;
     }
   }
-  if (!alive()) return;
+  if (!alive()) { noteQuietExit(); return; }
 
   /*
    * 这一回合最多走几步：**按规模算**，不是写死的 50。
@@ -7342,7 +7804,10 @@ async function runAiTurn(
    */
   const stall = aiStallGuard();
   for (; stepsRun < stepCap; stepsRun++) {
-    if (!alive()) return;
+    if (!alive()) {
+      noteQuietExit();
+      return;
+    }
     // 打完了就别再摆弄部队：只收手，不 return——这一回合还得正常交割，
     // 否则 state.current 会停在半路，沙盒的"轮到谁"和回合数都对不上。
     if (stopWhen?.()) break;
@@ -7356,7 +7821,9 @@ async function runAiTurn(
             netPolicy,
             rejected,
           )
-        : engine?.aiNextAction(state, budget, rejected);
+        : engine
+          ? aiNextCheckedAction(state, engine, budget, rejected)
+          : null;
     if (stepsRun === 0) {
       aiLog(`engine=${netPolicy ? 'net' : engineId} first-action=${JSON.stringify(action ?? null)}`);
     }
@@ -7450,6 +7917,8 @@ async function runAiTurn(
     const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats, trace },
       { before: combatBefore, delay });
     persistMatch(state.winner ? 'immediate' : 'queued');
+    // 心跳：AI 真的挪了一步（看门狗按它判断"还在动"还是"卡在半路"）
+    aiLoopState.lastBeatAt = Date.now();
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
 
@@ -7473,12 +7942,13 @@ async function runAiTurn(
       // 否则动画刚起头就被下一个动作的重绘打断，观众只看到棋子闪了一下。
       if (routeDelay) {
         await sleep(routeDelay);
-        if (!alive()) return;
+        if (!alive()) { noteQuietExit(); return; }
       }
     }
 
     // 关键：即使 0ms 也要 await。同步跑完一整回合会把主线程占死，
     // 那段时间里按钮点不动、暂停按不下去——"AI 一快，界面就死了"。
+    if (traceOn) console.log(`[aitrace] step ${stepsRun} applied=${applied} delay=${delay} attackMs=${attackMs} action=${action.type} wait=${Math.max(delay, attackMs)}`);
     await sleep(Math.max(delay, attackMs));
   }
 
@@ -7489,7 +7959,7 @@ async function runAiTurn(
    * 现在它至少能在控制台留痕：如果以后有人看到这句，说明式子该重推了
    * （或者有个"成功但没用"的动作在空转，那是卡死检测该管的事）。
    */
-  if (token !== aiToken) return;
+  if (token !== aiToken) { noteQuietExit(); return; }
   aiLog(`turn- p=${player} applied=${applied} cur=${state.current} winner=${state.winner ?? '-'}`);
   if (stepsRun >= stepCap && alive() && !state.winner) {
     const n = state.units.filter((u) => u.owner === player).length;
@@ -7500,7 +7970,7 @@ async function runAiTurn(
     );
   }
 
-  if (!alive()) return;
+  if (!alive()) { noteQuietExit(); return; }
   /*
    * 结束回合也要记一笔（2026-11-04）。
    *
@@ -7541,7 +8011,7 @@ async function runAiTurn(
  * "开局"这件事有两个门：一个有选项、一个没有。现在它只负责回门口。
  */
 let closeTitle: (() => void) | null = null;
-/** 存档槽弹窗句柄（2026-12-21）：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
+/** 存档槽弹窗句柄：声明放在前面，避免靠后的 `let` 撞上启动时的暂时性死区 */
 let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
@@ -7807,6 +8277,11 @@ function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoin
   const replacing = matchTouched;
   suspendSaves(false);
   sideDrawer.collapseDrawer();
+  /* 2026-12-27：建局前先把收容美术池注册好——关卡摆的雕像/蜡像在 `onUnitSpawned` 那一刻就要
+   * 随机挑美术；以前池子要等渲染才注册，建局时挑空 → 永远没美术（「蜡」字方块）。 */
+  if ((config.expansionIds ?? []).includes('containment') || config.level?.expansions?.require?.includes('containment')) {
+    try { registerContainmentArtPools(); } catch { /* 美术加载失败不该挡住开局 */ }
+  }
   replaceMatchState(lesson?.state ?? createMatch(config, seed, loadCustomUnits()));
   /*
    * **开新局就清掉"剧情卡看过了"的记录**（2026-12-06）。
@@ -9114,6 +9589,17 @@ function aiWatchdog(): void {
     aiWatchSig = '';
     return;
   }
+  /*
+   * 上帝模式不走普通 AI 循环：它的「交给 AI · 一回合 / 打到全灭」由 `runGodFight`
+   * 自己驱动（godRunning）。这里若放行，收容物席（@statue 等 controller=ai）或
+   * 「看谁的视野」选了某方（spectating() 变 false）时，看门狗会把 `state.current`
+   * 当成"轮到电脑"→ `kickAiIfNeeded` → `runAiLoop` → `invalidateAiRun` 把
+   * runGodFight 的令牌抢走 → 循环半路退出、工具栏卡在「正在走」。
+   */
+  if (godMode()) {
+    aiWatchSig = '';
+    return;
+  }
   const sig = [
     state.turn,
     state.current,
@@ -9128,10 +9614,28 @@ function aiWatchdog(): void {
     aiWatchAt = now;
     return;
   }
+  /*
+   * 2026-12-29 用户：加 ?debug=1 或 ?aitrace=1 就不会卡，点一下格子也立刻动——
+   * 说明**循环本身半路没了**（不是慢）：只看「局面变没变」不够，因为卡住时局面也不变，
+   * 看门狗会盲踢 `kickAiIfNeeded`，下一拍又踢，循环从头重来，局面还是那个局面。
+   * 现在的第二道判据是循环的**心跳**：`aiLoopState.running` 为真且 `lastBeatAt`
+   * 超过 8 秒没刷新 = 循环卡在某个 await 上（跑着的循环每走一步都会写心跳，所以
+   * 正常跑再也不是「被看门狗误伤」的对象）；`running` 为假 = 循环已经退出没人叫。
+   */
   if (now - aiWatchAt < 1500) return;
+  const loop = aiLoopState;
+  const heartbeatStale = loop.lastBeatAt > 0 && now - loop.lastBeatAt > 8000;
+  if (loop.running && !heartbeatStale) {
+    // 循环在跑、而且还在出步——看门狗不插手
+    return;
+  }
   // 局面确实停在原地：补一脚，并把这件事记下来（下次排查有据可查）
   aiWatchAt = now;
-  console.warn('[ai] 看门狗：轮到电脑但局面 1.5s 没动，重新驱动');
+  const why = loop.running ? '循环在跑但 8s 没有一步动作（卡在某个 await）' : '循环已经退出（running=false 没人再叫它）';
+  console.warn(`[ai] 看门狗：轮到电脑但局面 1.5s 没动，重新驱动（${why}）`);
+  loop.kicks += 1;
+  loop.lastKickAt = now;
+  loop.lastKickReason = why;
   aiWatchKicks += 1;
   // 多次恢复仍无进展时，按本机诊断偏好记录一次故障。
   if (aiWatchKicks >= 3 && now - aiWatchUploadAt > 60000) {
@@ -9528,7 +10032,8 @@ function importMatchFlow(): void {
  * 首页和顶栏的「规则书」共用这一条。
  */
 function openManualFlow(extra?: { initialTab?: 'units' | 'abilities' | 'terrain' | 'books'; initialQuery?: string }): void {
-  const dev = loadManualDev(window);
+  /* 开发者模式只认地址栏参数（?manualdev=1 / ?debug），设置里不再有开关（见 ui/manual-dev.ts） */
+  const dev = manualToolsAvailable(window);
   openEncyclopedia({
     enabledExpansions: state.config.expansionIds,
     activeUnits: state.unitTypes,
@@ -10240,6 +10745,19 @@ function godRectIndices(): number[] {
   return out;
 }
 
+/**
+ * 搜索高亮格子（2026-12-24 用户）：兵种货架「按名字搜场上单位」或物品增删「搜物品」命中的格子。
+ * 只有上帝模式有用；两个搜索词可以同时有（取并集），按当前正在看的那张图算格号。
+ */
+function searchHighlightTiles(): number[] {
+  if (!godMode()) return [];
+  const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
+  const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
+  const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
+  const all = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+  return all;
+}
+
 /** 工具栏那块摘要要的三个数 */
 function godSelectionForUi(): { w: number; h: number; cells: number; units: number } | null {
   const r = godRect;
@@ -10401,6 +10919,15 @@ let godEra = 0;
  */
 let godQuery = '';
 /**
+ * 场上搜索词（2026-12-24 用户）：兵种货架里「按名字搜场上单位」——命中的单位所在格在棋盘上框出来。
+ * 和 `godQuery`（筛货架列表）分开：一个筛列表，一个框棋盘。
+ */
+let godFieldQuery = '';
+/** 物品增删页的搜索词：按名字搜物品——持有者所在格 + 地上物品所在格在棋盘上框出来 */
+let godItemQuery = '';
+/** 「细则修改」页的能力搜索词（2026-12-25 用户）：按名字搜场上能力、框出单位所在格 */
+let godAbilityQuery = '';
+/**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
  * 记进 localStorage——这是个"手感"偏好，不是每局都要重新做一次的决定。
@@ -10429,6 +10956,8 @@ function saveGodQuick(v: boolean): void {
 }
 /** AI 正在同时操控两边 */
 let godRunning = false;
+/** 正在让 AI 走的是哪一方的席位（工具栏那句「xx阵营AI正在走第 N 回合」用） */
+let godRunningSeat: PlayerId | null = null;
 /** 打到第几个回合（工具栏上那个"第 N 回合"）。1 是"正在打第一轮"，不是 0 */
 let godRound = 1;
 /** 上一次打完的一句话结论 */
@@ -10457,11 +10986,11 @@ let godSpeed = 1;
 /**
  * 「打到全灭」的安全上限——**按回合数（`state.round`）算，不是按行动次数**（2026-12-19 用户）。
  *
- * 一场歼灭战正常二三十轮就完了，这里给到 400 轮，因为撞上它只有
- * 一种情况：几方谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
+ * 一场歼灭战正常二三十轮就完了，这里给到 200 轮（2026-12-24 用户：200 个 round），
+ * 因为撞上它只有一种情况：几方谁也打不动谁（隔着河、全是高甲单位、或者只剩建筑）。
  * 那种局面继续跑只是在空转，不如停下来告诉玩家"没分出胜负"。
  */
-const GOD_MAX_ROUNDS = 400;
+const GOD_MAX_ROUNDS = 200;
 
 /**
  * 沙盒里的 AI 不许产兵、不许升时代。
@@ -10577,17 +11106,33 @@ function godUi() {
       if (!u) return null;
       return { id: u.id, name: state.unitTypes[u.type]?.name ?? u.type };
     })(),
+    /* 物品增删页签：点空地时改这一格地上的落地物品（state.drops 里的 item: 条目） */
+    pickedTile: selection.kind === 'tile' && !selectedUnit(state) ? { x: (selection as { x: number; y: number }).x, y: (selection as { x: number; y: number }).y, board: activeBoardId } : null,
+    pickedDrops: (() => {
+      if (selection.kind !== 'tile' || selectedUnit(state)) return [];
+      const sel = selection as { x: number; y: number };
+      const b = activeBoardId;
+      return (state.drops ?? [])
+        .map((d, index) => ({ d, index }))
+        .filter(({ d }) => (d.board ?? 'earth') === b && d.x === sel.x && d.y === sel.y && isItemDrop(d.fromType))
+        .map(({ d, index }) => {
+          const id = (d.fromType as string).slice(5);
+          const def = state.itemTable?.[id];
+          return { index, id, name: def?.name ?? id, ...(typeof d.left === 'number' ? { left: d.left } : {}) };
+        });
+    })(),
     /* 物品增删页签：选中单位当前的背包（物品名 + uid + 次数） */
     pickedItems: (() => {
       const u = selectedUnit(state);
       if (!u) return [];
       return (Array.isArray(u.items) ? u.items : []).map((it) => {
         const def = state.itemTable?.[it.id];
-        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}) };
+        return { uid: it.uid, id: it.id, name: def?.name ?? it.id, slot: it.slot, ...(it.left !== undefined ? { left: it.left } : {}), active: def?.activate === 'active', consumable: def?.consume === true };
       });
     })(),
     running: godRunning,
     round: godRound,
+    runningSeat: godRunningSeat ?? undefined,
     result: godResult,
     speed: godSpeed,
     speedNames: AI_SPEED_NAME,
@@ -10596,11 +11141,67 @@ function godUi() {
     myTurn: godMyTurn(),
     passing: godPassing,
     query: godQuery,
+    fieldQuery: godFieldQuery,
+    fieldHits: searchUnitTiles(state, activeBoardId, godFieldQuery).length,
+    itemQuery: godItemQuery,
+    itemHits: searchItemTiles(state, activeBoardId, godItemQuery).length,
+    abilityQuery: godAbilityQuery,
+    abilityHits: searchAbilityTiles(state, activeBoardId, godAbilityQuery).length,
     // 看谁的视野（G7）：'off' 全图 / 某一方的席位
     fogView: state.config.god?.fogView ?? 'off',
     // 天气那套全挂在纬度上，沙盒里要能一眼看到现在是几度
     latitude: latitudeOf(state.seed),
+    // 地图管理（2026-12-25）：这一局的全部图 + 可以「＋」出来的图
+    boards: godBoardsForUi(),
+    boardAddable: godBoardAddablesForUi(),
   };
+}
+
+/** 地图管理：这一局的全部图（地球 + state.boards），按 id 顺序 */
+function godBoardsForUi(): Array<{ id: string; name: string; glyph: string; active: boolean }> {
+  const ids = [EARTH, ...Object.keys(state.boards ?? {})];
+  return ids.map((id) => {
+    const kind = boardKindOf(state, id);
+    const glyph = id === EARTH ? '地' : kind === 'station' ? '站' : kind === 'orbit' ? '轨' : kind === 'space' ? '空' : '星';
+    return { id, name: boardName(state, id), glyph, active: id === activeBoardId };
+  });
+}
+
+/**
+ * 地图管理：「＋」能加出来的图（2026-12-25）。
+ *   · 各扩展 `planets` 声明过、但这一局还没建的（月球…）——按声明造；
+ *   · 收容包异空间：曲速泡——走它自己的 `ensureWarpBubble`（建图 + 挑地球传送点）；
+ *   · 其它收容物的 `spaces`（未来的异空间）也照这样按 `spaces[].create` 造。
+ * 没开那个扩展 / 收容包就没有它。
+ */
+function godBoardAddablesForUi(): Array<{ id: string; name: string }> {
+  const out: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const p of declaredPlanets(state)) {
+    if (seen.has(p.id) || state.boards?.[p.id]) continue;
+    seen.add(p.id);
+    out.push({ id: p.id, name: p.name });
+  }
+  // 收容包的异空间（曲速泡等）——它们不在 planets 里，是收容物自己的 spaces 声明
+  for (const e of activeExpansions(state)) {
+    for (const sp of e.spaces ?? []) {
+      if (seen.has(sp.id) || state.boards?.[sp.id]) continue;
+      seen.add(sp.id);
+      out.push({ id: sp.id, name: sp.name });
+    }
+  }
+  // 预算：曲速泡没开收容包时 e.spaces 里不会有；它只认「收容包开着」——检查放在这里
+  if (hasContainmentPack(state) && !seen.has(WARP_BUBBLE) && !state.boards?.[WARP_BUBBLE]) {
+    seen.add(WARP_BUBBLE);
+    out.push({ id: WARP_BUBBLE, name: '曲速泡' });
+  }
+  return out;
+}
+
+/** 这一局开没开收容包（地图管理里判断要不要列出曲速泡） */
+function hasContainmentPack(s: GameState): boolean {
+  const ids = s.config.expansionIds ?? [];
+  return ids.includes('containment') || ids.some((id) => id === 'containment');
 }
 
 /**
@@ -11036,7 +11637,23 @@ async function godAfterTurn(): Promise<void> {
  * 远征 `settleStage`）**不合并**（判定标准本来就不同），只在这里登记。
  */
 async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
-  if (!godMode() || godRunning) return;
+  if (!godMode()) {
+    /*
+     * **非上帝模式点「交给 AI」不要拦**。
+     * 这里什么也不做、也不弹提示——非上帝风格的「交给 AI」走的是顶栏那颗 toggle-ai
+     * （`runAiLoop`），不经过这里；真点出了这两颗按钮就让它们走原来的普通 AI 循环。
+     */
+    if (state.config.commanderMode === true) {
+      void runCommanderBatch();
+      return;
+    }
+    if (isAiSide(state, state.current) && !state.winner) void runAiLoop();
+    return;
+  }
+  if (godRunning) {
+    toast('AI 已经在打了，先按「停止」再点');
+    return;
+  }
   /*
    * 2026-12-16 用户：**「交给 AI · 一回合」不要「必须两边都有战斗单位」这道护栏**——
    * 沙盒里想拿它模拟"某一方只有收容物（雕像，summonedOnly 但 category=combat 被
@@ -11050,14 +11667,19 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
 
   const token = invalidateAiRun();
   godRunning = true;
-  godRound = 1;
+  godRunningSeat = state.current;
+  godRound = Math.max(1, state.round ?? 1);
   godResult = '';
   aiPaused = false;
   clearSelection();
   godSig = '';
   render();
 
-  const maxTurns = mode === 'round' ? 1 : GOD_MAX_ROUNDS;
+  /* 「一回合」模式只走一手：`maxTurns = 1`。
+   * 「打到全灭」的**上限按 round 算**（用户 2026-12-24：「终止兜底变成 200 个 round」）——
+   * 以前 `maxTurns` 同时当成了行动次数上限（两人局 200 次行动 = 100 圈），那不是 200 round。
+   * 现在 while 只对 round 模式用 `turns < 1`；dead 模式只认 `state.round - round0 >= GOD_MAX_ROUNDS`。 */
+  const maxTurns = mode === 'round' ? 1 : Number.POSITIVE_INFINITY;
   let turns = 0;
   const round0 = state.round ?? 0;
 
@@ -11074,35 +11696,76 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
   /*
    * 「打到全灭」的停止条件（2026-12-19 用户）：
    *   · **只剩 1 方还有兵**（或 0 方）→ 打完；
-   *   · **回合数（`state.round`）跑到 400 轮** → 停（谁也打不动的空转）。
+   *   · **回合数（`state.round`）跑到 200 轮** → 停（谁也打不动的空转）。
    * 不是「只要有 1 方没兵就停」——擦掉雕像后 `@statue` 席没兵是常态，不该当成"打完了"。
    */
   const armyGate = () => mode === 'round' || godLiveSeats().length >= 2;
+  // 循环为什么停：记下最后一个中断点，收尾时如果没正常走到"打完了"就把它说出来
+  let stopWhy = '';
+  let turnStartRound = state.round ?? 1;
   try {
     while (token === aiToken && turns < maxTurns) {
-      if (state.winner) break;
+      if (state.winner) { stopWhy = `已经分出胜负（${state.players[state.winner]?.name ?? state.winner} 胜）`; break; }
       // 认「蛋」也是认兵：不死鸟倒下那一刻这一方在盘上是空的，
       // 按 godCombatUnits 判断就会在这里收工，复活永远等不到下一回合。
       // 每回合现读一次速度：跑到一半觉得太快，点一下下一回合就变慢。
-      if (!armyGate()) break;
+      if (!armyGate()) {
+        stopWhy = `只剩 ${godLiveSeats().length} 方还有单位，没得打了`;
+        break;
+      }
+      godRunningSeat = state.current;
+      turnStartRound = state.round ?? 1;
+      // 这一手开始时把「第几回合」标成当前 round（而不是按行动次数累加）
+      godRound = Math.max(1, turnStartRound);
+      render();
       await runAiTurn(token, GOD_BUDGET, AI_SPEED_MS[godSpeed] ?? 70, () => !armyGate());
       if (token !== aiToken) return;
       turns += 1;
-      // 顶栏那句「第 N 回合」要和实际走的一致：每走完一个回合，下一个就是 N+1
-      godRound = turns + 1;
-      // 400 轮到了就停（按 round，不按行动次数）
-      if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) break;
+      // 走完这一手后，下一手开始前显示的是新的 round（走完一圈才 +1）
+      godRound = Math.max(1, state.round ?? 1);
+      // 200 轮到了就停（按 round，不按行动次数）
+      if (mode === 'dead' && (state.round ?? 0) - round0 >= GOD_MAX_ROUNDS) {
+        stopWhy = `打到 ${GOD_MAX_ROUNDS} 轮上限还没分出胜负`;
+        break;
+      }
+      // 这一手 AI 一个单位都没动 / 甚至没把回合交出去：说清楚，别静默退出
+      const moved = (state.round ?? 1) !== turnStartRound || state.current !== godRunningSeat;
+      if (!moved) {
+        stopWhy = `轮到 ${state.players[godRunningSeat ?? state.current]?.name ?? state.current} 时 AI 没走任何一步，直接交还了`;
+        break;
+      }
       render();
     }
   } finally {
-    if (token === aiToken) {
+    /*
+     * 不管令牌有没有被别处换掉，只要这次是自己开的「正在打」，
+     * 退出时都要把它收干净——以前 `token !== aiToken` 就不清 godRunning，
+     * 别处（如顶栏「暂停 AI」、看门狗）把令牌抢走后循环已退出，工具栏却永远
+     * 停在「xx阵营AI正在走第 N 回合」，直到下一次 render 才"忽然跳出"
+     * （用户实机：多雕像 + 粉末雨时卡在「雕像阵营AI正在走第 41 回合」）。
+     */
+    if (godRunning) {
       godRunning = false;
+      godRunningSeat = null;
       godSig = '';
     }
   }
 
-  // 被「停止」打断：令牌已经换人，收尾交给停止那一下，这里不许再报结论
-  if (token !== aiToken) return;
+  /*
+   * 被「停止」打断（用户按停止）：收尾交给停止那一下，这里不报结论。
+   * 被别处打断（令牌换了但没人点停止——例如看门狗/暂停）：补一句为什么停，
+   * 并且重画一次把工具栏从「正在走」换回来，别让界面卡在"正在走"。
+   */
+  if (token !== aiToken) {
+    // `god-stop` 自己已经写了「已停止」并重画过；别人抢走令牌时它什么都没说 → 这里补一句
+    if (godMode() && godResult === '') {
+      godResult = 'AI 被别处停下了';
+      godSig = '';
+      render();
+      toast(godResult);
+    }
+    return;
+  }
 
   /*
    * 收尾文案（2026-12-19 用户）：只有「剩 ≤1 方有兵」才说打光了——
@@ -11130,6 +11793,19 @@ async function runGodFight(mode: 'round' | 'dead'): Promise<void> {
     // 交还的那一方要点名：只走了一个回合，回合方翻过面了，
     // 不说清楚就得自己盯顶栏才知道现在轮到谁
     godResult = `这一回合走完了，轮到${state.players[state.current].name}`;
+  }
+  /*
+   * 2026-12-22 用户（排查「打到全灭」点了没人动、一回合没走就退出）：
+   * 上面几处 break 以前全是静默的——玩家只看到工具栏一闪回到按钮，
+   * 不知道是"没兵了""AI 没找到动作"还是"200 轮上限"。现在只要是被
+   * 中途打断（stopWhy 非空），并且没走到"打完了/还剩N方"那种正常结论，
+   * 就把中断原因直接拼进结论里弹出来。
+   */
+  const normalEnd = liveSeats.length <= 1 || !!state.pendingEgg || turns > 0;
+  if (stopWhy && !normalEnd) {
+    godResult = stopWhy;
+  } else if (stopWhy) {
+    godResult = `${godResult}（${stopWhy}）`;
   }
   persistMatch();
   render();
@@ -11580,7 +12256,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -11612,6 +12288,9 @@ function repaintSearchPanel(act: string): void {
 /** 把输入框里的字写回它对应的那份状态（产兵面板和货架各存一份） */
 function applySearchQuery(act: string, value: string): void {
   if (act === 'god-search') godQuery = value;
+  else if (act === 'god-field-search') godFieldQuery = value;
+  else if (act === 'god-item-search') godItemQuery = value;
+  else if (act === 'god-ability-search') godAbilityQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }
@@ -11626,6 +12305,8 @@ appEl.addEventListener('compositionend', (e) => {
   const act = e.target.dataset.act ?? '';
   applySearchQuery(act, e.target.value);
   repaintSearchPanel(act);
+  /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
+  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
 });
 
 appEl.addEventListener('input', (e) => {
@@ -11638,6 +12319,8 @@ appEl.addEventListener('input', (e) => {
   if (searchComposing || (e as InputEvent).isComposing === true) return;
 
   repaintSearchPanel(act);
+  /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
+  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
 });
 
 /**
@@ -12598,7 +13281,7 @@ if (typeof __APP_CHANNEL__ === 'string' && __APP_CHANNEL__ === 'beta') {
  * 焦点（滑块）——扔进渲染循环会被反复冲掉，拖动滑块的手感直接废掉。
  */
 /**
- * 存档槽（2026-12-21）：
+ * 存档槽：
  *   · 首页主菜单里有一颗「存档槽」按钮（`data-title="slots"`），点它打开槽弹窗；
  *   · 设置里的「存档槽」也打开同一张弹窗（`openSaveSlots`）。
  *
@@ -12615,7 +13298,7 @@ function buildSlotViews(): SlotView[] {
     const bits: string[] = [];
     if (sm) {
       bits.push(sm.levelName ? `关卡「${sm.levelName}」` : sm.campaignRule ?? '普通对局');
-      bits.push(sm.campaignTime ?? `第 ${sm.turn} 回合`);
+      bits.push(sm.campaignTime ?? `第 ${sm.round ?? sm.turn} 回合`);
       bits.push(`${sm.w}×${sm.h}`);
       bits.push(`${sm.seats} 家`);
       if (sm.winner) bits.push(`${state.players[sm.winner]?.name ?? sm.winner} 胜`);
@@ -12635,7 +13318,9 @@ function buildSlotViews(): SlotView[] {
       meta: bits.join(' · '),
       lastEvent: sm?.lastEvent,
       roomCode: r.room && r.present ? r.room.code : null,
-      current: r.n === saveSlotNo && hasRealSave && r.present,
+      /* 2026-12-29 用户：不要「正在打」标识——current 字段留着给「存入当前」按钮的隐藏条件，
+       * 现在永远表示「0 号自动存档」（当前这一局永远在自动存档里，不再跟着 read 的槽跑）。 */
+      current: r.n === SLOT_AUTO && hasRealSave && r.present,
       name: r.name ?? '',
     };
   });
@@ -12747,8 +13432,6 @@ function openSettings(): void {
     // 上帝模式快捷模式（2026-12-14 从工具栏搬进设置）
     godMode: state.config.godMode === true,
     godQuick,
-    // 开发者模式：规则书打开不涂黑的开发版（2026-12-19）
-    manualDev: manualToolsAvailable(window) ? loadManualDev(window) : undefined,
   }, {
     setAngle: boardRotation.setAngledBoardPreference,
     setRelief: (preference) => {
@@ -12764,9 +13447,6 @@ function openSettings(): void {
       saveGodQuick(on);
       godSig = '';
       render();
-    },
-    setManualDev: (on) => {
-      saveManualDev(window, on);
     },
     onAction: (action) => handleAction(action, document.body),
   });

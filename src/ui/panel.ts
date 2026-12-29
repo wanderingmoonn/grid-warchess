@@ -4,7 +4,7 @@ import { readyUnits } from './board-tactics.ts';
 import { layerName } from './unit-stack.ts';
 import type { ChallengeEvalResult } from '../core/level-challenges.ts';
 import { challengeCostMultiplier, isRisingCostActive, isProductionOverheatActive } from '../core/level-challenges.ts';
-import { itemRarity, rarityLabel } from '../core/roguelike/items.ts';
+import { hasRarity, itemRarity, rarityLabel } from '../core/roguelike/items.ts';
 import type { RosterUnit } from '../core/roguelike/run-state.ts';
 import { zoneById } from '../core/roguelike/zones.ts';
 import { raidExp } from '../core/roguelike/exp.ts';
@@ -141,15 +141,20 @@ import {
   adjacentToWater,
   unitsOf,
   utype,
+  unitDisplayName,
   adjacentRequirementText,
+  heightOfTerrain,
   hidesInFog,
   hiddenFromAllFoes,
   sameTeam,
   teamNameOf,
+  unitAbilityIdsOf,
 } from '../core/rules.ts';
 import { upgradeTargetOf } from '../core/era-routes.ts';
-import { godFreeMount, seatsOf } from '../core/types.ts';
-import { skillsOf } from '../core/query.ts';
+import { godFogOff, godFreeMount, seatsOf } from '../core/types.ts';
+import { skillsOf as skillsOfQuery } from '../core/query.ts';
+import { abilityGrantedSkills } from '../core/containment/common/skill-grant-hook.ts';
+import { CANDY_EAT_COUNT_KEY } from '../core/containment/candy/data.ts';
 import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTypeDef } from '../core/types.ts';
 import { ELEMENT_NAME } from '../core/types.ts';
 import { evolutionDescription, evolutionTree } from './musou-preview.ts';
@@ -322,6 +327,12 @@ export interface PanelInput {
   spectator?: boolean;
   roomStatus?: string;
   /**
+   * 这一眼是不是**看全图**（界面层 `viewNow()` 算出来的 `reveal`：双 AI 观战、
+   * `showAll`、上帝模式 fogView=off）。扩展的格子「说明」靠它决定要不要给出
+   * 只有看得全的人该看的信息（如曲速泡的传送点）。不传 = false。
+   */
+  reveal?: boolean;
+  /**
    * 复盘回放：这是在**看别人的棋**，不是在对局里。
    *
    * 行为上等价于观战（`readOnly` 全线生效），但文案要分开：
@@ -381,11 +392,16 @@ export interface PanelInput {
   /**
    * 上帝模式第一级页签（两级页签）：
    *   · `'normal'`（缺省）= 普通面板 —— 里面是「详情｜背包 / 装备」，也就是非上帝模式看到的东西；
-   *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜物品增删」这些上帝权能。
+   *   · `'god'` = 上帝面板 —— 里面是「世界修改｜兵种货架｜细则修改」这些上帝权能。
    *
    * 只在上帝模式（`godTab !== undefined`）有意义。
    */
   godTop?: 'normal' | 'god';
+  /**
+   * 上帝模式开着没（`state.config.godMode`）。侧栏格子「说明」里"只有看全图的人该看"的
+   * 信息（如曲速泡的传送点）靠它 + `reveal` 判断。不传 = 没开。
+   */
+  god?: boolean;
   /**
    * 兵种货架的 HTML（`godShelfHtml(godUi())` 的结果；main 那边拼好传进来）。
    *
@@ -394,19 +410,13 @@ export interface PanelInput {
    */
   godShelf?: string;
   /**
-   * 上帝模式「场上」卡的 HTML（`godFieldHtml(godUi())`）——放进「战场概览」页。
-   *
-   * 2026-12-14 G4 收尾从货架里拆出来的：兵数/城数 + 撤走部队。货架页只放货架。
-   */
-  godField?: string;
-  /**
    * 「世界修改」页的 HTML（`godWorldHtml(godUi())`）——只在 `godTab === 'world'` 时用。
    *
    * 2026-12-14 22:54 用户：地形笔刷 / 纬度手数从顶部工具栏收进这里。
    */
   godWorld?: string;
   /**
-   * 「物品增删」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用。
+   * 「细则修改」页（`godItemsHtml(godUi())`）——只在 `godTab === 'items'` 时用。
    */
   godItems?: string;
   /**
@@ -568,6 +578,25 @@ function actionOptsOf(input: PanelInput): {
 }
 
 /** 上帝模式货架等直接接管侧栏时，释放上一次的卡片记录。 */
+
+/**
+ * 这个单位此刻拥有的技能：兵种天赋 + extraSkills + 生效中能力带来的技能
+ * （甜味空气糖「生物力场」→「踏空」）。和 `rules.ts` 的 `skillsOfUnit` 同口径。
+ */
+function skillsOf(s: any, u: any): any[] {
+  const base = skillsOfQuery(s, u);
+  const ids = [...(s.unitTypes[u.type]?.abilities ?? []), ...(u.extraAbilities ?? []), ...(u.tempAbilities ?? []).flatMap((t: any) => t.ids ?? [])];
+  const seen = new Set(base.map((k: any) => k.id));
+  const out = [...base];
+  for (const id of new Set(ids)) {
+    for (const sk of abilityGrantedSkills(id)) {
+      if (seen.has(sk.id)) continue;
+      seen.add(sk.id);
+      out.push(sk);
+    }
+  }
+  return out;
+}
 export function invalidatePanel(el: HTMLElement): void {
   panelCards.delete(el);
 }
@@ -1012,18 +1041,6 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   const expansionText = activeNames.length > 0 ? activeNames.join(' · ') : '无';
 
   /*
-   * 电力条：**名下有电站在发电**就常驻在侧栏顶部（2026-11-12）。
-   *
-   * 以前它挂在装甲面板里，意味着"想看电，先得选一台装甲"——而玩家最需要
-   * 这个读数的时刻恰恰是"还没造装甲，正在犹豫要不要先盖电站"。
-   *
-   * 没电站时整块不出现：那时产能 0、需求 0，画出来只是一条红杠，
-   * 反而让人以为出了问题。观战/复盘也不画——那是别人名下的电。
-   */
-  const powerLine =
-    !spectator && energyBreakdown(s, me).plants > 0 ? powerBlock(s, me) : '';
-
-  /*
    * 席位条：两家时是两行，三家四家时就是三行四行。
    *
    * 以前这里是硬编码的"A vs B"——三人局里第三个人根本不会出现在这一栏里。
@@ -1054,8 +1071,10 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
        */
       const quit = hasQuit(s, p) || isEliminated(s, p);
       const on = p === s.current;
+      const seatC = s.seats?.find((x) => x.id === p)?.color;
+      const dotStyle = typeof seatC === 'string' && seatC.length > 0 ? ` style="background:${escapeHtml(seatC)}"` : '';
       return `<div class="seat-row${on ? ' active' : ''}${quit ? ' quit' : ''}">
-        <span class="vs-dot ${p.toLowerCase()}"></span>
+        <span class="vs-dot ${p.toLowerCase()}"${dotStyle}></span>
         <b>${escapeHtml(s.players[p].name)}${mine ? '（你）' : mate ? '（盟友）' : ''}</b>
         <span class="seat-stats">${resLine(p)} · 城 ${cities}</span>
       </div>`;
@@ -1102,7 +1121,6 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       </div>
       <div class="meta-line">${s.fog ? '迷雾开启' : '迷雾关闭'} · 棋盘 ${earthW(s)}×${earthH(s)}</div>
       <div class="meta-line">扩展：${escapeHtml(expansionText)}</div>`, spectator)}
-      ${powerLine}
     </div>` },
     { key: 'egg', html: eggBanner },
     { key: 'battle-card', html: input.battleCard
@@ -1219,7 +1237,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
    *
    *   第一级：普通面板｜上帝面板
    *   普通面板 → 详情｜背包 / 装备（就是非上帝模式看到的单位页签）
-   *   上帝面板 → 世界修改｜兵种货架｜物品增删
+   *   上帝面板 → 世界修改｜兵种货架｜细则修改
    *
    * 老字段 `godTab` 的取值不变（`'panel'` = 当前在「普通面板」；其余 = 上帝面板里的某一页）。
    * 下面把两级页签的按钮都拼在顶部（第一级一行，第二级第二行）。
@@ -1236,28 +1254,26 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     </div>`,
   };
 
-  // 普通面板：就是非上帝模式看到的侧栏（战场概览卡片 + 单位页签「详情｜背包 / 装备」），
-  // 另外保留上帝专有的「场上」卡（兵数/撤走部队），原来它只在上帝侧栏有。
+  /*
+   * 普通面板：就是非上帝模式看到的侧栏（战场概览卡片 + 单位页签「详情｜背包 / 装备」）。
+   *
+   * 以前这里还塞了一张上帝专有的「场上」卡（兵数/撤走部队）——用户 2026-12-23：
+   * 「这个东西的位置还是普通面板而不是上帝模式面板，但是却有上帝模式『撤走部队』的按钮，
+   *   或许应该在上帝面板的『世界修改』页签下放阵营管理，可以撤走部队、删除阵营、增加阵营」。
+   * 所以「场上」卡挪进了世界修改页的 **阵营管理**（`godWorldHtml` → `godSeatManageHtml`），
+   * 普通面板不再有上帝按钮。
+   */
   if (godTop === 'normal') {
-    const godField = input.godField
-      ? [{ key: 'god-field', html: `<div class="god-field-tab">${input.godField}</div>` }]
-      : [];
-    const detailIdx = cards.findIndex((c) => c.key === 'detail');
-    return [
-      subTop,
-      ...(detailIdx > 0
-        ? [...cards.slice(0, detailIdx), ...godField, ...cards.slice(detailIdx)]
-        : [...cards, ...godField]),
-    ];
+    return [subTop, ...cards];
   }
 
-  // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 物品增删
+  // 上帝面板：二级页签 = 世界修改 / 兵种货架 / 细则修改（2026-12-25 用户：物品增删改名，并加能力管理）
   const tab = (key: 'shelf' | 'world' | 'items', label: string) =>
     `<button type="button" role="tab" class="chip${godTab === key ? ' active' : ''}" aria-selected="${godTab === key}" data-act="god-tab" data-tab="${key}">${label}</button>`;
   const tabRow: PanelCard = {
     key: 'god-tabs',
     html: `<div class="card god-tabs" role="tablist" aria-label="上帝面板页签">
-      ${tab('world', '世界修改')}${tab('shelf', '兵种货架')}${tab('items', '物品增删')}
+      ${tab('world', '世界修改')}${tab('shelf', '兵种货架')}${tab('items', '细则修改')}
     </div>`,
   };
   const footer = cards.find((c) => c.key === 'footer');
@@ -1388,8 +1404,12 @@ function skillBlock(
   const rows: string[] = [];
   for (const u of units) {
     const def = utype(s, u.type);
-    if (!skillsOf(s, u) || skillsOf(s, u).length === 0) continue;
-    for (const k of activeSkillsOf(s, u)) {
+    /* 不能拿 `skillsOf(s, u)`（兵种天赋技能）当入口守卫：物品/能力授予的技能
+     * （如牧民的「资料卷」→ 能力「资料卷持有者」→ 技能「翻阅」）不在天赋技能表里，
+     * 会把整个技能区跳过。`activeSkillsOf` 已经并入了这些授予的技能，直接空就跳过。 */
+    const skills = activeSkillsOf(s, u);
+    if (skills.length === 0) continue;
+    for (const k of skills) {
       /*
        * 「待放」那一页只要两样：作者标了 `mustCast`，而且**此刻就绪**。
        * 没就绪的不列——这一页的语义是"现在该你出手了"，不是"技能一览"；
@@ -1424,11 +1444,13 @@ function skillBlock(
        * "冒号前面那个词"，是三层里最外面的一层。
        */
       const statusBrief = status.split(/[（(：:]/)[0]!.trim();
+      /* 技能名字开头不再拼兵种名（「炼气士 · 御空」「炼气士 · 踏空」长得太像，
+       * 只留技能名本身） */
       const inner =
         `<span class="unit-chip ${u.owner.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">${def.short}</span>` +
-        `<span class="meta"><b>${def.name} · ${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
+        `<span class="meta"><b>${k.def.name}${chargeNote}</b><span>${escapeHtml(k.def.summary)}</span></span>` +
         `<span class="price" title="${escapeHtml(status)}">${escapeHtml(statusBrief)}</span>`;
-      const title = `${def.name} · ${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
+      const title = `${k.def.name}｜${k.def.summary.replace(/<[^>]+>/g, '')}｜${status}`;
 
       /*
        * 要填一个值的技能（SkillDef.input）：行本身变成**静态卡片**，
@@ -1735,6 +1757,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
   if (armorHtml) parts.push(`<div class="pack-armor">${armorHtml}</div>`);
 
   /* 背包：按槽位类型分组，**每件一行「列表行」**（像装甲装配那组那样）。
+   * 一行 = [槽位角标] [名字 + 效果小字] [右边：品质徽标] + 下面一行[操作按钮]。
    * 装甲素体已装模块会在上方装配台直观展示，这里把装甲槽背包明细收进底部折叠块，
    * 既避免同一件模块在顶部重复显示两遍，又保留普通对局的背包明细与销毁入口。 */
   const groups = bagOf(s, u).filter((g) => {
@@ -1742,7 +1765,7 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
     if (isArmorFrame && ARMOR_SLOT_SET.has(g.slot)) return false;
     return g.cap > 0;
   });
-  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外' };
+  const SLOT_CHIP: Record<string, string> = { gear: '装', pill: '丹', sea: '识', book: '书', main: '主', sub: '副', plate: '甲', pack: '背', system: '统', device: '外', anomaly: '异' };
   const normalBagBlocks: string[] = [];
   const armorBagBlocks: string[] = [];
   let armorBagCount = 0;
@@ -1755,7 +1778,10 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
         const def = itemDefOf(inst.id);
         const name = def?.name ?? inst.id;
         const active = def ? isItemActive(def, inst) : false;
-        const r = itemRarity(inst.id);
+        /* 品质徽标只在物品真的有品质时才画：品质是远征/搜打撤专属（装备 / 许可 / 封条），
+         * 其它物品（丹药、法器、装甲模块、收容物物品……）是「无品质」——以前 `itemRarity`
+         * 的兜底 `?? 1` 把它们都显示成「普通」。 */
+        const r = hasRarity(inst.id) ? itemRarity(inst.id) : null;
         const verb = def ? useVerbOf(def) : { on: '使用', off: '关闭' };
         const mod = MODULES[inst.id];
         const effect = (mod ? moduleSpecText(mod) : def?.summary ?? '').replace(/\s+/g, ' ');
@@ -1780,19 +1806,21 @@ function unitPackTabHtml(s: GameState, u: Unit, input: PanelInput, myTurn: boole
           active ? '生效中' : '',
           why ? why : '',
         ].filter(Boolean).join(' · ');
-        rows.push(`<div class="pack-item${active ? ' is-active' : ''}" data-rarity="${r}" title="${escapeHtml(def?.summary ?? '')}">
+        rows.push(`<div class="pack-item${active ? ' is-active' : ''}"${r !== null ? ` data-rarity="${r}"` : ''} title="${escapeHtml(def?.summary ?? '')}">
           <span class="unit-chip ${u.owner.toLowerCase()} pack-item-chip">${chipChar}</span>
           <span class="meta">
             <b>${escapeHtml(name)}${meta ? ` <small>${escapeHtml(meta)}</small>` : ''}</b>
             ${effectHtml}
           </span>
           <span class="pack-item-side">
-            <span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span>
+            ${r !== null ? `<span class="rb-rarity" data-rarity="${r}">${rarityLabel(r)}</span>` : ''}
             ${eqBtn || dropBtn ? `<span class="pack-item-acts">${eqBtn}${dropBtn}</span>` : ''}
           </span>
         </div>`);
       }
-      const groupHtml = `<div class="pack-group"><div class="pack-group-head"><b>${title}</b><span class="hint">${g.items.length} / ${g.cap}</span></div>
+      /* 「不占槽」的槽（收容物物品）没有上限：别印成 「n / Infinity」 */
+      const capHint = Number.isFinite(g.cap) ? `${g.items.length} / ${g.cap}` : `${g.items.length}`;
+      const groupHtml = `<div class="pack-group"><div class="pack-group-head"><b>${title}</b><span class="hint">${capHint}</span></div>
         <div class="pack-list">${rows.join('')}</div></div>`;
       if (isArmorFrame && ARMOR_SLOT_SET.has(g.slot)) {
         armorBagBlocks.push(groupHtml);
@@ -1867,13 +1895,23 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
     }
   }
-  const abChips = (def.abilities ?? [])
+  const abChips = unitAbilityIdsOf(s, selectedUnit)
     .map((id) => abilityById(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
-    .map(
-      (a) =>
-        `<button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}" title="${escapeHtml(a.summary || a.name)}（点击查百科）">${escapeHtml(a.name)}</button>`,
-    )
+    .map((a) => {
+      /* 甜味空气糖可叠吃——「生物力场 n」（n = 吃糖次数，只影响减伤 10×n）。
+       * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
+      const n = Number((selectedUnit.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY] ?? 0);
+      const shownName = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1 ? `${a.name} ${n}` : a.name;
+      const title = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1
+        ? `${a.summary}（当前减伤 ${10 * n}）`
+        : (a.summary || a.name);
+      /* 悬停即出完整说明（hovertip）：`data-hover-tip` 宿主 + 里面藏一份 `.hover-tip` 数据，
+       * 由 main.ts 的通用浮层搬到 body 上显示（不必点开）。点击仍然保留「查百科」。
+       * 宿主用 span 包一层（button 的悬停事件在部分浏览器里不稳定；宿主不能是 disabled）。 */
+      const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(a.name)}</b></span><span class="tip-row tip-abil">${escapeHtml(title)}</span></span>`;
+      return `<span class="unit-ab-tip-host" data-hover-tip><button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}">${escapeHtml(shownName)}</button>${tip}</span>`;
+    })
     .join('');
   const abChipsBlock = abChips ? `<div class="unit-ab-chips">${abChips}</div>` : '';
   const noteLines = notes.map((n) => `<div>· ${n}</div>`).join('');
@@ -1981,7 +2019,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
     status.push(
       input.commander === true && selectedUnit.owner === me
         ? '指挥官模式 · 走位归 AI，可遣散'
-        : `${s.players[selectedUnit.owner].name}单位 · 仅查看`,
+        : `${s.players[selectedUnit.owner].name} · 仅查看`,
     );
   }
   const eff = effectiveStats(s, selectedUnit);
@@ -2033,13 +2071,13 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       mono: selectedUnit.type === 'statue',
       unit: selectedUnit,
     },
-    def.name,
+    unitDisplayName(s, selectedUnit),
   );
   return `
       <div class="unit-head">
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
         <div>
-          <div class="unit-title">${def.name}</div>
+          <div class="unit-title">${escapeHtml(unitDisplayName(s, selectedUnit))}</div>
           <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
@@ -2088,6 +2126,17 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       ${s.mineSites?.some(site => mineOccupant(s, site)?.id === selectedUnit.id)
         ? `<div class="hint"><b>驻守金矿 · 每回合 +${mineGold(s.config)} 金</b>　离开即停产。</div>` : ''}
       ${extPanelHtml(s, selectedUnit.x, selectedUnit.y, selectedUnit, me, boardIdOf(selectedUnit))}
+      ${
+        /* 阵营供电条（2026-12-23 用户：照「太空扩展包 → 空间站供电」的布局来）。
+         * 和 `stationPowerHtml` 同一套 `.power-line / .power-bar / .power-nums`（一条横条 + 供/用/余量 +
+         * 一行说明）。归属：上帝模式（me=null）按选中单位的主人 / 当前行动方；非上帝按 me；
+         * 观战/复盘不画（别人名下的电）。没有电站 → 不画。 */
+        (() => {
+          const owner = spectator ? null : me ?? selectedUnit.owner ?? s.current ?? null;
+          if (owner === null || energyBreakdown(s, owner).plants === 0) return '';
+          return `<div class="unit-power">${powerBlockHtml(s, owner)}</div>`;
+        })()
+      }
       <div class="stat-grid">
         ${statCell(
           '生命',
@@ -2153,16 +2202,15 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
           // 写了只会让人以为哪里坏了（真正的原因写在装配按钮的 title 里）。
           def.armorFrame
             ? `<div class="info-row"><span>插槽</span><b>${slotLine(def, selectedUnit)} <button type="button" class="btn btn-xs" data-act="unit-tab" data-tab="pack" style="margin-left:6px">装配 →</button></b></div>` +
-              /* 上帝模式没有「耗电/余量」这回事（配装走塞物品，不看供电）——不印，免得误导 */
-              (s.config.godMode === true
-                ? ''
-                : `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
-                    energyBreakdown(s, selectedUnit.owner).plants > 0
-                      ? ` <small style="opacity:.65">（本方余量 ${
-                          energyBreakdown(s, selectedUnit.owner).headroom
-                        }）</small>`
-                      : ''
-                  }</b></div>`)
+              /* 耗电/余量行在上帝模式的「普通面板」里也照常印（普通面板 = 非上帝模式看到的东西）；
+               * 配装虽然走「塞物品」，但阵营供电是看得见的（用户口径）。 */
+              `<div class="info-row"><span>耗电</span><b>${unitDraw(s, selectedUnit)}${
+                energyBreakdown(s, selectedUnit.owner).plants > 0
+                  ? ` <small style="opacity:.65">（本方余量 ${
+                      energyBreakdown(s, selectedUnit.owner).headroom
+                    }）</small>`
+                  : ''
+              }</b></div>`
             : ''
         }
         ${
@@ -2235,7 +2283,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
                : '空的。点「装载」，再点一个贴身的己方单位。'
              : '空的。'
            : mine
-             ? cargo.map((u) => `${utype(s, u.type).name}（${u.hp}）`).join(' · ')
+             ? cargo.map((u) => `${unitDisplayName(s, u)}（${u.hp}）`).join(' · ')
              : `${cargo.length} 个单位（看不清是谁）`
        }</div>
        <div class="recruit-list" style="margin-top:8px">
@@ -2252,7 +2300,7 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
                    (u) =>
                      `<button class="recruit-btn" data-act="unload" data-cargo="${u.id}" ${!mine || selectedUnit.acted ? 'disabled' : ''}>
                   <span class="unit-chip ${me.toLowerCase()}" style="width:26px;height:26px;font-size:var(--fs-sm)">卸</span>
-                  <span class="meta"><b>卸载 ${utype(s, u.type).name}</b><span>点它，再点船边一格空地</span></span>
+                  <span class="meta"><b>卸载 ${unitDisplayName(s, u)}</b><span>点它，再点船边一格空地</span></span>
                   <span class="price">—</span>
                 </button>`,
                  )
@@ -2412,6 +2460,22 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       const titleName = bridgeLabel && bridgeLabel !== info.name ? `${info.name}（${bridgeLabel}）` : info.name;
       const lines = describeTerrain(terrain, s);
       /*
+       * 地形也有「能力」了（TerrainDef.abilities，如献祭池的「献祭」）——
+       * 点地形时像单位卡那样显示一排能点的词条（点了查百科）；单位卡是 `unit-ab-chips`，同一个类。
+       * 和单位卡一样不做「看不看得见」的 gating（按 id 列出能力名而已，不是活数据）。
+       */
+      const terrainAbilityChips = (TERRAIN_DEFS[terrain]?.abilities ?? [])
+        .map((id) => abilityById(id))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+        .map((a) => {
+          /* 和单位卡的能力 chip 一样挂 hovertip（悬停即出说明；点击仍查百科）——
+           * 原来只写了 title 属性，悬停不出来（用户 2026-12-26 报）。 */
+          const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(a.name)}</b></span><span class="tip-row tip-abil">${escapeHtml(a.summary || a.name)}</span></span>`;
+          return `<span class="unit-ab-tip-host" data-hover-tip><button type="button" class="unit-ab-chip" data-act="wiki-term" data-term="${escapeHtml(a.name)}">${escapeHtml(a.name)}</button>${tip}</span>`;
+        })
+        .join('');
+      const terrainAbilityBlock = terrainAbilityChips ? `<div class="unit-ab-chips">${terrainAbilityChips}</div>` : '';
+      /*
        * 这张图的**环境**（外空之类）：和地形无关，整张图都这样。
        * 放在地形卡最上面一条，是因为它比"这格是月壤"重要得多——
        * 玩家点开一格，第一件该知道的事是"这里不能待"。
@@ -2437,6 +2501,18 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       // 和单位卡上的 getUnitPanelLines 一个口径。雾外不递（见上面的注释）。
       const extLines: string[] = [];
       if (seen) {
+        /*
+         * 看全图的人（上帝模式 / 旁观席位 / 双 AI 观战）：给"只有看得全的人该看的"
+         * 说明（如曲速泡的传送点）。
+         *
+         * 判据三条任一：
+         *   · 上帝模式且雾关着（`godFogOff`）——默认就是关的；选了"看某一方的视野"
+         *     就不算全图，不给看；
+         *   · 观战位（`spectator`：联机观战 / 复盘）；
+         *   · `reveal`（界面层算好的"这一眼是全图"：双 AI 观战、`showAll`、
+         *     以及上帝模式 fogView=off 时 `spectating()` 为真）。
+         */
+        const omniscient = (input.god === true && godFogOff(s)) || input.reveal === true;
         for (const e of activeExpansions(s)) {
           if (!e.hooks.getTilePanelLines) continue;
           extLines.push(
@@ -2446,6 +2522,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
               y: selectedTile.y,
               board,
               viewer: me,
+              omniscient,
             }),
           );
         }
@@ -2473,6 +2550,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
         <div class="stat-grid stat-grid-tile">
           <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}进入消耗</span><b>${info.cost}</b></div>
           <div class="info-row"><span class="stat-lbl">${uiIcon('armor', 'stat-ico stat-ico-armor')}防御加成</span><b>${info.defense}</b></div>
+          <div class="info-row"><span class="stat-lbl">${uiIcon('move', 'stat-ico stat-ico-move')}高度</span><b>${heightOfTerrain(s, terrain)} 层</b></div>
           ${bridge?.source === 'built' ? `<div class="info-row"><span>中立桥梁</span><b>${bridge.hp} / ${bridge.maxHp} 耐久 · 甲 ${bridge.armor}</b></div>` : ''}
           ${
             attrsLine
@@ -2494,6 +2572,7 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
                 .join('')}</div>`
             : ''
         }
+        ${terrainAbilityBlock}
         ${floorDropsHtml(s, board, selectedTile.x, selectedTile.y, me, input, seen)}
         ${mineInfo}
         ${seen ? extPanelHtml(s, selectedTile.x, selectedTile.y, undefined, me, board) : ''}
@@ -3495,8 +3574,11 @@ function renderLog(input: PanelInput): string {
   const recent = entries.slice(-14).reverse();
   return `<div class="log">${recent
     .map((e) => {
-      const side = e.player.toLowerCase();
-      const label = e.player === me ? '你' : view.state.players[e.player].name;
+      const side = String(e.player ?? '').toLowerCase();
+      /* 2026-12-24：战报里的 `player` 未必还在 `players` 表里——收容物自己的席位（@statue / @dawn-time）
+       * 被删掉/被清理（海鳗拆新阵营、上帝删阵营 `removeSeat`）之后，那条旧战报的 player 就查不到了。
+       * 所以这里**查不到就退回席位 id**，不能直接 `.name`（线上报错：undefined is not an object）。 */
+      const label = e.player === me ? '你' : (view.state.players[e.player]?.name ?? String(e.player ?? '战报'));
       // 战损那条挂个"公开"的小标：读的人得知道"这条对面也看得见"
       const open = e.open === true && scope !== null;
       return `<div class="log-item ${side}${open ? ' open' : ''}"><span class="who">${label}</span>${escapeHtml(e.text)}</div>`;
@@ -3606,10 +3688,18 @@ export interface TopbarState {
   /**
    * 顶栏「第 N 回合」显示的数：传**回合数** `state.round`（走完一圈才算一轮，
    * 2026-12-18 席位重构后的口径）——不是 `state.turn`（那是行动序号，多方局里
-   * 一个「回合」能跳好几下）。没传就退回 `turn`（老调用方/测试兼容）。
+   * 一个「回合」能跳好几下）。
+   *
+   * 2026-12-22 用户报"三个阵营的关卡里显示成了 turn"：查下来只有一个来源，
+   * 就是这里。为防止哪个调用方漏传 `round` 时又退化成 turn（那正是"多方局看起来
+   * 涨得飞快"的样子），没传时不再直接拿 `turn` 顶上去：有 `round` 才算回合数，
+   * 没有就按行动序号除以席位数量粗算一个（老调用方/测试兼容，和 save-migrate
+   * 补老档的公式一致）。
    */
   campaign?: boolean;
   round?: number;
+  /** 这一局几个席位（没传 round 时用行动序号反推回合数用）；不传按 2 算 */
+  seats?: number;
   turn: number;
   current: PlayerId;
   currentName: string;
@@ -3751,9 +3841,17 @@ function challengeChip(c: ChallengeEvalResult): string {
 }
 
 export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
+  /*
+   * 顶栏显示的回合数：有 `round` 就用 `round`；没传时**绝不直接拿 `turn` 顶上**
+   * ——`turn` 是行动序号，三方局里一圈涨三下，看起来就是"回合数变成 turn 了"。
+   * 兜底按 save-migrate 补老档的公式反推：ceil(turn / 席位数)。
+   */
+  const roundNo =
+    s.round ??
+    Math.max(1, Math.ceil(s.turn / Math.max(1, s.seats ?? 2)));
   const sig = [
-    s.campaign,
-    s.round ?? s.turn,
+    roundNo,
+    s.campaign ? 1 : 0,
     s.turn,
     s.current,
     s.currentName,
@@ -3789,7 +3887,7 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
 
   const turn = ref('turn');
   if (turn) {
-    turn.textContent = '第 ' + (s.round ?? s.turn) + (s.campaign ? ' 轮' : ' 回合');
+    turn.textContent = '第 ' + roundNo + (s.campaign ? ' 轮' : ' 回合');
     const chip = turn.closest('.turn-chip');
     if (chip) chip.setAttribute('aria-label', turn.textContent + ' · ' + s.currentName);
   }
@@ -3855,6 +3953,19 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
           links.appendChild(link);
         });
         info.appendChild(links);
+      }
+      /*
+       * 困难挑战详情弹层里的「重新开始」（2026-12-27 用户）：
+       * 挑战失败（比如零损被打破了）时不用等打完，直接重开同一关同一份配置。
+       * 只在有困难挑战、且不在复盘/联机房间时给；就是再开一局（同配置、同种子）。
+       */
+      if ((s.challengeProgress?.length ?? 0) > 0 && !s.replay && !s.roomCode) {
+        const restart = info.ownerDocument.createElement('button');
+        restart.type = 'button';
+        restart.className = 'btn btn-sm btn-primary level-goal-restart';
+        restart.dataset.act = 'restart-challenge';
+        restart.textContent = '重新开始';
+        info.appendChild(restart);
       }
     }
   }
@@ -3983,8 +4094,9 @@ function slotLine(def: UnitTypeDef, u: Unit): string {
  *
  * 纯文字"供电 42 / 需求 26"玩家得自己减；这里直接把"用掉多少"画出来，
  * 过载时整条变红——装配坞最常见的挫败就是"装上去才发现过载"。
+ * 挂在单位属性卡里（`renderUnitBase` 的 `.unit-power`，照空间站供电那套布局）。
  */
-function powerBlock(s: GameState, owner: PlayerId): string {
+function powerBlockHtml(s: GameState, owner: PlayerId): string {
   const bk = energyBreakdown(s, owner);
   const over = bk.headroom < 0;
   const pct = bk.supply > 0 ? Math.min(100, Math.round((bk.demand / bk.supply) * 100)) : bk.demand > 0 ? 100 : 0;
@@ -3995,12 +4107,12 @@ function powerBlock(s: GameState, owner: PlayerId): string {
   return `<div class="power-line">
     <div class="power-bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
     <div class="power-nums">
-      <span>产能 <b>${bk.supply}</b> <em>${gen}</em></span>
+      <span>供电 <b>${bk.supply}</b> <em>${gen}</em></span>
       <span>已用 <b>${bk.demand}</b></span>
       <span class="${over ? 'over' : ''}">${over ? `过载 <b>${-bk.headroom}</b>` : `余量 <b>${bk.headroom}</b>`}</span>
     </div>
   </div>
-  <div class="hint">${bk.plants} 座电站 · ${bk.frames} 台装甲在吃电</div>`;
+  <div class="hint">${bk.plants} 座电站 · ${bk.frames} 台装甲在吃电${over ? '（<b>过载</b>）' : ''}</div>`;
 }
 
 function armorBlock(

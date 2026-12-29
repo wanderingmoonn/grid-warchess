@@ -20,11 +20,11 @@ import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } fro
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
-import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi } from './rules.ts';
+import { unitInLayerOn, unitLayer, canStandAt, cityAt, citySizeOf, coversTile, abilityApi, addSeat, removeSeat, refreshMemory } from './rules.ts';
 import { footprintOf, tilesOfUnit } from './query.ts';
 import { marksOf, removeMark } from './marks.ts';
-import type { BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
-import { godFreeItem } from './types.ts';
+import type { Board, BoardId, GameState, ItemInstance, PlayerId, Terrain, Unit } from './types.ts';
+import { godFreeItem, PLAYER_ORDER, seatsOf } from './types.ts';
 import { addItem, canAddItem, itemDefIn, itemTableFor } from './items.ts';
 
 export type SandboxResult = { ok: true; state: GameState } | { ok: false; reason: string };
@@ -198,6 +198,53 @@ export function placeItem(
   const r = addItem(next, unit, itemId);
   if (typeof r === 'string') return { ok: false, reason: r };
   return { ok: true, state: next };
+}
+
+/**
+ * 上帝模式「能力管理」：往单位身上**加一条能力**（`extraAbilities`，后天永久能力）。
+ *
+ * 免费、不查来源、不查信息深度——上帝模式就是拿来试的。克隆再改（同 placeItem）。
+ * 已经在身上 → 返回 ok（幂等，不重复加）。
+ */
+export function addExtraAbility(s: GameState, unitId: string, abilityId: string): SandboxResult {
+  const target = s.units.find((u) => u.id === unitId);
+  if (!target) return { ok: false, reason: '没有选中单位' };
+  if (!abilityId) return { ok: false, reason: '没有选择能力' };
+  const next = clone(s);
+  const unit = next.units.find((u) => u.id === unitId)!;
+  /* 先天能力被关过（`abilitiesOff`）→ 这次加 = 取消屏蔽（先天本来就该有它，不用再塞 extra） */
+  if (unit.abilitiesOff?.includes(abilityId)) {
+    const rest = unit.abilitiesOff.filter((x) => x !== abilityId);
+    if (rest.length === 0) delete unit.abilitiesOff;
+    else unit.abilitiesOff = rest;
+    return { ok: true, state: next };
+  }
+  /* 兵种自带（先天）已有它 → 不用再加（幂等） */
+  if (next.unitTypes[unit.type]?.abilities?.includes(abilityId)) return { ok: true, state: next };
+  const list = unit.extraAbilities ?? [];
+  if (!list.includes(abilityId)) unit.extraAbilities = [...list, abilityId];
+  return { ok: true, state: next };
+}
+
+/** 上帝模式「能力管理」：从单位身上**删掉一条能力**（`extraAbilities` 里那一条） */
+export function removeExtraAbility(s: GameState, unitId: string, abilityId: string): SandboxResult {
+  const target = s.units.find((u) => u.id === unitId);
+  if (!target) return { ok: false, reason: '没有选中单位' };
+  const next = clone(s);
+  const unit = next.units.find((u) => u.id === unitId)!;
+  const list = unit.extraAbilities ?? [];
+  if (list.includes(abilityId)) {
+    const rest = list.filter((id) => id !== abilityId);
+    if (rest.length === 0) delete unit.extraAbilities;
+    else unit.extraAbilities = rest;
+    return { ok: true, state: next };
+  }
+  /* 不是后天 → 看是不是先天（兵种自带）：是 → 记进 `abilitiesOff`（屏蔽名单，能力合并时过滤） */
+  if (next.unitTypes[unit.type]?.abilities?.includes(abilityId)) {
+    if (!unit.abilitiesOff?.includes(abilityId)) unit.abilitiesOff = [...(unit.abilitiesOff ?? []), abilityId];
+    return { ok: true, state: next };
+  }
+  return { ok: false, reason: '身上没有这条能力' };
 }
 
 /** 塞物品之后的实例（给界面提示用）——`placeItem` 成功时最后一个 items 就是新放的那件 */
@@ -501,6 +548,125 @@ export function clearUnits(s: GameState, owner: PlayerId): SandboxResult {
 }
 
 /**
+ * **把一个阵营（席位）整个删掉**（上帝模式「世界修改 → 阵营管理」的「删除阵营」）。
+ *
+ * 做三件事：清走它的兵、清掉它名下的城（变回平地）、把它从 `s.seats` 摘掉。
+ * 席位是数据（`s.seats` / `seatsOf`），摘掉之后它就不参与轮转、不再出现在面板里。
+ *
+ * 留一条底线：**场上至少留两家**——全删光就没法玩了（`s.current` 指向一个不存在的席位，
+ * 轮转也会停死）。已经只剩两家时拒绝，并给出原因。
+ *
+ * 和其它沙盒动作一样：克隆再改，失败整块丢掉。
+ */
+export function removeSeatWithThings(s: GameState, owner: PlayerId): SandboxResult {
+  const remaining = seatsOf(s).filter((p) => p !== owner);
+  if (remaining.length < 2) {
+    return { ok: false, reason: '场上至少得留两家阵营（再删就没法玩了）' };
+  }
+  const next = clone(s);
+  const doomed = next.units.filter((u) => u.owner === owner);
+  next.units = next.units.filter((u) => u.owner !== owner);
+  for (const u of doomed) removeUnitBridge(next, u);
+  /* 它名下的城：删掉（和橡皮擦城一个效果：城格退回平地） */
+  const gone = new Set(next.cities.filter((c) => c.owner === owner).map((c) => c.id));
+  if (gone.size > 0) {
+    next.cities = next.cities.filter((c) => !gone.has(c.id));
+    for (const grid of [next.tiles, ...Object.values(next.boards ?? {}).map((b) => b.tiles)]) {
+      for (const t of grid) {
+        if (t.cityId && gone.has(t.cityId)) {
+          t.cityId = null;
+          t.terrain = 'plain';
+        }
+      }
+    }
+  }
+  removeSeat(next, owner);
+  /* 当前行动方被删了 → 落到剩下的第一家（不然 s.current 指向一个不存在的席位） */
+  if (next.current === owner) next.current = remaining[0]!;
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **在场上加一个阵营**（上帝模式「世界修改 → 阵营管理」的「增加阵营」）。
+ *
+ * 直接调规则层的 `addSeat`（和关卡/收容物认领席位同一个函数）：
+ *   · 取一个没用过的座位 id（`PLAYER_ORDER` A→F 里找一个空的；A~F 全被占就报错）；
+ *   · 默认**真人操控**（`controller: human / local`）——上帝模式里玩家自己就能指挥它；
+ *   · 可选给一座城（`city`）与一些钱（`gold`，默认 0）——没有城也没兵的空席
+ *     在标准局里会被判出局，所以这里允许传 `city`。
+ */
+export function addSeatForGod(
+  s: GameState,
+  opts: { id?: PlayerId; name?: string; city?: { x: number; y: number; era?: number }; gold?: number } = {},
+): SandboxResult {
+  const used = new Set(seatsOf(s));
+  const id = opts.id ?? PLAYER_ORDER.find((p) => !used.has(p));
+  if (!id) return { ok: false, reason: 'A~F 六个座位 id 都被占用了' };
+  if (used.has(id)) return { ok: false, reason: `席位 ${id} 已经在场上了` };
+  const next = clone(s);
+  try {
+    addSeat(next, {
+      id,
+      controller: { kind: 'human', playerId: 'local' },
+      ...(opts.name ? { name: opts.name } : {}),
+      ...(opts.city ? { city: opts.city } : {}),
+    });
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : '加不了这个阵营' };
+  }
+  if (typeof opts.gold === 'number' && opts.gold > 0 && next.players[id]) next.players[id].gold = opts.gold;
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **把一方的全部东西（兵 + 城）改归另一方**（上帝模式「世界修改 → 阵营管理」的「改归属」）。
+ *
+ * 用途：上帝模式里想"把蓝方并入红方"、或者把某家的地盘转给另一家。
+ * 原方还留在场上（只是变成空壳，没有兵也没有城）。
+ */
+export function transferOwnership(s: GameState, from: PlayerId, to: PlayerId): SandboxResult {
+  if (from === to) return { ok: false, reason: '两边是同一家' };
+  if (!seatsOf(s).includes(to)) return { ok: false, reason: '没有这个阵营' };
+  const next = clone(s);
+  let moved = 0;
+  for (const u of next.units) {
+    if (u.owner === from) {
+      u.owner = to;
+      moved += 1;
+    }
+  }
+  for (const c of next.cities) {
+    if (c.owner === from) {
+      c.owner = to;
+      moved += 1;
+    }
+  }
+  if (moved === 0) return { ok: false, reason: '这一方没有兵也没有城' };
+  return { ok: true, state: next };
+}
+
+/**
+ * **重建一座城**（上帝模式「世界修改 → 阵营管理」的「重建城市」）。
+ *
+ * 给一家没有城（或城被打光）的阵营造一座新城里——位置由调用方从棋盘上挑（`{x,y}` 是
+ * 2×2 的左上角；`placeCity` 能查合法位置）。有城之后这家才能造兵、也才不算出局。
+ */
+export function rebuildCityFor(
+  s: GameState,
+  owner: PlayerId,
+  x: number,
+  y: number,
+  era: number,
+): SandboxResult {
+  if (!seatsOf(s).includes(owner)) return { ok: false, reason: '没有这个阵营' };
+  const why = sandboxCityProblem(s, x, y);
+  if (why) return { ok: false, reason: why };
+  return placeCity(s, owner, x, y, era);
+}
+
+/**
  * 能直接刷的地形（本体部分）。
  *
  * 没有 `city`：城格的地形是城市的附属品，直接刷成别的会让
@@ -533,7 +699,7 @@ export function paintTerrainsFor(s: GameState): readonly Terrain[] {
   for (const e of activeExpansions(s)) {
     /* 2026-12-20（R1 / C 步）：名字清单从地形定义派生（`Expansion.terrains` 已删） */
     for (const d of e.terrainDefs ?? []) {
-      /* 2026-12-21：验收探针地形（hidden）不进上帝模式笔刷 */
+      /* hidden 的测试地形不进上帝模式笔刷 */
       if (d.hidden === true) continue;
       const t = d.id;
       if (!out.includes(t)) out.push(t);
@@ -600,5 +766,50 @@ export function paintTerrain(
     t.terrain = terrain;
     if (terrain === 'deep') delete t.bridge;
   }
+  return { ok: true, state: next };
+}
+
+/**
+ * **上帝模式「世界修改 → 地图管理」：加一张图**（2026-12-25 用户）。
+ *
+ * 能做两件事之一（按 `spec` 给什么定）：
+ *   · 给一张 `Board`（`make`）：直接塞进 `state.boards[id]`（比如「加一张曲速泡」用收容包自己的
+ *     `ensureWarpBubble` / 造图函数）；
+ *   · 给一个已声明的 `PlanetSpec`（`planetId`，比如月球）：按声明造（`ensureBoardBuilt` 同一个口径）。
+ *
+ * 已有这张图 → 报错（"已经在了"）。沙盒不设防：不看扩展开没开、不看星图节点。
+ */
+export function addBoardForGod(
+  s: GameState,
+  board: Board,
+): SandboxResult {
+  if (s.boards?.[board.id]) return { ok: false, reason: `图「${board.name ?? board.id}」已经在了` };
+  // 先克隆再塞：传进来的 `board` 不直接挂到新 state 上（调用方还要留着原对象）
+  const next = clone(s);
+  next.boards = { ...(next.boards ?? {}), [board.id]: structuredClone(board) };
+  refreshMemory(next);
+  return { ok: true, state: next };
+}
+
+/**
+ * **上帝模式「世界修改 → 地图管理」：删一张图**（2026-12-25 用户）。
+ *
+ * 删掉这张图以及**它上面的单位**（含这些单位身上的掉落 / 桥）；掉在这张图上的物品也清掉。
+ * 地球不能删。删的是当前正在看的那张图的话，调用方自己把视图切回地球
+ * （沙盒只改状态、不改界面）。
+ */
+export function removeBoardForGod(s: GameState, id: BoardId): SandboxResult {
+  if (id === EARTH) return { ok: false, reason: '地球不能删' };
+  if (!s.boards?.[id]) return { ok: false, reason: '这张图不在场上' };
+  const next = clone(s);
+  const doomed = next.units.filter((u) => (u.board ?? EARTH) === id);
+  for (const u of doomed) removeUnitBridge(next, u);
+  next.units = next.units.filter((u) => (u.board ?? EARTH) !== id);
+  next.drops = (next.drops ?? []).filter((d) => (d.board ?? EARTH) !== id);
+  // 这张图上的城（正常不会有，沙盒放得出来）也一起删
+  const citiesOn = new Set(next.cities.filter((c) => (c.board ?? EARTH) === id).map((c) => c.id));
+  if (citiesOn.size > 0) next.cities = next.cities.filter((c) => !citiesOn.has(c.id));
+  delete next.boards![id];
+  refreshMemory(next);
   return { ok: true, state: next };
 }

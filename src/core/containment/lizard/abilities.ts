@@ -9,6 +9,7 @@ import { adaptOf, ADAPT_KEY, onOwnAttackNoKill } from './adapt.ts';
 import {
   LIZARD_COUNTER_DEBUFF,
   LIZARD_COUNTER_DISPLACE,
+  LIZARD_COUNTER_MIND,
   grantCounter,
   bumpCounter,
   counterDepthOf,
@@ -24,7 +25,7 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
     infoDepth: 10000,
     hooks: {
       /*
-       * 第 3 条（作者 2026-12-18 改口径）：「**单次攻击造成的敌人血量损失 ≤ 敌人的护甲**
+       * 第 3 条（作者口径）：「**单次攻击造成的敌人血量损失 ≤ 敌人的护甲**
        *   → 攻击力翻倍」。
        *   · 以前的写法是 `damage <= 0`（0 伤害）才翻倍——太窄：护甲 10 打掉 8 血不翻倍。
        *   · 现在拿「这一刀真打出的伤害 `c.damage`」对比「目标当前护甲」：
@@ -73,8 +74,14 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
         if (counterDepthOf(c.target, LIZARD_COUNTER_DISPLACE) > 0) bumpCounter(c.target, LIZARD_COUNTER_DISPLACE);
         else grantCounter(c.target, LIZARD_COUNTER_DISPLACE);
       },
+      /* 心智扭曲真的生效了（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营）→ 没长出来就长出「心灵坚壁」，长出来了就翻倍 */
+      onMindApplied: (c) => {
+        if (c.target.type !== LIZARD) return;
+        if (counterDepthOf(c.target, LIZARD_COUNTER_MIND) > 0) bumpCounter(c.target, LIZARD_COUNTER_MIND);
+        else grantCounter(c.target, LIZARD_COUNTER_MIND);
+      },
     },
   },
 ];
-export { LIZARD_COUNTER_ABILITIES, LIZARD_COUNTER_DEBUFF, LIZARD_COUNTER_DISPLACE } from './counter.ts';
+export { LIZARD_COUNTER_ABILITIES, LIZARD_COUNTER_DEBUFF, LIZARD_COUNTER_DISPLACE, LIZARD_COUNTER_MIND } from './counter.ts';
 

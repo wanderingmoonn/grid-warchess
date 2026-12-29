@@ -1,5 +1,5 @@
 /**
- * 第七只收容物「巨型海鳗」的总出口（2026-12-20）。
+ * 第七只收容物「巨型海鳗」的总出口。
  * 兵种数据 + 能力 + 行为文件（`auras.ts` 两个光环 · `stratum.ts` 动态层 · `hooks.ts` · `ai.ts`）。
  */
 import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
@@ -22,12 +22,13 @@ export {
   EEL_FORAGE_MAX,
   EEL_FORAGE_KILLS,
   EEL_FEEDING_KILLS,
-  EEL_FEAR_SEAL_KEY,
   EEL_DEF,
 } from './data.ts';
 export { EEL_ABILITIES } from './abilities.ts';
 export {
   settleEelAuras,
+  settleEelFearOnTurnStart,
+  settleFearAuraFor,
   settleMemoryAura,
   settleFearAura,
   isContainmentSeat,
@@ -40,7 +41,6 @@ export { eelFullySubmerged, refreshEelLayer } from './stratum.ts';
 export {
   settleEelTurnStart,
   reviveEel,
-  isEelFearSealed,
   rememberEelState,
   lastEelRealState,
   EEL_FORAGE_KEY,

@@ -12,7 +12,7 @@ import type { UnitTypeDef } from '../../types.ts';
 import { STATUE_DEF, STATUE } from './data.ts';
 import { STATUE_ABILITIES } from './abilities.ts';
 import { STATUE_AI } from './ai.ts';
-import { STATUE_DUST_MARK, settleStatueDust, scatterStatueDust } from './dust.ts';
+import { STATUE_DUST_MARK, settleStatueDust, scatterStatueDust, statueDustTileLines } from './dust.ts';
 
 export {
   STATUE,
@@ -46,6 +46,9 @@ export const STATUE_HOOKS: ExpansionHooks = {
     if (c.victim.type !== STATUE) return;
     scatterStatueDust(c.state, c.victim, c.api);
   },
+  /* 地形卡里补一行「雕像粉末」（2026-12-17）——走 mergeHooks 的数组钩子，
+   * 这样曲速泡的传送点说明（同一个钩子）才不会被它顶掉（2026-12-26 修）。 */
+  getTilePanelLines: statueDustTileLines,
 };
 
 /** 雕像这个收容物贡献给整个包的全部零件。 */

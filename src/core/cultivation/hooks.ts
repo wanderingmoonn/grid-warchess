@@ -88,7 +88,7 @@ import {
   cultivatorsCovering,
   isArtifact,
 } from './artifacts.ts';
-import { addExp, getExpGrowth, ensureLifespan, isDoomed, getRank } from './progression.ts';
+import { addExp, getExpGrowth, ensureLifespan, getRank } from './progression.ts';
 import { 
   atkModifier, 
   armorModifier, 
@@ -108,6 +108,8 @@ import { getCultivationPanelLines, cultivationStatCells } from './panel.ts';
 import { SPIRIT_STONE } from './resources.ts';
 import { MINE_MOUNTAIN_STONE_BONUS } from './units.ts';
 import { anomalyCellsFor, clearAnomaliesOfOthers } from './abilities/anomaly.ts';
+import { applyHeavenlyDecay, hasDefier, heavenlyDecayOf, DEFIER_ABILITY_ID } from './abilities/defier.ts';
+import { grantAbility } from './abilities/unlocks.ts';
 import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
@@ -1436,31 +1438,13 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 灵气交换：必须等在 regenMana 之后。它补的是"基础恢复完"剩下的缺口——
       // 放在前面，玩家看到的就是"我缺 30、环境补了 8、然后又 +30"这种算不清的账。
       exchangeMana(state, u);
-      const age = u.age ?? 0;
-      // 首次访问（老存档）时把寿元落库，之后降级不会让寿命跟着回退
-      const lifespan = ensureLifespan(u);
-
-      if (isDoomed(u)) {
-        if (u.hp > 0) {
-        u.hp = 0;
-        state.log.push({
-            turn: state.turn,
-            player,
-            text: `${state.unitTypes[u.type].name}寿元耗尽，油尽灯枯，只待最后一丝生机散去。`,
-        });
-        }
-        // 把清场交给核心的 sweepDead。
-        // 玩家可以在清场前打出最后一击或者寻找保命手段。
-        continue;
-      }
-
-      // 刚跨过寿元：写一次警告
-      if (age === lifespan + 1) {
-        state.log.push({
-        turn: state.turn,
-        player,
-        text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。`,
-        });
+      /*
+       * 寿元改成「天人五衰」倒计时（旧寿元字段/超龄惩罚/坐化倒计时都删掉）。
+       * 回合开始先补齐：逆天者身上没有天人五衰（新兵 / 老存档 / 被清掉）→ 贴初值
+       * （层数 = 当前境界基础寿元）；层数到 0 的寿尽判定在核心 `tickStatuses` 里做。
+       */
+      if (hasDefier(u) && heavenlyDecayOf(u) <= 0 && !u.custom?.['cultivation:heavenlyDoomed']) {
+        applyHeavenlyDecay(u);
       }
 
       // 打坐：老死前照常修炼
@@ -1630,24 +1614,16 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			regenMana(u);
 			const age = u.age ?? 0;
 			const lifespan = ensureLifespan(u);
-			if (isDoomed(u)) {
-				u.hp = 0;
-				entry.remove();
-				recordStowedLoss(state, u);
-				state.log.push({
-					turn: state.turn,
-					player,
-					text: `${state.unitTypes[u.type].name}在载具中寿元耗尽，坐化而逝。`,
-					open: true,
-				});
-				continue;
-			}
-			if (age === lifespan + 1) {
-				state.log.push({
-					turn: state.turn,
-					player,
-					text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。`,
-				});
+			/* 寿元口径统一走「天人五衰」倒计时（2026-12-22 用户定，旧 age 超龄坐化已删）：
+			 * 新兵 / 老存档 / 刚转运进来的修士身上还没有逆天者时，和棋盘修士一样先补挂逆天者，
+			 * 再补「天人五衰」初值（层数 = 当前境界寿元）；层数到 0 由核心 tickStatuses 的
+			 * onExpire 判死、sweepDeadStowed 清出货舱。货舱里的人和棋盘上同一条规则；
+			 * main 的旧 age 体系（ensureLifespan / isDoomed 按超龄 3 年判死）在这里不再用。 */
+			if (!hasDefier(u)) grantAbility(u, DEFIER_ABILITY_ID);
+			if (hasDefier(u) && heavenlyDecayOf(u) <= 0 && !u.custom?.['cultivation:heavenlyDoomed']) applyHeavenlyDecay(u);
+			void age; void lifespan;
+			if (age === -1) {
+				state.log.push({ turn: state.turn, player, text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。` });
 			}
 			addExp(u, state, getExpGrowth(u));
 			const digested = digestDrill(u);

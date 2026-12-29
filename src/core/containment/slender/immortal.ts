@@ -1,7 +1,7 @@
 /**
  * 瘦长鬼影 · 「不死之身」（锁血，2026-12-19）。
  *
- * 口径（作者）：
+ * 口径（作者口径）：
  *   · **永远一直锁**（不像蜡像那样「全场只剩 1 只才锁」）；
  *   · **任何掉血都免掉**——挨打、穿甲、溅射、毒/烧这类损耗、技能直伤……都挡；
  *   · **信息深度 1000**：常规的穿甲伤害（深度 0）比它浅，直接无效。
@@ -19,7 +19,7 @@ import { SLENDER } from './data.ts';
 export const SLENDER_LOCK_DEPTH = 1000;
 
 /** absorbDamage 钩子：瘦长鬼影的伤害全吞（返回 amount）。 */
-export function absorbSlenderDamage(c: { state: GameState; victim: Unit; amount: number }): number {
+export function absorbSlenderDamage(c: { state: GameState; victim: Unit; amount: number; depth?: number }): number {
   const { victim, amount } = c;
   if (victim.type !== SLENDER) return 0;
   if (victim.hp <= 0) return 0;

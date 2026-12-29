@@ -1,7 +1,7 @@
 /**
  * 瘦长鬼影 · 单兵 AI（2026-12-19）。
  *
- * 口径（作者）：
+ * 口径（作者口径）：
  *   · **被看到的单位按顺序记仇**（hooks 里做）；这里按名单**第一个还活着的**目标行动：
  *     走到目标旁边（射程 1）用 4 段高攻打死；离得越远移动力越大（modifyMove 加成）；
  *     地形/敌军都穿得过（terrainPhase + passThrough）；走不动（被墙挡住打不到）时朝它走；
@@ -41,7 +41,7 @@ function setPace(u: Unit, p: Pace | null): void {
 /**
  * 这一回合能走到的落点（引擎可达集；含步耗，不含原地）。
  *
- * ⚠️ 2026-12-20 修（实机 bug：站在城市废墟上后再也不动）：
+ * ⚠️ 修（实机 bug：站在城市废墟上后再也不动）：
  * `reachableTilesOf` 是按**视角里那一份地图**算的（`c.state`），而 `doMove` 是在**真局**上按真地图算。
  * 视角里地图的"城是不是废墟"可能和真局对不上（废墟是随视野刷新的记忆），
  * 算出来的可达集就和 `doMove` 的判定不一致 → 鬼影提出一个真局拒掉的动作（"目标格不可达"），
@@ -97,6 +97,28 @@ function moveToward(c: UnitAiCtx, target: { x: number; y: number }, label: strin
 function attackTarget(c: UnitAiCtx, target: Unit, label: string): UnitAiResult {
   const me = c.unit;
   const range = c.def.range ?? 1;
+  /*
+   * 「确保这些收容物除了收割者都是先移动再攻击，其他都不要站着不动攻击」
+   * —— 能原地打也**先挪一步**到「走一步能打得到」的落点再打；没落点才原地打。
+   */
+  const spots = steps(c);
+  const cur = dist(target, me);
+  // 只挑「离目标更近、且走一步能打到」的落点（朝目标方向，不往后退）
+  const hit = spots
+    .map((sp) => ({ sp, d: dist(target, sp) }))
+    .filter((x) => x.d < cur && x.d <= range)
+    .sort((a, b) => a.d - b.d || a.sp.d - b.sp.d || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
+  if (hit) {
+    return {
+      claim: {
+        actions: [
+          { type: 'MOVE', unitId: me.id, x: hit.sp.x, y: hit.sp.y } as Action,
+          { type: 'ATTACK', unitId: me.id, targetId: target.id } as Action,
+        ],
+        reason: `${label}（挪一步再打）`,
+      },
+    };
+  }
   if (dist(target, me) <= range) {
     return { claim: { actions: [{ type: 'ATTACK', unitId: me.id, targetId: target.id } as Action], reason: label } };
   }
@@ -137,23 +159,20 @@ function attackBlocker(c: UnitAiCtx, b: LineBlocker, label: string): UnitAiResul
   const me = c.unit;
   if (b.kind === 'city') {
     const city = b.city;
-    if (canSiegeCityNow(c, city)) {
-      return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
-    }
-    // 这一回合能走到一个「贴上去就能砸」的格子 → 走过去
+    // 先移动再攻击——原地能砸也先找「走一步能砸」的落点，走过去再砸
     if (!me.moved) {
       const spots = steps(c);
       const best = spots
         .filter((sp) => canSiegeCityAt(c, sp, city))
         .sort((a, b2) => a.d - b2.d || a.y - b2.y || a.x - b2.x)[0];
       if (best) {
-        return {
-          claim: {
-            actions: [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action],
-            reason: `${label}（走到能砸城的位置）`,
-          },
-        };
+        const acts: Action[] = [{ type: 'MOVE', unitId: me.id, x: best.x, y: best.y } as Action];
+        if (canSiegeCityAt(c, best, city)) acts.push({ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action);
+        return { claim: { actions: acts, reason: `${label}（走到能砸城的位置再砸）` } };
       }
+    }
+    if (canSiegeCityNow(c, city)) {
+      return { claim: { actions: [{ type: 'SIEGE', unitId: me.id, cityId: city.id } as Action], reason: label } };
     }
     // 走不到能砸的位置：朝城的中心走
     return moveToward(c, { x: city.x + (city.size - 1) / 2, y: city.y + (city.size - 1) / 2 }, label);
@@ -199,7 +218,7 @@ export const SLENDER_AI: UnitAiProfile = {
     const me = c.unit;
     if (me.type !== SLENDER) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
 
-    // 跳过「无视」名单里还活着但不再追的目标（2026-12-20）
+    // 跳过「无视」名单里还活着但不再追的目标
     const target = firstWantedTarget(c.state, me);
     if (!target) {
       // 没目标（或全被无视/死了）→ 踱步；旧名单里只剩死的就清掉
@@ -214,7 +233,7 @@ export const SLENDER_AI: UnitAiProfile = {
     syncRageWithTarget(me, target.id);
 
     /*
-     * 2026-12-20 跨图（步影随形）：目标在另一张图（地球/口袋次元）→ 移动力加了也没用，
+     * 跨图（步影随形）：目标在另一张图（地球/口袋次元）→ 移动力加了也没用，
      * 由 hooks.onTurnStart 直接传送到目标附近。这里若还没传（理论上不会到这）→ 不动，
      * 别在本图上朝它的坐标乱走。
      */

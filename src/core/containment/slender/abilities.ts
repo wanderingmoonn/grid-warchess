@@ -8,7 +8,7 @@
  *   · 「不死之身」（slender-immortal）——锁血：永远一直锁、任何掉血都免掉；信息深度 1000；
  *   · 「愈杀愈强」（slender-escalate）——对同一目标每次基础攻击力翻倍，换目标清零（`hooks.ts` 的 modifyStatAtk）。
  *
- * 「无视」（slender-ignore）原本是单独一条词条，2026-12-20 按作者要求并入「记恨」
+ * 「无视」（slender-ignore）原本是单独一条词条，按作者要求并入「记恨」
  * （它是记恨的结果之一，不再单独占特性列）。`SLENDER_IGNORE` 常量留着，只做索引。
  */
 import type { AbilityDef } from '../../abilities.ts';
@@ -21,6 +21,7 @@ import {
 } from './data.ts';
 import type { MoveCostCtx } from '../../ability-hooks.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';
+import { killGate } from '../common/info-depth.ts';
 import { recordStrikeOnSlender } from './targets.ts';
 import { SLENDER } from './data.ts';
 
@@ -52,8 +53,15 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
     name: '不死之身',
     summary: '锁血：永远不会掉血。',
     group: 'defense',
-    /* 信息深度 1000（作者 2026-12-19）：常规穿甲/破甲（深度 0）比它浅 → 直接无效 */
+    /* 信息深度 1000（作者口径）：常规穿甲/破甲（深度 0）比它浅 → 直接无效 */
     infoDepth: SLENDER_IMMORTAL_DEPTH,
+    hooks: {
+      /*
+       * 「死亡前」裁决：比它浅的「即死」（献祭池深度 1）吞不掉它。
+       * 锁血是「永远一直锁」，所以这里不读状态，只比深度。
+       */
+      diffKill: (c) => killGate(c, SLENDER_IMMORTAL_DEPTH),
+    },
   },
   {
     id: SLENDER_ESCALATE,

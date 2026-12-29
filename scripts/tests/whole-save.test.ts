@@ -180,13 +180,23 @@ export function run() {
     const local = createMatch(DEFAULT_CONFIG, 45);
     const level = createMatch(applyLevelToConfig(DEFAULT_CONFIG, levelById('level:main-ford')), 72);
     const key = slotStorageKey(1);
+    /*
+     * 2026-12-29 用户定：「默认读取自动存档，其他几个存档只能从存档槽读取」——
+     * resumableLocalSlot 现在**只看 0 号自动存档**；1~6 号手动槽即使有没打完的好局，
+     * 也不会被「继续」这条默认入口读到（它们只能去存档槽里点「继续」）。
+     */
     assert.equal(resumableLocalSlot(st), null);
+    // 0 号自动存档被房间占着 → 不续
     assert.ok(writeSlotText(st, 0, slotAsExportText(local), { code: 'ABC123', seat: 'A' }));
+    // 2 号是打完的、3 号是坏数据、1 号有没打完的好局 → 都不行（手动槽不归默认入口管）
     assert.ok(writeSlotText(st, 2, slotAsExportText({ ...local, winner: 'A' })));
     st.setItem(slotStorageKey(3), '{');
     assert.equal(resumableLocalSlot(st), null);
     assert.ok(writeSlotText(st, 1, slotAsExportText(level)));
-    assert.equal(resumableLocalSlot(st)?.state.config.level?.id, level.config.level.id);
+    assert.equal(resumableLocalSlot(st), null, '手动槽里没打完的局也不归「继续」读（只能从存档槽读）');
+    // 0 号换成没打完的本机局 → 续
+    assert.ok(writeSlotText(st, 0, slotAsExportText(local)));
+    assert.equal(resumableLocalSlot(st)?.state.seed, local.seed, '默认续的是 0 号自动存档那一局');
     assert.ok(readSlot(st, 0)?.seed === local.seed);
     const raw = st.getItem(key);
     st.setItem(key + ':delta', 'old-step');

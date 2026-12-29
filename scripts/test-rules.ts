@@ -104,6 +104,8 @@ import { fullUnitCatalog, unitDigest } from './lib/unit-digest.ts';
 import { CARD_PRIOR, CARD_PRIOR_META } from './lib/card-prior.table.ts';
 import { stateToFixedMap } from '../src/core/map-export.ts';
 import {
+  addSeatForGod,
+  removeSeatWithThings,
   clearUnits,
   deleteUnitsInRect,
   fillUnitsInRect,
@@ -436,15 +438,16 @@ import {
   teamNameOf,
   situationWhenHolds,
 } from '../src/core/rules.ts';
-import { buildBattleCard } from '../src/core/battle-card.ts';
+import { buildBattleCard, battleCardText } from '../src/core/battle-card.ts';
 import { logEventSays } from '../src/ui/log-fold.ts';
+import { floorDropLayout, floorDropIconUrl, registerFloorDropIcon, clearFloorDropArt, FLOOR_DROP_SPREAD_MAX } from '../src/ui/floor-drop-art.ts';
 import { playerView, onlyVisibleCells } from '../src/core/fog.ts';
 import { canSeeTile } from '../src/core/rules.ts';
 import { addMark, marksAt, marksOf, registerMarkKind } from '../src/core/marks.ts';
 import { exportMatch, importMatch } from '../src/storage/save.ts';
 import { LEVEL_TERRAINS, levelById, sideLevels, validateLevel } from '../src/core/level.ts';
 import { baseUnitType, unitStatVariant } from '../src/core/unit-variant.ts';
-import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges } from '../src/core/level-challenges.ts';
+import { challengePlayerUnitCap, earnedChallengeIds, evaluateChallenges, resolveLevelChallenges, winByTurn } from '../src/core/level-challenges.ts';
 import { earnedStarsOf, markCleared, starCountOf } from '../src/storage/chapter-progress.ts';
 import { lintLevel } from '../src/core/level-lint.ts';
 import { evolutionRoutes, evolutionsFrom, isMusou, isMusouPeakType, musouKillReward } from '../src/core/musou/rules.ts';
@@ -530,6 +533,33 @@ import { run as runLizard } from './tests/packs/lizard.test.ts';
 import { run as runChicken } from './tests/packs/chicken.test.ts';
 import { run as runSlender } from './tests/packs/slender.test.ts';
 import { run as runEel } from './tests/packs/eel.test.ts';
+import { run as runSpiralRoad } from './tests/packs/spiral-road.test.ts';
+import { run as runSacrificePool } from './tests/packs/sacrifice-pool.test.ts';
+import { run as runPotion } from './tests/packs/potion.test.ts';
+import { run as runBaguette } from './tests/packs/baguette.test.ts';
+import { run as runCandy } from './tests/packs/candy.test.ts';
+import { run as runMask } from './tests/packs/mask.test.ts';
+import { run as runToaster } from './tests/packs/toaster.test.ts';
+import { run as runPowerArmor } from './tests/packs/power-armor.test.ts';
+import { run as runRealityAnchor } from './tests/packs/reality-anchor.test.ts';
+import { run as runBouncyBall } from './tests/packs/bouncy-ball.test.ts';
+import { run as runDossier, runPlacementCases } from './tests/packs/dossier.test.ts';
+import { run as runLucky } from './tests/packs/lucky.test.ts';
+import { run as runLuckyVeto } from './tests/packs/lucky-veto.test.ts';
+import { run as runSpoon } from './tests/packs/spoon.test.ts';
+import { run as runTribulation } from './tests/packs/tribulation.test.ts';
+import { run as runWarpBubble } from './tests/packs/warp-bubble.test.ts';
+import { run as runDeathGate } from './tests/packs/death-gate.test.ts';
+import { run as runInfiniteSpace } from './tests/packs/infinite-space.test.ts';
+import { run as runGodAbilities } from './tests/packs/god-abilities.test.ts';
+import { run as runGodAbilitySearch } from './tests/packs/god-ability-search.test.ts';
+import { run as runDamageSourceName } from './tests/packs/damage-source-name.test.ts';
+import { run as runHalving } from './tests/packs/halving.test.ts';
+import { run as runDawnTime } from './tests/packs/dawn-time.test.ts';
+import { run as runNormal } from './tests/packs/normal.test.ts';
+import { run as runGodSearch } from './tests/god-search.test.ts';
+import { run as runDeathEnd } from './tests/packs/death-end.test.ts';
+import { run as runDefier } from './tests/packs/defier.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
 import { CONTAINMENT } from '../src/core/containment-packs.ts';
@@ -10884,13 +10914,13 @@ test('新对局默认开着血战，也可以手动关掉', () => {
   // 这条断言同时是给平衡模拟的锚——那边默认 --expansions bloodbath，跟这里必须一致，
   // 否则"测出来的平衡"和"玩家实际开的默认规则"就是两回事。
   /*
-   * 2026-12-20 R2 / C 步（用户定 (b)）：默认配置写成「tactics 整包 + 只勾血战、先后手补偿」——
-   * 同包其余 10 条不生效（合并前默认真的只开这两条，改后行为必须一致）。
+   * 2026-12-24：默认配置 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
+   * 包 id 和子条目 id 各是各的：包本体只带包自己（tactics 本体没钩子），子条目要写出来才开。
    */
   assert.deepEqual(
     DEFAULT_CONFIG.expansionIds,
     ['tactics', 'bloodbath', 'turn-order-comp'],
-    '默认 = 战术包 + 只勾血战、先后手补偿两条',
+    '默认 = 战术包本体 + 血战、先后手补偿两条子条目',
   );
 
   const on = createMatch({ ...DEFAULT_CONFIG }, 31);
@@ -10900,8 +10930,8 @@ test('新对局默认开着血战，也可以手动关掉', () => {
     '开局状态要带上默认配置的写法',
   );
   const active = activeExpansions(on).map((e) => e.id);
-  assert.deepEqual(active, ['bloodbath', 'turn-order-comp'], '只有这两条规则生效，tactics 其余 10 条不开');
-  assert.equal(ruleOn(on, 'tactics'), false, '整包本身不算开（只勾了其中两条）');
+  assert.deepEqual(active, ['tactics', 'bloodbath', 'turn-order-comp'], '包本体 + 两条子条目生效，其余 10 条不开');
+  assert.equal(ruleOn(on, 'tactics'), true, '包本体开着');
   assert.equal(ruleOn(on, 'last-stand'), false, '同包没勾的规则不生效');
 
   const off = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
@@ -13166,6 +13196,52 @@ test('撤走部队只撤兵，城留着当靶子', () => {
 
   const again = clearUnits(r.state, 'A');
   assert.equal(again.ok, false, '本来就没兵了，要如实说');
+});
+
+test('上帝模式 · 删除阵营：清兵清城并摘掉席位；至少留两家', () => {
+  const s = fresh({ godMode: true, playerCount: 3 }, 4242);
+  const seatsBefore = seatsOf(s).length;
+  const r = removeSeatWithThings(s, 'C');
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.equal(r.state.seats?.some((x) => x.id === 'C'), false, 'C 席位被摘掉了');
+  assert.equal(seatsOf(r.state).length, seatsBefore - 1, '在场席位少了一个');
+  assert.equal(r.state.units.filter((u) => u.owner === 'C').length, 0, 'C 的兵清光了');
+  assert.equal(r.state.cities.filter((c) => c.owner === 'C').length, 0, 'C 的城清光了');
+  assert.equal(r.state.seats?.some((x) => x.id === 'A'), true, '别的席位还在');
+  /* 只剩两家时再删 ↓ 要被拒绝 */
+  const s2 = fresh({ godMode: true }, 4242);
+  const blocked = removeSeatWithThings(s2, 'B');
+  assert.equal(blocked.ok, false, '至少留两家：只剩两家时不允许再删');
+  assert.ok(!blocked.ok && blocked.reason.includes('至少'), '原因要说清楚');
+});
+
+test('上帝模式 · 增加阵营：取空座位 id（默认真人），占满 A~F 后拒绝', () => {
+  const s = fresh({ godMode: true }, 4242);
+  const r = addSeatForGod(s);
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  const added = seatsOf(r.state).find((p) => !seatsOf(s).includes(p));
+  assert.equal(added, 'C', '红蓝之后取的下一个空座位是 C');
+  assert.equal(r.state.seats?.find((x) => x.id === 'C')?.controller.kind, 'human', '默认真人操控');
+  assert.ok(r.state.players['C'], 'players[C] 补了默认资料');
+  /* 一路加点：A~F 六个占满后拒绝 */
+  let cur = r.state;
+  for (const p of ['D', 'E', 'F']) {
+    const x = addSeatForGod(cur);
+    assert.ok(x.ok, x.ok ? '' : x.reason);
+    cur = x.state;
+  }
+  assert.equal(seatsOf(cur).length, 6, '六家都在场');
+  const full = addSeatForGod(cur);
+  assert.equal(full.ok, false, 'A~F 占满后拒绝');
+});
+
+test('上帝模式 · 五家 / 六家随机图能开局（不再要求手绘地图）', () => {
+  const cfg = { size: 24, playerCount: 6 as const, godMode: true };
+  const s = createMatch({ ...BASE, ...cfg, enabledUnits: ['infantry', 'archer'] }, 777);
+  assert.equal(seatsOf(s).length, 6, '六家都在');
+  assert.equal(s.cities.length, 6, '每家一座城');
+  for (const p of seatsOf(s)) assert.equal(citiesOf(s, p).length, 1, `${p} 有一座城`);
+  assert.ok(s.units.length > 0, '出生点也摆了兵');
 });
 
 test('上帝模式不按"没城"判负，正常对局照旧判', () => {
@@ -16419,9 +16495,19 @@ test('图的类型只能是清单里的值：写错按星球处理并警告，�
    */
   assert.deepEqual(
     [...BOARD_KINDS].sort(),
-    ['orbit', 'planet', 'shadow', 'station'],
-    '清单就是这四种（加新类型往这里加一条）',
+    ['orbit', 'planet', 'space', 'station'],
+    '清单就是这四种（加新类型往这里加一条；2026-12-25 起 shadow 改名 space = 异空间）',
   );
+  // 旧名 'shadow' 不再是合法类型：读档时由迁移器改写成 'space'
+  assert.equal(isBoardKind('shadow'), false, '旧名 shadow 不在清单里了');
+  {
+    const legacy = fresh({ expansionIds: [] });
+    legacy.boards = {
+      'shadow-world': { id: 'shadow-world', kind: 'shadow', name: '世界阴面', w: 4, h: 4, tiles: [] } as never,
+    };
+    const mig = migrateToLatest({ ...legacy, version: 18 } as GameState)!;
+    assert.equal(mig.state.boards!['shadow-world']!.kind, 'space', '老存档的 shadow 迁移成 space');
+  }
   for (const k of BOARD_KINDS) {
     assert.equal(isBoardKind(k), true, `${k} 应该是合法类型`);
   }
@@ -16860,166 +16946,6 @@ test('关卡能改的地形跟着地形定义走，不能改城/虚空/桥', () 
   assert.ok(!LEVEL_TERRAINS.includes('bridge' as never), '桥面不能由事件改');
 });
 
-test('扩展包能带自己的地形（收容包验收地形 silt-probe）：开包能走能站有防御，关包读档变虚空', () => {
-  /*
-   * 2026-12-20（R1 / F 步，R1 的验收物）：收容包 `CONTAINMENT.terrainDefs` 带了一个
-   * 只用于测试的验收地形 `silt-probe`。它证明整条链路都通了（A~E），而核心一行没改：
-   *   · 开了收容包：它在这一局的地形表里、能走（passage）、能站、有防御；
-   *   · 没开收容包：读档读成 `void` + 警告（不是平原）。
-   */
-  const t = 'silt-probe' as Terrain;
-  assert.ok(TERRAIN_DEFS[t], '验收地形应该在全局地形表里（收容包加载时登记）');
-  const on = terrainTableFor(['containment']);
-  assert.ok(on[t], '开了收容包，验收地形在那一局的地形表里');
-  assert.equal(terrainTableFor([])[t], undefined, '没开收容包，它不在表里');
-  assert.ok(terrainPassable(t), '验收地形能走');
-  assert.ok(terrainDefOf(t) > 0, '验收地形有防御加成');
-  const s = fresh({ expansionIds: ['containment'] });
-  putTerrain(s, 6, 6, t);
-  assert.ok(canStandAt(s, 6, 6, 'militia'), '陆军能站上验收地形');
-  // 关包读档 → void + 警告
-  const closed = fresh({ expansionIds: [] });
-  putTerrain(closed, 6, 6, t);
-  const warns: string[] = [];
-  const origWarn = console.warn;
-  console.warn = (...a: unknown[]) => warns.push(a.join(' '));
-  let back;
-  try {
-    back = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(closed))));
-  } finally { console.warn = origWarn; }
-  assert.ok(back, '存档读得回来');
-  assert.equal(back!.tiles[6 * back!.w + 6]!.terrain, 'void', '关掉收容包读档：验收地形读成虚空');
-  assert.ok(warns.some((w) => w.includes('淤泥探针')), '警告要提这个地形名');
-});
-
-test('收容包验收子条目 probe-rule：只开这一条进对局 → 它生效、7 只收容物不进场', () => {
-  /*
-   * 2026-12-20（R2 / F 步，R2 的验收物）：收容包 `CONTAINMENT.subRules` 里挂了一条
-   * 只用于测试的子条目 `probe-rule`「验收探针（测试规则）」。它证明「包内子条目能单独开」
-   * 整条链路通了（A~E），而收容物内容一行没动：
-   *   · 只写 `probe-rule` 进 expansionIds：这条子条目生效，它的 `onRuleEnabled` 开局调到；
-   *   · **7 只收容物不进场**：activeExpansions 里没有 `containment` 包、unitTypes 里没带进
-   *     任何收容物兵种、席位仍只有 A/B（不是 7 席）；
-   *   · 用 `TOGGLE_RULE` 中途开它 → `onRuleEnabled` 调到一次；关掉 → 不调。
-   */
-  const probe = CONTAINMENT.subRules?.find((r) => r.id === 'probe-rule');
-  assert.ok(probe, '收容包的 subRules 里挂着验收子条目 probe-rule');
-  const subIds = (CONTAINMENT.subRules ?? []).map((r) => r.id);
-  assert.deepEqual(subIds, ['probe-rule'], '收容包子条目目前只有这一条验收探针');
-
-  const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
-  assert.deepEqual(s.config.expansionIds, ['probe-rule'], '只写子条目 id：config 里只有它');
-  assert.ok(activeExpansions(s).some((e) => e.id === 'probe-rule'), '子条目 probe-rule 生效');
-  assert.ok(!activeExpansions(s).some((e) => e.id === 'containment'), '收容包本身不算开');
-  // 7 只收容物的兵种：一个都不能被带进 unitTypes
-  const containmentUnits = ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel'];
-  for (const id of containmentUnits) {
-    assert.equal(s.unitTypes[id], undefined, `只开验收子条目：${id} 不进场（不在 unitTypes）`);
-  }
-  assert.deepEqual(seatsOf(s), ['A', 'B'], '席位仍只有两个玩家：没有收容物独立席');
-  assert.equal(s.units.some((u) => containmentUnits.includes(u.type)), false, '场上没有收容物单位');
-  // 对比：开了收容包整包，收容物兵种才在 unitTypes 里
-  const whole = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['containment'] }, 31);
-  assert.ok(whole.unitTypes['statue'], '开收容包整包：收容物兵种才在 unitTypes 里');
-});
-
-test('收容包验收子条目 probe-rule 的 onRuleEnabled：只开子条目开局调到、中途 TOGGLE_RULE 开调到、关不调', () => {
-  const calls: string[] = [];
-  const probe = CONTAINMENT.subRules!.find((r) => r.id === 'probe-rule')!;
-  const orig = probe.hooks.onRuleEnabled;
-  (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = () => calls.push('probe');
-  try {
-    // 开局只开子条目：onRuleEnabled 调到一次
-    calls.length = 0;
-    const s1 = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['probe-rule'] }, 31);
-    assert.equal(calls.length, 1, '开局只开这一条子条目：它的 onRuleEnabled 调到一次');
-    // 开局没开：不调
-    calls.length = 0;
-    const s2 = createMatch({ ...DEFAULT_CONFIG, expansionIds: [] }, 31);
-    assert.equal(calls.length, 0, '开局没开：不调');
-    // 中途 TOGGLE_RULE 开它：调到一次
-    const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: true });
-    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-    assert.equal(calls.length, 1, '中途 TOGGLE_RULE 开子条目：onRuleEnabled 调到一次');
-    // 中途关它：不调
-    calls.length = 0;
-    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'probe-rule', on: false });
-    assert.ok(r2.ok);
-    assert.equal(calls.length, 0, '关掉不调 onRuleEnabled');
-    void s1;
-  } finally {
-    (probe as { hooks: { onRuleEnabled?: () => void } }).hooks.onRuleEnabled = orig;
-  }
-});
-
-test('收容包验收物品 probe-item：放进单位 → 生效判定 → 对手看不见 → 用一次就没了', () => {
-  /*
-   * 2026-12-21（R3 物品层 · K 步）：收容包 `CONTAINMENT.items` 里挂了一件只用于测试的物品
-   * `probe-item`「验收探针（测试物品）」。它和验收地形 `silt-probe`、验收子条目 `probe-rule`
-   * 是同一类：证明「扩展包能带自己的物品、核心不动」整条链路通了：
-   *   · 开收容包：本局物品表查得到它；关收容包：查不到；
-   *   · 放进单位（`addItem`）→ 占用 gear 槽，槽满就拦；
-   *   · 生效判定：`activate:'active'` 没点前「未生效」，点了才算；
-   *   · 对手视图可见性：`visible:'never'`，敌方视图整件抹掉、本人视图看得到；
-   *   · 用一次（`consume:true`）→ 实例从背包拿掉，背包恢复。
-   */
-  const item = CONTAINMENT.items?.find((d) => d.id === 'probe-item');
-  assert.ok(item, '收容包的 items 里挂着验收物品 probe-item');
-  assert.equal(item.slot, 'gear', '占装备槽');
-  assert.equal(item.activate, 'active', '手动生效（点了才算）');
-  assert.equal(item.visible, 'never', '对手看不到');
-
-  /* 开包拿得到、关包拿不到 */
-  const open = itemTableFor(['containment']);
-  const closed = itemTableFor([]);
-  assert.ok(Object.hasOwn(open, 'probe-item'), '开收容包 → 本局物品表有它');
-  assert.equal(Object.hasOwn(closed, 'probe-item'), false, '关收容包 → 本局物品表没有');
-
-  /* 放进单位 */
-  const s = fresh({ expansionIds: ['containment'] });
-  const u = place2(s, 'A', 'militia', 5, 5);
-  const before = itemsOf(u).length;
-  const inst = addItem(s, u, 'probe-item');
-  assert.ok(typeof inst === 'object', '槽位没满 → 放进去了');
-  assert.equal(itemsOf(u).length, before + 1, '背包多了一件');
-  assert.equal(inst.slot, 'gear', '实例的槽位取物品定义');
-  assert.ok(itemDefOf('probe-item'), '全量注册表里也查得到');
-
-  /* 生效判定：active 没点之前不算生效 */
-  assert.equal(isItemActive(open['probe-item'], inst), false, 'active 没点 = 未生效');
-  assert.equal(activeItemsOf(s, u).some((it) => it.id === 'probe-item'), false, '没点之前不算生效中');
-
-  /* 对手视图：visible:'never' → 敌人看不到，本人看得到 */
-  const mine = playerView(s, 'A').state.units.find((x) => x.id === u.id)!;
-  const foe = playerView(s, 'B').state.units.find((x) => x.id === u.id)!;
-  assert.ok((mine.items ?? []).some((it) => it.id === 'probe-item'), '本人视图看得到');
-  assert.ok(!(foe.items ?? []).some((it) => it.id === 'probe-item'), '对手视图里整件被抹掉');
-
-  /* 用一次：点了才算生效；consume → 用完从背包拿掉 */
-  const r = useItemAction(s, u, inst.uid);
-  assert.equal(r, null, `用一次应成功：${r}`);
-  assert.equal(itemsOf(u).some((it) => it.uid === inst.uid), false, 'consume 用一次就从背包拿掉');
-  assert.equal(itemsOf(u).length, before, '背包恢复原样');
-
-  /* 移除：再放一件、手动 removeItem 也能拿掉 */
-  const inst2 = addItem(s, u, 'probe-item');
-  assert.ok(typeof inst2 === 'object', '再放一件');
-  assert.equal(removeItem(u, inst2.uid), true, 'removeItem 拿掉');
-  assert.equal(itemsOf(u).some((it) => it.id === 'probe-item'), false, '拿掉后背包里没有了');
-});
-
-test('收容包验收物品 probe-item：槽满了就拦下，说清原因', () => {
-  const s = fresh({ expansionIds: ['containment'] });
-  const u = place2(s, 'A', 'militia', 5, 5);
-  for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) {
-    const r = addItem(s, u, 'probe-item');
-    assert.ok(typeof r === 'object', `第 ${i + 1} 件放得进`);
-  }
-  const why = addItem(s, u, 'probe-item');
-  assert.ok(typeof why === 'string' && why.includes('满了'), `满了要拦并说原因：${why}`);
-  assert.equal(itemsOf(u).length, DEFAULT_GEAR_SLOTS, '被拦下后背包不多东西');
-});
-
 test('地形钩子：踩上去 / 走出去 / 站位回合开始都能挂', () => {
   /*
    * 2026-12-20（R1 / E 步）：地形定义带了 `hooks` 槽（onEnter / onTurnStart / onLeave），
@@ -17148,14 +17074,18 @@ test('「战术与规则机制」合成一个包：12 条规则都是它的子�
   for (const id of ['war-economy', 'veterans', 'trench', 'blitz', 'conscription', 'fortress', 'bloodbath', 'turn-order-comp', 'last-stand', 'scorched-earth', 'action-points', 'high-mobility']) {
     assert.ok(ids.includes(id), `子条目 ${id} 在 tactics 里`);
   }
-  // 整包开 → 12 条全生效
-  const allOn = fresh({ expansionIds: ['tactics'] });
+  // 2026-12-24：开包本体不再自动带出子条目 → 写 12 条子条目 id 才是 12 条全生效
+  const allOn = fresh({ expansionIds: ['tactics', ...ids] });
   const active = activeExpansions(allOn).map((e) => e.id);
-  for (const id of ids) assert.ok(active.includes(id), `整包开时 ${id} 生效`);
+  for (const id of ids) assert.ok(active.includes(id), `写全子条目时 ${id} 生效`);
   // 只开一条 → 只有它生效
   const one = fresh({ expansionIds: ['trench'] });
   const only = activeExpansions(one).map((e) => e.id);
   assert.deepEqual(only, ['trench'], '只写子条目 id：只有那一条生效');
+  // 只开包本体 → 包在，12 条子条目一条都不开
+  const packOnly = fresh({ expansionIds: ['tactics'] });
+  const packActive = activeExpansions(packOnly).map((e) => e.id);
+  assert.deepEqual(packActive, ['tactics'], '只开包本体：没有子条目生效');
 });
 
 test('关卡可以点名子条目：require/forbid 认子条目 id，同包与子条目不能同写一侧', () => {
@@ -17291,14 +17221,14 @@ test('TOGGLE_RULE：关包不回滚已落地数值、不动 unitTypes；开包�
   assert.deepEqual(r6.state.config.expansionIds, s4.config.expansionIds, '关一个本来就没开的规则：不改变配置');
 });
 
-test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 依赖拒绝）', () => {
+test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包补前置 / 冲突拒绝 / 关包级联关掉依赖它的包）', () => {
   /*
    * 2026-12-20（R2 / D 步）：粒度到「包」和「子条目」都行。
    *  · 默认配置 `['tactics','bloodbath','turn-order-comp']` 再开一条子条目 `trench` 能生效；
    *  · 整包开着时关掉其中一条子条目 → 变成「包 + 其余子条目」（包本身不再算整开）；
    *  · 开有前置的包（`armor-era7` 要 `pack-contemporary`）→ 前置一起开；
    *  · 开冲突的包（`cultivation` ↔ `city-works`）→ 拒绝；
-   *  · 关还有别的包依赖的前置 → 拒绝。
+   *  · 关还有别的包依赖的前置 → 不拦，连带把依赖它的包一起关掉（2026-12-24 改）。
    */
   // ① 默认配置下再开一条子条目
   const s1 = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 31);
@@ -17310,14 +17240,19 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.ok(activeExpansions(r1.state).some((e) => e.id === 'bloodbath'), '原来开着的子条目还在');
   assert.ok(!activeExpansions(r1.state).some((e) => e.id === 'last-stand'), '同包没开的不受牵连');
 
-  // ② 整包开 → 关一条子条目 → 变成「包 + 其余」
-  const s2 = fresh({ expansionIds: ['tactics'] });
+  // ② 2026-12-24：开包本体不再自动带出子条目 → 关掉最后一条子条目，包本体还在
+  const s2 = fresh({ expansionIds: ['tactics', 'last-stand'] });
   assert.ok(activeExpansions(s2).some((e) => e.id === 'last-stand'));
   const r2 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: false });
   assert.ok(r2.ok);
   assert.ok(!activeExpansions(r2.state).some((e) => e.id === 'last-stand'), '关掉的子条目不再生效');
-  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'war-economy'), '同包其它子条目还在');
-  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在（包 + 其余子条目写法）');
+  assert.ok(activeExpansions(r2.state).some((e) => e.id === 'tactics'), '包本体还在');
+  assert.ok(r2.state.config.expansionIds.includes('tactics'), '包 id 还在');
+  // ②b 包开着时开子条目 → 子条目跟着包 id 写进来，两条都生效
+  const r2b = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'last-stand', on: true });
+  assert.ok(r2b.ok);
+  const a2b = activeExpansions(r2b.state).map((e) => e.id);
+  assert.ok(a2b.includes('tactics') && a2b.includes('last-stand'), '包本体 + 重新开的子条目都在');
 
   // ③ 开有前置的包 → 前置一起开
   const s3 = fresh({ expansionIds: [] });
@@ -17332,11 +17267,19 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
   assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
 
-  // ⑤ 关还有依赖的前置 → 拒绝
+  // ⑤ 关还有依赖的前置 → 连带把依赖它的包一起关掉（2026-12-24 作者要求：不拦住，级联关）
   const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
   const r5 = applyAction(s5, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
-  assert.equal(r5.ok, false, '还有装甲时代依赖它：要拒绝');
-  assert.ok(!r5.ok && r5.reason.includes('装甲时代'), `拒绝要指名依赖者，实际：${!r5.ok ? r5.reason : ''}`);
+  assert.equal(r5.ok, true, '关前置不再被拦：直接关掉');
+  assert.ok(!activeExpansions(r5.state).some((e) => e.id === 'pack-contemporary'), '前置关了');
+  assert.ok(!activeExpansions(r5.state).some((e) => e.id === 'armor-era7'), '依赖它的装甲时代也被连带关掉');
+  // 传递链：关「信息化」把依赖它的「聚变时代」（requires armor-era7 也要经过 armor-era7）一起关
+  const s5b = fresh({ expansionIds: ['pack-contemporary', 'armor-era7', 'armor-era8'] });
+  const r5b = applyAction(s5b, { type: 'TOGGLE_RULE', ruleId: 'pack-contemporary', on: false });
+  assert.equal(r5b.ok, true);
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'pack-contemporary'), '信息化关了');
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'armor-era7'), '装甲时代连带关掉');
+  assert.ok(!activeExpansions(r5b.state).some((e) => e.id === 'armor-era8'), '聚变时代（传递依赖）也连带关掉');
 
   // ⑥ 回放能重演：动作序列里有 TOGGLE_RULE
   const s6 = fresh({ expansionIds: ['trench'] });
@@ -17377,31 +17320,37 @@ test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/
   const pack = { id: 'test-rule-pack', name: '探针包', summary: '包', hooks: {}, subRules: [subA, subB] } as Expansion;
   EXPANSIONS.push(pack);
   try {
-    // ① 开局：开包 → 包内每条子条目的 onRuleEnabled 各调一次
+    // ① 开局：开包本体 → 不带子条目（2026-12-24 起），甲不调
     calls.length = 0;
     const s1 = fresh({ expansionIds: ['test-rule-pack'] });
-    assert.equal(calls.length, 1, '开局开整包：包内带的子条目各调一次（这里就甲挂了钩子）');
+    assert.equal(calls.length, 0, '开局开包本体：子条目不带出，onRuleEnabled 不调');
+    // ①b 开局写「包 + 子条目」→ 子条目甲的 onRuleEnabled 调一次
+    calls.length = 0;
+    const s1b = fresh({ expansionIds: ['test-rule-pack', 'test-rule-a'] });
+    assert.equal(calls.length, 1, '开局带子条目：子条目调一次');
+    void s1;
+    void s1b;
     // ② 开局没开 → 不调
     calls.length = 0;
     const s2 = fresh({ expansionIds: [] });
     assert.equal(calls.length, 0, '开局没开的规则：onRuleEnabled 不调');
-    // ③ 中途开整包 → 调一次
+    // ③ 中途开包本体 → 子条目不带出，不调
     const r1 = applyAction(s2, { type: 'TOGGLE_RULE', ruleId: 'test-rule-pack', on: true });
     assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-    assert.equal(calls.length, 1, '中途开整包：onRuleEnabled 调到一次');
-    // ④ 中途关子条目 → 不调
+    assert.equal(calls.length, 0, '中途开包本体：子条目不带出，onRuleEnabled 不调');
+    // ④ 中途开子条目 → 调一次
     calls.length = 0;
-    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
+    const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
-    // ⑤ 只开一条子条目 → 那条子条目调一次（包本身不算「开」）
+    assert.equal(calls.length, 1, '中途开子条目：onRuleEnabled 调到一次');
+    // ⑤ 中途关子条目 → 不调
     calls.length = 0;
-    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: false });
     assert.ok(r3.ok, r3.ok ? '' : r3.reason);
-    assert.equal(calls.length, 1, '中途开回那条子条目：调到一次');
+    assert.equal(calls.length, 0, '中途关掉：onRuleEnabled 不调');
     // ⑥ 幂等（本来就开着再开）→ 不算「开始生效」，不调
     calls.length = 0;
-    const r4 = applyAction(r3.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
+    const r4 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'test-rule-a', on: true });
     assert.ok(r4.ok);
     assert.equal(calls.length, 0, '本来就开着：不重复调 onRuleEnabled');
   } finally {
@@ -17409,12 +17358,12 @@ test('onRuleEnabled：规则开始生效时调到（开局一次、中途开包/
   }
 });
 
-test('扩展包的子条目可以单独开：只写子条目 id 只开那一条，写包 id 全开', () => {
+test('扩展包的子条目和包本体各是各的：只写包 id 只开包本体，子条目要写出来才开', () => {
   /*
-   * 2026-12-20（R2 / A 步）：`Expansion.subRules` 是包带的子条目（和包同形状）。
+   * 2026-12-24（用户）：勾选扩展包不再默认同时开启所有子条目。
    * ① 只写子条目 id → 只有那一条生效；
-   * ② 写包 id → 包内所有子条目都算开；
-   * ③ 同写包 id 与子条目 id → 子条目被包 id 吞掉（不并存）；
+   * ② 写包 id → 只有包本体，子条目一条不带；
+   * ③ 包 id + 子条目 id 并存（归一化不再吞子条目）；
    * ④ 不认识的 id 丢掉（和以前一样）。
    */
   const subA = { id: 'test-sub-a', name: '子条目甲', summary: '甲', hooks: {} } as Expansion;
@@ -17436,37 +17385,41 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-a'), true);
     assert.equal(enabledExpansionIds(['test-sub-a']).has('test-sub-b'), false, '子条目乙没开');
 
-    // ② 写包 id → 全开：包本身 + 两条子条目都在 activeExpansions 里
+    // ② 写包 id → 只有包本体（2026-12-24 起包开不自动带出子条目）
     const s2 = fresh({ expansionIds: ['test-sub-pack'] });
     const a2 = activeExpansions(s2).map((e) => e.id);
     assert.ok(a2.includes('test-sub-pack'), '包 id 本身在');
-    assert.ok(a2.includes('test-sub-a'), '包 id 开场 → 子条目甲也在（钩子跟着参与）');
-    assert.ok(a2.includes('test-sub-b'), '包 id 开场 → 子条目乙也在');
+    assert.ok(!a2.includes('test-sub-a'), '包开不再自动带出子条目甲');
+    assert.ok(!a2.includes('test-sub-b'), '包开不再自动带出子条目乙');
     const on2 = enabledExpansionIds(['test-sub-pack']);
     assert.equal(on2.has('test-sub-pack'), true);
 
-    // ③ 包 id 在时子条目被包 id 吞掉（normalize 的规矩）
+    // ③ 包 + 子条目 可以并存（normalize 会保留两者）
     assert.deepEqual(
       normalizeExpansionIds(['test-sub-pack', 'test-sub-a']),
-      ['test-sub-pack'],
-      '包 id 与子条目 id 不并存：子条目被吞',
+      ['test-sub-pack', 'test-sub-a'],
+      '包 id 与子条目 id 并存',
     );
-    assert.deepEqual(normalizeExpansionIds(['test-sub-a', 'test-sub-pack']), ['test-sub-pack'], '顺序无关，都是包赢');
+    assert.deepEqual(
+      normalizeExpansionIds(['test-sub-a', 'test-sub-pack']),
+      ['test-sub-a', 'test-sub-pack'],
+      '顺序按输入，两者都留',
+    );
 
-    // ③b 2026-12-20 R2 / C 步：「包 + 同包只勾几条」= 只开这几条（默认配置的写法）
+    // ③b 「包 + 子条目」= 包本体 + 那一条子条目（2026-12-24 语义）
     const s3 = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a'] });
     const a3 = activeExpansions(s3).map((e) => e.id);
-    assert.deepEqual(a3, ['test-sub-a'], '包 + 只勾甲：只开甲，包本身和乙都不算');
+    assert.deepEqual(a3, ['test-sub-pack', 'test-sub-a'], '包 + 甲：包本体 + 甲生效，乙不开');
     assert.deepEqual(
       resolveExpansionSelection(['test-sub-pack', 'test-sub-a']),
-      ['test-sub-a'],
-      '解析结果只含被勾的那条',
+      ['test-sub-pack', 'test-sub-a'],
+      '解析结果是包 + 被勾的那条',
     );
     const s3full = fresh({ expansionIds: ['test-sub-pack', 'test-sub-a', 'test-sub-b'] });
     assert.deepEqual(
       activeExpansions(s3full).map((e) => e.id),
       ['test-sub-pack', 'test-sub-a', 'test-sub-b'],
-      '包 + 写全两条 = 整包',
+      '包 + 两条子条目 = 包本体 + 两条子条目',
     );
 
     // ④ 认不出来的 id：normalize 原样留着（这是它一直以来的行为），但不会被当成生效的包
@@ -17479,6 +17432,37 @@ test('扩展包的子条目可以单独开：只写子条目 id 只开那一条�
     const i = EXPANSIONS.indexOf(pack);
     if (i >= 0) EXPANSIONS.splice(i, 1);
   }
+});
+
+test('对局中途开收容包只开包本体，不连带开子条目；随后能单独开「破晓之时」', () => {
+  /*
+   * 2026-12-24（用户报的问题）：上帝模式开收容包之后，没法单独开「破晓之时」子条目。
+   * 根因是旧语义「包 id 在 = 子条目全开」：`TOGGLE_RULE` 开 `dawn-time` 成了幂等 no-op。
+   * 新语义（勾选扩展包不默认开启所有子条目）：
+   *   · 开收容包 → 只有 `containment` 生效，`halving` / `dawn-time` 不开；
+   *   · 再开 `dawn-time` → 子条目真的生效（包 id 还在）；
+   *   · 关掉它 → 只剩包本体。
+   */
+  const s = fresh({ expansionIds: [], holdWinner: true });
+  const r1 = applyAction(s, { type: 'TOGGLE_RULE', ruleId: 'containment', on: true });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  const afterPack = activeExpansions(r1.state).map((e) => e.id);
+  assert.ok(afterPack.includes('containment'), '收容包本体开了');
+  assert.ok(!afterPack.includes('dawn-time'), '只开包本体：破晓之时不自动开');
+  assert.ok(!afterPack.includes('halving'), '只开包本体：半衰期也不自动开');
+
+  const r2 = applyAction(r1.state, { type: 'TOGGLE_RULE', ruleId: 'dawn-time', on: true });
+  assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+  const afterSub = activeExpansions(r2.state).map((e) => e.id);
+  assert.ok(afterSub.includes('containment'), '包本体还在');
+  assert.ok(afterSub.includes('dawn-time'), '再开破晓之时：真的生效了');
+  assert.ok(!afterSub.includes('halving'), '同包没开的半衰期不开');
+
+  const r3 = applyAction(r2.state, { type: 'TOGGLE_RULE', ruleId: 'dawn-time', on: false });
+  assert.ok(r3.ok, r3.ok ? '' : r3.reason);
+  const afterOff = activeExpansions(r3.state).map((e) => e.id);
+  assert.ok(afterOff.includes('containment'), '关掉子条目后包本体还在');
+  assert.ok(!afterOff.includes('dawn-time'), '关掉的子条目不再生效');
 });
 
 test('地形自己回答「谁能过」：每条地形定义都写明 passage', () => {
@@ -17524,7 +17508,8 @@ test('地形定义：每种地形一条记录，没有"填不出来只能填 0"�
     const d = TERRAIN_DEFS[t];
     assert.equal(d.id, t, `${t} 的记录 id 对不上`);
     assert.ok(d.name && d.name.length > 0, `${t} 没有中文名`);
-    assert.ok(d.note && d.note.length > 4, `${t} 没有像样的说明`);
+    /* 2026-12-22 用户把 `void` 的说明改成「太空。」（3 字）——守「有说明」而不是「至少几个字」 */
+    assert.ok(d.note && d.note.trim().length > 0, `${t} 没有说明`);
     assert.ok(d.char.length === 1, `${t} 的地图字符不是单个字符（${d.char}）`);
     // 防御、高度、视野可以是 0（那是真实取值），但**必须是数字**，不能缺字段
     for (const k of ['cost', 'def', 'height', 'vision'] as const) {
@@ -17980,6 +17965,43 @@ test('对局报告：胜负写实，文件名给谁都打得开', () => {
   assert.ok(reportFileName(buildMatchReport(s, at)).length > 0);
 });
 
+test('落地物品摆位：3 件以内散开、超过 3 件改成垃圾堆且只放前 3 个图标', () => {
+  // 2026-12-29 用户定的落地物品美术规则（框架在 ui/floor-drop-art.ts，具体美术以后画）。
+  assert.equal(floorDropLayout(0).slots.length, 0, '空格子什么也不画');
+  for (let n = 1; n <= FLOOR_DROP_SPREAD_MAX; n++) {
+    const l = floorDropLayout(n);
+    assert.equal(l.mode, 'spread', `${n} 件（≤3）应散开摆`);
+    assert.equal(l.slots.length, n, '每一件都要有自己的位置');
+    assert.equal(l.shown, n, '≤3 件全部显示');
+    assert.deepEqual(l.slots.map((x) => x.index), Array.from({ length: n }, (_, i) => i), '位置按掉落顺序对应');
+    // 位置要真的散开（不重合）：两两之间要有距离
+    const pts = l.slots.map((x) => [x.dx, x.dy]);
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const d = Math.hypot(pts[i]![0]! - pts[j]![0]!, pts[i]![1]! - pts[j]![1]!);
+      assert.ok(d > 0.1, `第 ${i} 件和第 ${j} 件的图标不该叠在一起（距离 ${d}）`);
+    }
+  }
+  for (const n of [4, 5, 9]) {
+    const l = floorDropLayout(n);
+    assert.equal(l.mode, 'pile', `${n} 件（>3）应改成垃圾堆`);
+    assert.equal(l.shown, 3, '垃圾堆上只放前 3 个图标');
+    assert.equal(l.slots.length, 3, '垃圾堆上只有 3 个位置');
+    assert.equal(l.total, n, '总件数要记着（角标 +N 用）');
+    assert.deepEqual(l.slots.map((x) => x.index), [0, 1, 2], '放的是前 3 件（按掉落顺序）');
+    assert.ok(l.slots.every((x) => x.lift > 0), '垃圾堆上的图标要往上抬（压在堆上面）');
+  }
+  // 物品小图注册：注册了就能查到，没注册就是占位符
+  try {
+    clearFloorDropArt();
+    assert.equal(floorDropIconUrl('item:healing-pill'), undefined, '默认没有小图（走占位符）');
+    registerFloorDropIcon('healing-pill', '/ico/pill.png');
+    assert.equal(floorDropIconUrl('item:healing-pill'), '/ico/pill.png', '注册后 item:<id> 能查到小图');
+    assert.equal(floorDropIconUrl('item:other'), undefined, '别的物品不受影响');
+  } finally {
+    clearFloorDropArt();
+  }
+});
+
 test('逐回合摘要：按回合采帧、按方计数、封顶之后抽稀', () => {
   const s = fresh();
   const tl = newTimeline(1);
@@ -18021,6 +18043,33 @@ test('逐回合摘要：按回合采帧、按方计数、封顶之后抽稀', ()
   for (let i = 1; i < ts.length; i++) {
     assert.ok((ts[i] ?? 0) > (ts[i - 1] ?? 0), '时间必须单调递增');
   }
+});
+
+test('扩展/收容物席位（不在 A~F 里的动态席位）一行动，时间线记账不能崩、账要记在它自己名下', () => {
+  // 2026-12-29 排查「关卡读档」时发现：容-1/容-2 的收容物席（@statue / @wax-effigy）
+  // 不在 A~F 预置表里，以前 noteAction 一写 tl.acts['@statue'] 就是 undefined 而抛
+  // TypeError——AI 一行动就崩，整回合卡死。这条守的是「动态席位也能记账」。
+  const s = fresh();
+  const tl = newTimeline(1);
+  assert.doesNotThrow(() => noteAction(tl, '@statue', { type: 'MOVE', unitId: 'u1', x: 3, y: 4 }), '动态席位记行动不能抛');
+  assert.equal(tl.acts['@statue']?.MOVE, 1, '行动次数记在它自己名下');
+  noteAction(tl, '@wax-effigy', { type: 'RECRUIT', cityId: 'c1', unitType: 'militia' });
+  assert.equal(tl.made['@wax-effigy']?.militia, 1, '出兵次数也按动态席位记');
+  // 它打人 / 挨打：用一份带 @statue 单位的局面走一遍 noteDeaths，不能抛、不能把战损记到 A~F 头上
+  const baseUnit = s.units[0]!;
+  const stUnit = { ...baseUnit, id: 'st1', owner: '@statue' as PlayerId, hp: 5 };
+  s.units.push(stUnit);
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位在场时第一次记战损不能抛');
+  // 掉血（还活着）
+  stUnit.hp = 2;
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位掉血不能抛');
+  assert.ok(tl.takenByType['@statue'] && Object.values(tl.takenByType['@statue']).some((n) => n > 0), '挨的打要记在动态席位名下');
+  // 死掉（从单位表里消失 → 战损）
+  s.units = s.units.filter((u) => u.id !== 'st1');
+  assert.doesNotThrow(() => noteDeaths(tl, s), '动态席位死亡不能抛');
+  assert.equal(tl.lost['@statue']?.count, 1, '死掉的那只要记在动态席位的损失里');
+  // 预置的 A~F 桶还在，老报告的形状不变
+  assert.ok(tl.acts.A && tl.made.A && tl.lostByType.A && tl.takenByType.A && tl.dealtByType.A, 'A~F 的桶都还在');
 });
 
 test('逐回合摘要：进得了报告，仍然不带玩家名', () => {
@@ -18387,6 +18436,7 @@ test('sampleOf：v1 的帧和 v2 的帧用同一个函数读', () => {
 test('局面快照：同一份局面拍两次完全一样，能当存档导回去', () => {
   const s = fresh();
   s.turn = 37;
+  s.round = 19; // 两人局：37 次行动 = 第 19 轮（快照摘要写轮不写行动序号，2026-12-27）
   s.log.push({ turn: 37, player: 'A', text: '建造了 步兵' });
   const now = new Date('2026-11-02T10:20:30.000Z');
   const a = buildSnapshot(s, { now, note: '  兵卡在桥头不动  ' });
@@ -18401,7 +18451,7 @@ test('局面快照：同一份局面拍两次完全一样，能当存档导回�
   assert.equal(a.note, '兵卡在桥头不动', '首尾空白要去掉');
   assert.ok(a.log.length >= 1);
   assert.ok(a.log[a.log.length - 1]?.includes('建造了 步兵'), '日志要摊平成一行一条');
-  assert.ok(a.headline.includes('第 37 回合'), '摘要得能当工单标题');
+  assert.ok(a.headline.includes('第 19 回合'), '摘要得能当工单标题，而且写的是轮不是行动序号');
   const withoutLog = buildSnapshot(s, { logLines: 0 });
   assert.equal(withoutLog.log.length, 0);
   assert.equal(withoutLog.state.log.length, 0, '内层棋局也要遵循日志条数限制');
@@ -23718,8 +23768,9 @@ test('潮破石门按时通航，困难从两翼夹击，贴城才越线，读�
   const late = nextMusouWave(nextMusouWave(nextMusouWave(reloaded, 25, 8), 33, 9), 39, 5);
   assert.equal(evaluateChallenges(late, 'A')[0]!.status, 'fail');
   const win = musouEndTurn({ ...late, units: late.units.filter((u) => u.owner === 'A') });
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
-  assert.deepEqual(earnedChallengeIds({ ...win, turn: 48 }, 'A'), ['harbor-pincer']);
+  /* 限时按轮判（2026-12-27）：47 轮内算数，48 轮就超时 */
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 94, round: 47 }, 'A'), ['harbor-fast', 'harbor-pincer']);
+  assert.deepEqual(earnedChallengeIds({ ...win, turn: 96, round: 48 }, 'A'), ['harbor-pincer']);
 });
 
 test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、读档等第五回合免费破壳', () => {
@@ -24191,7 +24242,8 @@ test('大漠擒王困难须击毁两辆指挥坦克，限时和双将满级分�
   }
   assert.equal(musouEnemies(s).length, 7);
   assert.equal(earnedChallengeIds(s, 'A').length, 3);
-  assert.deepEqual(earnedChallengeIds({ ...s, turn: 44 }, 'A'), ['desert-duo', 'desert-kings']);
+  /* 限时按轮判（2026-12-27）：44 轮就超时 */
+  assert.deepEqual(earnedChallengeIds({ ...s, turn: 88, round: 44 }, 'A'), ['desert-duo', 'desert-kings']);
   const lone = { ...s, units: s.units.filter((u) => u.id !== own[1]!.id) };
   assert.deepEqual(earnedChallengeIds(lone, 'A'), ['desert-hunt', 'desert-kings']);
 });
@@ -24387,16 +24439,16 @@ test('困难项的形状：限时挑战必须有 max 步数；精锐敌军改血
   /*
    * 2026-12-15 改：原来把「两座城 35 步 / 两张嘴 60 步」「+25% 血」写死成字面量，
    * 一调难度就红。这里只验**规则**：
-   *   · 写了 `maxTurns` 的挑战，`max` 必须是个正数；
+   *   · 写了限时（`maxRounds`，旧名 `maxTurns` 也认）的挑战，`max` 必须是个正数；
    *   · 「精锐敌军」这类挑战：加血量但不禁止升级（禁升是另一条挑战的事）；
    *   · 旧的「铁壁强敌」标题不该再出现（已经改名）。
    */
   for (const id of ['level:main-ch2-duel', 'level:main-ch3-two-cities']) {
     const lv = levelById(id)!;
-    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxTurns');
+    const fast = (lv.challenges ?? []).find((c) => c.check.kind === 'maxRounds' || (c.check as { kind?: string }).kind === 'maxTurns');
     assert.ok(fast, `${id} 该有一条限时挑战`);
-    const check = fast!.check as { kind: 'maxTurns'; max: number };
-    assert.equal(check.kind, 'maxTurns', `${id} 限时挑战的 check 类型`);
+    const check = fast!.check as { kind: string; max: number };
+    assert.ok(check.kind === 'maxRounds' || check.kind === 'maxTurns', `${id} 限时挑战的 check 类型：${check.kind}`);
     assert.ok(check.max > 0, `${id} 限时挑战的 max 该是正数，实际 ${check.max}`);
   }
 
@@ -24633,12 +24685,12 @@ test('takeCity(capture)：占领后判赢，且"原主"不因 formerOwner 被清
   assert.equal(after.state.winner, 'A', '占领盯住的那座城就该判赢（另一座还在也一样）');
 });
 
-test('六人局没有城位时明确报错，不静默退回四人图', () => {
-  assert.throws(
-    () => createMatch({ ...DEFAULT_CONFIG, playerCount: 6 }, 12),
-    /城位|第 5\/6 席/,
-    '随机生成器不摆第 5 家，必须直接说清楚而不是开出一局四家的图',
-  );
+test('六人局随机图现在能开局（不再要求手绘地图）：六家各一座城', () => {
+  /* 旧口径：随机生成器只摆 2~4 家，六人局直接抛「没有城位」。
+   * 现在 `generateMultiLayout` 收下了 5/6 家（内切圆等分一圈城位），随机图也能开六家局。 */
+  const s = createMatch({ ...DEFAULT_CONFIG, playerCount: 6, size: 24 }, 12);
+  assert.equal(seatsOf(s).length, 6, '六家都在场');
+  for (const p of seatsOf(s)) assert.equal(citiesOf(s, p).length, 1, `${p} 有一座城`);
 });
 
 test('行动权按座位环转，出局的座位被跳过', () => {
@@ -28332,6 +28384,99 @@ test('同盟：同队不能互打、能穿行，打光敌人就收场', () => {
   }
 });
 
+test('战报卡上的回合数按轮算，不按行动序号算', () => {
+  /*
+   * 2026-12-27 用户：战报卡上"回合"应该是轮数——行动序号在两家局里一轮涨两下
+   * （`s.turn=13` 其实是第 7 轮），卡面拿行动序号写"第 13 回合"会跟顶栏的轮数对不上。
+   * 这里验规则：打了 k 轮（双方各按一次结束回合，共 2k 次行动），卡面写的是 k 轮。
+   */
+  let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [], holdWinner: true }, 777);
+  for (let i = 0; i < 6; i += 1) {
+    const r = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    s = r.state;
+  }
+  assert.equal(s.round, 4, '打了 6 次行动 = 3 整轮走完，现在在第 4 轮');
+  const card = buildBattleCard(s, 'A', 'test');
+  assert.equal(card.turns, s.round, '卡面轮数 = state.round');
+  const text = battleCardText(card);
+  assert.ok(text.includes(`第 ${s.round} 轮`), `文字版写第 ${s.round} 轮，实际：${text}`);
+  assert.ok(!/总回合/.test(text), '文字版不该再出现总回合（行动序号）');
+  assert.ok(text.includes(`第 ${s.round} 轮定局`), `定局那条也按轮写，实际：${text}`);
+});
+
+test('限时挑战按轮判：行动次数翻倍（一轮走两次）但轮数没超，限时那一项仍算达成', () => {
+  /*
+   * 2026-12-27 晚用户：限时挑战原来判 `state.turn`（行动序号，两人局里一轮涨两下），
+   * 卡面却写"第 N 回合"——对不上顶栏的轮数，所以改成判 `state.round`。
+   * 这里用 `winByTurn` 造一条 10 轮的挑战，构造两份状态：
+   *   · turn=20 / round=10 → 没超 10 轮，达成；
+   *   · turn=22 / round=11 → 超了 1 轮，不达成。
+   */
+  const level = {
+    ...levelById('level:main-ford')!,
+    challenges: [{ id: 'x-fast', title: '速战速决', ...winByTurn(10) }],
+  };
+  const cfg = { ...DEFAULT_CONFIG, level, levelChallenges: ['x-fast'] };
+  const at = (turn: number, round: number) => {
+    const s = createMatch(cfg, 3);
+    return { ...s, winner: 'A' as const, turn, round };
+  };
+  assert.ok(earnedChallengeIds(at(20, 10), 'A').includes('x-fast'), '第 10 轮赢 → 达成（即便行动序号已经 20）');
+  assert.ok(!earnedChallengeIds(at(22, 11), 'A').includes('x-fast'), '第 11 轮赢 → 超时');
+  assert.equal(evaluateChallenges(at(20, 10), 'A')[0]!.progressText, '总回合 10/10');
+});
+
+test('收容第 1 关困难三星：10 轮速战、零损通关、多一尊雕像（词条名不剧透）', () => {
+  const lv = levelById('level:containment-01-evac')!;
+  const chals = resolveLevelChallenges(lv);
+  assert.equal(chals.length, 3, '容-1 有 3 颗困难星');
+  assert.ok(chals.some((c) => c.title === '速战速决'), '有速战速决');
+  assert.equal(chals.find((c) => c.title === '速战速决')!.check?.kind, 'maxRounds', '速战速决按轮数限时');
+  assert.equal((chals.find((c) => c.title === '速战速决')!.check as { max: number }).max, 10, '10 轮');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses' && c.check.max === 0), '零损通关');
+  const extra = chals.find((c) => c.modifier?.extraEnemyUnits?.length);
+  assert.ok(extra, '有一项加雕像');
+  const spot = extra!.modifier!.extraEnemyUnits![0]!;
+  assert.equal(spot.type, 'statue', '多的是雕像');
+  // 多出来的雕像要落在一格能站的地形上（不是水/河/城）
+  const row = lv.map.rows[spot.y]!;
+  assert.ok('.h^f'.includes(row[spot.x]!), `新雕像那格要能站，实际是 ${row[spot.x]}`);
+  // 建局：勾上那项后场上真的多了一尊
+  const base = createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'] }, 1);
+  const boosted = createMatch(
+    { ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'], levelChallenges: [extra!.id] }, 1,
+  );
+  const countStatues = (st: { units: Array<{ type: string }> }) => st.units.filter((u) => u.type === 'statue').length;
+  assert.equal(countStatues(base), 1, '普通模式只有一尊雕像');
+  assert.equal(countStatues(boosted), 2, '勾了多雕像那项就多一尊');
+});
+
+test('收容第 2 关困难三星：多一只蜡像、开局少兵、产能过热', () => {
+  const lv = levelById('level:containment-02-wax')!;
+  const chals = resolveLevelChallenges(lv);
+  assert.equal(chals.length, 3);
+  assert.ok(chals.find((c) => c.title === '产能过热')?.modifier?.productionOverheat, '第三星是产能过热');
+  assert.ok(!chals.some((c) => c.modifier?.forbidUpgrade || c.check?.kind === 'noUpgrade'), '没有禁升时代');
+  const build = (picked: string[]) =>
+    createMatch({ ...DEFAULT_CONFIG, level: lv, expansionIds: ['containment'], levelChallenges: picked }, 1);
+
+  const extraChallenge = chals.find((c) => c.modifier?.extraEnemyUnits?.length)!;
+  const extra = build([extraChallenge.id]);
+  const base = build([]);
+  const count = (st: { units: Array<{ type: string }> }, type: string) => st.units.filter((u) => u.type === type).length;
+  assert.equal(count(extra, 'wax-effigy'), count(base, 'wax-effigy') + 1, '勾了多一只就多一只蜡像');
+
+  const removeChallenge = chals.find((c) => c.modifier?.removePlayerUnits?.length)!;
+  const removed = build([removeChallenge.id]);
+  const gone = removeChallenge.modifier!.removePlayerUnits![0]!;
+  assert.equal(count(removed, gone.type), count(base, gone.type) - 1, '勾了少兵就少一个');
+
+  const hot = chals.find((c) => c.modifier?.productionOverheat)!;
+  const over = build([hot.id]);
+  assert.ok(over.config.levelChallenges?.includes(hot.id), '勾了产能过热就带进对局');
+});
+
 test('战报折叠：只有带 say 的事件才展开', () => {
   /*
    * 战报默认收起，但事件的 `do` 里写了 `say` 就是"这句话要给玩家看"。
@@ -28417,6 +28562,34 @@ runLizard();
 runChicken();
 runSlender();
 runEel();
+runSpiralRoad();
+runSacrificePool();
+runPotion();
+runBaguette();
+runCandy();
+runMask();
+runToaster();
+runPowerArmor();
+runRealityAnchor();
+runBouncyBall();
+runDossier();
+runLucky();
+runLuckyVeto();
+runSpoon();
+runTribulation();
+runWarpBubble();
+runDeathGate();
+runInfiniteSpace();
+runGodAbilities();
+runGodAbilitySearch();
+runDamageSourceName();
+runHalving();
+runDawnTime();
+runNormal();
+runDeathEnd();
+runGodSearch();
+runPlacementCases();
+runDefier();
 runContainmentManual();
   runRoguelike();
 
@@ -29485,7 +29658,9 @@ test('旧存档修改器：太老的存档读不开时，留备份而不是静�
 });
 
 test('自动存档合并连续动作，按槽位和复盘边界保存最新局面（2026-12-21 存档槽）', () => {
-  // 当前对局写进「当前槽」：槽 0 = warchess:match:v1:slot:0；换槽（setSaveSlot）后写进新槽
+  /* 2026-12-25 新口径：自动存档永远写 0 号槽（`setSaveSlot` 只切「读档看哪个槽」，
+   * 不再切自动存档）；从 1~6 号手动槽点「继续」也不会污染那个槽。
+   * 所以这里自动存档写 `main`（0 号）；`room`（手动槽 2）只是「查看槽」。 */
   const main = 'warchess:match:v1:slot:0';
   const room = 'warchess:match:v1:slot:2';
   const entries = new Map();
@@ -29531,21 +29706,25 @@ test('自动存档合并连续动作，按槽位和复盘边界保存最新局�
     queueMatchSave(at(91));
     saveMatch(at(92));
     flushMatchSave();
-    assert.equal(savedTurn(room), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    /* 自动存档永远写 0 号（main）；setSaveSlot(2) 之后也不会写手动槽 room（2 号） */
+    assert.equal(savedTurn(main), 90, '进复盘先提交真实进度，复盘期间停止写入');
+    assert.equal(entries.has(room), false, '手动槽 2 不被自动存档污染');
     suspendSaves(false);
 
     queueMatchSave(at(93));
     saveMatch(at(94));
     flushMatchSave();
-    assert.equal(savedTurn(room), 94, '立即保存覆盖该槽排队的旧局面');
+    assert.equal(savedTurn(main), 94, '立即保存覆盖该槽排队的旧局面');
+    assert.equal(entries.has(room), false, '手动槽 2 仍不为自动存档所写');
     const snapshot = JSON.parse(JSON.stringify(at(95))) as GameState;
     snapshot.tiles[cell] = { terrain: 'water', cityId: null, bridge: { source: 'memory' }, custom: { qi: 12 } };
     writes.length = 0;
     saveMatch(snapshot);
-    assert.deepEqual(writes.filter(key => key.startsWith(room)), [room + ':delta']);
-    const delta = JSON.parse(entries.get(room + ':delta'));
+    /* 自动存档写 0 号槽 main（不是 setSaveSlot 的那个「查看槽」） */
+    assert.deepEqual(writes.filter(key => key.startsWith(main)), [main + ':delta']);
+    const delta = JSON.parse(entries.get(main + ':delta'));
     assert.deepEqual(delta.cells, [[cell, snapshot.tiles[cell]]], '联机快照只保存真正变化的地格');
-    assert.deepEqual(readMatchRecord(storage, room)?.tiles, snapshot.tiles);
+    assert.deepEqual(readMatchRecord(storage, main)?.tiles, snapshot.tiles);
     // 换检查点的条件：兵种/地形尺寸变了（联机房重新进入时拿到不同视图的情形）
     setSaveSlot(2, { code: '12CD', seat: 'A' });
     const snapshot2 = JSON.parse(JSON.stringify(at(96))) as GameState;
@@ -29553,19 +29732,24 @@ test('自动存档合并连续动作，按槽位和复盘边界保存最新局�
     snapshot2.tiles[cell] = { terrain: 'forest', cityId: null, custom: { qi: 12 } };
     writes.length = 0;
     saveMatch(snapshot2);
-    assert.ok(writes.some((k) => k.startsWith(room)), '换槽/重进同一槽后写回该槽');
-    assert.equal(savedTurn(room), 96);
+    assert.ok(writes.some((k) => k.startsWith(main)), "自动存档：写回 0 号槽");
+    assert.equal(savedTurn(main), 96);
     const changedTypes = JSON.parse(JSON.stringify(snapshot)) as GameState;
     changedTypes.unitTypes.militia!.maxHp += 1;
     saveMatch(changedTypes);
-    assert.equal(entries.has(room + ':delta'), false, '兵种变化后重建检查点');
-    assert.equal(readMatchRecord(storage, room)?.unitTypes.militia?.maxHp, changedTypes.unitTypes.militia!.maxHp);
+    assert.equal(entries.has(main + ':delta'), false, '兵种变化后重建检查点');
+    assert.equal(readMatchRecord(storage, main)?.unitTypes.militia?.maxHp, changedTypes.unitTypes.militia!.maxHp);
     queueMatchSave(at(95));
     clearMatch();
     flushMatchSave();
-    assert.equal(entries.has(room), false, '清档后旧定时器不会重建存档');
+    /* 清档清的是「查看槽」= 2（viewSlotNo）；自动存档的 0 号槽 main 仍在
+     * （自动存档永远写 0 号；清「查看槽」不碰它）。 */
+    assert.equal(entries.has(main), true, '自动存档 0 号槽不受清档（清的是查看槽 2）影响');
+    assert.equal(entries.has(room), false, '清档后查看槽 2 被清空、旧定时器不会重建它');
     setSaveSlot(0, null);
-    assert.equal(savedTurn(main), 14);
+    /* 上面 changedTypes 让兵种变化 → 重建检查点时用的是 snapshot（turn 95）那份，
+     * 所以 main 现在是 95（96 那份 delta 已被重建后的检查点顶掉）。 */
+    assert.equal(savedTurn(main), 95);
   } finally {
     suspendSaves(false);
     clearMatch();

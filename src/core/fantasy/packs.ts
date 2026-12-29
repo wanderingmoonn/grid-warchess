@@ -301,7 +301,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'leap',
     aiValue: { bonus: 0.1, tempoTilt: 0.4 },
     name: '跳跃',
-    summary: '一跃过水：水面、森林、丘陵都按 1 步算，河防对它不成立。',
+    summary: '一跃过水：水面、森林、丘陵都按 1 步算。',
     group: 'move',
     hooks: { crossesWater: true },
   },
@@ -328,7 +328,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.06 },
     name: '王命',
     summary:
-      '回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装，上限不超过新兵种的生命）。每名骑兵只会晋升一次。',
+      '回合开始时，半径 2 内所有「精英骑兵」晋升为「皇家骑兵」（按血量比例换装）。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -384,7 +384,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'fear',
     aiValue: { bonus: 0.08 },
     name: '威吓',
-    summary: '相邻的敌军攻击 −2，最多叠两层。破解办法是拉开距离，或者先把它射掉。',
+    summary: '相邻的敌军攻击 −2，最多叠两层。',
     group: 'support',
     hooks: { aura: { foeAtk: -2, maxLayers: 2 } },
   },
@@ -392,7 +392,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'regenerate',
     aiValue: { bonus: 0.08, tempoTilt: -0.3 },
     name: '再生',
-    summary: '每回合开始恢复 10% 生命上限，不需要站桩——代价是这种兵通常很慢。',
+    summary: '每回合开始恢复 10% 生命上限。',
     group: 'defense',
     hooks: {
       onTurnStart: [
@@ -419,7 +419,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.15 },
     name: '石化',
     summary:
-      '生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。血越少越硬，也越走不动。',
+      '生命低于一半时护甲翻倍、魔法抗性 +4、移动力减半；回到一半以上立刻恢复。',
     group: 'defense',
     hooks: {
       baseStats: {
@@ -447,7 +447,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.08 },
     name: '隐匿',
     summary:
-      '不挑地形：只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。',
+      '只要这一回合还没动过、没出过手，敌人就得贴到相邻格才看得见它。一出手就现形。',
     group: 'move',
     hooks: {
       hidden: (c) => !c.self.moved && !c.self.acted,
@@ -457,7 +457,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'phase',
     aiValue: { bonus: 0.06 },
     name: '穿行',
-    summary: '可以穿过敌军（但不能停在敌军身上）。堵枪眼对它没用，它本来就是穿过去的。',
+    summary: '可以穿过敌军。',
     group: 'move',
     hooks: { passThrough: true },
   },
@@ -465,7 +465,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'slow-offroad',
     aiValue: { bonus: 0.04 },
     name: '重甲难行',
-    summary: '森林、丘陵、城市的进入消耗翻倍。铁罐头在平地上是墙，在树林里是靶子。',
+    summary: '森林、丘陵、城市的进入消耗翻倍。',
     group: 'move',
     hooks: {
       moveCostMul: (c) =>
@@ -476,7 +476,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'woodland',
     aiValue: { bonus: 0.05 },
     name: '林地之主',
-    summary: '站在森林或丘陵上时护甲 +3。把它赶出林子，它就没那么难打了。',
+    summary: '站在森林或丘陵上时护甲 +3。',
     group: 'defense',
     hooks: {
       // AI 读这一条来给地形估价（terrainArmorOf），statArmor 读同一个常量来算实际护甲。

@@ -22,11 +22,15 @@ import type {
 import { EXPANSIONS } from './expansions.ts';
 import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
+import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
 for (const a of CORE_ABILITIES) byId.set(a.id, a);
-for (const e of EXPANSIONS) {
+/* 2026-12-24 R4 / D 步：子条目（`Expansion.subRules`，世界规则型收容物）也能带能力——
+ * 以前这里只扫顶层，子条目的能力查不到（`infoDepth` 读成 0、钩子也不跑）。
+ * 照 `items.ts` 的处理：顶层之后把每个包的 subRules 也扫一遍（同 id 仍不覆盖）。 */
+for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])]) {
   for (const a of e.abilities ?? []) {
     if (!byId.has(a.id)) byId.set(a.id, a);
   }
@@ -38,6 +42,8 @@ for (const e of EXPANSIONS) {
  * 2026-12-19：信息深度比较（收容物侧）要按 id 查 `AbilityDef.infoDepth`。
  */
 injectAbilityLookup((id) => byId.get(id));
+/* 能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
+injectAbilitySkillLookup((id) => byId.get(id)?.skills);
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。
@@ -168,7 +174,7 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
   def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious',
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain',
   extra?: string[],
 ): boolean {
   return hooksFor(def, extra).some((h) => h[flag] === true);
@@ -215,7 +221,9 @@ export function stagedFor<C>(def: UnitTypeDef | undefined, key: StagedKey, extra
   const hit = stagedCache.get(ck);
   if (hit) return hit as Staged<C>[];
   const out: Staged<unknown>[] = [];
-  for (const h of hooksFor(def)) {
+  /* 要连 `extra`（后天/限时能力）一起算——原来这行写成 `hooksFor(def)` 漏了 extra，
+   * 于是挂在额外能力上的 onTurnStart（如勾魂）永远取不到。 */
+  for (const h of hooksFor(def, extra)) {
     const list = h[key] as Staged<unknown>[] | undefined;
     if (list) for (const one of list) out.push(one);
   }

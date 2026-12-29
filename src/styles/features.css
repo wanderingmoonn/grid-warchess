@@ -1263,6 +1263,23 @@
   margin-left: auto;
 }
 
+/* 阵营管理卡（世界修改页）：每行两家按钮并排时，第一颗按钮不用再顶到最右，
+ * 让「撤走部队」和「删除阵营」贴在一起、整组靠右；整行允许折行（侧栏很窄）。 */
+.god-seat-manage .god-seat-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.god-seat-manage .god-seat-row .btn {
+  margin-left: 0;
+}
+.god-seat-manage .god-seat-row .btn:first-of-type {
+  margin-left: auto;
+}
+.god-seat-manage .god-seat-row .btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /*
  * AI 在跑的时候，"停止"要顶到最右边。
  *

@@ -233,7 +233,7 @@ check('普通兵：说明短，原样铺着（给两行字加一次点击是添�
 
 console.log('宗门大殿的法术清单');
 
-/* 2026-12-21：单位侧栏改成三页签（基础信息｜动作｜背包）后，宗门大殿的「法术清单」（单位动作块）在「动作」页 */
+/* 单位侧栏改成三页签（基础信息｜动作｜背包）后，宗门大殿的「法术清单」（单位动作块）在「动作」页 */
 const sectHost = mountDefault(cult, { selectedUnit: sect, unitTab: 'action' });
 const acts = () => sectHost.querySelectorAll('[data-act="unit-action"]').length;
 
@@ -339,7 +339,7 @@ check('没标 mustCast 的技能不在待放页（选中那个兵才看得到）
 check('选中那个兵之后，没标 mustCast 的技能照样在（只是不占默认页）', () => {
   const s = setupHeroes(1);
   const king = s.units.find((u) => u.type === 'dwarf-king')!;
-  /* 2026-12-21：选中单位时技能在「动作」页 */
+  /* 选中单位时技能在「动作」页 */
   const names = skillNames(mountDefault(s, { selectedUnit: king, unitTab: 'action' }));
   assert.ok(
     names.some((t) => t.includes('投斧')),

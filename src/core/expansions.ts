@@ -15,8 +15,8 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { isExpansionHidden } from './channel.ts';
-import type { Action, BoardId, City, GameState, ItemDef, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
 import type { ManualUnlocks } from './manual-lock.ts';
@@ -24,7 +24,7 @@ import type { MapStyleBuild, MapTerrainHooks } from './mapgen.ts';
 import type { TerrainDef } from './terrain-defs.ts';
 import { setTerrainOwnerLabel } from './terrain-defs.ts';
 import { registerTerrainDefs } from './terrain-defs.ts';
-import type { PlanetSpec } from './types.ts';
+import type { PlanetSpec, SpaceDef } from './types.ts';
 import type { 
   ResourceCost,
   ResourceDef
@@ -515,6 +515,70 @@ export interface SplashCtx {
   splash: number;
 }
 
+/**
+ * 「**外部纳入**」的上下文。
+ *
+ * 和 `onUnitSpawned` / `onRuleEnabled` 这些"本体事件"分开：这组钩子只回答一件事——
+ * **某样收容物（单位 / 物品 / 地形 / 能力 / 世界规则）从"外部"被带进这一局的那一刻**。
+ * 例：收容物「螺旋路」把一只未进场的收容物放出来。
+ *
+ * 口径（作者 2026-12-21）：
+ *   · 每次从**外部**进来都调（不是"这一局第一次"）；单位自己在场上复制/增殖/孵化**不算**——
+ *     那条路径上的生成入口要显式标 `source: 'internal'`（缺省就是 internal，见 `AbilityApi.spawn`）；
+ *   · 放哪、归谁、长什么样，由被纳入的**收容物自己**在这个时机决定；
+ *   · 释放方（如螺旋路）只需调用 `api.releaseIntoMatch(id, …)`。
+ */
+/**
+ * 「外部纳入」的**类别清单**（唯一出处，2026-12-25 收口）。
+ *
+ * 以前这个五选一联合类型（现在是六选一）在 `ability-hooks.ts` / `rules.ts` /
+ * `expansions.ts` / `spiral-road` 里各抄一份，加一类要改四处、容易漏。
+ * 现在**只在这里定义**：值 = `fireExternalEnter` 查哪张钩子表（见 `EXTERNAL_HOOK_OF_KIND`）。
+ * 加一类 = 这里加一行 + `EXTERNAL_HOOK_OF_KIND` 加一行 + `ExpansionHooks` 加一个钩子字段。
+ */
+export const EXTERNAL_KINDS = ['unit', 'item', 'terrain', 'ability', 'rule', 'space'] as const;
+
+/** 被外部带进这一局的收容物类别（unit / item / terrain / ability / rule / space） */
+export type ExternalKind = (typeof EXTERNAL_KINDS)[number];
+
+/**
+ * 类别 → `ExpansionHooks` 上那个钩子的字段名（「按类别找钩子」唯一的一张表）。
+ *
+ * 注：`ExpansionHooks` 的声明在本文件稍后；这里先写字符串字面量，`fireExternalEnter`
+ * 拿到的是字符串（不再 `as` 任何隐藏的联合类型——那正是以前分散的根源）。
+ * 加一类时这里不加一行 `fireExternalEnter` 会拿着缺的 key 去查一个不存在的钩子，
+ * 所以测试里有一条守着「EXTERNAL_KINDS 每一项 → 这张表里都有」。
+ */
+export const EXTERNAL_HOOK_OF_KIND: Record<ExternalKind, string> = {
+  unit: 'onUnitEnteredFromOutside',
+  item: 'onItemEnteredFromOutside',
+  terrain: 'onTerrainEnteredFromOutside',
+  ability: 'onAbilityEnteredFromOutside',
+  rule: 'onRuleEnteredFromOutside',
+  space: 'onSpaceEnteredFromOutside',
+};
+
+export interface ExternalEnterCtx {
+  state: GameState;
+  api: AbilityApi;
+  /** 被纳入的是哪一类 */
+  kind: ExternalKind;
+  /** 被纳入的 id（兵种 id / 物品 id / 地形 id / 能力 id / 规则 id / 空间 id） */
+  id: string;
+  /** 谁带进来的（一般 = 当前行动方；没有就 null） */
+  by?: PlayerId | null;
+  /** 落点建议（可空）：螺旋路放在自己旁边一格时给的是那一格 */
+  at?: { board?: BoardId; x: number; y: number };
+  /**
+   * 是哪条能力把这样收容物从外部带进来的（信息深度裁决用，2026-12-24 晚加）。
+   * 例：螺旋路触发 = 「螺旋路」能力（深度 10）；资料卷「翻阅」= 「资料卷持有者」（深度 42）；
+   * 「常态」= 「常态」能力（深度 101）。不传 = 深度 0。
+   * 收容物自己的落点声明（`placement-hooks.ts`）会把它继续传给 `api.spawn` / `api.changeTerrain` /
+   * `api.spawnItem` / `api.changeTerrain`，这样落点那一格上的现实稳定光环才能做裁决。
+   */
+  sourceAbility?: string;
+}
+
 export interface ExpansionHooks {
   /** 纯函数：修正伤害 */
   modifyDamage?: (c: DamageCtx) => number;
@@ -610,6 +674,8 @@ export interface ExpansionHooks {
     unit: Unit;
     amount: number;
     source?: Unit;
+    /** 这一下伤害的**来源名字** */
+    sourceName?: string;
     /**
      * 能力层的那套 api（扣血、击杀、写战报……）。
      *
@@ -670,6 +736,121 @@ export interface ExpansionHooks {
     amount: number;
     source?: Unit;
   }) => number;
+  /**
+   * 这一下「吞伤害」自己的**信息深度**（2026-12-22 用户定：锁血这类「吞伤害」也是减伤，
+   * 遇到「攻击不能减小伤害」要按信息深度裁决）。
+   *
+   * 按 `victim` 报（同一个包里蜡像锁血 100、瘦长锁血 1000，不能共用一个数）。
+   * 不写 = 0（最容易被压过）。
+   */
+  absorbDamageDepth?: (c: { state: GameState; victim: Unit }) => number;
+
+  /**
+   * **「即将掉血前」的减伤时机**。
+   *
+   * 在 `hurtUnit` 里、护盾 / 吸收都跑完之后、真正 `debitHealth` 之前问一次：
+   * 每个扩展返回「这一下**再减掉多少伤害**」（0 = 不减）。所有扩展问完之后按顺序累加，
+   * 但**每条都要先过「攻击不能减小伤害」的信息深度裁决**（见 `damageReduceGateInner`）：
+   * 攻方（`source`）带有「不许减小伤害」的能力（法棍 101）且深度 > 这条减伤的深度时，
+   * 这一条减伤整段不生效（伤害保持原值）。
+   *
+   * 为什么不是 `absorbDamage`：那个钩子语义是「吸收/吞掉」（锁血、护盾），
+   * 和「减 10 点」是两种东西——深度比较时要和「这条减伤」的深度比，
+   * 所以另开一条带深度伴随字段的钩子（`onBeforeLoseHpDepth`）。
+   *
+   * 只对**非损耗**伤害问（中毒、维护费、自损不触发）；返回减掉的点数。
+   *
+   * **内源损耗也会问**了（`attrition: true`）——
+   * 各扩展自己按 `sourceAbility` 的深度 / `attrition` 标志决定要不要拦（比如生物力场
+   * 37 > 腐烂 7 → 力场会去减腐烂的掉血，这是深度规则的预期结果）。
+   */
+  onBeforeLoseHp?: (c: {
+    state: GameState;
+    victim: Unit;
+    amount: number;
+    source?: Unit;
+    /** 这一下是不是「内源损耗」（中毒/腐烂/维护费…） */
+    attrition?: boolean;
+    /** 这一下从哪来（如腐烂 = 'possession-mask-rot'，深度比较用） */
+    sourceAbility?: string;
+    /** 这一下伤害的**来源名字**：单位名 / 技能名 / 状态名 / 地形名 / 能力名 / 物品名 / 场名 */
+    sourceName?: string;
+  }) => number;
+  /**
+   * `onBeforeLoseHp` 这条减伤自己的**信息深度**。
+   * 和 `absorbDamageDepth` 同一套：按 `victim` 报（同一个包里不同的被动可以不一样）。
+   * 不写 = 0。
+   */
+  onBeforeLoseHpDepth?: (c: { state: GameState; victim: Unit }) => number;
+
+  /**
+   * **「这一下影响到这名单位」的最终裁决**（信息深度裁决）。
+   *
+   * 和上面那些「某一类效果专用」的钩子不同：这是**统一的一道闸门**——引擎在
+   * 「对某个单位产生影响」的地方（伤害、状态、位移、心智、死亡…）问一遍：谁不允许
+   * 这个影响落在 `target` 身上（返回 `true` = **无效化**这次影响，不产生任何后果）。
+   *
+   * 判深度由扩展自己算（如「绝对排斥动力装甲」：深度 < 5000 且不是内生损耗 → 拒收）。
+   * 引擎只给时机。不写 = 没有这道闸门（行为不变）。
+   */
+  /**
+   * **这个单位此刻显示的名字**（名字篡改类收容物用，如「烤面包机」光环内/被同化的单位）。
+   * 返回非空字符串 = 用它当名字；返回空/不写 = 用兵种名。
+   * 读名字统一走 `rules.unitDisplayName(s, u)`（面板/侧栏/战报都用它）。
+   */
+  unitDisplayName?: (c: { state: GameState; unit: Unit }) => string | undefined;
+
+  rejectEffect?: (c: {
+    state: GameState;
+    /** 要被影响的那个单位 */
+    target: Unit;
+    /** 哪一类影响：伤害 / 状态 / 位移 / 心智 / 死亡 / 生成（生成前按格子裁决——2026-12-24）/ 生成物品（同上，2026-12-24 晚加） */
+    kind: 'damage' | 'status' | 'displace' | 'mind' | 'kill' | 'spawn' | 'item-spawn';
+    /** 施压方的那条能力（深度比较用；没有 = 深度 0） */
+    sourceAbility?: string;
+    /** 施压方那条能力的信息深度（没有 = 0）——已经替扩展查好，免得每个扩展自己查 */
+    sourceDepth: number;
+    source?: Unit;
+    /** 是不是内源损耗（中毒/腐烂这类：默认不拒收） */
+    attrition?: boolean;
+  }) => boolean;
+
+  /**
+   * **这次状态施加要不要跳过「兵种等级免疫」**（`isImmuneToStatus`）。
+   *
+   * 核心只给时机：`putStatusOn` 在「状态施加前裁决（`diffStatusEffect`）不表态」之后、
+   * 等级免疫之前问一遍；有扩展返回 `true` → **不调** `isImmuneToStatus`（直接往下贴）。
+   *
+   * 判定规则由扩展自己写（例如收容包：`sourceAbility` 指向一条 `infoDepth > 0` 的能力
+   * —— 收容物负面永远走信息深度裁决，不和 tier 比）。核心不认识「信息深度」。
+   */
+  classTierBypass?: (c: {
+    state: GameState;
+    target: Unit;
+    /** 要贴的状态（已注册 id） */
+    status: string;
+    /** 谁在施加（没有来源时为 undefined） */
+    source?: Unit;
+    /** 施加方那条能力的 id（没有时为 undefined） */
+    sourceAbility?: string;
+  }) => boolean;
+
+  /**
+   * `modifyDamage` 那条减伤（孽蜥「xx单位抗性」）的**信息深度**（抗性变成一条能力，
+   * 每次在信息深度裁决中被无效化 → 无限适应把这个能力的信息深度翻倍）。
+   *
+   * 按 `（attacker, defender）` 报：只有这一刀「不许减」时才会拿来和攻方深度比。
+   * 不写 = 0（最容易被压过）。
+   */
+  damageReduceDepth?: (c: { state: GameState; attacker: Unit; defender: Unit }) => number;
+
+  /**
+   * 这条减伤被「攻击不能减小伤害」**无效化**了（孽蜥「xx单位抗性」每次在信息深度
+   * 裁决中被无效化 → 无限适应把它的信息深度翻倍）。
+   *
+   * 由核心在 `computeDamage` 里调：攻方「不许减」生效、且守方的 `damageReduceDepth` 比它浅时。
+   */
+  damageReduceDenied?: (c: { state: GameState; attacker: Unit; defender: Unit }) => void;
 
   /**
    * 这一次伤害由谁来接。返回 `null` = 不转移（默认）。
@@ -745,6 +926,15 @@ export interface ExpansionHooks {
    * 没注册的扩展等于所有地形一样高。
    */
   terrainHeight?: (terrain: Terrain) => number;
+  /**
+   * 纯函数：**某个单位**的高度修正。
+   *
+   * 地形高度说的是"这块地多高"；这里说的是"这个单位比脚下地形高（或低）几层"——
+   * 给"单位自身的高度异常"用（如收容物「螺旋路」）。返回值叠在 `terrainHeightOf(脚下地形)` 上，
+   * 成为这个单位的真实高度（`unitHeightOf`）：步耗爬坡、射程高差、视线遮挡三处都读它。
+   * 不挂（或返回 0）= 单位高度 = 脚下地形高度，和今天完全一样。纯函数，面板、AI 试算都会调。
+   */
+  unitHeightAdjust?: (c: { state: GameState; unit: Unit; base: number }) => number;
   /** 纯函数：修正城市每回合回血量 */
   modifyCityRegen?: (c: CityRegenCtx) => number;
   /** 纯函数：修正升级时代的费用（返回 null 表示已封顶） */
@@ -752,12 +942,90 @@ export interface ExpansionHooks {
   /** 有副作用：单位被消灭之后 */
   onUnitKilled?: (c: KillCtx) => void;
   /**
+   * **拦截死亡**（2026-12-24 R4 / D4「死亡终结」用）：一个单位要走 `killUnit` 时问一遍——
+   * 返回 `true` 或 `{ block: true, depth? }` = **拦下这次死亡**（不删单位、不跑亡语、
+   * **不记击杀**、不掉落，`hp` 夹到 0）；返回 `false` / `undefined` = 照常死。
+   *
+   * `depth` 是**拦截方自己的能力深度**（死亡终结 = 66）——核心拿它去过统一裁决
+   * `rejectEffect`（`kind: 'kill'`）：被现实稳定光环（初始深度 90，可提升）覆盖的地方，
+   * 66 < 90 → 这次拦截被**无效化**，走正常死亡。**核心不认识这个数**（不再硬编码 66）。
+   * 不写 `depth` = 深度 0（现实稳定光环只挡 (0, 锚当前深度)，所以不会被光环无效化）。
+   *
+   * 建筑不由扩展拦（`killUnit` 里放行 `category === 'building'`）；城市本来就不走 `killUnit`。
+   */
+  interceptDeath?: (c: {
+    state: GameState;
+    victim: Unit;
+    killer?: Unit;
+    /** 凶手那条能力的 id（信息深度裁决用；不传 = 深度 0） */
+    killerAbility?: string;
+  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean };
+  /**
    * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
    * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
    * 定美术（雕像/蜡像的随机/沿用贴图）、打标记……
    * 传的是 `state` 与刚生成的 `unit`（拿得到它的坐标/主人/类型）。
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
+  /**
+   * 单位**走完一步之后**的收尾时机（`doMove` 在 `unit.moved = true` 旁边问一句）：
+   * 扩展返回 `false` → 把 `moved` 改回 `false`（这一回合还能再走）。
+   * 例：弹力球「神速」（移动力没消耗完 `moved` 不置 true）。
+   */
+  afterMove?: (c: { state: GameState; unit: Unit; fromX: number; fromY: number; toX: number; toY: number }) => boolean | void;
+  /**
+   * **单位走了一格**。
+   *
+   * `doMove` 把这一手 `movePath` 里的**每一格**按顺序发给扩展（`from → to` 坐标）：
+   * 不是只给起点和终点——收容物「螺旋路」要按"每一步"判顺时针/逆时针，还要判
+   * "路径（含落脚格）上有没有出现非螺旋路"。给了路径中间的格子，扩展才分得清
+   * "绕一圈回到原地"和"没动"。
+   *
+   * 有副作用（可以改局面，如改单位的高度修正）：放在 `onLeave` 之后、`onEnter` 之前，
+   * 此时 `unit.x/y` 已经改成了这一格的坐标。
+   */
+  onUnitStep?: (c: {
+    state: GameState;
+    unit: Unit;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    api: AbilityApi;
+  }) => void;
+  /* ── 外部纳入：某样收容物从"外部"被带进这一局的那一刻 ── */
+  /**
+   * 单位被**从外部**带进来（螺旋路放出来等）。自己增殖/复制/孵化出来的**不调**。
+   * 被纳入的收容物在这里自己决定"放哪、归谁"：自己找位置 `api.spawn(...,{source:'external'})`。
+   */
+  onUnitEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 物品被从外部带进来（掉到地球某一格）：自己挑位置写 `state.drops` 等 */
+  onItemEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /**
+   * **物品进了一个单位的背包**（进背包就自动戴上面具）。
+   *
+   * ⚠️ 后**已退役**：占据面具改由能力 `possession-mask-wearer` 的
+   * `onEquip` 钩子做（`items.addItem` 里 `fireItemEquip` → 能力钩子）。这个字段保留着、
+   * 不再有注册者/调用者——新代码请用 `AbilityHooks.onEquip`。
+   *
+   * 通知点在 `items.addItem` 末尾：任何把物品塞进 `u.items` 的路（拾取、上帝模式给物品、
+   * 开箱、`addItem`）都会走到。实现走零依赖注入口 `containment/common/item-added-hook.ts`
+   * （`items.ts` 不能反向 import 扩展——会成环），收容包在 `containment/index.ts` 底部登记。
+   * 注意：`item` 是刚塞进去的那一条（`u.items` 里的引用）。
+   */
+  onItemAdded?: (c: { state: GameState; unit: Unit; item: ItemInstance; api: AbilityApi }) => void;
+  /** 地形被从外部放进这一局（某格被改成它）：自己挑格子改地形 */
+  onTerrainEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 能力被从外部挂到某个单位身上（挑一个单位 `extraAbilities` 加 id） */
+  onAbilityEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /** 世界规则被从外部放进这一局（一般走 `api.setRuleOn`；这个钩子是"已经生效了"的通知） */
+  onRuleEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
+  /**
+   * 异空间（一张懒创建的新棋盘）被从外部带进这一局（`id` = 空间的 id）。
+   * 收容物自己在这里建图（`state.boards[id] = ...`），返回 true 认领这次纳入。
+   * 第一个用户：「曲速泡」（`containment/warp-bubble/`，2026-12-25）。
+   */
+  onSpaceEnteredFromOutside?: (c: ExternalEnterCtx) => boolean | void;
   /**
    * 有副作用：**真的造成了伤害**（主命中与每一下溅射各通知一次，反击不通知）。
    *
@@ -784,6 +1052,30 @@ export interface ExpansionHooks {
   onCityRazed?: (c: { state: GameState; city: City; prevOwner: PlayerId | null }) => void;
   /** 有副作用：某方回合开始时 */
   onTurnStart?: (c: TurnStartCtx) => void;
+  /**
+   * 有副作用：**某方的收入刚结算完**——就在 `doEndTurn` 的 `settleIncome` 之后、
+   * `recoverCities` 之前、`onTurnStart` 之前（2026-12-24 R4/D1「半衰期」用）。
+   *
+   * 和 `onTurnStart` 的差别只有一个：`onTurnStart` 是回合开始那一段的"批量口"，
+   * 而这里正好夹在"收入打进账本"和"其它回合开始的事"中间——想对**结算完之后的资源**
+   * 动手（比如减半）只能挂这里。
+   */
+  onIncomeSettled?: (c: TurnStartCtx) => void;
+  /**
+   * 有副作用：**一圈走完**（`doEndTurn` 里 `round` +1 的那一下，即轮回到本圈第一个席位的下一手）。
+   *
+   * 2026-12-24 R4 / D3「常态」用：一圈一次（不是每方各自回合开始）——计时、解除、每圈召唤 1 只。
+   * 传进来的 `round` 是走完这一圈后的新值。
+   */
+  onRoundEnd?: (c: { state: GameState; round: number; api: AbilityApi }) => void;
+  /**
+   * 有副作用：**一件「世界事件」发生了**（2026-12-24 R4 / D3「常态」用）。
+   *
+   * 核心自己知道哪儿是"时代升级"（`applyCityUpgrade`）和"新单位的种类刷新纪录"（`rejectSpawnGate` 之后
+   * 生成完成 / 回合开始扫一遍）——不让规则层去猜，核心在这些地方调一遍这个钩子。
+   * `kind: 'era'` = 有主的城升了时代；`kind: 'kinds'` = 某方单位种类数超过历史最高。
+   */
+  onWorldEvent?: (c: { state: GameState; kind: 'era' | 'kinds'; player?: PlayerId }) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
   /** 有副作用：开局时改初始状态 */
@@ -952,6 +1244,12 @@ export interface ExpansionHooks {
      */
     board?: BoardId;
     viewer?: PlayerId;
+    /**
+     * 看这一格的人是不是「看全图」（上帝模式全图视野 / 旁观席位）——
+     * 有些隐藏信息只给看得全的人看（如曲速泡的传送点），普通玩家不显示。
+     * 不传 = false。
+     */
+    omniscient?: boolean;
   }) => string[];
 
   /**
@@ -1086,6 +1384,25 @@ export interface ExpansionHooks {
     unit: Pick<Unit, 'type' | 'x' | 'y'> & { board?: Unit['board'] };
     viewer: PlayerId;
   }) => boolean;
+
+  /**
+   * 视图伪装：**这一格在某个视角下"看起来是什么地形"**。
+   *
+   * 返回一个 `Terrain` = 用这个地形**替换**下发的格子（真身不变，规则照旧按真身算）；
+   * 返回 `undefined`（或不挂这个钩子）= 照原样下发。
+   *
+   * 第一个用户：螺旋路的「反侦察」——玩家 / AI 看到的是平原，只有**上帝关雾的全图视角**
+   * （`reveal === true`）才看到真身。`playerView` 在 `reveal === false` 时问它。
+   * **只改"看到的地形"**，不改 `tile.terrain`：AI/移动/可见性读的仍是真地形。
+   */
+  hideTerrain?: (c: {
+    state: GameState;
+    board: BoardId;
+    x: number;
+    y: number;
+    terrain: Terrain;
+    viewer: PlayerId;
+  }) => Terrain | undefined;
 }
 
 /** `unitActions` 返回的按钮。文案由扩展给，样式由界面统一。 */
@@ -1702,6 +2019,15 @@ export interface Expansion {
    *   · 保存进存档的是造好的图本身（`s.boards[id]`），所以读档不依赖扩展还在不在。
    */
   planets?: readonly PlanetSpec[];
+  /**
+   * 这个扩展带来的**异空间**（2026-12-25，异空间类收容物）——一张懒创建的新棋盘。
+   *
+   * 和 `planets` 的区别：星球是"开局就该有"的声明；异空间是**收容物**，
+   * **建出来才算进场**（不占开局、不上星图、没建之前地图列表里没有它）。
+   * 声明只告诉核心"我有一张这样的图、它叫什么"；图由收容物自己的
+   * `onSpaceEnteredFromOutside` 钩子（或关卡）建出来。
+   */
+  spaces?: readonly SpaceDef[];
   mapTerrain?: MapTerrainHooks;
   /**
    * 这个扩展带来的地貌风格（开局界面"地貌"一栏的额外选项）。
@@ -2370,11 +2696,10 @@ const MERGED_INTO: Readonly<Record<string, string>> = {
  * 去重是必须的：老配置里可能同时有 naval-fleet 和 naval-modern，两个都会变成 naval，
  * 不去重就会在数组里出现两次，进而让"按注册顺序排好"的那份 config 出现重复项。
  *
- * 子条目写法（2026-12-20 R2 / C 步）：包 id 在时子条目被吞掉（本文档的规矩）——
- *   · `['tactics']` → 整包；
- *   · `['tactics', 'bloodbath', 'turn-order-comp']` → 归一成 `['tactics']`；
+ * 2026-12-24：包 id 和子条目 id 可以并存（包 id 在不再吞掉子条目）——
+ *   · `['tactics']` → 包本体；
+ *   · `['tactics', 'bloodbath']` → 包本体 + 血战（归一化不再把血战吞掉）；
  *   · `['bloodbath']` → 只开那一条。
- * 「包 + 同包只勾几条」的含义由 `resolveExpansionSelection` 还原（它不过这里）。
  */
 export function normalizeExpansionIds(ids: readonly string[]): string[] {
   const out: string[] = [];
@@ -2383,18 +2708,7 @@ export function normalizeExpansionIds(ids: readonly string[]): string[] {
     if (!next) continue; // 并进引擎、没有去处（如 height-terrain）：静默丢掉
     if (!out.includes(next)) out.push(next);
   }
-  /*
-   * 包 id 与它的子条目 id 的写法（用户 2026-12-20 定）：包 id 在时，子条目被包 id 吞掉。
-   * 只写包 id → 整包全开；只写子条目 id → 只开那几条。
-   * （「包 + 同包只勾几条」的写法存在 `state.config.expansionIds` 里，由
-   *  `resolveExpansionSelection` 按「包 + 写出来的子条目」还原，不走这里。）
-   */
-  const packIds = new Set(out.filter((id) => expansionById(id)));
-  return out.filter((id) => {
-    if (packIds.has(id)) return true;
-    const owner = subRuleOwnerOf(id);
-    return !owner || !packIds.has(owner.id);
-  });
+  return out;
 }
 
 /**
@@ -2412,24 +2726,22 @@ export function aliasExpansionIds(ids: readonly string[]): string[] {
 }
 
 /**
- * 把 `config.expansionIds` 的写法解成「这一局实际要开的 id」（2026-12-20 R2 / C 步）。
+ * 把 `config.expansionIds` 的写法解成「这一局实际要开的 id」（2026-12-24 改语义）。
  *
- * 归一化（`normalizeExpansionIds`）的规矩是「包 id 在就吞掉同包子条目」；
- * 但默认配置是用户定的 (b)：`['tactics', 'bloodbath', 'turn-order-comp']` =
- * 「整包里只勾血战和先后手补偿这两条」。同一个包 id 既可能表示整包、也可能表示
- * 「包里只勾了几条」，只能靠**同包子条目有没有被写出来**区分：
- *   · 包 id 在、同包**一条子条目都没写** → 整包全部子条目；
- *   · 包 id 在、同包写了几条、没写全 → 只有写出来的那几条（包本身不生效）；
- *   · 包 id 在、同包写全了 → 包本身（归一化会把子条目收掉）；
- *   · 只写子条目 id → 只那几条。
+ * **选包不等于自动把所有子条目都开**（用户 2026-12-24 定）：
+ *   · 包 id 在 → **包本体**（它自己的兵种 / 钩子 / 规则）开，**子条目一个都不带**；
+ *   · 子条目 id 写出来 → 那一条才算开（不管包 id 在不在）；
+ *   · 想开某个包里的子条目，就写「包 id + 子条目 id」，例如 `['containment', 'halving']`。
+ * 这是 2026-12-20 那套「不写子条目 = 整包全带 / 包+部分子条目 = 只那几条」的反转：
+ * 以前「开包」和「开子条目」是一件事的两种写法，现在拆成两件独立的事。
  * **顺序按输入顺序**（同包勾出来的子条目按包内顺序）：`enabledExpansionIds` 判冲突
  * 时是「先勾的赢」，丢顺序就判错了；钩子顺序由调用方（setup / 面板）负责排。
  * 未知 id 原样留在末尾。
  */
 export function resolveExpansionSelection(ids: readonly string[]): string[] {
   /*
-   * 这里**不能**先过 `normalizeExpansionIds`——它会把「包 id + 同包子条目」里
-   * 的子条目全吞掉，就分不清「整包」和「包里只勾了几条」了。所以先自己过别名表。
+   * 这里**不能**先过 `normalizeExpansionIds`——它会把「包 id + 同包子条目」里的
+   * 子条目全吞掉（2026-12-24 改：现在它不吞了，但这里仍自己过别名表，保持顺序与去重口径一致）。
    */
   const raw: string[] = [];
   for (const id of ids) {
@@ -2437,41 +2749,22 @@ export function resolveExpansionSelection(ids: readonly string[]): string[] {
     if (!next) continue;
     if (!raw.includes(next)) raw.push(next);
   }
-  const packIds = new Set(raw);
-  const partial = new Map<string, string[]>();
-  for (const id of raw) {
-    const owner = subRuleOwnerOf(id);
-    if (!owner || !packIds.has(owner.id)) continue;
-    const list = partial.get(owner.id) ?? [];
-    list.push(id);
-    partial.set(owner.id, list);
-  }
   const out: string[] = [];
-  /* 部分勾选时，同包子条目已经在包那一遍按包内顺序推过了；循环遇到它们不能再推第二遍 */
-  const emittedSub = new Set<string>();
+  /* 同包的子条目在包那一遍按包内顺序放过了；原文里再出现也不能推第二遍 */
   for (const id of raw) {
     const pack = expansionById(id);
     if (pack) {
-      const picked = partial.get(pack.id);
-      const subs = pack.subRules ?? [];
-      if (picked && picked.length > 0 && picked.length < subs.length) {
+      out.push(pack.id);
+      const pickedSet = new Set(raw.filter((x) => subRuleOwnerOf(x)?.id === pack.id));
+      if (pickedSet.size > 0) {
         /* 同包写出来的子条目按包内顺序放（同一个包内钩子顺序不该随勾选先后漂） */
-        const pickedSet = new Set(picked);
-        for (const r of subs) {
-          if (pickedSet.has(r.id)) {
-            out.push(r.id);
-            emittedSub.add(r.id);
-          }
-        }
-      } else {
-        out.push(pack.id);
-        /* 「包 + 写全子条目」= 整包：同包子条目在包那一遍已经全开了，原文里再出现也不能重复 */
-        for (const r of subs) emittedSub.add(r.id);
+        for (const r of pack.subRules ?? []) if (pickedSet.has(r.id)) out.push(r.id);
       }
       continue;
     }
     if (subRuleOwnerOf(id)) {
-      if (emittedSub.has(id)) continue;
+      /* 已经跟着包那一遍推出来了（包 id 在原文里、排在前或后都算） */
+      if (out.includes(id)) continue;
       out.push(id); // 子条目单独开：就在它原来的位置
       continue;
     }
@@ -2542,12 +2835,11 @@ export function ruleOn(state: GameState, id: string): boolean {
 
 /**
  * 同上的「纯 id 数组」版（没有 GameState 的场景：规则书、脚本、面板）。
- * 口径与 `ruleOn(state, id)` 一致：包整开 → 它的子条目也算开；「包 + 只勾几条」→ 只算那几条。
+ * 口径与 `ruleOn(state, id)` 一致：包本体开 → 只有包本体算开；子条目要写出来才算开（2026-12-24）。
  */
 export function ruleOnIds(ids: readonly string[], id: string): boolean {
   const canon = MERGED_INTO[id] ?? id;
   if (enabledExpansionIds(ids).has(canon)) return true;
-  /* 让上面的规则展开成子条目（与 activeExpansions 同一套口径）：整包开时子条目也算开 */
   return enabledSubRuleIds(ids).has(canon);
 }
 
@@ -2656,8 +2948,8 @@ export function activeExpansions(state: GameState): Expansion[] {
   // 先过别名表：老存档里写的是合并前的 id，不迁移的话这里会一个包都取不到，
   // 表现就是"读档之后所有扩展规则突然都不生效了"
   /*
-   * 2026-12-20 R2 / C 步：`resolveExpansionSelection` 先分清「整包」和
-   * 「包 + 同包只勾了几条」（默认配置就是后者），再走 enabledExpansionIds 判前置/冲突。
+   * 2026-12-24：`resolveExpansionSelection` 把「包 id」和「子条目 id」当成两件独立的事
+   * （包开只带包本体，子条目要写出来才开），再走 enabledExpansionIds 判前置/冲突。
    */
   const selected = resolveExpansionSelection(raw);
   const key = selected.join('|');
@@ -2672,13 +2964,8 @@ export function activeExpansions(state: GameState): Expansion[] {
     if (!on.has(id)) continue;
     const e = expansionById(id);
     if (e) {
-      /*
-       * 包 id 出现＝包内所有子条目都算开（用户 2026-12-20 定）：包本身先推，
-       * 再把它的每条子条目按包内顺序推上来——调用方对 `activeExpansions` 循环
-       * `e.hooks.xxx` 时，子条目的钩子天然跟着参与，零改动。
-       */
+      /* 包 id 出现＝包本体（它自己的兵种/钩子/规则），不自动带出子条目（2026-12-24 用户定） */
       out.push(e);
-      if (e.subRules) for (const r of e.subRules) out.push(r);
       continue;
     }
     /* 子条目（2026-12-20 R2 / A 步）：它和包同形状，直接当一条规则进数组 */
@@ -2708,9 +2995,8 @@ export function enabledExpansionIds(ids: readonly string[]): Set<string> {
   // 同样是先迁移再判前置：`requires` 里写的都是新 id，
   // 老配置带着旧 id 进来时若不迁移，"前置没满足"会把整个包剔掉
   /*
-   * 2026-12-20 R2 / C 步：先经 `resolveExpansionSelection` 分清「整包」和
-   * 「包 + 同包只勾了几条」——后者只把那几条子条目算开（包本身不算，否则
-   * 面板/UI 会以为 12 条都开）。
+   * 2026-12-24：`resolveExpansionSelection` 把「包 id」和「子条目 id」当成两件独立的事——
+   * 包本体在 + 写出来的那几条子条目，不在同一个包里的子条目一个都不带。
    */
   const order = resolveExpansionSelection(ids).filter((id) => !!expansionById(id) || !!subRuleOwnerOf(id));
   /* 不认识的 id 不算生效（和改前一致：面板/存档里可能带着本机没有的规则，规则层不认） */
@@ -2749,23 +3035,16 @@ export function enabledExpansionIds(ids: readonly string[]): Set<string> {
 }
 
 /**
- * 只取「子条目」的开关集合（2026-12-20 R2 / C 步）：这份扩展 id 里，
- * 哪些**子条目**算开。
+ * 只取「子条目」的开关集合：这份扩展 id 里，哪些**子条目**算开。
  *
- * - 包 id 在、同包没有子条目写出来 → 整包，全部子条目算开；
- * - 包 id + 同包部分子条目 id → 只把那几条写成子条目（包本身不算开）；
- * - 子条目 id 单独写 → 只算它。
- * 给「包带子条目的资源/地貌/时代」这类查询用（以前只认包 id 的 `expansionById` 看不到部分子条目）。
+ * 2026-12-24 改语义：**包 id 本身不带任何子条目**，要开哪几条子条目就把它们的 id 写出来
+ * （`['containment', 'halving']` 这种「包 + 子条目」写法）；只写子条目 id 也一样。
+ * 给「包带子条目的资源/地貌/时代」这类查询用。
  */
 export function enabledSubRuleIds(ids: readonly string[]): Set<string> {
   const out = new Set<string>();
   for (const id of enabledExpansionIds(ids)) {
-    const pack = expansionById(id);
-    if (pack) {
-      for (const r of pack.subRules ?? []) out.add(r.id);
-      continue;
-    }
-    if (subRuleOwnerOf(id)) out.add(id);
+    if (!expansionById(id) && subRuleOwnerOf(id)) out.add(id);
   }
   return out;
 }
@@ -2817,8 +3096,8 @@ export function lockedEraPacks(ids: readonly string[]): string[] {
 /** 建局、开局面板和关卡卡片共用。包级前置与单个兵种的 requiresPack 都要满足。 */
 export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTypeDef> {
   /*
-   * 2026-12-20 R2 / C 步：先解出「这一局实际开哪些」（包整开 / 包+只勾几条 / 子条目单独开），
-   * 再按 enabledExpansionIds 判前置。包整开时子条目的兵也收，部分勾选时只收勾了的那几条。
+   * 2026-12-24：先解出「这一局实际开哪些」（包本体 + 写出来的子条目），
+   * 再按 enabledExpansionIds 判前置。包开只收包自己的兵；子条目要写出来才收。
    */
   const selected = resolveExpansionSelection(expansionIds);
   const live = enabledExpansionIds(selected);
@@ -2834,7 +3113,6 @@ export function expansionUnitsFor(expansionIds: string[]): Record<string, UnitTy
     const p = expansionById(id);
     if (p) {
       addUnits(p);
-      for (const r of p.subRules ?? []) addUnits(r);
       continue;
     }
     addUnits(subRuleOwnerOf(id)?.subRules?.find((r) => r.id === id));

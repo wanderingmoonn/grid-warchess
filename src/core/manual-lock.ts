@@ -89,15 +89,19 @@ export interface ManualUnlocks {
 }
 
 /**
- * 全套解锁表里「词条」这一类的汇总（2026-12-21：百科也要按同一张表涂黑）。
+ * 全套解锁表里「词条」这一类的汇总。
  * 词条键就是 `ab-<能力 id>`（见 CONTAINMENT_TERM_GATES 的注释）。
  * 哪个包有锁就并进来——核心只认「键 → 条件」，不认识收容物。
  */
 export function allManualTermGates(): Readonly<Record<string, ManualGate>> {
   const out: Record<string, ManualGate> = {};
   for (const e of EXPANSIONS) {
-    const t = e.manualUnlocks?.terms;
-    if (t) Object.assign(out, t);
+    /* 2026-12-24 R4 / D 步：子条目（`subRules`，世界规则型收容物）也可能带
+     * `manualUnlocks`（如它带来的兵种/词条要涂黑）——包这一层之后跟进它的每条子条目。 */
+    for (const r of [e, ...(e.subRules ?? [])]) {
+      const t = r.manualUnlocks?.terms;
+      if (t) Object.assign(out, t);
+    }
   }
   return out;
 }
@@ -106,8 +110,10 @@ export function allManualTermGates(): Readonly<Record<string, ManualGate>> {
 export function allManualUnitGates(): Readonly<Record<string, Readonly<Record<string, ManualGate>>>> {
   const out: Record<string, Readonly<Record<string, ManualGate>>> = {};
   for (const e of EXPANSIONS) {
-    const u = e.manualUnlocks?.units;
-    if (u) Object.assign(out, u);
+    for (const r of [e, ...(e.subRules ?? [])]) {
+      const u = r.manualUnlocks?.units;
+      if (u) Object.assign(out, u);
+    }
   }
   return out;
 }

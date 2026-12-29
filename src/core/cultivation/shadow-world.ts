@@ -54,7 +54,7 @@ export function ensureShadowWorld(s: GameState): BoardId {
     ...(s.boards ?? {}),
     [SHADOW_BOARD]: {
       id: SHADOW_BOARD,
-      kind: 'shadow',
+      kind: 'space',
       name: '世界阴面',
       w: earthW(s),
       h: earthH(s),

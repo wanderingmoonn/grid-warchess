@@ -175,7 +175,7 @@ export const ARTIFACT_COMMON_ABILITIES = [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID] a
 //
 // 用户口径：法器"放出来是单位、收进去是 item"——在地上/场上它是那个兵种单位；
 // 贴近修士时可像拾取物品一样捡进修士的「识海」（`sea` 槽）。物品形态本身
-// 不生效（`activate:'passive'` 但无 grantsAbility？ 不：识海里也是带在身上的
+// 不生效（`activate:'passive'` 但没有能力授予；识海里也是带在身上的
 // 器物，不占格、不能行动）。收进识海后原单位删掉；放出来在修士旁边生成。
 export interface ArtifactItemDef extends ItemDef {
   unitForm: { type: string; onRelease: 'unit' | 'drop' };

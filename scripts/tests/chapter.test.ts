@@ -1500,7 +1500,7 @@ export function run() {
           title: '速胜',
           desc: '8 步内取胜',
           modifier: { playerGoldPct: 50, forceFog: true },
-          check: { kind: 'maxTurns', max: 8 },
+          check: { kind: 'maxRounds', max: 8 },
         },
         {
           id: 'c-noloss',
@@ -1534,8 +1534,10 @@ export function run() {
     const upRes = applyAction(hard, { type: 'UPGRADE', cityId: myCity.id });
     assert.equal(upRes.ok, false, 'forbidUpgrade 开启时升级时代应被拒绝');
 
-    // 模拟第 6 步胜利且阵亡 1 个单位：c-fast 和 c-noup 通过，c-noloss 失败
-    hard.turn = 6;
+    // 模拟第 6 轮胜利且阵亡 1 个单位：c-fast 和 c-noup 通过，c-noloss 失败
+    // （限时按轮判，2026-12-27：turn 是行动次数，round 才是轮）
+    hard.turn = 12;
+    hard.round = 6;
     hard.lossTally = { A: 1 };
     hard.winner = 'A';
     const evals = evaluateChallenges(hard, 'A');

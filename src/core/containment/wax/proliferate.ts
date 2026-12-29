@@ -2,7 +2,7 @@
  * 增殖蜡像 · 「增殖」（S1，2026-12-17）：每只蜡像每 3 个**自己方回合**在相邻的一个
  * 空格里复制一只满血的自己。
  *
- * 口径（作者 2026-12-17）：
+ * 口径（作者口径）：
  *   · **每只各自计数**（管的是 "这只蜡像的计数"，不是整族共享）；
  *   · 满 3 → 在自己**相邻 4 格**里找能站的格子（`api.canStandAt`）→ `api.spawn` 一只
  *     同兵种、同主人、满血的蜡像（新蜡像从 0 开始计）；4 格都没空位 → 这次不复制（不报错）；
@@ -50,7 +50,7 @@ export function settleWaxProliferate(c: TurnStartCtx): void {
       const spawned = state.units[state.units.length - 1];
       // 增殖：新蜡像沿用父母的美术贴图（2026-12-17）
       if (spawned) assignWaxArt(state, spawned, { mode: 'clone', parent: w });
-      api.pushLog(state, w.owner, '增殖蜡像裂开一半——旁边多出了一只一模一样的蜡像。');
+      api.pushLog(state, w.owner, '增殖蜡像开始复制。');
     }
     setCounter(w, 0);
   }

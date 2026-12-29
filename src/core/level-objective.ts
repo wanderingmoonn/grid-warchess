@@ -22,13 +22,6 @@ export function openingObjective(level?: LevelDef | null, me: PlayerId = 'A'): s
   if ((level.id === 'level:main-ford' || level.guide === 'crossing') &&
       !level.onlyGoals && goal.kind === 'keepTarget' && goal.unitType === 'archer')
     return FORD_OBJECTIVE;
-  if (goal.kind === 'waxBelow' && level.id === 'level:containment-02-wax') {
-    const handover = level.events?.find(e => e.do.some(a => a.kind === 'aiControl' && a.seat === me));
-    const control = handover?.do.find(a => a.kind === 'aiControl' && a.seat === me);
-    if (handover && 'kind' in handover.when && handover.when.kind === 'turn' && control?.kind === 'aiControl') {
-      return `你指挥 ${Math.ceil(handover.when.at / 2)} 轮，电脑值守 ${control.turns} 轮。此后蜡像少于 ${goal.max} 只时获胜`;
-    }
-  }
 }
 
 /** 破城、进城和重建是独立动作。中立废墟保留 originOwner。 */

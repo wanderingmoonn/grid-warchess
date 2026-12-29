@@ -288,7 +288,7 @@ console.log('\n[5] 战斗屏的技能栏');
   check(!!heroRow, '我军清单里有英雄');
   click(heroRow ?? null);
   await wait(10);
-  /* 2026-12-21：单位侧栏改成「基础信息｜动作｜背包」三页后，技能在「动作」页 */
+  /* 单位侧栏改成「基础信息｜动作｜背包」三页后，技能在「动作」页 */
   click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
   await wait(10);
   const btns = [...host.querySelectorAll<HTMLButtonElement>('[data-act="hero-skill"]')];
@@ -549,7 +549,7 @@ console.log('\n[6d] 不可撤回技能清空已保存的行动');
     click(tile(destination % battle.w, Math.floor(destination / battle.w)));
     check(!undo.disabled && stones() === '20', '施法前普通移动可以撤回');
     click(host.querySelector(`.unit[data-id="${formation.id}"]`));
-    /* 2026-12-21：单位侧栏改成三页签后，技能按钮在「动作」页 */
+    /* 单位侧栏改成三页签后，技能按钮在「动作」页 */
     click(host.querySelector<HTMLElement>('[data-act="unit-tab"][data-tab="action"]'));
     click(host.querySelector('[data-skill="teleport-swap"]'));
     click(tile(formation.x, 0));

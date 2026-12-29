@@ -29,7 +29,7 @@ export interface SlotView {
   lastEvent?: string;
   /** 这个槽挂着的房间号（有的话显示一个徽章） */
   roomCode: string | null;
-  /** 当前对局就在这一槽 */
+  /** 当前对局就在这一槽（0 号自动存档 = 永远是当前这一局；「存入当前」按钮靠它隐藏） */
   current: boolean;
   /** 玩家给这个槽起的名字（空串 = 没起名，读屏与标题退回「槽 N + 自动摘要」） */
   name?: string;
@@ -118,7 +118,6 @@ export function openSaveSlotsPanel(
     if (copiedTimer !== undefined) clearTimeout(copiedTimer);
     doc.removeEventListener('keydown', onKey);
     // 先通知宿主（onClose）再摘掉遮罩：宿主里那句「是否还在首页」的判断要看遮罩已不在
-    // （2026-12-21：以前先 mask.remove 后 onChanged，导致 onChanged 误判「面板还开着」不刷新首页）
     mask.remove();
     if (changed) opts.onChanged?.();
     opts.onClose?.();
@@ -141,12 +140,12 @@ export function openSaveSlotsPanel(
           ? `${label}${shown}<span class="slot-line">${escapeHtml(s.line)}</span>`
           : `${label}${shown}<span class="slot-line slot-empty">空</span>`;
         const isCopied = copiedSlot === s.n && !isImporting;
+        /* 2026-12-29 用户：不要「正在打」这类标识——这里只留房间徽章。 */
         const badges = [
-          s.current ? '<span class="slot-badge slot-badge-cur">正在打</span>' : '',
           s.roomCode ? `<span class="slot-badge slot-badge-room">房间 ${escapeHtml(s.roomCode)}</span>` : '',
         ].join('');
         return `
-          <section class="slot-row${s.current ? ' is-current' : ''}${s.present ? '' : ' is-empty'}" data-slot="${s.n}">
+          <section class="slot-row${s.present ? '' : ' is-empty'}" data-slot="${s.n}">
             <div class="slot-num" aria-hidden="true">${num}</div>
             <div class="slot-main">
               <div class="slot-title">${title}${badges}</div>
@@ -260,6 +259,8 @@ export function openSaveSlotsPanel(
     importing = null;
     importText = '';
     message = `已导入到槽 ${res.into ?? n}`;
+    /* 导入成功后要重读槽列表（刚写进的槽现在有对局、会出现「继续」按钮） */
+    if (opts.refreshSlots) slotViews = opts.refreshSlots();
     paint();
   };
 

@@ -25,6 +25,7 @@
  *    负：牧民死亡 / 全灭（cityless）。
  */
 import type { LevelDef } from '../core/level.ts';
+import { winByTurn } from '../core/level-challenges.ts';
 
 /** 撤离区：最东一列（x=17 整列） */
 export const EVAC_ZONE = { x0: 17, y0: 0, x1: 17, y1: 7 } as const;
@@ -49,7 +50,7 @@ export const containment01Evac: LevelDef = {
   id: 'level:containment-01-evac',
   version: 1,
   name: '撤离',
-  brief: '横穿地图。把牧民送到最东一列。中间的雕像会盯着你们——用它看不见的地方走。',
+  brief: '横穿地图。把牧民送到最东一列。不要丢失雕像的视野。',
   map: {
     id: 'levelmap:containment-01-evac',
     name: '撤离',
@@ -76,5 +77,38 @@ export const containment01Evac: LevelDef = {
     B: [{ type: 'statue', x: 9, y: 3, aiProfile: 'statue-stalk', aiAutonomy: 1 }],
   },
   goals: [{ kind: 'escort', seat: 'A', zone: EVAC_ZONE, unitType: 'herder', label: '牧民' }],
-  challenges: [],
+  /*
+   * 困难三星（2026-12-27 用户定）：
+   *   ① 速战速决：7 轮内把牧民送进撤离区；
+   *   ② 零损通关：我方没有任何单位阵亡（意思和"速战速决"完全一样）；
+   *   ③ 敌情不明（玩家看到的名字）：在原雕像东北方向的高原后面再放一尊雕像——
+   *      (14,4) 是 `^`（高原，高 2，挡视线），第二尊放它东侧 (15,4)：
+   *      站在西边的兵看不见山后那尊，它也不在山前那尊的视线上，得绕过去。
+   *      两尊都用和原雕像一样的 `statue-stalk` 单兵 AI。
+   *      名字只写"敌人比看上去多"，不把"山后藏像"直接剧透（2026-12-27 用户）。
+   */
+  challenges: [
+    {
+      id: 'evac-fast',
+      title: '速战速决',
+      ...winByTurn(10, '把牧民送进撤离区'),
+    },
+    {
+      id: 'evac-zero-loss',
+      title: '零损通关',
+      desc: '通关时我方没有任何单位阵亡',
+      check: { kind: 'maxLosses', max: 0 },
+    },
+    {
+      id: 'evac-second-statue',
+      title: '敌情不明',
+      desc: '敌人比看上去多',
+      modifier: {
+        extraEnemyUnits: [
+          { type: 'statue', x: 12, y: 0, aiProfile: 'statue-stalk', aiAutonomy: 1 },
+        ],
+      },
+      check: { kind: 'clearWithModifier' },
+    },
+  ],
 };

@@ -40,6 +40,8 @@ import { boardIdOf } from './board.ts';
 import { registerStatus, claimStatuses } from './statuses.ts';
 import { sameTeam } from './query.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from './expansions.ts';
+import { applyMindActionFor } from './containment/common/mind-action-hook.ts';
+import { mindPullAllowedFor, registerMindPullSource } from './containment/common/mind-pull.ts';
 
 export const EMPEROR = 'corpse-emperor';
 export const SLUMBER = 'slumber-site';
@@ -2757,6 +2759,27 @@ const CRAFT_MAX = 2;
 const CRAFT_ORDER = [BRONZE_GUARD, SHADOW_GUARD, HORN_GUARD];
 /** 「勾魂」的作用半径（"较大"） */
 const SOUL_RADIUS = 6;
+
+/** 勾魂的信息深度：能力没写深度 = 0（比所有别的收容物心智动作浅） */
+const SOUL_HOOK_DEPTH = 0;
+
+/**
+ * 「勾魂」这一拍想抢的单位（供心智竞争裁决用）：
+ * 当前行动方、距某个勾魂使 ≤ 半径（`SOUL_RADIUS`）的单位。
+ */
+export function soulHookTargetsOf(state: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
+  const out: Array<{ unitId: string; depth: number }> = [];
+  const hookers = state.units.filter((h) => h.hp > 0 && apiHasSoulHook(state, h));
+  if (hookers.length === 0) return out;
+  for (const u of state.units) {
+    if (u.owner !== player || u.hp <= 0) continue;
+    for (const h of hookers) {
+      if (h.id === u.id) continue;
+      if (Math.abs(h.x - u.x) + Math.abs(h.y - u.y) <= SOUL_RADIUS) { out.push({ unitId: u.id, depth: SOUL_HOOK_DEPTH }); break; }
+    }
+  }
+  return out;
+}
 /** 「增生光环」的作用半径 */
 const AURA_RADIUS = 3;
 /** 一次最多治疗多少（"有数值上限"） */
@@ -2843,59 +2866,64 @@ const SHADOW_STALK: AbilityDef = {
 };
 
 /**
- * 「勾魂」：大半径内，任何单位在**自己的回合末**只要还有余力，就会被拽向暗影深处。
+ * 「勾魂」：
+ *   · 方向相反：恐惧光环把人**推离**海鳗，勾魂把人**拉向**暗影最深处（勾魂使的暗影领域）；
+ *   · 时机同理：**被拉的单位在自己的回合开始时被拉**（不再挂在回合末）；
+ *   · 方式同恐惧光环：走 **`applyAction(MOVE)` 的完整流程**（踩雷/反应射击/进废墟/onUnitStep…）；
+ *     先过心灵坚壁，空间抗性不挡；不影响攻击和反击（`acted` 不置，`moved` 变真）。
  *
- * 不分敌我——这是它最麻烦的地方：你站在它附近，自己的兵也会被拖走。
- * "还有余力"按 `moved` 算（这回合没挪过 = 还有移动力）。
+ * 旧口径（回合末、瞬移、只拉「没动过」的单位）已删。
  */
 const SOUL_HOOK: AbilityDef = {
   id: 'soul-hook',
   name: '勾魂',
-  summary: `${SOUL_RADIUS} 格内，任何单位在自己回合结束时若还没移动过，会被拉向暗影最深处。`,
+  summary: `${SOUL_RADIUS} 格内，任何单位在它自己的回合开始时会被拉向暗影最深处。`,
   group: 'support',
+  /*
+   * 效果作用于「在光环内的任何单位」，不是挂这条能力的本体自己：
+   * 2026-12-22 起挂在扩展级 `onTurnStart`（`pullOne`，见 DARK_TURMOIL.hooks：
+   * 行动方自己的每个单位、在它回合开始时各施一次）。这里只做词条声明。
+   */
 };
 
 /**
- * 「勾魂」的实际效果：把刚结束回合那一方**还没动过**的单位，往暗影最深处挪。
- *
- * 为什么写在扩展层而不是词条自己身上：它要影响**别的单位**（包括敌人），
- * 而能力钩子只会在"挂着这条能力的那个兵"身上跑。所以词条只声明存在，
- * 真正拉人由这里统一做。
+ * 勾魂的「拉」：对**一个单位**施展——若它在勾魂使 `SOUL_RADIUS` 内，就往暗影最深处
+ * 走 `applyAction(MOVE)`。2026-12-22 起挂在「这个单位自己的回合开始」（`SOUL_HOOK` 的
+ * `onTurnStart`）；每个单位只施一次，所以下面的循环循环里的 `player` 参数现在只是兼容。
  */
-function pullSouls(state: GameState, player: PlayerId, api: AbilityApi): void {
-  const hookers = state.units.filter((u) => u.hp > 0 && api.hasAbility(state, u, 'soul-hook'));
-  if (hookers.length === 0) return;
-  for (const u of state.units) {
-    if (u.owner !== player || u.hp <= 0 || u.moved) continue;
-    if (!hookers.some((h) => Math.abs(h.x - u.x) + Math.abs(h.y - u.y) <= SOUL_RADIUS && h.id !== u.id)) continue;
-    const deep = deepestShadow(state, u);
-    if (!deep) continue;
-    const steps = state.unitTypes[u.type]?.move ?? 1;
-    let moved = 0;
-    for (let i = 0; i < steps; i += 1) {
-      const here = Math.abs(u.x - deep.x) + Math.abs(u.y - deep.y);
-      let best: { x: number; y: number } | null = null;
-      let bestD = here;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const nx = u.x + dx;
-        const ny = u.y + dy;
-        if (!api.canStandAt(state, boardIdOf(u), nx, ny, u.type)) continue;
-        const d = Math.abs(nx - deep.x) + Math.abs(ny - deep.y);
-        if (d < bestD) {
-          bestD = d;
-          best = { x: nx, y: ny };
-        }
-      }
-      if (!best) break;
-      u.x = best.x;
-      u.y = best.y;
-      moved += 1;
-    }
-    if (moved > 0) {
-      u.moved = true;
-      state.log.push({ turn: state.turn, player: u.owner, text: `${state.unitTypes[u.type]?.name ?? '它'}被什么牵着，往黑暗里走了几步。` });
-    }
+function pullOne(state: GameState, u: Unit, _unused?: number): boolean {
+  if (u.hp <= 0) return false;
+  /* 心智竞争裁决：被多股心智动作抢时，深度最大的生效（平手都照常）。
+   * 勾魂能力没写深度 = 0 → 只要有更深的（恐惧 45 / 面具吸引 35）在同一拍抢它，就不动它。 */
+  if (!mindPullAllowedFor(state, u.owner, u, SOUL_HOOK_DEPTH)) return false;
+  const hookers = state.units.filter((h) => h.hp > 0 && h.id !== u.id && apiHasSoulHook(state, h));
+  if (hookers.length === 0) return false;
+  const near = hookers.filter((h) => Math.abs(h.x - u.x) + Math.abs(h.y - u.y) <= SOUL_RADIUS);
+  if (near.length === 0) return false;
+  const deep = deepestShadow(state, u);
+  if (!deep || (deep.x === u.x && deep.y === u.y)) return false;
+  const hooker = near[0]!;
+  /*
+   * 心智扭曲：**走 applyAction(MOVE) 的完整流程**（踩雷/反应射击/进废墟/
+   * onUnitStep/地形钩子/moved…）——「一次动作，只是源头和执行者不同」。
+   * 心灵坚壁由 `applyMindActionFor` 先问；空间抗性不考（心智扭曲只由心灵坚壁挡）。
+   */
+  const r = applyMindActionFor(state, { type: 'MOVE', unitId: u.id, x: deep.x, y: deep.y }, {
+    source: hooker,
+    sourceAbility: 'soul-hook',
+  });
+  if (r && r.ok) {
+    state.log.push({ turn: state.turn, player: u.owner, text: `${state.unitTypes[u.type]?.name ?? '它'}被什么牵着，往黑暗里走了几步。` });
+    return true;
   }
+  return false;
+}
+
+/** 这个单位身上有没有「勾魂」能力（查能力表与 extraAbilities；不 import registry） */
+function apiHasSoulHook(state: GameState, h: Unit): boolean {
+  const def = state.unitTypes[h.type];
+  const all = [...(def?.abilities ?? []), ...(h.extraAbilities ?? [])];
+  return all.includes('soul-hook');
 }
 
 /**
@@ -3120,7 +3148,7 @@ function backOf(acts: Action[]): boolean {
 /**
  * 勾魂使：**控场者**。藏在暗影里，把附近的单位往黑雾深处拽。
  *
- * 它的 `soul-hook` 是回合末统一结算的（6 格内没动过的单位被拉向暗影最深处），
+ * 它的 `soul-hook` 在每个单位**自己回合开始时**结算。
  * 所以 AI 这边要做的不是"拉人"，而是**让自己待在敌人附近、同时活着**：
  *
  *   · 射程 3、`move 4`、飞行、带暗影跳跃 —— 是一套**机动骚扰**的底子；
@@ -8235,6 +8263,11 @@ export const DARK_TURMOIL: Expansion = {
       tickStowedSwiftAging(state, player);
       tickDoomed(state, api);
       freezeForming(state, player);
+      // 勾魂：行动方每个单位在自己回合开始时，若在勾魂使 6 格内就被拉向暗影最深处
+      for (const u of [...state.units]) {
+        if (u.owner !== player || u.hp <= 0) continue;
+        pullOne(state, u);
+      }
     },
     /*
      * 暗影：站在里面视野和射程减半。
@@ -8288,15 +8321,15 @@ export const DARK_TURMOIL: Expansion = {
         text: '罐子里有什么东西动了一下——他又站起来了，比上一次更薄。',
       });
     },
-    onTurnEnd: ({ state, player, api }) => {
+    onTurnEnd: ({ state, player }) => {
       /*
        * 先完成上一回合的凝结，再重铺暗影。
        *
        * 顺序有讲究：这一步跑在**能力**的 onTurnEnd 之前（见 doEndTurn），
        * 所以"这一回合刚标记的 formTo"不会被当场完成——它得等下一回合。
+       * 勾魂（pullOne）2026-12-22 起改到「自己回合开始」，不在这里。
        */
       completeForming(state, player);
-      pullSouls(state, player, api);
       refreshShadow(state);
     },
     /**
@@ -8609,3 +8642,7 @@ export function refreshShadow(state: GameState): void {
   }
   state.overlays = { ...(state.overlays ?? {}), [SHADOW_KEY]: [...cells].sort((a, b) => a - b) };
 }
+
+/* 心智竞争裁决：勾魂也是一股「心智动作」——把它登记给仲裁模块。
+ * 深度 0（`soul-hook` 能力没写深度），比恐惧光环 45、面具吸引 35 都浅。 */
+registerMindPullSource({ id: 'soul-hook', targets: (s, player) => soulHookTargetsOf(s, player) });

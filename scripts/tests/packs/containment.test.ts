@@ -14,7 +14,7 @@ import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { EXPANSIONS, expansionById, enabledExpansionIds } from '../../../src/core/expansions.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../../src/core/setup.ts';
 import { levelById } from '../../../src/core/level.ts';
-import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat, fireUnitSpawnedForNew } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, movePower, refreshMemory, canSeeTile, attackableTargets, attacksPerTurn, visionOf, sameTeam, adoptContainmentSeat, fireUnitSpawnedForNew, searchMovement, canStandAt } from '../../../src/core/rules.ts';
 import { seatsOf } from '../../../src/core/types.ts';
 import { EARTH } from '../../../src/core/board.ts';
 import { playerView } from '../../../src/core/fog.ts';
@@ -29,7 +29,8 @@ import * as pocketMod from '../../../src/core/containment/elder/pocket.ts';
 import * as statueArtMod from '../../../src/core/containment/statue/art.ts';
 import { addMark, markKindOf, marksOf } from '../../../src/core/marks.ts';
 import { removeAt } from '../../../src/core/sandbox.ts';
-import { statueIsWatched, STATUE } from '../../../src/core/containment-packs.ts';
+import { statueIsWatched, STATUE, CONTAINMENT } from '../../../src/core/containment-packs.ts';
+import { assembleContainment } from '../../../src/core/containment/index.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import { waxingStacksOf } from '../../../src/core/containment/wax/waxing.ts';
 import { paintAngledUnit } from '../../../src/ui/angled-units.ts';
@@ -100,7 +101,7 @@ export function run() {
     assert.equal(d.summonedOnly, true, '雕像不能造，只能关卡摆');
     assert.equal(d.aiAutonomy, 1, '单兵 AI 全权接管');
     assert.equal(d.aiProfile, 'statue-stalk');
-    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist'], '凝视 + 超感知 + 粉末雨 + 状态抗性');
+    assert.deepEqual(d.abilities, ['statue-gaze', 'super-sense', 'statue-dust', 'statue-status-resist', 'statue-leap'], '凝视 + 超感知 + 粉末雨 + 状态抗性 + 掠过');
     // 2026-12-19：雕像有独立席位（@statue），不再需要「友伤 / 不受玩家控制」两个补丁字段
     assert.equal((d as { canHitAllies?: boolean }).canHitAllies, undefined, '没有 canHitAllies 补丁字段');
     assert.equal((d as { uncontrolled?: boolean }).uncontrolled, undefined, '没有 uncontrolled 补丁字段');
@@ -219,23 +220,36 @@ export function run() {
     assert.ok(claim, '看不清了？');
     assert.equal(claim.actions[0]?.type, 'MOVE', '不够得着 → 先走');
     assert.equal(claim.actions[1]?.type, 'ATTACK', '走过去够得着就顺手打');
-    // ② 贴脸（距离 1）：直接打
+    // ② 贴脸（距离 1）：2026-12-22 起先移动再攻击——先挪到离目标更近（同样 1 但朝目标方向）
+    //    的可打落点再打（MOVE 在前、ATTACK 在后）；夹住没更近落点时原地打
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
-    place2(s, 'A', 'militia', 5, 4);
+    const m2 = place2(s, 'A', 'militia', 5, 3); // 距离 2
     s.current = 'B';
     claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK');
-    assert.equal(claim.actions.length, 1);
-    // ③ 两个目标：打最近的那个（archer 比 militia 近）
+    // 先走一步到能打的落点（(5,4)/(4,3)/(6,3) 都离目标更近），再打
+    assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
+    assert.equal(claim.actions[1]?.type, 'ATTACK');
+    assert.equal(claim.actions[1]?.targetId, m2.id, '打这个目标');
+    assert.equal(typeof claim.actions[0].x, 'number', 'MOVE 带坐标');
+    // ③ 两个目标：打最近的那个（archer 比 militia 近）；贴脸且没更近落点 → 原地打
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
     place2(s, 'A', 'militia', 2, 5); // 距离 3
-    place2(s, 'A', 'archer', 5, 4); // 距离 1 —— 最近
+    const ar = place2(s, 'A', 'archer', 5, 4); // 距离 1 —— 最近
     s.current = 'B';
     claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK');
-    assert.ok(claim.actions[0]?.targetId, '要打最近的那个');
+    const tgt = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(tgt, '要攻击最近的那个');
+    assert.equal(tgt?.targetId, ar.id, '打最近的那个（archer）');
+    // 贴脸且四周被围 → 直接原地打
+    s = flat();
+    place2(s, 'B', 'statue', 5, 5);
+    const m3 = place2(s, 'A', 'militia', 5, 6);
+    s.current = 'B';
+    claim = askStatue(s);
+    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸（更近没得挪）时原地打');
+    assert.equal(claim.actions[0]?.targetId, m3.id);
     // ④ 视野里没人：不动
     s = flat();
     place2(s, 'B', 'statue', 5, 5);
@@ -745,8 +759,11 @@ export function runP2() {
     const ally = place2(s, 'B', 'militia', 5, 4); // 贴脸
     s.current = '@statue';
     const claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸直接打');
-    assert.equal(claim.actions[0]?.targetId, ally.id, '打的是最近的对方单位');
+    // 先移动再攻击（MOVE 在前、ATTACK 在后）；没有更近的能打落点时原地打
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '要打最近的对方单位');
+    assert.equal(atk?.targetId, ally.id, '打的是最近的对方单位');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
   });
 
   test('P2 雕像 AI 不打雕像、不打建筑、只打「非雕像非城市」的单位', () => {
@@ -770,8 +787,10 @@ export function runP2() {
     place2(s, 'A', 'archer', 4, 5); // 也 1 格
     s.current = '@statue';
     const claim = askStatue(s);
-    assert.equal(claim.actions[0]?.type, 'ATTACK', '贴脸那一手打最近的');
-    assert.ok(near.id === claim.actions[0]?.targetId || s.units.some((u) => u.type === 'archer' && u.id === claim.actions[0]?.targetId), '打的是视野内的敌对单位');
+    const atk = claim.actions.find((a) => a.type === 'ATTACK');
+    assert.ok(atk, '要打视野内的敌对单位');
+    if (claim.actions.length > 1) assert.equal(claim.actions[0]?.type, 'MOVE', '先挪一步再打');
+    assert.ok(near.id === atk?.targetId || s.units.some((u) => u.type === 'archer' && u.id === atk?.targetId), '打的是视野内的敌对单位');
   });
 }
 
@@ -882,20 +901,27 @@ export function runElderSpawnHook() {
     registerStatueArtPool(null);
   });
 
-  test('同化走完整死亡流程：被同化单位走 api.killUnit → onUnitKilled/损失统计（死亡钩子会触发）', () => {
+  test('蜡像化到期致死 → 走完整死亡流程（损失统计 +1），并原地变一只新蜡像（用原单位美术）', () => {
     const s = fresh({ expansionIds: ['containment'] });
     for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
     s.units = []; refreshMemory(s);
     const wax = place2(s, 'B', 'wax-effigy', 5, 5);
     const m = place2(s, 'A', 'militia', 5, 6);
     s.current = 'B';
-    // 蜡像打民兵（伤害 > 0 → onUnitDamaged 触发同化 → 应走 killUnit: 损失统计 +1，m 消失，原地变蜡像）
     const { assimilateOnWaxDamage } = waxAssimilateMod;
     const beforeLoss = (s.lossTally ?? {})['A'] ?? 0;
+    /* 同化 → 贴「蜡像化」 */
     assimilateOnWaxDamage({ state: s, unit: m, amount: 8, source: wax, api: abilityApi });
-    assert.equal(s.units.some((u) => u.id === m.id), false, '被同化单位没了');
-    assert.ok((s.lossTally ?? {})['A'] > beforeLoss, '走了死亡流程（损失统计 +1）');
-    const waxes = s.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
+    assert.equal(m.status?.['wax-petrify'], 1, '贴上蜡像化 1 回合');
+    /* 把蜡像化当作「到期」打下来：直接调状态的 onExpire（走 c.hurt 无视护甲）→ 单位 hp<=0、记标记 */
+    const def = abilityById('wax-assimilate');
+    void def;
+    /* 让 B 结束回合 → A 的回合开始：tickStatuses 结算 A 单位的状态（蜡像化 1 → 0 到期） */
+    let st = applyAction(s, { type: 'END_TURN' }).state;
+    const after = st.units.find((u) => u.id === m.id);
+    assert.equal(after, undefined, '被蜡像化杀死的民兵没了');
+    assert.ok((st.lossTally ?? {})['A'] > beforeLoss, '走了死亡流程（损失统计 +1）');
+    const waxes = st.units.filter((u) => u.type === 'wax-effigy' && u.id !== wax.id);
     assert.equal(waxes.length, 1, '原地变成新蜡像');
     assert.equal(waxes[0].custom['wax:artId'], 'militia', '新蜡像美术 = 被同化单位的（militia）');
   });
@@ -1128,6 +1154,52 @@ export function runSeatHosting() {
     assert.equal(sameTeam(s, st.owner, st.owner), true, '自己和自己同队');
   });
 
+  test('模块可以没有兵种（2026-12-21 R4 / A 步）：units 为空 / 不写的模块照样把地形、物品、能力交出来', () => {
+    const pick = assembleContainment([
+      { units: [], abilities: [], marks: [], hooks: {} },
+      { terrainDefs: [{ id: 'probe-terrain', name: '测试地形' } as never] },
+      { items: [{ id: 'probe-obj', name: '测试物品' } as never] },
+      { abilities: [{ id: 'probe-ability', name: '测试能力', summary: '', hooks: {} } as never] },
+    ]);
+    assert.equal(pick.units.length, 0, '没有兵种的模块不贡献 units');
+    assert.equal(pick.terrainDefs.length, 1, '地形照常并进来');
+    assert.equal(pick.items.length, 1, '物品照常并进来');
+    assert.equal(pick.abilities.length, 1, '能力照常并进来');
+    // 全空模块也不炸
+    const none = assembleContainment([{}]);
+    assert.deepEqual(none.units, [], '空模块：units 空数组');
+    assert.deepEqual(none.items, [], '空模块：items 空数组');
+  });
+
+  test('席位由兵种自己声明（2026-12-21 R4 / A 步）：长着 seat 的兵种开席、没有 seat 的普通兵不开席', () => {
+    const s = fresh({ playerCount: 2, expansionIds: ['containment'] });
+    for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+    s.units = []; s.cities = []; for (const t of s.tiles) t.cityId = null;
+    // 收容物兵种都声明了 seat（雕像起一个自己的席、鸡人 + 卵同席）
+    for (const id of ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'chicken-egg', 'slender-man', 'giant-eel']) {
+      assert.ok(s.unitTypes[id]?.seat, `收容物「${id}」在兵种定义里声明了 seat`);
+    }
+    assert.equal(s.unitTypes['chicken-egg']!.seat!.key, s.unitTypes['chicken-human']!.seat!.key, '鸡人和卵同席（同一个 key）');
+    // 普通兵没有 seat：出场不给自己开席
+    abilityApi.spawn(s, 'A', 'militia', 5, 5);
+    assert.equal(s.units.find((u) => u.type === 'militia')!.owner, 'A', '普通兵不认领席位、仍归 A');
+    assert.equal(seatsOf(s).includes('@militia'), false, '普通兵不开 @militia 席');
+    // 一只收容物（雕像）→ 自己开席
+    abilityApi.spawn(s, 'B', 'statue', 7, 7);
+    assert.equal(seatsOf(s).includes('@statue'), true, '雕像照样开自己的席');
+  });
+
+  test('模块可以没有兵种（2026-12-21 R4 / A 步）：units 为空 / 不写时不往收容包里硬塞东西', () => {
+    // 收容包的 7 只收容物全来自模块；模块清单是 CONTAINMENT_MODULES 一份，不靠手写兵种名单
+    // （用「收容包自带的收容物兵种都是 unitTypes 里查得到的定义」来守规则）
+    for (const id of ['statue', 'wax-effigy', 'horror-elder', 'immortal-lizard', 'chicken-human', 'slender-man', 'giant-eel']) {
+      assert.ok(CONTAINMENT.units?.some((u) => u.id === id), `「${id}」在收容包的 units 里`);
+    }
+    // 没有兵种时：units / unitAi 允许是空数组（空模块不会把上一项的东西留下来）
+    const empty = CONTAINMENT.units?.filter((u) => !u.id) ?? [];
+    assert.equal(empty.length, 0, 'units 里没有空壳项');
+  });
+
   /*
    * ═══ 2026-12-19：信息深度（收容物之间的规则冲突）═══
    *
@@ -1179,4 +1251,61 @@ export function runSeatHosting() {
     ab.hooks.onStrike[0].apply({ state: s, self: wx, target: m, damage: 1, api: abilityApi });
     assert.ok((m.status?.waxing ?? 0) > 0, '普通兵身上没有抗性 → 熔甲照常贴蜡化');
   });
+
+  test('雕像「掠过」：能路过水面，但**不能停**在水面上（能过不能站）', () => {
+    /* 雕像只是不能站在这些地方，还是能掠过这些地方（像奇想跳跃）。 */
+    const s = flat();
+    // 一排 3 格水：x=7..9（雕像在 (6,10)，水深 1）
+    for (let x = 7; x <= 9; x++) s.tiles[10 * s.w + x].terrain = 'water';
+    const u = place2(s, 'A', 'statue', 6, 10);
+    assert.equal(canStandAt(s, 7, 10, 'statue', { ignoreUnits: true }), false, '雕像不能停在水上');
+    const reach = searchMovement(s, u);
+    const has = (x: number, y: number) => reach.has(y * s.w + x);
+    assert.equal(has(7, 10), false, '水格不是落脚点');
+    assert.equal(has(10, 10), true, '能掠过水面走到对岸（10,10）');
+  });
+  test('被凝视（心智扭曲，深度 30）：被更深的恐惧光环 45 无效化 → 反过来操纵雕像移动', () => {
+    const ab = abilityById('statue-gaze');
+    assert.equal(ab?.name, '被凝视', '能力改名「被凝视」');
+    assert.equal(ab?.infoDepth, 30, '被凝视的信息深度 30');
+    /* 场景：雕像（@statue 席、当前行动）被敌方的民兵看着（被凝视）→ 一回合开始 moved/acted=true */
+    const s = flat();
+    const st = place2(s, '@statue', 'statue', 8, 10);
+    adoptContainmentSeat(s, st);
+    const m = place2(s, 'A', 'militia', 8, 6); // 民兵视野 2... 不够 → 改近点
+    m.x = 8; m.y = 8;
+    refreshMemory(s);
+    s.current = st.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s, player: st.owner, api: abilityApi });
+    assert.equal(st.moved, true, '被凝视 → 这回合不能动');
+    assert.equal(st.acted, true, '被凝视 → 这回合不能攻击');
+    assert.equal(st.countersLeft, 0, '被凝视 → 不能反击');
+
+    /* 现在加一只海鳗（恐惧光环 45 比 30 深）在雕像光环内 → 恐惧赢、被凝视失效 */
+    const s2 = flat();
+    const st2 = place2(s2, '@statue', 'statue', 8, 10);
+    adoptContainmentSeat(s2, st2);
+    const m2 = place2(s2, 'A', 'militia', 8, 8);
+    const eel = place2(s2, '@giant-eel', 'giant-eel', 8, 10); // 贴着雕像 → 在恐惧光环内
+    eel.owner = '@giant-eel';
+    adoptContainmentSeat(s2, eel);
+    refreshMemory(s2);
+    s2.current = st2.owner;
+    CONTAINMENT.hooks.onTurnStart({ state: s2, player: st2.owner, api: abilityApi });
+    assert.notEqual(st2.moved, true, '恐惧 45 无效化被凝视 → 雕像被恐惧光环操纵（不被凝视锁住）');
+  });
+
+  test('合并钩子：多个模块都挂「规则开始生效 / 城市被拆 / 单位生成」时逐个都调，不是只留第一个', async () => {
+    const { mergeHooks } = await import('../../../src/core/containment/common/merge-hooks.ts');
+    const called = [];
+    const h = mergeHooks([
+      { onRuleEnabled: () => called.push('a'), onCityRazed: () => called.push('c1'), onUnitSpawned: () => called.push('s1') },
+      { onRuleEnabled: () => called.push('b'), onCityRazed: () => called.push('c2'), onUnitSpawned: () => called.push('s2') },
+    ]);
+    h.onRuleEnabled({});
+    h.onCityRazed({});
+    h.onUnitSpawned({});
+    assert.deepEqual(called.sort(), ['a', 'b', 'c1', 'c2', 's1', 's2'], '每个模块的钩子都跑到了');
+  });
+
 }

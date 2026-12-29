@@ -56,7 +56,7 @@ import { engineForAi } from './ai-meta.ts';
 import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
 import { registerResource } from './resources.ts';
-import { nextRandom } from './rng.ts';
+import { nextRandomValue } from './rng.ts';
 
 /**
  * 开局界面里的预设棋盘尺寸
@@ -138,9 +138,9 @@ export const DEFAULT_CONFIG: MatchConfig = {
    * 全部无条件生效。
    */
   /*
-   * 2026-12-20 R2 / C 步（用户定 (b)）：默认 = 「战术与规则机制」整包 + 只勾血战、先后手补偿两条。
-   * 这是「包 id + 同包部分子条目 id」的写法，`resolveExpansionSelection` 认：
-   * = 整包里只开这几条（同包其余 10 条不算），开局实际生效的仍是这两条。
+   * 默认 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
+   * 2026-12-24 起包 id 和子条目 id 各是各的：包本体开着只带包自己的内容（tactics 包本体不带钩子），
+   * 两条子条目是写出来的那两条（同包其余 10 条不开）。
    */
   expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
   enabledUnits: Object.keys(UNIT_TYPES),
@@ -512,17 +512,7 @@ export function createMatch(
           citySize,
           clampExtraCities(),
         )
-      : playerCount > 4
-        ? (() => {
-            /*
-             * 5/6 席只走"作者指定城位"（关卡或手绘地图）。
-             *
-             * 随机生成器的锚点是四角/三等分，六家挤在同一张随机图上没有意义；
-             * 与其生成一张每席贴脸的图，不如把问题说清楚——少一个城位就是少一个家。
-             */
-            throw new Error(`这一局有 ${playerCount} 家，但地图没有给第 5/6 席留城位：请用关卡或手绘地图`);
-          })()
-        : playerCount > 2
+      : playerCount > 2
         ? generateMultiLayout(
             /*
              * 双城市开局：棋盘**不许小于约束要求**。
@@ -535,11 +525,17 @@ export function createMatch(
             seed,
             spawnPool,
             {
-              players: playerCount === 3 ? 3 : 4,
+              /*
+               * 5/6 家（单城）：内切圆等分（5 等分 72°、6 等分 60°，半径 0.40）——
+               * 以前这里会直接抛「请用关卡或手绘地图」，上帝模式想摆 5/6 家都没法开局；
+               * 城位用等分圆一圈谁都不挤谁，比"每席贴脸"强。双城市开局对 5/6 不适用
+               * （`twoCities` 只在 3/4 家范围里出现，这里传 false 兜底）。
+               */
+              players: playerCount === 3 ? 3 : playerCount === 4 ? 4 : playerCount === 5 ? 5 : 6,
               citySize,
               style: config.mapStyle,
               mapGenerationVersion,
-              twoCities: config.twoCities === true,
+              twoCities: playerCount <= 4 && config.twoCities === true,
               // 和双人同一个口径：只有本局真正启用的扩展才能贡献地貌
               // （高原/峡谷/沼泽/群岛/大川）。扩展关掉，这几种就不该出现。
               expansions: expansionIds.filter((id) => liveExpansions.has(id)),
@@ -668,7 +664,7 @@ export function createMatch(
       const n = seats.length;
       if (n <= 1) return 'A';
       // 用 0~1 的随机数乘以席位数取整：n=2 时退化成 A/B 各一半
-      const idx = Math.min(n - 1, Math.floor(nextRandom((seed ^ 0x1f2e3d4c) >>> 0).value * n));
+      const idx = Math.min(n - 1, Math.floor(nextRandomValue((seed ^ 0x1f2e3d4c) >>> 0) * n));
       return seats[idx]!;
     }
     // 指定先手只在两人局认：多人局让玩家任选先手，等于让一张图的公平性取决于下拉框
@@ -892,47 +888,25 @@ export function createMatch(
       // 前置没满足的整条剔掉——配置里留着它也没用，反而会让"这局开了什么"
       // 在存档里显示成一句谎话。
       /*
-       * 2026-12-20 R2 / A 步 + C 步：state.config.expansionIds 要留住**写法本身**——
-       * 默认配置是「tactics + 只勾血战、先后手补偿」：包 id 和那两条子条目都在，
-       * 读回来走 resolveExpansionSelection 才知道是「整包只勾这两条」而不是整包全开。
+       * 2026-12-24：state.config.expansionIds 写的是「这次真开了哪些」——
+       * 包本体（包 id）+ 写出来的子条目 id。**包开不再自动带出子条目**（用户 2026-12-24 定），
+       * 所以 `['tactics', 'bloodbath', 'turn-order-comp']` 读回来就是「包本体 + 这两条子条目」，
+       * 不会再变成 12 条全开。
        * 规则：按注册顺序排（钩子顺序要稳定）；前置没满足的剔掉；
-       *   包整开且同包没有要留的子条目 → 写包 id；
-       *   包 + 同包只勾了几条 → 写包 id + 那几条（子条目在前置里被剔掉了就只留包 → 整包）。
+       *   包生效 → 写包 id；子条目生效（原文写了它 + 前置满足）→ 写子条目 id。
+       * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
        */
       expansionIds: (() => {
-        /*
-         * 2026-12-20 R2 / A 步 + C 步：子条目 id（`Expansion.subRules` 里的）要留下来，
-         * 默认配置那种「包 + 同包只勾了几条」的写法也要原样保留（不能压成 `['tactics']`）。
-         * 三种写法：
-         *   · 整包（包 id 在原文、同包没写子条目；或同包子条目写全了）→ `[包 id]`；
-         *   · 包 + 同包部分子条目 → `[包 id, ...活着的那几条]`；
-         *   · 只写子条目 → 活着的那几条。
-         * 不认识的 id / 前置冲突被剔掉的一律丢掉（和改前一样）。
-         */
         const picked = enabledExpansionIds(wantExpansions);
         /* 旧别名（fantasy-heroes → fantasy）要先过表；不能用 normalizeExpansionIds——
-         * 它会把「tactics + 子条目」压成 `['tactics']`，这里要的正是原文写法 */
+         * 它会把「包 + 子条目」压成 `['tactics']`，子条目就丢了 */
         const listed = new Set(aliasExpansionIds(wantExpansions));
         const out: string[] = [];
         for (const e of EXPANSIONS) {
-          const subs = e.subRules ?? [];
-          const subIds = subs.map((r) => r.id);
-          const rawSubs = subIds.filter((id) => listed.has(id));
-          const partialRaw = listed.has(e.id) && rawSubs.length > 0 && rawSubs.length < subs.length;
-          if (picked.has(e.id)) {
-            // 整包生效（含「包 + 写全子条目」被归一成包）
-            if (partialRaw) out.push(e.id, ...subs.filter((r) => picked.has(r.id)).map((r) => r.id));
-            else out.push(e.id);
-            continue;
+          if (picked.has(e.id)) out.push(e.id);
+          for (const r of e.subRules ?? []) {
+            if (listed.has(r.id) && picked.has(r.id)) out.push(r.id);
           }
-          const liveSubs = subIds.filter((id) => rawSubs.includes(id) && picked.has(id));
-          if (partialRaw) {
-            // 包 + 同包只勾几条：picked 里只有子条目、包本身不在；包活着（至少一条子条目活着）就原样保留写法
-            if (liveSubs.length > 0) out.push(e.id, ...liveSubs);
-            continue;
-          }
-          // 只写子条目：活着的那几条
-          out.push(...liveSubs);
         }
         return out;
       })(),

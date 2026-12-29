@@ -1,40 +1,30 @@
 /**
- * 「开发者模式」规则书（2026-12-19，用户要求）。
- *
- * 用户原话：「还可以做一个"开发者模式"，我从这个模式进入之后看到的就是正常的
- * 规则书，我就能调整里面写的内容。」
+ * 「开发者模式」规则书（2026-12-19 加，2026-12-29 改成只认 URL 参数）。
  *
  * 规则书里带涂黑内容的册子，`npm run manual` 会多生成一份不涂黑的开发版：
  * `manual-pack-containment.html` → `manual-dev-pack-containment.html`。
- * 带 ?manualdev=1 或 ?debug 参数进入后，可以在设置里开关「开发者模式」。
+ * 带 `?manualdev=1` 或 `?debug` 参数进入时，规则书/百科打开不涂黑的开发版。
  *
- * 只是一条本机偏好（存 localStorage），不跟着存档走——它跟"这个玩家坐在哪里看图"
- * 一样，不是游戏规则。
+ * ── 为什么不放设置开关（2026-12-29 用户）──────────────────────────
+ *
+ * 「规则书开发者模式就不要搞成一个设置里面的选项了，这样玩家可以轻易绕过遮挡，
+ * 还是用类似 debug 这样带参数启动来搞」——设置里的开关谁都能点开，开发版册子里的
+ * 涂黑内容（收容物/关卡剧透）就白涂了。改回：**只有地址栏带参数启动才进开发者模式**，
+ * 设置里不再有这颗开关，也不在 localStorage 里存偏好（以前存过 `warchess:manual-dev`
+ * 的浏览器也不认了，免得残留一份「永远开」的记录）。
+ *
+ * 这是本机页面级开关，不跟着存档走。
  */
 
-const MANUAL_DEV_KEY = 'warchess:manual-dev';
-
-/** 调试入口只影响当前页面。曾调过规则书的浏览器下次正常打开也按通关记录显示。 */
+/** 调试入口：只认地址栏参数（`?manualdev=1` 或 `?debug`），没有设置开关。 */
 export function manualToolsAvailable(win: Window): boolean {
   const params = new URLSearchParams(win.location.search);
   return params.get('manualdev') === '1' || params.has('debug');
 }
 
+/** 现在要不要按开发者模式（不涂黑）显示规则书/百科。 */
 export function loadManualDev(win: Window): boolean {
-  try {
-    if (!manualToolsAvailable(win)) return false;
-    return win.localStorage.getItem(MANUAL_DEV_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function saveManualDev(win: Window, on: boolean): void {
-  try {
-    win.localStorage.setItem(MANUAL_DEV_KEY, on ? '1' : '0');
-  } catch {
-    // 存不了就只生效这一次会话
-  }
+  return manualToolsAvailable(win);
 }
 
 /**

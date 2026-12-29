@@ -23,8 +23,9 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, BoardUnit, City, GameState, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
+import type { ExternalKind } from './expansions.ts';
 
 /** 四邻方向。规则层到处都要用，放这里省得扩展自己再抄一份 */
 export const DIRS: ReadonlyArray<readonly [number, number]> = [
@@ -110,7 +111,14 @@ export interface AbilityApi {
    * 那正是 `freeNeighbor` + `spawn` 分开写时最容易出的错。
    * 没有空地就返回 null（不生成）。
    */
-  spawnNear(s: GameState, owner: PlayerId, type: string, near: Unit): Unit | null;
+  spawnNear(
+    s: GameState,
+    owner: PlayerId,
+    type: string,
+    near: Unit,
+    /** 是哪条能力在生成这个单位（信息深度裁决用；同 `spawn`） */
+    sourceAbility?: string,
+  ): Unit | null;
   /**
    * 把一个单位淹死（浅水那一档，会走 hurtUnit，所以有战报、能被装甲吸掉）。
    *
@@ -132,8 +140,19 @@ export interface AbilityApi {
    * 月球投影）时，写入落在**地球**那一格——月球没变、地球凭空长树。
    * 现在读、写、记三处都认这一张图，别再用"传投影、写真相"的写法。
    */
-  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId): number;
-  /** 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球 */
+  patchTerrain(s: GameState, board: BoardId, cells: Array<{ x: number; y: number }>, terrain: Terrain, turns: number, owner?: PlayerId, sourceAbility?: string): number;
+  /**
+   * 把**一格**地形改成另一种（会先过「改地形前裁决」，异常场可挡）。返回是否真的改了。
+   * `sourceAbility` = 是哪条能力在改（用来比信息深度；不传按 0）。
+   */
+  changeTerrain(s: GameState, board: BoardId, x: number, y: number, to: Terrain, sourceAbility?: string): boolean;
+  /**
+   * 造一个单位并放到盘上（召唤、分裂、筑墙都走它）；`board` 不传就是地球。
+   *
+   * `source`：`'external'` = 从**外部**带进这一局
+   * （螺旋路放出来的收容物）→ 会触发各扩展的 `onUnitEnteredFromOutside`；
+   * 缺省 `'internal'` = 这一局**内部**生成（自己增殖、复制、孵化、复活……）→ 不触发。
+   */
   spawn(
     s: GameState,
     owner: PlayerId,
@@ -141,7 +160,29 @@ export interface AbilityApi {
     x: number,
     y: number,
     board?: BoardId,
+    source?: 'internal' | 'external',
+    /**
+     * 是哪条能力在生成这个单位（信息深度裁决用）。
+     * 这一格被现实稳定光环覆盖时，深度 < 锚当前深度的生成会被无效化（不生成）。
+     * 不写 = 无来源（深度 0）——只有深度为 0 的生成不在任何光环内才安全，写了才受保护。
+     */
+    sourceAbility?: string,
   ): void;
+  /**
+   * 往某格放一件**具体物品**（掉落物，写进 `state.drops`，之后可被捡起；2026-12-24 晚加）。
+   *
+   * 和 `spawn` 对称：`sourceAbility` = 是哪条能力在生成这件物品（信息深度裁决用）。
+   * 这一格被现实稳定光环（初始深度 90）覆盖且来源深度在 (0, 锚当前深度) 之间 → 放不下来（返回 false）。
+   * 日常掉落（阵亡、开箱、放下物品）不传来源 = 深度 0，照常不受光环影响。
+   */
+  spawnItem(
+    s: GameState,
+    x: number,
+    y: number,
+    board: BoardId | undefined,
+    fromType: string,
+    opts?: { sourceAbility?: string; left?: number },
+  ): boolean;
   pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];
   distToCity(u: { x: number; y: number }, city: City): number;
@@ -205,6 +246,10 @@ export interface AbilityApi {
        * 同一个口子开给技能，免得它们各自 `hp -=` 绕开统一出口。
        */
       attrition?: boolean;
+      /** 这一下从哪条能力来（信息深度比较用，`onBeforeLoseHp` 减伤按它判要不要拦） */
+      sourceAbility?: string;
+      /** 这一下伤害的**来源名字**；渡劫者按它判「名字里含雷/电」 */
+      sourceName?: string;
     },
   ): void;
   /**
@@ -230,8 +275,22 @@ export interface AbilityApi {
     s: GameState,
     target: Unit,
     amount: number,
-    opts?: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean },
+    opts?: {
+      source?: Unit;
+      logText?: string | ((dealt: number) => string);
+      pierce?: boolean;
+      ignoreArmor?: boolean;
+      /** 这一下从哪条能力来（信息深度比较用；不写 = 深度 0）。例：弹力球撞击 `bouncy-ball-impact` */
+      sourceAbility?: string;
+      /** 这一下伤害的**来源名字** */
+      sourceName?: string;
+    },
   ): number;
+  /**
+   * 这一格对这个单位算不算「被别的单位占着」（同图、同层、活着、覆盖这一格）。
+   * 供扩展判断「撞上去」用——核心 `doMove` 对弹力球放行这种格子。
+   */
+  occupiedByOther?(s: GameState, u: Unit, x: number, y: number): boolean;
   /** 这个单位现在的生命上限（已含境界加成、衰老等修正） */
   maxHpOf(s: GameState, u: Unit): number;
   /**
@@ -240,7 +299,7 @@ export interface AbilityApi {
    * 别直接改 `unit.owner`：那样会漏掉"本回合不能再动""击杀额度清零""双方战报"，
    * 而且漏了也不报错。理由见 rules 里 `convertUnit` 的注释。
    */
-  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string): void;
+  convert(s: GameState, unit: Unit, owner: PlayerId, logText?: string, mind?: { source?: Unit; sourceAbility?: string }): void;
   /** 算一下这个单位打那个单位能造成多少伤害 */
   computeDamage(s: GameState, attacker: Unit, defender: BoardUnit, isCounter?: boolean): number;
   /** 算一下这个单位现在的溅射半径 */
@@ -302,7 +361,7 @@ export interface AbilityApi {
    * 然后把它的 `owner` 改成这个席位（同种一只 = 同队=不互打，别的席位 = 互打）。
    * 幂等；已有结果记在 `custom['containment:seat']`。
    */
-  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string): PlayerId | null;
+  adoptContainmentSeat(s: GameState, unit: import('./types.ts').Unit, name?: string, seatKey?: string, color?: string): PlayerId | null;
   /**
    * 把一个席位从这一局**拿掉**（2026-12-20，给海鳗记忆修改光环清理空的新阵营用）。
    *
@@ -328,6 +387,41 @@ export interface AbilityApi {
    * 不占回合、不改 `current`；返回是否真的改了（幂等 no-op 返回 false）。
    */
   setRuleOn(s: GameState, ruleId: string, on: boolean, by: PlayerId): boolean;
+  /**
+   * **把一样"未进场"的收容物从外部带进这一局**。
+   *
+   * 螺旋路放收容物走这里：`kind` 是什么、`id` 是哪只，由调用方选好；
+   * 核心只做两件事——① 调对应扩展的 `on*EnteredFromOutside` 钩子（收容物自己决定放哪、归谁）；
+   * ② 如果没人认领（没有扩展挂这个钩子），按 `at` 或默认规则落一个（见实现）。
+   * 返回是否真的放出去了。
+   */
+  releaseIntoMatch(
+    s: GameState,
+    kind: ExternalKind,
+    id: string,
+    opts?: { at?: { board?: BoardId; x: number; y: number }; by?: PlayerId | null; sourceAbility?: string },
+  ): boolean;
+  /**
+   * **造一个完全相同的复制品**（2026-12-25 · 异空间收容物「曲速泡」用）。
+   *
+   * 原单位全部字段原样抄一份（血、装备、能力、状态、`custom`、行动状态），
+   * 只换 id 和位置；落点被占 / 被生成前裁决（现实稳定光环）挡掉 → 返回 `null`。
+   */
+  cloneUnit?(
+    s: GameState,
+    source: Unit,
+    to: { board?: BoardId; x: number; y: number },
+    sourceAbility?: string,
+  ): Unit | null;
+  /**
+   * **这一回合走得到哪些格**（key = 格号 `y*w+x`，value = 要几步）。
+   * 走核心的 `searchMovement`（按单位所在图、按地形步耗/浅流代价、按攀爬、按能力改价），
+   * 和玩家界面高亮的是同一把尺子（2026-12-27 单兵 AI 用：蜡像寻路从"曼哈顿最近"改成它）。
+   *
+   * 扩展里的单兵 AI（`unitAi` handler）要用可达格时走这里，别自己手写 BFS——
+   * 手写的那份不看地形步耗，会把浅流当平地，还会漏掉水/坡。
+   */
+  reachableTilesOn?(s: GameState, unit: Unit): Map<number, number>;
 }
 
 /**
@@ -621,6 +715,13 @@ export interface DamagedCtx {
   amount: number;
   /** 谁打的。地雷、状态、自损这类没有来源，是 undefined */
   source: Unit | undefined;
+  /**
+   * 这一下伤害的**来源名字**：单位名 / 技能名 / 状态名 / 地形名 /
+   * 能力名 / 物品名 / 场名。不传 = undefined（没名字，不算「雷/电」）。
+   * 例：普通攻击 = 兵种名（步兵、弓手）；掌心雷/五雷正法 = 技能名；灼烧/中毒/腐烂 = 状态名；
+   * 献祭池 = 地形名「献祭池」；火海/刀山 = 场名；能力直伤 = 能力名。
+   */
+  sourceName?: string;
   api: AbilityApi;
 }
 
@@ -787,6 +888,33 @@ export interface DetectCtx {
 }
 
 /**
+ * "我能不能**看穿**这个隐形"：超感知这类能力用的上下文（2026-12-26）。
+ *
+ * 和 `detect` 分工：`detect` 是「发现距离」（反潜声呐，贴脸→+n 格）；
+ * 这个管的是**能力隐形**（潜行/隐匿/隐身这类由 `hidden` 钩子成立的效果）——
+ * 观察者的能力里挂 `seeHidden`，自己按信息深度判能不能看穿：
+ *
+ *   · `hiddenAbility`：让这个单位藏起来的那条能力 id（`hidden` 钩子属于哪条能力）；
+ *   · `hiddenDepth`：那条能力的信息深度（`AbilityDef.infoDepth`，没有 = 0）。
+ *
+ * 返回 true = 看穿（`isHiddenFrom` 直接判"看得见"）；false / undefined = 不表态。
+ * 核心**不比深度**——深度比较由能力自己写（同 `diffDisplace` / `diffMind` 的约定：
+ * 平手不表态，深浅由各自的能力自己判）。
+ */
+export interface SeeHiddenCtx {
+  state: GameState;
+  /** 观察者单位（挂 `seeHidden` 钩子的那条能力在这个单位身上） */
+  self: Unit;
+  /** 藏起来的那个单位 */
+  target: Unit;
+  /** 让它藏起来的能力 id（没有 = 不是能力隐形，如状态给的隐匿） */
+  hiddenAbility?: string;
+  /** 那条隐形能力的信息深度（没有 = 0） */
+  hiddenDepth: number;
+  api: AbilityApi;
+}
+
+/**
  * 「状态要不要施加上」的判定上下文（2026-12-19 用户定）。
  *
  * 给「信息深度」这类跨规则裁决用的：核心在 `putStatusOn` 里、真正写状态之前，
@@ -831,6 +959,41 @@ export interface StatusApplyGateCtx {
  * 的行为不受影响。
  */
 export type DiffStatusEffectFn = (c: StatusApplyGateCtx) => boolean | null | undefined;
+
+/**
+ * 「状态移除前」的裁决上下文。
+ *
+ * 一条机制（药瓶「清负面」、净化、驱散……）要**移除单位身上的一条状态**之前，
+ * 会先问目标身上挂着 `diffStatusRemoval` 钩子的能力（当**被移除的状态**那一边）
+ * 「这条状态你让不让移除？」。和「状态施加前」镜像对称：
+ *
+ *   · `true`      → **否决**移除（这条状态留着）；
+ *   · `false`     → 放行（移除方更深，压过对方）；
+ *   · `undefined` → 不表态（照常移除）。
+ *
+ * 比的是两边的**信息深度**：`removerDepth` = 移除方那条能力的深度（万能药瓶 = 10000）；
+ * 抵抗方是**状态自己**的深度（`StatusDef.traits['containment:infoDepth']`，或挂在
+ * 目标身上针对这条状态的 `diffStatusRemoval` 能力自己的 `infoDepth`）。
+ */
+export interface StatusRemoveGateCtx {
+  state: GameState;
+  /** 身上带着这条状态的那个单位 */
+  target: Unit;
+  /** 哪条状态（已注册的状态 id） */
+  status: string;
+  /** 移除方那条能力的 id（没有来源时为 undefined → 深度按 0） */
+  removerAbility?: string;
+  /** 移除方那条能力的**信息深度**（调用方直接把它的深度递过来；缺省按 removerAbility 查） */
+  removerDepth?: number;
+  /** 被移除那条状态自己的信息深度（`StatusDef.traits['containment:infoDepth']`；没写 = 0） */
+  stateDepth?: number;
+}
+
+/**
+ * 「状态移除前」的裁决钩子。
+ * 核心只负责问目标身上挂着这个钩子的能力；深度比较在能力自己的钩子里算。
+ */
+export type DiffStatusRemovalFn = (c: StatusRemoveGateCtx) => boolean | null | undefined;
 
 /**
  * 「强制位移前」的裁决上下文（2026-12-19 新增，给孽蜥「空间抗性」这类对策用）。
@@ -901,6 +1064,112 @@ export type DisplacedCtx = DisplaceGateCtx;
  * 允许写副作用（比如把一条对策的深度翻倍）。
  */
 export type DisplacedFn = (c: DisplacedCtx) => void;
+
+/**
+ * 「死亡前」的裁决上下文。
+ *
+ * 一条「要把某个单位直接杀死」的规则（现在只有献祭池的「即死」）在真正调用
+ * `killUnit` 之前，会先问目标身上挂着 `diffKill` 钩子的能力：「这次死亡你让不让
+ * 它生效？」。和「状态施加前」「强制位移前」是同一套形状与语义：
+ *
+ *   · `true`      → **否决**这次死亡（单位活着留在原地）；
+ *   · `false`     → 放行（没有东西能取消这次死亡）；
+ *   · `undefined`/`null` → 不表态（没有这类能力 / 平手），照常死。
+ *
+ * 注意这是「死亡前」，不是「死后复活」：孽蜥适应、海鳗超速恢复、恐怖老人复苏
+ * 都在 `onUnitKilled` 阶段（已经死了之后），不在这里。
+ */
+export interface KillGateCtx {
+  state: GameState;
+  /** 要被杀死的那个单位 */
+  victim: Unit;
+  /** 谁在杀（没有明确凶手时为 `undefined`） */
+  killer?: Unit;
+  /** 杀它的那条能力的 id（没有来源时为 `undefined` → 深度按 0） */
+  killerAbility?: string;
+}
+
+/**
+ * 「死亡前」的裁决钩子。
+ *
+ * 挂在能力上（`AbilityHooks.diffKill`）。核心只负责**问**目标身上所有挂了这个
+ * 钩子的能力；深度比较在收容包自己的钩子里算（`common/info-depth.ts` 的
+ * `killGate`），核心不认识「信息深度」。
+ */
+export type DiffKillFn = (c: KillGateCtx) => boolean | null | undefined;
+
+/**
+ * 「攻击不能减小伤害」的裁决上下文。
+ *
+ * 一次攻击的伤害结算里，每一条会让伤害变小的修正都会先问**攻方**身上挂着
+ * `diffDamageReduce` 钩子的能力：「这一刀，让不让它减？」。
+ *
+ *   · `true`      → **放行**：这一条修正照常让伤害变小；
+ *   · `false`     → **否决**：这一条修正不许生效（伤害保持原值）；
+ *   · `undefined` → 不表态（没有这条能力 / 深度不够）。
+ *
+ * 比的是信息深度：`reduceDepth` 是那条「减伤」的深度（能力 → 它自己的 `infoDepth`；
+ * 护甲 / 地形掩护没有对应能力 → 0），`attackerDepth` 是攻方那条能力自己的深度。
+ */
+export interface DamageReduceGateCtx {
+  state: GameState;
+  /** 出手的一方 */
+  attacker: Unit;
+  /** 挨打的一方（城市也适用） */
+  defender: BoardUnit;
+  /** 攻方那条能力的 id（没有来源时为 undefined） */
+  attackerAbility?: string;
+  /** 攻方那条能力的深度 */
+  attackerDepth?: number;
+  /** 正在被问的那条「让伤害变小」的修正的深度（护甲等无能力来源 → 0） */
+  reduceDepth?: number;
+  /** 这条修正是什么（便于能力区分，如 'armor' / 'damage-taken' / 'absorb'） */
+  kind?: 'armor' | 'damage' | 'absorb';
+  /**
+   * 这一刀「不许任何减伤」时的原值（`reduce` 被否决时，把 `currentDamage` 抬回这个数）。
+   * 由核心算好递进来；钩子是**纯函数**，只读不改 `state`。
+   */
+  originalDamage?: number;
+  /** 当前伤害（被问这一条之前的值） */
+  currentDamage?: number;
+}
+
+/**
+ * 「攻击不能减小伤害」的裁决钩子。
+ * 核心只负责问攻方身上挂着这个钩子的能力；深度比较在 `common/info-depth.ts` 的
+ * `damageReduceGate` 里做。
+ */
+export type DiffDamageReduceFn = (c: DamageReduceGateCtx) => boolean | null | undefined;
+
+/**
+ * 「心智扭曲」的裁决上下文。
+ *
+ * 一次「心智扭曲」= 一个单位的动作被**不是它自己**的源头操控了：
+ * 「受影响的单位」是 `target`，「源头」是 `source` / `sourceAbility`。
+ * 和 `StatusApplyGateCtx` 同形：`true` = 否决（这次心智效果不生效）、
+ * `false` = 放行、`undefined` = 不表态。
+ */
+export interface MindGateCtx {
+  state: GameState;
+  /** 被操控的单位 */
+  target: Unit;
+  /** 源头单位（恐惧光环是海鳗；勾魂是勾魂使） */
+  source?: Unit;
+  /** 源头的能力 id（深度比较用） */
+  sourceAbility?: string;
+}
+
+/**
+ * 「心智扭曲前」的裁决钩子（挂在能力上，`AbilityHooks.diffMind`）。
+ * 核心只问目标身上挂了这个钩子的能力（「心灵坚壁」）；深度比较在能力自己钩子里算。
+ */
+export type DiffMindFn = (c: MindGateCtx) => boolean | null | undefined;
+
+/**
+ * 「心智扭曲真的生效了」之后的通知。
+ * 和 `onStatusApplied` / `onDisplaced` 同形：只有真的被心智效果影响到了才会调。
+ */
+export type MindAppliedFn = (c: MindGateCtx) => void;
 
 /**
  * 光环：只写数据，不写代码。
@@ -1090,7 +1359,17 @@ export interface AbilityHooks {
    * 和 `canCaptureCity` 同一套路：核心只负责问，**"为什么不打"由能力自己说**。
    * 用来表达"这支兵不愿意打某类目标"这种纪律（比如仆从留食物给仙帝）。
    */
-  canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit }) => string | null;
+  /**
+   * `api`：能力自己的钩子里也要能问核心的纯查询
+   * （如 `sameTeam`、`hashPick`）——以前钩子拿不到 api，只能自己重写一遍。
+   * 旧钩子（不写 `api` 参数或解构时忽略）不受影响。
+   */
+  /**
+   * ⚠️ 核心调用时的含义（幸运儿统一）：**`unit` = 攻击者（出手的那一方），`target` = 被瞄的那个**。
+   * 这次出手是否被拦，核心会问**双方**身上挂的能力——攻击者的（纪律：留食 / 恐惧）
+   * 和目标的（「不能被选为目标」类规则：幸运儿）都问；`c.unit` 始终是出手的那一个。
+   */
+  canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit; api?: AbilityApi }) => string | null;
   /** 武器无法命中的层及原因。与选敌纪律分开，反击和溅射也不能打到这一层。 */
   blockedTargetLayers?: Partial<Record<UnitLayer, string>>;
   /**
@@ -1139,6 +1418,15 @@ export interface AbilityHooks {
   /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
   terrainPhase?: boolean;
   /**
+   * 掠过：能**路过**原本不可通行的地形（水面、深水、山、丘陵…），但**不能停在上面**。
+   * 2026-12-22 用户定（雕像）："只是不能站在这些地方，还是能掠过这些地方的"。
+   *
+   * 和 `terrainPhase` 的区别：穿墙能穿也能站；`leapTerrain` 只能穿不能站。
+   * 和 `crossesWater`（奇想「跳跃」）的关系：跳跃按 crossesWater 能过水也能**站着**水；
+   * 这里只给"路过"。
+   */
+  leapTerrain?: boolean;
+  /**
    * 两栖：水陆都能待（2026-12-20 巨型海鳗）。
    * `terrainWalkable` 放行**全部地形**（水/深水/浅水/陆地/桥/城）：海鳗全身水→水下层、
    * 沾到浅水或陆地→普通层，两种地形都站得住；步耗按规则层口径（每步进入的 n² 格平均）。
@@ -1158,6 +1446,12 @@ export interface AbilityHooks {
    * 后者是 `vision` 字段的事，两者别混。
    */
   detect?: (c: DetectCtx) => number;
+  /**
+   * **看穿隐形**（信息深度裁决，2026-12-26）：观察者的能力里挂它，自己按深度判
+   * 能不能看穿 `hidden` 钩子造成的隐形（超感知用）。返回 true = 看穿（看得见）。
+   * 见 `SeeHiddenCtx`：`hiddenAbility` / `hiddenDepth` 是隐形方那条能力 + 它的深度。
+   */
+  seeHidden?: (c: SeeHiddenCtx) => boolean;
   /** 免疫溅射 */
   immuneSplash?: boolean;
   /**
@@ -1166,8 +1460,24 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
+  /** 「状态移除前」的裁决（信息深度，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
+  diffStatusRemoval?: DiffStatusRemovalFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
   diffDisplace?: DiffDisplaceFn;
+  /** 「死亡前」的裁决（信息深度，献祭池即死用）：见 `DiffKillFn` / `KillGateCtx` */
+  diffKill?: DiffKillFn;
+  /**
+   * 「攻击不能减小伤害」（信息深度，最锋利的法棍用）：见 `DiffDamageReduceFn` / `DamageReduceGateCtx`。
+   *
+   * 这一发攻击算伤害时，**任何会让伤害变小的修正**（护甲、减伤倍率、扣减……）都不许生效。
+   * 由**攻方**（出手方）的能力回答：`reduce` 是「被这一刀打中的人」身上那条修正的深度
+   * （护甲没有对应能力 → 0）。
+   */
+  diffDamageReduce?: DiffDamageReduceFn;
+  /** 「心智扭曲前」的裁决：见 `DiffMindFn` / `MindGateCtx` */
+  diffMind?: DiffMindFn;
+  /** 「心智扭曲真的生效了」：见 `MindAppliedFn` */
+  onMindApplied?: MindAppliedFn;
   /** 「状态成功贴上之后」（2026-12-19，给对策翻倍用）：见 `StatusAppliedFn` */
   onStatusApplied?: StatusAppliedFn;
   /** 「强制位移之后」（2026-12-19，给对策翻倍用）：见 `DisplacedFn` */
@@ -1203,6 +1513,50 @@ export interface AbilityHooks {
   auraDynamic?: (c: { state: GameState; self: Unit }) => AuraSpec | AuraSpec[] | null;
   /** 这个能力涉及范围时的默认半径（供效果型光环等使用） */
   radius?: number;
+
+  /* ── 物品向钩子────────────────────────────────
+   *
+   * 物品的**机制**挂在「物品自己的那条能力」上（不再写死在 `ItemDef.onUse` /
+   * `grantsAbility` 上）。物品是挂在某条能力上 / 或者自带能力的，核心不替它们猜：
+   *   · `onEquip`   —— 物品**第一次生效**那一刻（进背包 / 主动物品被点生效）
+   *   · `onUnequip` —— 物品**不再生效**那一刻（拿走、丢弃、卸下、用完被消耗）
+   *   · `onUse`     —— 玩家点「使用」时（替代 `ItemDef.onUse` 函数）
+   *   · `canUse`    —— 现在能不能用（返回理由 = 用不上，面板置灰与规则拒绝共用）
+   *
+   * 物品能力怎么挂到物品上 / 怎么被核心问到 —— 见 `ItemDef.ability` 字段，
+   * 以及 `items.ts` 的 `itemAbilityDefOf`。 */
+
+  /** 物品第一次生效那一刻（进背包 / 主动物品被点 `on = true`）：见 `ItemEquipCtx` */
+  onEquip?: (c: ItemEquipCtx) => void;
+  /** 物品不再生效那一刻（拿走 / 丢弃 / 卸下 / 用完被消耗）：见 `ItemEquipCtx` */
+  onUnequip?: (c: ItemEquipCtx) => void;
+  /** 物品被「使用」时（替代 `ItemDef.onUse`）：见 `ItemUseCtx`。返回战报；`null` = 这一下不该用 */
+  onUse?: (c: ItemUseCtx) => string | null | undefined;
+  /** 这件物品现在能不能用（返回理由 = 不能；null/undefined = 能用）：见 `ItemUseCtx` */
+  canUse?: (c: ItemUseCtx) => string | null | undefined;
+}
+
+/** 「物品第一次生效 / 不再生效」的上下文（`AbilityHooks.onEquip` / `onUnequip` 用） */
+export interface ItemEquipCtx {
+  state: GameState;
+  /** 物品的主人（背包里那位） */
+  unit: Unit;
+  /** 物品定义 */
+  item: ItemDef;
+  /** 这一件实例（uid / left / on） */
+  inst: ItemInstance;
+}
+
+/** 「物品被使用 / 能不能用」的上下文（`AbilityHooks.onUse` / `canUse` 用） */
+export interface ItemUseCtx {
+  state: GameState;
+  /** 使用的人 */
+  unit: Unit;
+  /** 物品定义 */
+  item: ItemDef;
+  /** 这一件实例 */
+  inst: ItemInstance;
+  api: AbilityApi;
 }
 
 /**

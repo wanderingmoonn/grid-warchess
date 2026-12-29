@@ -1,7 +1,7 @@
 /**
  * 增殖蜡像 · 美术（2026-12-17）。
  *
- * 作者 16:41 定：
+ * 口径：
  *   · 思路同雕像：**借用已有美术资源** + 上「蜡色」（橙黄）；
  *   · **增殖**（复制自己）→ 新蜡像用**相同**的美术贴图；
  *   · **同化** → 新蜡像用**被同化的单位**的美术贴图；
@@ -10,6 +10,7 @@
  * 数据放 `unit.custom['wax:artId']`；渲染时（angled-board）优先用它；蜡色在 UI 用 filter 调。
  */
 import type { GameState, Unit } from '../../types.ts';
+import { hashPick } from '../../rng.ts';
 
 /** custom 键：这只蜡像的美术 id */
 export const WAX_ART_KEY = 'wax:artId';
@@ -57,11 +58,7 @@ export function pickRandomWaxArt(state: GameState, salt: number): string | null 
   if (!poolImpl) return null;
   const pool = poolImpl(state);
   if (pool.length === 0) return null;
-  const h =
-    Math.imul(state.seed ^ 0x9e3779b9, 2654435761) ^
-    Math.imul(state.turn + 1, 40503) ^
-    Math.imul(salt + 1, 2246822519);
-  return pool[Math.abs(h) % pool.length] ?? null;
+  return pool[hashPick(state, salt, pool.length)] ?? null;
 }
 
 function hashStr(x: string): number {

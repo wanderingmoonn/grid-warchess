@@ -151,7 +151,9 @@ export interface MatchTimeline {
   lost?: Record<PlayerId, { value: number; count: number }>;
 }
 
-// 四个席位都留：三人四人局的复盘要能分家看损失
+// 四个席位都留：三人四人局的复盘要能分家看损失。
+// 另外收容物等扩展席位（`@statue`、`@wax-effigy` 这类不在 A~F 里的动态席位）也会走这套账——
+// 以前只预置了 A~F，扩展席位一行动 `acts[side]` 就是 undefined，AI 第一步直接崩（见 ensureTally）。
 const SIDES: PlayerId[] = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 function emptyTally(): Record<PlayerId, Record<string, number>> {
@@ -167,6 +169,17 @@ function zeroLost(): Record<PlayerId, { value: number; count: number }> {
     E: { value: 0, count: 0 },
     F: { value: 0, count: 0 },
   };
+}
+
+/** 某一席的 tally 桶；**没预置的席位（扩展/收容物席位）按需补一个空桶**，不让 undefined 崩掉记账。
+ *  预置的 A~F 照旧、老报告不变；新席位只多出它们自己那一条。 */
+function ensureTally(tallies: Record<PlayerId, Record<string, number>>, side: PlayerId): Record<string, number> {
+  return (tallies[side] ??= {});
+}
+
+/** 某一席的损失桶；同 ensureTally，缺席位按需补 {value:0,count:0}。 */
+function ensureLost(lost: Record<PlayerId, { value: number; count: number }>, side: PlayerId): { value: number; count: number } {
+  return (lost[side] ??= { value: 0, count: 0 });
 }
 
 /** 往一张"兵种 -> 数字"的表里加一笔，返回加完的值 */
@@ -226,24 +239,26 @@ export function noteDeaths(tl: MatchTimeline, s: GameState, action?: Action): vo
 
   const hpBefore: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
   const hpAfter: Record<PlayerId, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 };
-  for (const [, info] of Object.entries(seen)) hpBefore[info[0]] += info[3];
-  for (const [, info] of Object.entries(alive)) hpAfter[info[0]] += info[3];
+  // 动态席位（收容物等，不在 A~F）没预置：先补 0，不让 hpBefore[side] 变 NaN
+  for (const [, info] of Object.entries(seen)) (hpBefore[info[0]] ??= 0), (hpBefore[info[0]] += info[3]);
+  for (const [, info] of Object.entries(alive)) (hpAfter[info[0]] ??= 0), (hpAfter[info[0]] += info[3]);
 
   // ① 还在、但掉血了：谁挨的打
   for (const [id, [side, type, cost, hp]] of Object.entries(seen)) {
     const now = alive[id];
     if (!now || cost <= 0) continue; // 建筑不记
     const drop = hp - now[3];
-    if (drop > 0) bump(tl.takenByType[side], type, drop);
+    if (drop > 0) bump(ensureTally(tl.takenByType, side), type, drop);
   }
 
   // ② 没了：算战损。死前剩下的那点血也挨过打，记在承受里
   for (const [id, [side, type, cost, hp]] of Object.entries(seen)) {
     if (alive[id] || cost <= 0) continue;
-    lost[side].value += cost;
-    lost[side].count += 1;
-    bump(tl.lostByType[side], type, 1);
-    if (hp > 0) bump(tl.takenByType[side], type, hp);
+    const lostBucket = ensureLost(lost, side);
+    lostBucket.value += cost;
+    lostBucket.count += 1;
+    bump(ensureTally(tl.lostByType, side), type, 1);
+    if (hp > 0) bump(ensureTally(tl.takenByType, side), type, hp);
   }
 
   // ③ 这一步是主动出手：对方掉的血算在出手的兵种头上
@@ -251,10 +266,11 @@ export function noteDeaths(tl: MatchTimeline, s: GameState, action?: Action): vo
     const self = alive[action.unitId] ?? seen[action.unitId];
     if (self) {
       const [mySide, myType] = self;
-      for (const p of SIDES) {
+      // 双方的所有席位（含动态收容物席位）：以前只扫 A~F，收容物打人记不到账
+      for (const p of new Set([...Object.keys(hpBefore), ...Object.keys(hpAfter)])) {
         if (p === mySide) continue;
-        const dropped = Math.max(0, hpBefore[p] - hpAfter[p]);
-        if (dropped > 0) bump(tl.dealtByType[mySide], myType, dropped);
+        const dropped = Math.max(0, (hpBefore[p] ?? 0) - (hpAfter[p] ?? 0));
+        if (dropped > 0) bump(ensureTally(tl.dealtByType, mySide), myType, dropped);
       }
     }
   }
@@ -282,10 +298,10 @@ export function sealTimeline(tl: MatchTimeline): MatchTimeline {
  * （造了五个民兵、死了四个，终局阵容里只剩一个）。
  */
 export function noteAction(tl: MatchTimeline, side: PlayerId, action: Action): void {
-  const acts = tl.acts[side];
+  const acts = ensureTally(tl.acts, side);
   acts[action.type] = (acts[action.type] ?? 0) + 1;
   if (action.type === 'RECRUIT') {
-    const bag = tl.made[side];
+    const bag = ensureTally(tl.made, side);
     bag[action.unitType] = (bag[action.unitType] ?? 0) + 1;
   }
 }
