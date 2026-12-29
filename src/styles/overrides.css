@@ -1884,13 +1884,42 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     gap: 0;
   }
 
+  /*
+   * 2026-12-29 用户：「我上帝模式开了一下，现在右上角这个卡片还是空行……能不能直接用
+   * 相对位置坐标来计算，让右侧卡片永远靠近顶栏」（截图读数：pos=relative top=0px
+   * maxH=94px，抽屉被 margin-top: var(--tool-head)=62px 推到工具栏下面去了）。
+   * 大图/上帝模式给 .main 加了 board-docked（变成两列网格）时，侧栏原来被改成
+   * relative + margin-top 62px 放进第二列，于是卡片顶边 = 顶栏 + 工具栏 + 62 —— 顶上
+   * 空出一大条、还受网格行高影响（不同浏览器/窗口高度下多少还不一样）。
+   * 现在侧栏**永远和普通状态一样是 fixed 贴视口右上角**（top = --chrome + 12），
+   * 不再参与网格、不再读工具栏高度；宽度沿用普通状态的 336/300/… 那一套。
+   * 只保留：在网格里不占列（grid-area 覆盖到第一列）、给一个兜底 max-height 不压到底部按钮。
+   */
+  /*
+   * 2026-12-29 用户：「我上帝模式开了一下，现在右上角这个卡片还是空行……能不能直接用
+   * 相对位置坐标来计算，让右侧卡片永远靠近顶栏」（截图读数：pos=relative top=0px
+   * maxH=94px，抽屉被 margin-top: var(--tool-head)=62px 推到工具栏下面去了）。
+   *
+   * 大图/上帝模式给 .main 加了 board-docked（两列网格）时，侧栏原来被改成
+   * relative + margin-top: 62px 放进第二列 → 卡片顶边 = 顶栏 + 工具栏 + 62，
+   * 顶上空出一大条、还随网格行高/窗口高度变（不同浏览器下量出来还不一样）。
+   * 现在侧栏**永远和普通状态一样是 fixed 贴视口右上角**（top = --chrome + 12，
+   * --chrome = 顶栏 + 上帝工具栏的实际高度，由 fitBoard 的 ResizeObserver 更新），
+   * 不再参与网格、不再读 --tool-head。宽度沿用普通状态那一套。
+   */
   .main.board-docked > .side-drawer {
-    position: relative;
-    inset: auto;
+    /* 2026-12-29 用户：「让右侧卡片永远靠近顶栏」。board-docked（上帝模式/大图放大）下
+     * 侧栏同样是 fixed 贴视口右上角，top 用 --chrome（顶栏 + 上帝工具栏的实际高度）+
+     * 12px 的间隙；不再学网格那样往下 margin-top 62px。--chrome 由 fitBoard 的
+     * ResizeObserver 在顶栏/工具栏变化时更新，缺省按 50px 兜底。 */
+    position: fixed;
+    top: calc(var(--chrome, 50px) + 12px);
+    right: 16px;
+    bottom: auto;
+    left: auto;
     align-self: start;
-    justify-self: end;
+    margin: 0;
     max-width: calc(100% - 28px);
-    margin: var(--tool-head) 16px 0 12px;
   }
 
   #replay:not([hidden]) + .main:not(.board-docked) > .side-drawer {
@@ -4497,9 +4526,11 @@ button.chapter-node.is-done.active {
    * 挪走了 → 这里整块撤回：这些元素回到 board.css 原来的左下角定位，不再进工具栏。
    * 不用定位覆盖，直接删——旧的 `left: calc(100% + …)` 等是相对 `.main` 的。
    */
+  /* 2026-12-29：侧栏在 board-docked 下也是 fixed 贴视口了（见上面），
+   * 高度上限按视口算：底边别压到右下角「结束回合」坞（约 130px 高 + 16 边距）。 */
   .main.board-docked > .side-drawer:not([data-context='idle']),
   #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
-    max-height: max(94px, calc(100% - 62px - 140px));
+    max-height: calc(100dvh - var(--chrome, 50px) - 152px);
   }
   .main.board-docked .side-drawer[data-context='idle']:not(:has(.card:not(.card-log, .card-detail, .card-seats))) {
     border-color: transparent;

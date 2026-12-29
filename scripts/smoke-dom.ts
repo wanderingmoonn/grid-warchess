@@ -67,6 +67,7 @@ import { TERRAIN_INFO } from '../src/core/info.ts';
 
 import { openTitle } from '../src/ui/title-screen.ts';
 import { MATCH_KEY, readMatchRecord } from '../src/storage/match-record.ts';
+import { resumableLocalSlot } from '../src/storage/save-slots.ts';
 import {
   tutorialAllowsMove,
   tutorialBlocking,
@@ -17283,6 +17284,31 @@ await checkAsync('首页续局：直接入口和选槽并存，点槽 0 的「�
   } finally {
     fresh.close();
   }
+});
+
+check('首页「继续」优先当前槽（自动存档）：手动槽更晚保存也不会把「继续」带错槽', () => {
+  /*
+   * 2026-12-29 用户：「关卡模式中途退出后『继续』显示的是关卡第 x 回合，但点了之后就跑到
+   * 别的存档里面，关卡自动存档也消失了」。根因：首页「继续」按 savedAt 取最新槽，
+   * 手动槽里有更晚的一局时会取错槽、点完还把 current 改写到那一槽。
+   * 规则：当前槽（自动存档）有没打完的本机局 → 首页「继续」就是它。
+   */
+  const raw: Record<string, string> = {};
+  const cur = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 20261229, {});
+  cur.tiles[0]!.terrain = 'forest';
+  raw[`${MATCH_KEY}:slot:0`] = JSON.stringify(cur);
+  const other = structuredClone(cur);
+  other.tiles[0]!.terrain = 'hill';
+  raw[`${MATCH_KEY}:slot:1`] = JSON.stringify(other);
+  raw['warchess:slots:v1'] = JSON.stringify({ v: 1, current: 0, savedAt: { '0': 1000, '1': 9999999999999 }, room: {}, names: {} });
+  const store = {
+    getItem: (k: string) => raw[k] ?? null,
+    setItem: (k: string, v: string) => { raw[k] = v; },
+    removeItem: (k: string) => { delete raw[k]; },
+  } as unknown as Storage;
+  const r = resumableLocalSlot(store);
+  assert.equal(r?.n, 0, `首页继续要用当前槽（0 号自动存档），不能取更晚保存的手动槽 1（实际槽 ${r?.n}）`);
+  assert.equal(r?.state.tiles[0]?.terrain, 'forest', '拿到的要是自动存档那一局');
 });
 
 await checkAsync('存档槽：0 号自动存档 + 6 个手动槽；存入当前、继续别的槽、删槽都能用', async () => {

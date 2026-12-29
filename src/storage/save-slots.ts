@@ -261,15 +261,34 @@ export function listSlots(storage: Storage): SlotRecord[] {
   return SLOT_INDICES.map((n) => slotInfo(storage, n));
 }
 
-/** 只提供能够直接恢复的本机局。房间依赖服务器，远征依赖对应的出勤记录。 */
+/**
+ * 只提供能够直接恢复的本机局。房间依赖服务器，远征依赖对应的出勤记录。
+ *
+ * 2026-12-29：**当前槽（`warchess:slots:v1` 的 `current`，即自动存档 0 号）优先**。
+ * 用户报「关卡中途退出后首页『继续』显示关卡第 x 回合，点了却跑到别的存档、自动存档也消失」：
+ * 首页「继续」以前取的是「`savedAt` 最新的那一槽」，而自动存档的 `savedAt` 只在
+ * 真正落盘（`noteSlotSaved`）时更新——如果手动槽 1~6 里有更晚保存的一局（或两边
+ * 时间戳正好相同、槽号比较靠前），首页「继续」就会拿错槽（不是关卡那局），
+ * 点继续还会把 `current` 改写成那一槽（`switchSaveSlot`），从此自动存档不再写 0 号
+ * ——表现正是「跑到别的存档 + 关卡自动存档消失」。
+ * 现在先看当前槽（`current`）：它是一局没打完的本机局就直接用它；没有/不合条件
+ * 才退回按时间找。
+ */
 export function resumableLocalSlot(storage: Storage): { n: number; state: GameState } | null {
+  const ok = (state: GameState | null): state is GameState =>
+    !!state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide;
+  const current = currentSlot(storage);
+  const curInfo = slotInfo(storage, current);
+  if (curInfo.present && !curInfo.room && curInfo.summary && !curInfo.summary.winner) {
+    const state = readSlot(storage, current);
+    if (ok(state)) return { n: current, state };
+  }
   const candidates = listSlots(storage)
     .filter(r => r.present && !r.room && r.summary && !r.summary.winner)
     .sort((a, b) => b.savedAt - a.savedAt || a.n - b.n);
   for (const { n } of candidates) {
     const state = readSlot(storage, n);
-    if (state && !state.winner && !state.config.extractZoneId && !state.lootOwner && !state.config.level?.guide)
-      return { n, state };
+    if (ok(state)) return { n, state };
   }
   return null;
 }
