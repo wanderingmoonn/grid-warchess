@@ -52,8 +52,8 @@ export function fieldScene(name, level = 'tactic') {
     goal.x = column ? 8 : variant === 'far' ? 12 : variant === 'camp' ? 11 : 6;
     if (column) {
       // 让前锋单独难以速破的高一时代城市承担目标，留出实际观察抵城的时间。
-      const { era, hp, armor } = sample(2).cities[1];
-      Object.assign(goal, { era, hp, armor });
+      const { era, hp, maxHp, armor } = sample(2).cities[1];
+      Object.assign(goal, { era, hp, maxHp, armor });
     }
     if (variant !== 'alone') {
       const guard = own(variant === 'battery' ? 'archer' : 'spearman', column ? 5 : goal.x - 1, 9);
