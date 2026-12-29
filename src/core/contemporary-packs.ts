@@ -255,7 +255,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     range: 6,
     // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 7,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 产业园：第六代固定经济建筑。城内 72 / 平原 68（约 5.8~6.2 回合回本），
@@ -292,7 +292,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 92,
     range: 2,
     vision: 8,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     // 现代的前线基地：沿用产兵点默认值（不设白名单、当回合成型、原价）
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -507,7 +507,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 7,
     burst: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 前进指挥所：不还手，但给友军提供指挥光环、可驻军 +3 护甲，视野 8。

@@ -142,7 +142,7 @@ import {
   builderStandbyScore, chooseEggAction, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
   MEMORY_MAX_AGE, noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
-import { terrainArmorOf } from './ability-registry.ts';
+import { hasFlag, terrainArmorOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
 import type { Action, AiFocus, AiIntent, BoardId, City, GameState, KnownUnit, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
@@ -5843,9 +5843,9 @@ function rawBuildScore(
    * 一堵墙——敌人压过来时花 420 金买一块永远飞不起来的场地。这是**护栏**，
    * 不是 AI 玩法：等 AI 那条线（别人负责）真的会登月了再放开。
    */
-  if (def.carry?.hold && !def.autoAttack && !isProducer(def)) return -999;
+  if (def.carry?.hold && !hasFlag(def, 'reactionShot') && !isProducer(def)) return -999;
 
-  if (def.autoAttack) {
+  if (hasFlag(def, 'reactionShot')) {
     // 军事建筑：离敌人越近越有用，但不能贴在敌方主力脸上
     //
     // 数量要设上限：塔是钉在地上的防御，AI 很容易把钱全拿去砌塔，
@@ -5869,10 +5869,10 @@ function rawBuildScore(
   // 以前这类单位落到最后的 return 10，等于"永远排最后"：五个时代的城墙
   // 招募数全是 0，加了跟没加一样。现在的规则是"挨打才砌墙"，而且总量有上限，
   // 免得两边对着垒墙、把对局拖回那个谁也推不动的拉锯。
-  if (!def.autoAttack && !isProducer(def) && !def.incomeByTerrain && !def.bridges) {
+  if (!hasFlag(def, 'reactionShot') && !isProducer(def) && !def.incomeByTerrain && !def.bridges) {
     const mine = unitsOf(s, unit.owner).filter((u) => {
       const ud = utype(s, u.type);
-      return ud.category === 'building' && !ud.autoAttack && !isProducer(ud) && !ud.incomeByTerrain;
+      return ud.category === 'building' && !hasFlag(ud, 'reactionShot') && !isProducer(ud) && !ud.incomeByTerrain;
     }).length;
     if (mine >= Math.max(2, citiesOf(s, unit.owner).length * 2)) return -999;
     if (risky) return -999;

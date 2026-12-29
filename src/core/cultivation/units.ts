@@ -271,7 +271,7 @@ export const SPIRIT_TOWER: UnitTypeDef = {
   maxHp: 28,
   range: 4,
   vision: 6,
-  autoAttack: true,
+  abilities: ['reaction-shot'],
   burst: 0,
   skills: [TOWER_CHARGE_SKILL]
 };

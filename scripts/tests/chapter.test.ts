@@ -587,18 +587,19 @@ export function run() {
              * 不是"这一只特别"，写在兵种上更对。原来的判据只认部署，
              * 于是明明会跑的兵被判成"会发呆"。
              *
-             * **建筑不用写**：炮台这类有 `autoAttack` 的靠反应射击开火，
+             * **建筑不用写**：炮台这类有「反应射击」能力（旧 `autoAttack`）的靠反应射击开火，
              * 不挂 AI 也打人（3-3 的注释里记着这条）。
              */
             /*
-             * 兵种级 `aiProfile` 和 `autoAttack` 都可能写在**关卡自带的 `units`** 里
+             * 兵种级 `aiProfile` 和「反应射击」能力都可能写在**关卡自带的 `units`** 里
              * （比如 `fugitive`），也可能写在**本体兵种表**里（比如 `battery`）。
              * 两处都要查——只查关卡那份会把本体兵种当成"没配置"。
              */
-            const lvDef = lv.units?.[d.type] as { aiProfile?: string; autoAttack?: boolean } | undefined;
-            const coreDef = UNIT_TYPES[d.type] as { aiProfile?: string; autoAttack?: boolean } | undefined;
-            const def = lvDef ?? coreDef;
-            if (def?.autoAttack || coreDef?.autoAttack) continue;
+            /* 2026-12-29 能力化：autoAttack → 能力 `reaction-shot`（hooks.reactionShot） */
+            const hasReaction = (u: any) => u?.abilities?.includes('reaction-shot') === true;
+            const lvDef = lv.units?.[d.type] as any | undefined;
+            const coreDef = UNIT_TYPES[d.type] as any | undefined;
+            if (hasReaction(lvDef) || hasReaction(coreDef)) continue;
             // 固定召援点不走位。只有实际以自身存活为条件、为本方刷兵的事件才算。
             // 「龙醒双塔」的东西塔分别拆除、两塔都拆的实际出兵数另有实战断言。
             const summons = lv.units?.[d.type]?.move === 0 && lv.events?.some((event) =>

@@ -352,7 +352,6 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     weak: undefined,
     resist: undefined,
     bridges: false,
-    abilities: [],
     category: 'building',
     cost: 0,
     move: 0,
@@ -360,7 +359,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 1,
     range: 0,
     vision: 0,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   } as UnitTypeDef, 
   // ================= 时代 1 · 青铜 =================
   militia: {
@@ -482,8 +481,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 30,
     range: 3,
     vision: 4,
-    autoAttack: true,
-    abilities: ['blocks-vision'],
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   mill: {
     id: 'mill',
@@ -629,8 +627,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 加一格之后它终于能在自己被打之前先还手，其余数值一个没动。
     range: 3,
     vision: 4,
-    autoAttack: true,
-    abilities: ['blocks-vision'],
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   watermill: {
     id: 'watermill',
@@ -816,8 +813,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 4,
     splash: 1,
     vision: 5,
-    autoAttack: true,
-    abilities: ['blocks-vision'],
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   factory: {
     id: 'factory',
@@ -938,8 +934,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 66,
     range: 4,
     vision: 5,
-    autoAttack: true,
-    abilities: ['blocks-vision'],
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   arsenal: {
     id: 'arsenal',
@@ -1074,8 +1069,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 视野必须 ≥ 射程：2026-11-09 起"看不见就不能开火"，反应射击也吃这条。
     // 留着原来的 3 等于把这座塔的射程悄悄砍成 3，而造价和攻击都是按 4 定的。
     vision: 5,
-    autoAttack: true,
-    abilities: ['blocks-vision'],
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   industrialpark: {
     id: 'industrialpark',
@@ -1196,7 +1190,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 4,
     // 营里有哨兵，贴着营门的敌人每回合都会被敲一下
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     // 产兵能力：这座营能造什么、多快、多贵，全在这一行。
     // 空对象 = 不设白名单、当回合成型、原价——也就是 0.3.7 之前的行为。
     produce: {},
@@ -1220,7 +1214,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 42,
     range: 1,
     vision: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1239,7 +1233,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 52,
     range: 1,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1258,7 +1252,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 64,
     range: 1,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1277,7 +1271,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 78,
     range: 1,
     vision: 6,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     // 整条营线里唯一做了"产能差异"的一档：它把兵工厂和补给站搬到了前线，
     // 在它这儿产兵便宜一成（0.3.7 之前五档营完全一样，差异只在攻/甲/血上）。
     // 想给某一档加白名单或冷却，也只需要改这一行——规则层不用动。

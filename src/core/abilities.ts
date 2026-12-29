@@ -337,10 +337,24 @@ export const CORE_ABILITIES: AbilityDef[] = [
    */
   {
     id: 'blocks-vision',
-    name: '挡视野',
+    name: '视野遮挡',
     summary: '站在它身后的敌人看不见它后面的格子；站高处或空中看不受影响。',
     group: 'defense',
     hooks: { blocksVision: true },
+  },
+  /*
+   * 反应射击（2026-12-29 兵种机制能力化 · 试点 B）：
+   * 以前是兵种表上的 `autoAttack: true` 字段，10 个兵种（箭塔/石堡/炮台/要塞/碉堡 + 5 军营）
+   * 和 9 个扩展兵在用，规则/AI/面板/编辑器/关卡数据 35 处引用；
+   * 说明区现在手写一句「反应射击与手动攻击共用目标规则和次数。基础射程 N 格…」。
+   * 迁成能力后：规则查询走 hasFlagOn(s, u, 'reactionShot')，说明区那句删掉、改由能力 summary 出。
+   */
+  {
+    id: 'reaction-shot',
+    name: '反应射击',
+    summary: '敌人踏进射程的那一刻立刻开火，用的是本回合的攻击次数；轮到自己回合开始时再对射程内已站着的敌人清一轮。',
+    group: 'attack',
+    hooks: { reactionShot: true },
   },
 ];
 

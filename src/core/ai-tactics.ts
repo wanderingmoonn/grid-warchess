@@ -10,6 +10,7 @@ import { bridgeAt } from './bridges.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, inBoundsOn, sameTeam, tileAtOn, xyOn } from './query.ts';
+import { hasFlag } from './ability-registry.ts';
 import type { PlayerView } from './fog.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
@@ -362,7 +363,7 @@ export function tacticalMap(s: GameState, owner: PlayerId, front: readonly City[
         const e = origins.stationary ?? origins.stacked ?? origins.nearest;
         if (!e) continue;
         // 只有"会自己开火"的建筑收这笔：普通兵是主动过来打的，那是 exposure 的账
-        if (!utype(s, e.type).autoAttack) continue;
+        if (!hasFlag(utype(s, e.type), 'reactionShot')) continue;
         dmg += computeDamage(s, e, { ...unit, x, y });
       }
       return dmg;

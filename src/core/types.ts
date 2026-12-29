@@ -884,13 +884,9 @@ export interface UnitTypeDef {
    * 站丘陵采石（也是建材）。一种兵，三种产出，位置本身就是选择。
    */
   yieldByTerrain?: Partial<Record<Terrain, Partial<Record<ResourceId, number>>>>;
-  /**
-   * 这座建筑带「反应射击」：敌人**踏进射程**的那一刻立刻打，打掉的是这一回合的
-   * `attacksLeft` 份额；自己回合开始时还会对射程内已经站着的敌人清一轮。
-   * 只是「带反应射击」的开关，不是一种独立的能力。（以前那套回合末白打一轮的
-   * 旧机制已经拆掉。）
-   */
-  autoAttack?: boolean;
+  // autoAttack 字段已删除（2026-12-29 兵种机制能力化 · 试点 B）：
+  // 「反应射击」改由能力 `reaction-shot`（`hooks.reactionShot`）表达，
+  // 规则/AI/界面统一用 `hasFlag(def, 'reactionShot')` 查。
   /**
    * 这个单位能建造哪些建筑（建筑 id 列表）。
    * 建筑不再凭空出现在地图上，必须由建造单位走过去盖。

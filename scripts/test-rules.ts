@@ -121,7 +121,7 @@ import {
 } from '../src/core/sandbox.ts';
 // 能力表现在是"核心 + 各扩展贡献"合并出来的，测试跟着合并后的表走：
 // 扩展兵种引用自家能力时，不该因为"本体表里没有"就报不存在。
-import { allAbilities, terrainArmorOf } from '../src/core/ability-registry.ts';
+import { allAbilities, hasFlag, terrainArmorOf } from '../src/core/ability-registry.ts';
 import { CORE_ABILITIES } from '../src/core/abilities.ts';
 import { auraTargets } from '../src/core/ability-hooks.ts';
 import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/seasons/climate.ts';
@@ -2888,14 +2888,13 @@ test('反应射击：打死一个还有余弹就转火下一个', () => {
     ...s.unitTypes.militia,
     id: 'test-twin-tower',
     category: 'building',
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     move: 0,
     burst: 2,
     atk: 30,
     armor: 0,
     maxHp: 200,
     range: 3,
-    abilities: [],
   };
   place2(s, 'A', 'test-twin-tower', 5, 5);
   const bait = place2(s, 'B', 'militia', 9, 5); // 走进来送死的那一个
@@ -7158,7 +7157,7 @@ test('塔：看不见的敌人不开火', () => {
       range: 4,
       vision: 2,
       maxHp: 200,
-      autoAttack: true,
+      abilities: ['reaction-shot'],
     };
     const spot = emptyPlain(s);
     const tower = place2(s, 'A', 'test-short-sight-tower', spot.x, spot.y);
@@ -17819,7 +17818,7 @@ test('带反应射击的建筑：视野必须 ≥ 射程', () => {
   const all = fullUnitCatalog();
   const bad: string[] = [];
   for (const [id, d] of Object.entries(all) as Array<[string, any]>) {
-    if (!d.autoAttack) continue;
+    if (!hasFlag(d, 'reactionShot')) continue;
     if ((d.vision ?? 0) < (d.range ?? 0)) bad.push(`${id} ${d.name} 视${d.vision} 射${d.range}`);
   }
   assert.deepEqual(bad, [], `这些反应射击建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
@@ -18878,14 +18877,13 @@ test('多动：反应射击也把这一回合的次数打满', () => {
     ...s.unitTypes.militia,
     id: 'test-tower',
     category: 'building',
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     move: 0,
     burst: 3,
     atk: 20,
     armor: 0,
     maxHp: 200,
     range: 3,
-    abilities: [],
   };
   const tower = place2(s, 'A', 'test-tower', 5, 5);
   // 从 4 格外走进 3 格内；血给厚一点，三发打不死才数得清发数

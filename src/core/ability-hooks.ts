@@ -1463,6 +1463,11 @@ export interface AbilityHooks {
    */
   blocksVision?: boolean;
   /**
+   * 反应射击（2026-12-29 能力化 · 试点 B）：有这条能力的单位 = 以前 `autoAttack` 的
+   * 自动开火建筑——敌人踏进射程立刻打（扣本回合攻击次数），回合开始再清一轮。
+   */
+  reactionShot?: boolean;
+  /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
    * null = 不表态。核心只负责问，不比深度。

@@ -612,7 +612,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -3811,7 +3811,7 @@ export function attacksLeftOf(s: GameState, u: Unit): number {
 /** 普通单位保留行动点扩展的透支首击。自动射击建筑从第一发起就必须有可用次数。 */
 function hasStrikeLeft(s: GameState, u: Unit): boolean {
   if (u.attacksLeft !== undefined) return u.attacksLeft > 0;
-  return !utype(s, u.type).autoAttack || attacksPerTurn(s, u) > 0;
+  return !hasFlagOn(s, u, 'reactionShot') || attacksPerTurn(s, u) > 0;
 }
 
 export function canAttack(u: Unit): boolean {
@@ -5302,7 +5302,7 @@ function isAttackTarget(s: GameState, unit: Unit, target: Unit): boolean {
 }
 
 export function attackableTargets(s: GameState, unit: Unit): Unit[] {
-  if (utype(s, unit.type).autoAttack ? buildingShots(s, unit) <= 0 : !canAttack(unit)) return [];
+  if (hasFlagOn(s, unit, 'reactionShot') ? buildingShots(s, unit) <= 0 : !canAttack(unit)) return [];
   return s.units.filter((u) => isAttackTarget(s, unit, u));
 }
 
@@ -7240,7 +7240,7 @@ export function reactionFireOn(s: GameState, unit: Unit): void {
   const foes = s.units.filter(
     (b) =>
       b.owner !== unit.owner &&
-      utype(s, b.type).autoAttack &&
+      hasFlagOn(s, b, 'reactionShot') &&
       b.hp > 0 &&
       !underConstruction(b) &&
       canAttack(b) &&
@@ -7281,7 +7281,7 @@ export function reactionFireOn(s: GameState, unit: Unit): void {
  */
 function reactionVolleyAtTurnStart(s: GameState, owner: PlayerId): void {
   const buildings = s.units.filter(
-    (u) => u.owner === owner && u.hp > 0 && utype(s, u.type).autoAttack && !underConstruction(u),
+    (u) => u.owner === owner && u.hp > 0 && hasFlagOn(s, u, 'reactionShot') && !underConstruction(u),
   );
   for (const b of buildings) {
     // 这一轮可能已经把塔自己打没了（连环爆），每座都重新确认一次
@@ -12364,7 +12364,7 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
  * 自己就是 owner），不再有「不受控单位改用自身视野」的特例。
  */
 export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
-  if (s.fog || !utype(s, viewer.type).autoAttack) return unitInSightOf(s, viewer.owner, u);
+  if (s.fog || !hasFlagOn(s, viewer, 'reactionShot')) return unitInSightOf(s, viewer.owner, u);
   // 关闭雾层仍须能点到实际目标格。自动射击没有鼠标落点，多格目标可选其任意可见格。
   const board = boardIdOf(u);
   if (canSeeTile(s, viewer.owner, u.x, u.y, board)) return true;

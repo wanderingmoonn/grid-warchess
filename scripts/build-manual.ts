@@ -22,7 +22,7 @@ import type { ItemDef } from '../src/core/types.ts';
 import '../src/core/roguelike/items.ts';
 import { ITEMS } from '../src/core/roguelike/items.ts';
 // 能力表是"核心 + 各扩展贡献"合并出来的：规则书要印全，不能只印本体的那几条。
-import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
+import { abilityById, allAbilities, hasFlag } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
@@ -993,7 +993,7 @@ function traitsOf(u: UnitTypeDef): string {
     if ((prod.pop ?? 0) > 0) extra.push(`占 ${prod.pop} 编制`);
     parts.push(ref('produce', extra.length > 0 ? `产兵（${extra.join(' · ')}）` : '产兵'));
   }
-  if (u.autoAttack) parts.push(ref('auto'));
+  if (hasFlag(u, 'reactionShot')) parts.push(ref('auto'));
   // 移动力 0 不单列「不可移动」词条（2026-12-20 作者：那不是能力也不是特性）：
   // 建筑本来就是移动力 0（表里「移」那格显示 —），这格只给「建筑」挂一条通用解释。
   if (u.category === 'building') parts.push(ref('building', '建筑'));

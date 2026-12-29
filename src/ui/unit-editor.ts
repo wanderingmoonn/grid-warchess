@@ -123,7 +123,6 @@ export function openUnitEditor(onClose?: () => void): void {
     const d = draft;
     const usesTerrain = !!d.incomeByTerrain;
     const isBuilder = d.category === 'builder';
-    const isBuilding = d.category === 'building';
     const needsIncome = d.category === 'economy' || d.category === 'building';
 
     const buildings = Object.values(UNIT_TYPES).filter(
@@ -201,14 +200,6 @@ export function openUnitEditor(onClose?: () => void): void {
            <div class="editor-hint">勾上的能力在 rules.ts 里对应的位置生效。悬停名字可以看说明。</div>
          </div>`;
 
-    const autoBlock = isBuilding
-      ? `<div class="editor-block">
-           <label class="editor-check">
-             <input type="checkbox" data-toggle="autoAttack" ${d.autoAttack ? 'checked' : ''} />
-             每回合自动对射程内敌人开火
-           </label>
-         </div>`
-      : '';
 
     return `
       <div class="modal-head">
@@ -263,7 +254,6 @@ export function openUnitEditor(onClose?: () => void): void {
 
         ${incomeBlock}
         ${buildBlock}
-        ${autoBlock}
         ${abilityBlock}
       </div>
       <div class="modal-foot">
@@ -431,11 +421,6 @@ export function openUnitEditor(onClose?: () => void): void {
       paint();
       return;
     }
-    if (toggle === 'autoAttack') {
-      draft.autoAttack = el.checked;
-      return;
-    }
-
     const abilityId = el.dataset.ability;
     if (abilityId) {
       const set = new Set(draft.abilities ?? []);

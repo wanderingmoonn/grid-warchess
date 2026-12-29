@@ -74,7 +74,7 @@ import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type Un
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
 import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf, isItemDrop } from '../core/item-actions.ts';
-import { abilityById, applyBaseStatModifiers } from '../core/ability-registry.ts';
+import { abilityById, applyBaseStatModifiers, hasFlag } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -1965,7 +1965,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                      )
                        .map((t) => terrainNameOf(t))
                        .join('/')}`
-                   : b.autoAttack
+                   : hasFlag(b, 'reactionShot')
                      ? `反应射击 · 基础射程 ${b.range} 格`
                      : b.incomeByTerrain || b.income || b.yield
                        ? `产出 ${yieldShort(b)}`
@@ -2185,7 +2185,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
            * 这件事必须能看见。否则玩家会以为塔坏了——它上一次开火是在**对面的
            * 回合**里发生的，自己回合从头到尾没点过任何按钮。
            */
-          utype(s, selectedUnit.type).autoAttack &&
+          hasFlag(utype(s, selectedUnit.type), 'reactionShot') &&
           attacksLeftOf(s, selectedUnit) < attacksPerTurn(s, selectedUnit)
             ? `<div class="info-row"><span>反应射击</span><b>本回合还剩 ${attacksLeftOf(
                 s,
@@ -3504,7 +3504,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
     <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
     ${
-      def.autoAttack
+      hasFlag(def, 'reactionShot')
         ? `<div class="info-row"><span>反应射击</span><b>基础射程 ${def.range} 格，按手动攻击判定</b></div>`
         : ''
     }

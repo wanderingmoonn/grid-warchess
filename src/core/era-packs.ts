@@ -196,7 +196,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 32,
     range: 4,
     vision: 7,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 栅栏：最便宜的堵路工事，专门用来卡河岸和桥头
@@ -462,7 +462,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 60,
     range: 3,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 城墙：铁器这一段是石砌幕墙。名字从"城墙段"改成"城墙"——
@@ -1057,7 +1057,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     range: 4,
     vision: 6,
     splash: 1,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 防马桩：最便宜的延迟工事，专治骑兵冲脸
@@ -1327,7 +1327,7 @@ const INDUSTRY: UnitTypeDef[] = [
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 5,
     burst: 3,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 铁丝网：不为杀伤，只为把"一步"变成"三步"
@@ -1536,7 +1536,7 @@ const MODERN: UnitTypeDef[] = [
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 5,
     burst: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 补给车队：现代战争打的是后勤，收入随地形

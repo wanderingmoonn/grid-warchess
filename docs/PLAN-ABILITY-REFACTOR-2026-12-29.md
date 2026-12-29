@@ -19,10 +19,10 @@
 |---|---|---|---|
 | **0. 方案定稿** | 拍板：① 能力化的边界（什么该迁、什么不迁）；② 试点兵种；③ 说明文字口径；④ 分批顺序与每批的收尾 | 用户确认 §二 | 未完成 |
 | **1. 清点（原版 52 个兵）** | 盘清原版兵种里每种机制现在的写法（字段/说明文字/能力），分「可迁 / 不迁」两张表（见 §三、§四、§五） | 清点表覆盖原版全部 52 个兵、无遗漏 | 未完成 |
-| **2. 试点 A · 挡视野** | `blocksVision` 改能力：现在 5 个兵在用（箭塔/石堡/炮台/要塞/碉堡），规则层 8 处引用；**说明区现在根本没有它**，迁过去才第一次「能被玩家看见」 | 新兵种挂能力后规则行为与现在逐字一致；面板能力词条里能看到悬停说明；`describeUnit` 不新增文字 | ✅ **完成**（2026-12-29：能力 `blocks-vision`（`hooks.blocksVision`）+ `block-vision-hook.ts` 注入口（sight.ts 不能引 ability-registry）+ `FlagName`/`grantsFlags` 两处清单补 `blocksVision`；规则 4 处改查能力（sight.ts 的 `unitBlocksAt`、rules.ts 的 `visibleTilesOn`、ai-recovery / ai-garrison）；5 个兵种表 `blocksVision: true` → `abilities: ['blocks-vision']`；`UnitTypeDef.blocksVision` 字段删除；vision-los 测试改守能力写法 27/27） |
-| **3. 试点 B · 反应射击** | `autoAttack` 改能力：10 个兵在用、35 处引用（规则/AI/面板/编辑器/关卡数据），说明区现在手写一句「反应射击与手动攻击共用目标规则和次数…」要删掉、改由能力 `summary` 出 | 同上 + 说明区不再有那句手写文字；老测试全绿 | 未完成 |
+| **2. 试点 A · 视野遮挡** | `blocksVision` 改能力：现在 5 个兵在用（箭塔/石堡/炮台/要塞/碉堡），规则层 8 处引用；**说明区现在根本没有它**，迁过去才第一次「能被玩家看见」 | 新兵种挂能力后规则行为与现在逐字一致；面板能力词条里能看到悬停说明；`describeUnit` 不新增文字 | ✅ **完成**（2026-12-29：能力 `blocks-vision`（`hooks.blocksVision`）+ `block-vision-hook.ts` 注入口（sight.ts 不能引 ability-registry）+ `FlagName`/`grantsFlags` 两处清单补 `blocksVision`；规则 4 处改查能力（sight.ts 的 `unitBlocksAt`、rules.ts 的 `visibleTilesOn`、ai-recovery / ai-garrison）；5 个兵种表 `blocksVision: true` → `abilities: ['blocks-vision']`；`UnitTypeDef.blocksVision` 字段删除；vision-los 测试改守能力写法 27/27） |
+| **3. 试点 B · 反应射击** | `autoAttack` 改能力：10 个兵在用、35 处引用（规则/AI/面板/编辑器/关卡数据），说明区现在手写一句「反应射击与手动攻击共用目标规则和次数…」要删掉、改由能力 `summary` 出 | 同上 + 说明区不再有那句手写文字；老测试全绿 | ✅ **完成**（2026-12-29：能力 `reaction-shot`（`hooks.reactionShot`）+ `FlagName`/`grantsFlags`/`hasFlag` 清单补 `reactionShot`；rules.ts 5 处、ai.ts/ai-v3.ts/ai-tactics.ts 13 处、panel.ts 3 处、info.ts 1 处、build-manual.ts 1 处全部改查 `hasFlag(..., 'reactionShot')`；兵种表 10 个（5 炮塔 + 5 军营）+ 扩展 9 个（era 5 / contemporary 3 / cultivation 1）+ 关卡 2 个 + `__city__` 伪装对象改挂能力；`UnitTypeDef.autoAttack` 字段删除；编辑器 `autoAttack` 复选框删掉（改从能力池勾「反应射击」）；`info.ts` 手写说明句删掉、只留「基础射程 N 格」；规则书重新生成（能力 226 条）；test-rules 4 处、chapter/field-motion 测试改守能力写法；tsc 绿、test:rules 2093/0、test:ui 530/0、chapter 73/0、field-motion 全过、vision-los 27/0。**顺带**：试点 A 能力名从「挡视野」改「视野遮挡」（用户 2026-12-29 定）） |
 | **4. 试点验收 → 定类型** | 两步试点跑完停下来给用户看：① 怎么改的（一个字段 → 一条能力的完整样子）；② 面板/规则书/说明区/测试四处变成什么样；然后定「机制字段 → 能力」的通用写法（钩子接哪、说明谁出、`valueLabel` 要不要用） | 用户确认这个写法，后面每批照它做 | 未完成 |
-| **5. 本体 · 剩余机制字段** | 按 §三 的清单逐个迁：架桥、军营产兵、施工（`builds`+`buildPower`）、产金（`incomeByTerrain`）、挡视野（试点已做）等；`domain`（水军）**本轮不碰**（用户 2026-12-29 定，涉及面太广）；`burst`/`splash` 是基础属性，**不迁** | 每迁一个字段：`test:rules` 全绿、面板加悬停能读、说明区对应的手写句删掉 | 未完成 |
+| **5. 本体 · 剩余机制字段** | 按 §三 的清单逐个迁：架桥、军营产兵、施工（`builds`+`buildPower`）、产金（`incomeByTerrain`）、视野遮挡（试点已做）等；`domain`（水军）**本轮不碰**（用户 2026-12-29 定，涉及面太广）；`burst`/`splash` 是基础属性，**不迁** | 每迁一个字段：`test:rules` 全绿、面板加悬停能读、说明区对应的手写句删掉 | 未完成 |
 | **6. 奇想** | 奇想包的机制字段 + 手写说明迁到能力（魔法攻击/抗性/属性/弱点/抗性/弹药/召唤/属性切换等，见 §六 待清点） | 同第 5 步 | 未完成 |
 | **7. 海军 / 空军** | 同上 | 同第 5 步 | 未完成 |
 | **8. 修真** | 同上（修真本来就已经能力化了一部分：真元/法术等走能力，要查还有哪些写死） | 同第 5 步 | 未完成 |
@@ -76,7 +76,7 @@
 | 架桥 | `bridges` + `buildOn` | 3 种桥 | 25 处 | 手写 1 行 |
 | 施工（能盖什么） | `builds` + `buildPower` | 5 个建造者 | 54 处 | 手写 2 行 |
 | 产金（地形收入） | `incomeByTerrain` | 10 个经济/建筑 | 7 处 | 手写一大段（按地形列数） |
-| 挡视野 | `blocksVision` | 5 个（箭塔/石堡/炮台/要塞/碉堡） | 8 处 | **没有写**（玩家看不到） |
+| 视野遮挡 | `blocksVision` | 5 个（箭塔/石堡/炮台/要塞/碉堡） | 8 处 | **没有写**（玩家看不到） |
 | 造价（建筑） | `buildCost` | 18 个建筑 | — | 手写 1 行 |
 | 选址（能盖在什么地形） | `buildOn` + `adjacent` | 8 个建筑 | 4 处 | 手写 1 行 |
 | 水军 | `domain:'water'` | 5 个（楼船/舢板/渡船/炮艇/铁甲舰） | 36 处 | 手写一句 — **本轮不碰** |
@@ -97,13 +97,13 @@
 用户 2026-12-29：`burst`/`splash` 不迁、`domain` 不碰，试点只剩「反应射击」。
 补充两个同样小、同样有说服力的：
 
-### 试点 A · 挡视野（`blocksVision`）——「玩家现在完全看不见的机制」
+### 试点 A · 视野遮挡（`blocksVision`）——「玩家现在完全看不见的机制」
 
 - **它的问题最典型**：规则层 8 处读 `blocksVision`（视野遮挡、AI 判断），
   但 `describeUnit` 里**一个字都没写**——玩家只能靠猜（「为什么塔后面看不见？」）。
-  迁成能力后，能力词条里就有一条「挡视野」，悬停能看到说明。
+  迁成能力后，能力词条里就有一条「视野遮挡」，悬停能看到说明。
 - **改动面小**：5 个兵、8 处引用。
-- **验收**：规则行为不变（老测试全绿）；面板能力词条出现「挡视野」+ 悬停说明。
+- **验收**：规则行为不变（老测试全绿）；面板能力词条出现「视野遮挡」+ 悬停说明。
 - 字号：**1 个字段 → 1 条能力**。
 
 ### 试点 B · 反应射击（`autoAttack`）——「说明区手写句要被删掉」的典型

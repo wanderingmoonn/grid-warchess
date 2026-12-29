@@ -8,6 +8,7 @@
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
+import { hasFlag } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
@@ -365,10 +366,11 @@ export function describeUnit(
     lines.push('本身不产金，依靠所建建筑创收或防守。');
   }
 
-  if (def.autoAttack) {
-    lines.push(
-      `反应射击与手动攻击共用目标规则和次数。基础射程 ${def.range} 格，对空多算 1 格，正上方按 1 格算。`,
-    );
+  // 反应射击（2026-12-29 能力化 · 试点 B）：说明区那句手写文字删掉了——
+  // 信息改由能力 `reaction-shot` 的 summary 出（悬停能力词条可见），
+  // 这里只保留"基础射程"这个数字（它在兵种表里，能力 summary 里不写具体数）。
+  if (hasFlag(def, 'reactionShot')) {
+    lines.push(`基础射程 ${def.range} 格。`);
   }
 
   lines.push(`来自「${eraDef(def.era).name}」，造价 ${def.cost}`);
