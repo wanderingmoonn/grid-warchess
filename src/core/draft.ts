@@ -36,6 +36,7 @@ import { isProducer } from './produce.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
 import { EXPANSIONS, resolveExpansionSelection, unitSourceIdOf } from './expansions.ts';
+import { isChallengeUnitBanned } from './level-challenges.ts';
 import { nextRandom } from './rng.ts';
 import { seatsOf } from './types.ts';
 import type { Action, ActionResult, DraftState, GameState, PlayerId, UnitTypeDef } from './types.ts';
@@ -694,7 +695,7 @@ export function canUseType(state: GameState, side: PlayerId, typeId: string): bo
    * 全都问它），所以禁用挂在这里，规则层和界面就自动同一个口径——
    * 不会出现"面板列得出来、点下去被拒"。
    */
-  if (state.config.level?.banUnits?.includes(typeId)) return false;
+  if (state.config.level?.banUnits?.includes(typeId) || isChallengeUnitBanned(state, side, typeId)) return false;
   /*
    * 禁造经济单位的席位（2026-11-20）：肉鸽 Boss 靠这条，不靠"什么都造不了"。
    *

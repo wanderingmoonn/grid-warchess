@@ -232,7 +232,7 @@ import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
-import { fordPoints, levelGoalDisplay } from './ui/level-goal-line.ts';
+import { levelGoalDisplay, levelObjectivePoints, rendezvousTiles } from './ui/level-goal-line.ts';
 import { gridLabel } from './core/grid-label.ts';
 import { previousCampaignEvent } from './core/campaign-briefing.ts';
 import { campaignTime } from './core/campaign-time.ts';
@@ -256,7 +256,7 @@ import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
 import { installUiClickSfx, playActionSfx, playSfx } from './ui/sfx.ts';
 import { classifyJuiceSeverity, triggerCombatJuice } from './ui/combat-juice.ts';
 import { createTacticalMinimap } from './ui/minimap.ts';
-import { briefingForLevel, createCampaignBriefingOverlay, portraitSvgOf } from './ui/campaign-briefing.ts';
+import { briefingForLevel, briefingVictoryLine, createCampaignBriefingOverlay, portraitSvgOf } from './ui/campaign-briefing.ts';
 import type { BattleCardCampaignMeta } from './ui/battle-card.ts';
 import { battleResultTrack, hasVisibleShadow, resetMatchBgm, syncBgmForState, syncBgmScene, syncBgmTitle } from './ui/bgm.ts';
 import { openTitle, type TitleOptions } from './ui/title-screen.ts';
@@ -2396,7 +2396,10 @@ function render(): void {
      * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
      */
     ...(tutorial.tutorialOn() ? tutorialMarksOf()
-      : activeBoardId === EARTH && objectivePin?.state === state ? { tutorialTiles: [objectivePin.index] } : {}),
+      : activeBoardId === EARTH && objectivePin?.state === state
+        ? { tutorialTiles: [objectivePin.index, ...rendezvousTiles(state)] }
+      : activeBoardId === EARTH && state.config.level?.id === 'level:main-ch5-cross'
+        ? { tutorialTiles: rendezvousTiles(state) } : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -2567,7 +2570,7 @@ function render(): void {
       goalDetails: campaignLabel + '\n' + campaignRuleDetail(state.config),
     } : {}),
     objectivePoints: activeBoardId === EARTH && !room && !replay && me() === 'A'
-      ? fordPoints(state, 'A').map(pt => pt.label + ' ' + gridLabel(pt.x, pt.y))
+      ? levelObjectivePoints(state, 'A').map(pt => pt.label + ' ' + gridLabel(pt.x, pt.y))
       : undefined,
   });
   recovery?.mount(topbarEl, !closeTitle && !starOpen && !campaignBriefingOverlay.isOpen() &&
@@ -2869,7 +2872,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
       ? '我方弓手已阵亡。即使歼灭敌军，也必须让弓手活下来。'
       : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective + '。' : '') + (victory
-      ? (briefing?.victoryLine ?? '漂亮的一战！阵线已稳，整备之后继续推进。')
+      ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
 }
@@ -5709,7 +5712,7 @@ function handleAction(act: string, el: HTMLElement): void {
   if (act === 'locate-objective') {
     topbarEl.querySelector<HTMLElement>('[data-ref="goal-info"]')?.hidePopover?.();
     if (room || replay || me() !== 'A') return;
-    const pt = fordPoints(state, 'A')[Number(el.dataset.index)];
+    const pt = levelObjectivePoints(state, 'A')[Number(el.dataset.index)];
     if (pt) locateObjective(pt.x, pt.y);
     return;
   }

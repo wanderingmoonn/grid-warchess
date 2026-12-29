@@ -158,6 +158,8 @@ export type LevelChallengeCheck =
   | { kind: 'musouPeakAlive'; min: number }
   /** 关卡记录的事件不可触发。进度读数分别用于未触发、已触发，默认表示越线。 */
   | { kind: 'avoidEvent'; eventId: string; progress?: [string, string] }
+  /** 两条指定事件应在同一个己方回合首次触发。 */
+  | { kind: 'sameTurnEvents'; first: string; last: string }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
@@ -636,6 +638,20 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   return tags;
 }
 
+/** 关卡事件结算后记下首次触发的回合。复制后再写，不能改到撤销前的快照。 */
+export function noteChallengeEvents(state: GameState, firedNow: ReadonlySet<string>): void {
+  const ls = state.levelState;
+  if (!ls || !state.config.levelChallenges?.length) return;
+  for (const { check } of activeChallengesOf(state)) {
+    if (check?.kind !== 'sameTurnEvents') continue;
+    for (const id of [check.first, check.last]) {
+      if (!firedNow.has(id) || Object.hasOwn(ls.historic?.challengeEvents ?? {}, id)) continue;
+      const entry = { turn: state.turn, seat: state.current };
+      ls.historic = { ...ls.historic, challengeEvents: { ...ls.historic?.challengeEvents, [id]: entry } };
+    }
+  }
+}
+
 /** 实时与终局评估当前所有已勾选的困难挑战 */
 export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEvalResult[] {
   const active = activeChallengesOf(state);
@@ -678,6 +694,20 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
         id: c.id, title: c.title, desc: c.desc, status: failed ? 'fail' : won ? 'pass' : 'pending',
         meter: { label: '满级', value: count, goal: check.min, met: count >= check.min },
         progressText: `满级 ${count}/${check.min}`,
+      };
+    }
+
+    if (check.kind === 'sameTurnEvents') {
+      const seen = state.levelState?.historic?.challengeEvents;
+      const first = seen?.[check.first], last = seen?.[check.last];
+      const met = !!first && !!last && first.turn === last.turn && first.seat === me && last.seat === me;
+      const missed = !met && (!!last || (!!first && (first.seat !== me || first.turn !== state.turn)));
+      const failed = lost || missed || (won && !met);
+      return {
+        id: c.id, title: c.title, desc: c.desc,
+        status: failed ? 'fail' : met && won ? 'pass' : 'pending',
+        progressText: failed ? '未能同步' : met ? '已同步' : first ? '本回合内完成第二项' : '等待同步',
+        meter: { label: c.hint ?? '同步', value: met ? 2 : first ? 1 : 0, goal: 2, met },
       };
     }
 
@@ -939,7 +969,13 @@ export function validateLevelChallenges(
       };
     }
     if (o.check && typeof o.check === 'object') {
-      clone.check = structuredClone(o.check as LevelChallengeCheck);
+      const check = o.check as LevelChallengeCheck;
+      if (check.kind === 'sameTurnEvents' &&
+        (typeof check.first !== 'string' || !check.first.trim() ||
+         typeof check.last !== 'string' || !check.last.trim() || check.first === check.last)) {
+        return { ok: false, error: '同步挑战需要两个不同的事件' };
+      }
+      clone.check = structuredClone(check);
     }
     out.push(clone);
   }
