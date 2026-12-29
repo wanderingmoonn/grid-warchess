@@ -845,6 +845,25 @@ export function run() {
     );
   });
 
+  test('从铁坞进入第五章，任一支线可汇入停产令，另一条仍可补打', () => {
+    const main = chapterById('main')!;
+    const get = (id: string) => main.nodes.find(n => n.levelId === 'level:main-' + id)!;
+    const [dock, start, ferry, watch, works, end] = [
+      'ch4-iron-dock', 'ch5-valley', 'ch5-cross', 'ch5-watch', 'ch5-works', 'ch5-ring',
+    ].map(get);
+    const state = (node, ...past) => nodeState(main, node, new Set(past.map(n => n.id)));
+    assert.equal(state(start), 'locked');
+    assert.equal(state(start, dock), 'open');
+    assert.equal(state(works, dock, start), 'locked');
+    for (const [a, b] of [[ferry, watch], [watch, ferry]]) {
+      assert.equal(state(a, dock, start), 'open');
+      assert.equal(state(works, dock, start, a), 'open');
+      assert.equal(state(end, dock, start, a), 'locked');
+      assert.equal(state(end, dock, start, a, works), 'open');
+      assert.equal(state(b, dock, start, a, works, end), 'open');
+    }
+  });
+
   test('主线第 2 章：关卡都在，而且敌人是电脑、敌人不升级', () => {
     /*
      * 三条硬要求，都是踩过的坑：

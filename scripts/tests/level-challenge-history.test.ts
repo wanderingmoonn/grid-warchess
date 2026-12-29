@@ -1,10 +1,11 @@
 import { pathToFileURL } from 'node:url';
 import { assert, stats, test } from './support.ts';
-import { applyLevelToConfig, levelById, type LevelDef } from '../../src/core/level.ts';
+import { applyLevelToConfig, levelById, validateLevel, type LevelDef } from '../../src/core/level.ts';
 import {
   activeChallengesOf, earnedChallengeIds, evaluateChallenges, primaryPlayerSeatOfLevel, resolveLevelChallenges,
 } from '../../src/core/level-challenges.ts';
-import { applyAction, refreshMemory } from '../../src/core/rules.ts';
+import { canUseType } from '../../src/core/draft.ts';
+import { applyAction, buildSiteIndices, refreshMemory } from '../../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../../src/core/state-file.ts';
 import type { GameState } from '../../src/core/types.ts';
@@ -63,6 +64,65 @@ export function run() {
         if (c.check?.kind === 'holdHalfWall') assert.ok(enabled.levelState?.historic?.defendedCity, context);
       }
     }
+  });
+
+  test('同回合目标只认同一己方行动，第一击读档可接续，跨轮仍能通关但不能补星', () => {
+    const s = match('level:main-ch5-ring');
+    const towers = s.units.filter(u => u.type === 'command_tower');
+    const tanks = s.units.filter(u => u.owner === 'A' && u.type === 'tank');
+    const check = activeChallengesOf(s).find(c => c.check?.kind === 'sameTurnEvents')!;
+    // 只隔离击毁时机，不要求玩家用特定路线、火力或回合数。
+    const shots = towers.map((tower, i) => {
+      const tank = tanks[i]!;
+      tower.hp = 1;
+      tank.x = tower.x + (tower.x < s.w / 2 ? 1 : -1);
+      tank.y = tower.y;
+      return { type: 'ATTACK' as const, unitId: tank.id, targetId: tower.id };
+    });
+    const hit = (st: GameState, i: number) => {
+      const result = applyAction(st, shots[i]!);
+      assert.ok(result.ok);
+      return result.state;
+    };
+    const first = hit(s, 0);
+    assert.equal(first.winner, null);
+    assert.equal(s.levelState?.historic?.challengeEvents, undefined);
+    const same = hit(roundTrip(first), 1);
+    assert.equal(same.winner, 'A');
+    assert.ok(earnedChallengeIds(same, 'A').includes(check.id));
+    const later = endTurn(endTurn(roundTrip(first)));
+    assert.equal(evaluateChallenges(later, 'A').find(c => c.id === check.id)?.status, 'fail');
+    const split = hit(later, 1);
+    assert.equal(split.winner, 'A');
+    assert.ok(!earnedChallengeIds(split, 'A').includes(check.id));
+    assert.ok(earnedChallengeIds(hit(first, 1), 'A').includes(check.id), '分支操作不能污染撤销快照');
+  });
+
+  test('同步挑战拒绝重复或不在关卡内的事件引用', () => {
+    const lv = structuredClone(levelById('level:main-ch5-ring')!);
+    const pair = lv.challenges!.find(c => c.check?.kind === 'sameTurnEvents')!.check!;
+    assert.ok(pair.kind === 'sameTurnEvents');
+    assert.ok(validateLevel(lv).ok);
+    pair.last = pair.first;
+    assert.ok(!validateLevel(lv).ok);
+    pair.last = 'missing-event';
+    assert.ok(!validateLevel(lv).ok);
+  });
+
+  test('困难禁造同时约束选单和现场施工，退回普通规则仍可在同一格建桥', () => {
+    const normal = match('level:main-ch5-cross', false);
+    const flood = match('level:main-ch5-cross');
+    const crew = normal.units.find(u => u.owner === 'A' && u.type === 'foreman')!;
+    const bridge = normal.unitTypes.bridge!;
+    const cell = buildSiteIndices(normal, bridge, crew)[0]!;
+    const build = { type: 'BUILD' as const, unitId: crew.id, unitType: bridge.id,
+      x: cell % normal.w, y: Math.floor(cell / normal.w) };
+    normal.players.A.gold = flood.players.A.gold = bridge.cost * 10;
+    assert.ok(canUseType(normal, 'A', bridge.id));
+    assert.ok(applyAction(normal, build).ok);
+    assert.ok(!canUseType(flood, 'A', bridge.id));
+    assert.ok(!applyAction(flood, build).ok);
+    assert.ok(canUseType(flood, 'B', bridge.id), '我方挑战不应限制敌方');
   });
 
   test('原城耐久以开局为基准，压线仍达标，跌破后修复和读档不能补回这颗星', () => {

@@ -97,7 +97,7 @@ const tutorial: Chapter = {
 const main: Chapter = {
   id: 'main',
   title: '主线',
-  brief: '一伙来路不明的人占了城，还拦着别人往下走。从守桥打到拆城。',
+  brief: '一伙来路不明的人占了城，还拦着别人往下走。从渡口追到双湖。',
   kind: 'story',
   order: 1,
   nodes: [
@@ -341,7 +341,30 @@ const main: Chapter = {
       levelId: 'level:main-ch4-iron-dock',
       num: '4-4',
       requires: ['main-16'],
+      next: ['main-18'],
       at: { col: 13, row: 0 },
+    },
+
+    // 机械化。渡河和换防任选一场，余下的一场仍能回来打。
+    {
+      id: 'main-18', levelId: 'level:main-ch5-valley', num: '5-1',
+      requires: ['main-17'], next: ['main-19', 'main-20'], at: { col: 14, row: 0 },
+    },
+    {
+      id: 'main-19', levelId: 'level:main-ch5-cross', num: '5-2a',
+      requires: ['main-18'], next: ['main-21'], at: { col: 15, row: 0 },
+    },
+    {
+      id: 'main-20', levelId: 'level:main-ch5-watch', num: '5-2b',
+      requires: ['main-18'], next: ['main-21'], at: { col: 15, row: 1 },
+    },
+    {
+      id: 'main-21', levelId: 'level:main-ch5-works', num: '5-3',
+      requires: [], requiresAny: ['main-19', 'main-20'], next: ['main-22'], at: { col: 16, row: 0 },
+    },
+    {
+      id: 'main-22', levelId: 'level:main-ch5-ring', num: '5-4',
+      requires: ['main-21'], at: { col: 17, row: 0 },
     },
   ],
 };

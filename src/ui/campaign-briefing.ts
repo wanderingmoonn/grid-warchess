@@ -1,14 +1,14 @@
 /**
- * 战役指挥官战前简报与过关评语演出（覆盖新手教学 / 主线 1~4 章 / 无双 / 收容全 28 关）。
+ * 战役指挥官战前简报与过关评语演出（覆盖新手教学 / 主线 / 无双 / 收容）。
  *
  * 设计原则：
  * - 非阻塞羊皮纸军情电报浮条，挂在棋盘上方偏左，**绝不加整屏遮罩**，玩家可边读边观察棋盘布阵；
  * - 玩家执行第一步操作或点击关闭后自动优雅收起，不打扰中局，不阻断自动化测试；
- * - 内置 6 套矢量指挥官徽章肖像（青铜 / 铁器 / 火器 / 蒸汽 / 无双 / 收容），零外链图片体积。
+ * - 内置矢量指挥官徽章肖像，零外链图片体积。
  */
 
 import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
-export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'musou' | 'containment';
+export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'musou' | 'containment';
 
 export interface CampaignBriefing {
   levelId: string;
@@ -26,6 +26,15 @@ const PORTRAITS: Record<BriefingTheme, string> = {
   iron: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-i" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#1e2430" stroke="url(#cb-i)" stroke-width="2"/><path d="M14 25 C14 15 17 11 22 10 C27 11 30 15 30 25 L27 32 H17 Z" fill="url(#cb-i)"/><path d="M16 22 H28 M22 13 V29" stroke="#1e2430" stroke-width="2"/><path d="M22 6 L24.5 11 H19.5 Z" fill="#dc2626"/></svg>`,
   gunpowder: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#9a3412"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#261c17" stroke="url(#cb-g)" stroke-width="2"/><path d="M12 30 L30 12 M32 30 L14 12" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/><circle cx="22" cy="22" r="6" fill="url(#cb-g)"/><circle cx="22" cy="22" r="2.2" fill="#fff7ed"/></svg>`,
   steam: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-s" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#78350f"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#1e2229" stroke="url(#cb-s)" stroke-width="2"/><circle cx="22" cy="22" r="9.5" fill="none" stroke="url(#cb-s)" stroke-width="3.2" stroke-dasharray="4 3"/><circle cx="22" cy="22" r="4.5" fill="#94a3b8"/></svg>`,
+  mechanized: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#183638" stroke="#c79e55" stroke-width="2"/>
+    <path d="M8 24v-4a14 14 0 0 1 28 0v4" fill="none" stroke="#d8b873" stroke-width="2"/>
+    <path d="M12 19a10 10 0 1 1 20 0l2 2H10z" fill="#92aca2"/>
+    <path d="M13 22v4q2 6 9 9 7-3 9-9v-4l-9 2z" fill="#567872"/>
+    <path d="M8 21h4v8H8zm24 0h4v8h-4zM20 11h4v6h-4z" fill="#ebc57b"/>
+    <path d="M34 28q0 5-10 5" fill="none" stroke="#f7d69a" stroke-width="1.7"/>
+    <circle cx="23" cy="33" r="2.2" fill="#f7d69a"/>
+  </svg>`,
   musou: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#991b1b"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#291214" stroke="#f59e0b" stroke-width="2"/><path d="M22 9 L26 20 L35 22 L26 25 L22 35 L18 25 L9 22 L18 20 Z" fill="url(#cb-m)" stroke="#fde68a" stroke-width="1"/></svg>`,
   containment: `<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="#111318" stroke="#eab308" stroke-width="2"/><circle cx="22" cy="22" r="11" fill="none" stroke="#eab308" stroke-width="1.8" stroke-dasharray="10 5"/><circle cx="22" cy="22" r="4.2" fill="#ef4444"/><path d="M22 10 V16 M12 28 L17 25 M32 28 L27 25" stroke="#eab308" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
@@ -255,6 +264,58 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '别被护航炮艇分散火力，利用滨海双城持续补船与重火力，集中击沉船督。',
   },
 
+  /* ── 第五章　第二声汽笛 ── */
+  'level:main-ch5-valley': {
+    levelId: 'level:main-ch5-valley',
+    theme: 'mechanized',
+    code: '谷口电报 · 5-1',
+    commander: '斥候',
+    quote: '沉船的油漂到了岸边。油上有两道新车辙，一道向北，一道向南。架线车在 N4 和 N10！',
+    tip: '火箭炮看五格，能打七格。派装甲车去照亮目标，别急着把炮往前推。',
+    victoryLine: '线穿过河床，在对岸分了岔。一队去找接线房，一队回城换防。',
+    defeatLine: '先让装甲车照亮一辆架线车，炮火集中到它熄火为止。坦克可以帮另一边挡枪。',
+  },
+  'level:main-ch5-cross': {
+    levelId: 'level:main-ch5-cross',
+    theme: 'mechanized',
+    code: '渡口电报 · 5-2a',
+    commander: '队长',
+    quote: '那六格是接线房。突击队认得暗号，工程师才接得上线。谁先到，谁就留在里面等另一个。',
+    tip: '一船坐两队，每轮只能装或卸一队。先装工程师，再接突击队。火箭炮先打 L6 机枪，再打 M7 火枪兵。',
+    victoryLine: '线路里传来两声汽笛。第一声很远，第二声就在工厂里。',
+    defeatLine: '先清北岸。让突击队先下船，替工程师守住接线房。南岸还有两队替补。',
+  },
+  'level:main-ch5-watch': {
+    levelId: 'level:main-ch5-watch',
+    theme: 'mechanized',
+    code: '换防电报 · 5-2b',
+    commander: '斥候',
+    quote: '北边一声笛响，南边隔了两轮才应。第五轮，两边会一起动。守完第六轮，接防的人就到了。',
+    tip: '城里补不了坦克和火箭炮。重机枪可以连射，步枪兵守路口，留出机动队去接南路。',
+    victoryLine: '接防的守军带来一张停产令。签发的城，就在长桥东头。',
+    defeatLine: '前导车冲得最快。用装甲车和重机枪拖住它，别让南路的臼炮架到城边。',
+  },
+  'level:main-ch5-works': {
+    levelId: 'level:main-ch5-works',
+    theme: 'mechanized',
+    code: '厂区电报 · 5-3',
+    commander: '队长',
+    quote: '他们抢下东城，头一道命令却是让两岸的炮厂都停工。我们手里这门炮，打坏了就没了。',
+    tip: '沿长桥直攻 T8。也可让突击队走两侧厂道，拆掉 Q4 和 Q13 的配电房，每处能取回 180 金。',
+    victoryLine: '停产令底下没有签名，只有两座号令塔的呼号。有人从湖那头指挥。',
+    defeatLine: '先在桥上截住对面的坦克。把火箭炮留在后面，城里的军费够另组突击队。',
+  },
+  'level:main-ch5-ring': {
+    levelId: 'level:main-ch5-ring',
+    theme: 'mechanized',
+    code: '湖区电报 · 5-4',
+    commander: '斥候',
+    quote: '头一声汽笛响，车里的人把炮口垂下去了。第二声一响，他们又把炮口抬了起来。',
+    tip: '两翼先打重机枪，回头用火箭炮夹击中路督战车。想救车组，就绕湖拆 E6、R6 的号令塔。',
+    victoryLine: '斥候从督战车的残骸里取出一卷录音。“另一边最后一间工厂开起来那天，也响过两声汽笛。别让他们再开……”',
+    defeatLine: '督战车一旦靠近就会猛攻城墙。中路先截开道的车，侧翼的坦克和装甲车要一起出发。',
+  },
+
   /* ── 无双章节（5 关） ── */
   'level:musou-lone-scout': {
     levelId: 'level:musou-lone-scout',
@@ -333,6 +394,14 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {
   if (!levelId) return null;
   return BRIEFINGS[levelId] ?? null;
+}
+
+/** 章末救援和强攻留下不同的证词。结算页直接显示，避免剧情卡被结算遮住。 */
+export function briefingVictoryLine(briefing: CampaignBriefing, fired?: readonly string[]): string {
+  if (briefing.levelId === 'level:main-ch5-ring' && fired?.includes('silence')) {
+    return '第二声汽笛没有响。车长推开舱盖。“我见过另一边。他们开动最后一间工厂的那天，也响过两声。”车里的报话机还在叫他的名字。';
+  }
+  return briefing.victoryLine;
 }
 
 export function allCampaignBriefings(): readonly CampaignBriefing[] {

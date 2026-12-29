@@ -41,6 +41,7 @@ import {
   isChallengeActive,
   isChallengeUnitBanned,
   isChallengeUpgradeForbidden,
+  noteChallengeEvents,
   noteChallengeProductionMade,
   tickChallengeOverheat,
 } from './level-challenges.ts';
@@ -7652,6 +7653,7 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
      * 立刻被判出局。
      */
     cur.levelState = { ...cur.levelState, fired: [...fired], counts };
+    noteChallengeEvents(cur, executed);
   }
 }
 
@@ -9982,6 +9984,11 @@ function cellName(x: number, y: number): string {
   return `${String.fromCharCode(65 + x)}${y + 1}`;
 }
 
+function levelProductionBan(s: GameState, owner: PlayerId, target: UnitTypeDef): string | undefined {
+  if (s.config.level?.banUnits?.includes(target.id)) return `这一关禁用「${target.name}」`;
+  if (isChallengeUnitBanned(s, owner, target.id)) return `困难模式挑战禁用「${target.name}」`;
+}
+
 function doBuild(
   s: GameState,
   unitId: string,
@@ -10016,8 +10023,10 @@ function doBuild(
   const def = s.unitTypes[unitTypeId];
   if (!def) return { ok: false, reason: '本局没有这个建筑' };
   if (def.category !== 'building') return { ok: false, reason: '只有建筑可以修建' };
-  // 选卡模式：建筑也在名单里（塔、堡、城墙都是要选的东西）
+  // 关卡禁造也适用于现场施工。已部署的桥梁和建筑仍可使用。
   if (!canUseType(s, builder.owner, unitTypeId)) {
+    const ban = levelProductionBan(s, builder.owner, def);
+    if (ban) return { ok: false, reason: ban };
     return { ok: false, reason: `${def.name} 不在本局的选用名单里` };
   }
 
@@ -10437,12 +10446,8 @@ export function produceAt(
    * 不分开的话，玩家看到的是 `canUseType` 那句"不在本局选用的名单里"——
    * 那是**选卡模式**的措辞，会让人以为"我还没抽到它"，而不是"这一关不许造"。
    */
-  if (s.config.level?.banUnits?.includes(target.id)) {
-    return { ok: false, reason: `这一关禁用「${target.name}」` };
-  }
-  if (isChallengeUnitBanned(s, owner, target.id)) {
-    return { ok: false, reason: `困难模式挑战禁用「${target.name}」` };
-  }
+  const ban = levelProductionBan(s, owner, target);
+  if (ban) return { ok: false, reason: ban };
   /*
    * 困难要求「三千越甲」这类：玩家同时拥有的作战单位有上限（2026-12-09）。
    *
