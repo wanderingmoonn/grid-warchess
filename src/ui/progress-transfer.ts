@@ -31,17 +31,12 @@ function download(content: string, name: string) {
   }
 }
 
-/** 仅用户主动打开同一渠道的另一协议页面。链接不携带存档、房间码、原查询串或片段。 */
-function transferLink(fromHttp: boolean) {
-  const link = document.createElement('a');
+/** 仅切换同一渠道的协议。地址不携带存档、房间码、原查询串或片段。 */
+function transferAddress(to: 'http:' | 'https:') {
   const url = new URL('progress.html', location.href);
-  url.protocol = fromHttp ? 'https:' : 'http:';
-  if (fromHttp) url.search = '?import';
-  link.href = url.href;
-  link.rel = 'noopener noreferrer';
-  link.target = '_blank';
-  link.textContent = fromHttp ? '已备份，去 HTTPS 新站导入' : '打开 HTTP 旧站导出进度';
-  return link;
+  url.protocol = to;
+  if (to === 'https:') url.search = '?import';
+  return url.href;
 }
 
 export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
@@ -95,6 +90,15 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     parent.append(btn);
     return btn;
   }
+  async function copyField(field: HTMLInputElement | HTMLTextAreaElement, done: (copied: boolean) => void) {
+    const result = await copyText(field.value).catch(() => 'manual');
+    if (!field.isConnected) return;
+    if (result !== 'ok') {
+      field.focus();
+      field.select();
+    }
+    done(result === 'ok');
+  }
   const close = () => {
     mask.remove();
     if (prior instanceof HTMLElement && prior.isConnected) prior.focus({ preventScroll: true });
@@ -119,11 +123,29 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
   panel.focus({ preventScroll: true });
 
   if (!restore && location.protocol === 'https:') {
-    const help = note('旧进度仍在 HTTP？请用原浏览器的普通窗口。', 'transfer-help');
-    help.append(' ', transferLink(false));
-    if (opts.standalone && !new URLSearchParams(location.search).has('import')) {
-      note('当前是 HTTPS，无法读取 HTTP 的记录。请点上面的旧站链接，确认页首显示「HTTP 旧站」。如果浏览器仍自动跳回此处，请保留原浏览器的网站数据。', 'transfer-warning');
-    }
+    // Edge 会把旧站超链接自动升级回本页。复制完整地址，让玩家在地址栏明确选择 HTTP。
+    const help = document.createElement('details');
+    help.className = 'transfer-help transfer-source';
+    help.open = !!opts.standalone && !new URLSearchParams(location.search).has('import');
+    const summary = document.createElement('summary');
+    summary.tabIndex = 0;
+    summary.textContent = '从 HTTP 旧站找回进度';
+    const guide = document.createElement('p');
+    guide.textContent = 'HTTPS 读不到旧站记录。请用原浏览器的普通窗口，新建标签页，把下方完整地址粘贴到地址栏，直接回车，别选历史建议。看到「HTTP 旧站」再导出。';
+    const address = document.createElement('input');
+    address.type = 'text';
+    address.readOnly = true;
+    address.setAttribute('aria-label', 'HTTP 旧站导出地址');
+    address.value = transferAddress('http:');
+    address.onclick = () => address.select();
+    const feedback = document.createElement('p');
+    feedback.setAttribute('role', 'status');
+    help.append(summary, guide, address);
+    button(help, '复制旧站地址', () => copyField(address, copied => {
+      feedback.textContent = copied ? '已复制，请在新标签页的地址栏粘贴。' : '已选中完整地址，请手动复制。';
+    }));
+    help.append(feedback);
+    body.append(help);
   }
   note('包含章节、星级和远征（含已保存的出勤）。普通棋局请从「存档槽」另行导出。房间、聊天和设置不随进度迁移。');
   const area = document.createElement('textarea');
@@ -162,17 +184,17 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     body.append(area, controls);
     button(controls, original ? '下载可用进度' : '下载进度文件', () =>
       offerFile(code, (original ? '部分进度-' : '游戏进度-') + stamp + '.txt'), true);
-    button(controls, '复制进度码', async () => {
-      const result = await copyText(code).catch(() => 'manual');
-      if (!mask.isConnected) return;
-      if (result === 'ok') say('进度码已复制。请到目标页面粘贴并预览。');
-      else {
-        area.focus();
-        area.select();
-        say('已选中进度码，请手动复制或下载文件。');
-      }
-    });
-    if (http) note('请先确认下载或复制成功。', 'transfer-help').append(' ', transferLink(true));
+    button(controls, '复制进度码', () => copyField(area, copied => {
+      say(copied ? '进度码已复制。请到目标页面粘贴并预览。' : '已选中进度码，请手动复制或下载文件。');
+    }));
+    if (http) {
+      const link = document.createElement('a');
+      link.href = transferAddress('https:');
+      link.rel = 'noopener noreferrer';
+      link.target = '_blank';
+      link.textContent = '已备份，去 HTTPS 新站导入';
+      note('请先确认下载或复制成功。', 'transfer-help').append(' ', link);
+    }
   }
 
   function showImport() {
