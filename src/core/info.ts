@@ -19,7 +19,7 @@ import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
-import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { cycleOfDef, magicAtkOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -150,20 +150,6 @@ export function describeUnit(
       '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');
   }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
-  const mAtk = magicAtkOfDef(def);
-  const mRes = magicResOfDef(def);
-  const el = elementOfDef(def);
-  if (mAtk) {
-    lines.push(
-      `魔法攻击 ${mAtk}：独立于物理的第二段伤害，无视护甲与地形，仅受目标魔抗减免。`,
-    );
-  }
-  if (mRes) lines.push(`魔法抗性 ${mRes}：直接抵减魔法伤害，对物理伤害无效。`);
-  if (el) {
-    lines.push(
-      `攻击属性：${ELEMENT_NAME[el]}（命中克制弱点时触发倍率加成）。`,
-    );
-  }
   const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
   if (weakEntries.length > 0) {
     lines.push(
