@@ -21,7 +21,6 @@ import { paintBouncyBall } from './bouncy-ball.ts';
 import { paintGelLump } from './gel-lump.ts';
 import { paintRealityAnchor, paintRealityAnchorCart } from './reality-anchor.ts';
 import { paintReaper } from './reaper.ts';
-import { paintBlackFigure, paintDeathGateDoor, paintDeathGateSpawn } from './death-gate.ts';
 
 interface Spec {
   paint: AngledUnitPainter;
@@ -44,10 +43,6 @@ const ELDER_SPECS: Readonly<Record<string, Spec>> = {
   'reality-anchor': { paint: paintRealityAnchor as unknown as AngledUnitPainter, ringRx: 11.2, ringRy: 4.8, hitTop: 28, animated: true },
   'reality-anchor-cart': { paint: paintRealityAnchorCart as unknown as AngledUnitPainter, ringRx: 11.6, ringRy: 4.8, hitTop: 24, animated: true },
   'reaper': { paint: paintReaper as unknown as AngledUnitPainter, ringRx: 10.6, ringRy: 4.6, hitTop: 31, animated: true },
-  // 异空间「死境之门」三单位（2026-12-29 补画）：门/生门是建筑，黑色人影是会动的衍生物
-  'death-gate-door': { paint: paintDeathGateDoor as unknown as AngledUnitPainter, ringRx: 11.6, ringRy: 4.8, hitTop: 28, animated: true },
-  'death-gate-spawn': { paint: paintDeathGateSpawn as unknown as AngledUnitPainter, ringRx: 11.0, ringRy: 4.6, hitTop: 27, animated: true },
-  'black-figure': { paint: paintBlackFigure as unknown as AngledUnitPainter, ringRx: 8.8, ringRy: 4.0, hitTop: 26, animated: true },
 };
 
 /**

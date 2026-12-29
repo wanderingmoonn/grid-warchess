@@ -12,6 +12,7 @@
  * 的 `makeDamageReduceGate`——核心只问「攻方是不是要求不许减」，比较在这里）。
  */
 import type { ItemDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -37,7 +38,7 @@ export const SHARPEST_BAGUETTE_DEF: ItemDef = {
   name: BAGUETTE_NAME,
   summary: '装备上后，持有者的近战攻击（相邻格子，含同格）完全无视任何减伤——凡是会让伤害变小的修正都不生效。',
   owner: CONTAINMENT_ID,
-  slot: 'anomaly',
+  slot: SLOT_ANOMALY,
   activate: 'passive',
   visible: 'always',
   /* 物品的机制挂在它自己的能力上（grantsAbility 已删） */

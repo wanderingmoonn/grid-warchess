@@ -13,6 +13,7 @@
  * 由 `skillsOfUnit` 并进持有者的技能表。
  */
 import type { ItemDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -39,7 +40,7 @@ export const DOSSIER_ITEM: ItemDef = {
     `持有者每 ${DOSSIER_COOLDOWN} 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上` +
     '（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。',
   owner: CONTAINMENT_ID,
-  slot: 'anomaly',
+  slot: SLOT_ANOMALY,
   activate: 'passive',
   visible: 'always',
   traits: { 'containment:anomaly': DOSSIER_ANOMALY_ID },

@@ -8,6 +8,7 @@
  * 物品机制挂在能力 `ABILITY_HEART_USE` 的 `onUse` 上（ItemDef.ability）。
  */
 import type { ItemDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
 import { DEATH_GATE_ANOMALY, DEATH_GATE_OWNER, HEART_ITEM } from './data.ts';
 
 /** 心脏物品的能力 id（点「使用」= 销毁） */
@@ -18,7 +19,7 @@ export const HEART_ITEM_DEF: ItemDef = {
   name: '心脏',
   summary: '从别人身上夺来的心脏。使用后直接销毁，没有其他效果。',
   owner: DEATH_GATE_OWNER,
-  slot: 'anomaly',
+  slot: SLOT_ANOMALY,
   activate: 'active',
   visible: 'always',
   consume: true,

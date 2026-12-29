@@ -12,6 +12,7 @@
  * `visible`: 掉地上就正常能被看见（作者定），所以写 `'always'`。
  */
 import type { ItemDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -40,7 +41,7 @@ export const OMNIPOTENT_POTION_DEF: ItemDef = {
   name: OMNIPOTENT_POTION_NAME,
   summary: '可以反复使用：清除身上所有负面状态，并把生命回满。',
   owner: CONTAINMENT_ID,
-  slot: 'anomaly',
+  slot: SLOT_ANOMALY,
   activate: 'active',
   visible: 'always',
   /* 使用药瓶不占行动（用完还能动、还能打） */

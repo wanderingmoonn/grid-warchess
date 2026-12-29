@@ -141,7 +141,6 @@ const groups: Record<Travel, string[]> = {
     'armor_anvil',
     'armor_forge',
     // 收容扩展（containment）陆行单位（雕像保留不继承步态的既有规则）
-    'black-figure',
     'wax-effigy',
     'horror-elder',
     'chicken-human',

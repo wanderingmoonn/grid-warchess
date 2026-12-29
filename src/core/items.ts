@@ -68,7 +68,6 @@ export const SLOT_NAMES: Record<string, string> = {
   main: '主武器',
   sub: '副武器',
   plate: '装甲板',
-  pack: '推进背包',
   system: '系统',
   device: '设备',
 };

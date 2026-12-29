@@ -13,6 +13,7 @@
  */
 
 import type { ItemDef } from '../../types.ts';
+import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -52,7 +53,7 @@ export const SWEET_AIR_CANDY_DEF: ItemDef = {
     '吃下后获得「生物力场」（可叠加：每吃一次变成「生物力场 n」，n = 吃糖次数）：射程、视野、移动力、攻击次数、护甲各翻一倍；受到的每次伤害减少 10×n 点；' +
     `附带技能「踏空」（低空与地面之间切换）。每回合开始从你的金库扣 ${CANDY_UPKEEP_GOLD} 金币，扣不起的这个回合能力失效。吃掉后它会在别的空地再出现一颗。`,
   owner: CONTAINMENT_ID,
-  slot: 'anomaly',
+  slot: SLOT_ANOMALY,
   activate: 'active',
   visible: 'always',
   consume: true,
