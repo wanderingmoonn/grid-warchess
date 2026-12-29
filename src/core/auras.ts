@@ -6,7 +6,7 @@ import type { GameState, Unit, UnitTypeDef } from './types.ts';
 import type {
   AuraSpec
 } from './ability-hooks.ts';
-import { distBetweenUnits } from './query.ts';
+import { distBetweenUnits, isSurfaceShip } from './query.ts';
 import { aurasOf, hooksFor } from './ability-registry.ts';
 import { activeExpansions } from './expansions.ts';
 import { memoByState, memoTable } from './memo.ts';
@@ -99,6 +99,12 @@ export function foeAuras(s: GameState, self: Unit, radius: number): Unit[] {
   return out;
 }
 
+// 面板、普通移动查询和批量缓存必须用同一受益条件。
+function grantedMove(s: GameState, unit: Unit, spec: AuraSpec): number {
+  if (!spec.allyMove || (spec.allyMoveTarget === 'surfaceShip' && !isSurfaceShip(s, unit))) return 0;
+  return spec.allyMove;
+}
+
 /**
  * 属性到兜底显示名的映射。
  *
@@ -148,7 +154,7 @@ export function auraSourcesOf(
     if (ally.id === unit.id || ally.owner !== unit.owner) continue;
     const gap = distBetweenUnits(s, ally, unit);
     for (const a of aurasOfUnit(s, ally)) {
-      const v = a[kind];
+      const v = kind === 'allyMove' ? grantedMove(s, unit, a) : a[kind];
       if (!v) continue;
       if (gap > (a.radius ?? 1)) continue;
       const label = a.label ?? ATTR_LABELS[kind];
@@ -186,7 +192,7 @@ function computeBonus(s: GameState, unit: Unit): AuraBonus {
       // 而且这里的累加顺序就是 s.units 的顺序，浮点结果逐位相同。
       if (a.allyAtk) atk += a.allyAtk;
       if (a.allyArmor) armor += a.allyArmor;
-      if (a.allyMove) move += a.allyMove;
+      if (a.allyMove) move += grantedMove(s, unit, a);
     }
   }
   return { atk, armor, move };
@@ -224,7 +230,7 @@ function computeBonusTable(s: GameState): Map<string, AuraBonus> {
         }
         if (a.allyAtk) got.atk += a.allyAtk;
         if (a.allyArmor) got.armor += a.allyArmor;
-        if (a.allyMove) got.move += a.allyMove;
+        if (a.allyMove) got.move += grantedMove(s, unit, a);
       }
     }
   }

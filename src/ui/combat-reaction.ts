@@ -140,7 +140,7 @@ export function injury(
 ): Injury | undefined {
   if (!old) return;
   const type = baseUnitType(old.type);
-  const kind = travelKind(type) ?? (works.has(type) ? 'structure' : undefined);
+  const kind = type === 'statue' ? 'structure' : travelKind(type) ?? (works.has(type) ? 'structure' : undefined);
   if (!kind) return;
   // 失去视野、转化、换阵营都不是阵亡。只有规则确认阵亡时才允许重画已移除的棋子。
   if (current ? current.type !== old.type || current.owner !== old.owner : !defeated) return;

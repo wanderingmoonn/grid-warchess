@@ -1,6 +1,6 @@
 import { migrateRuins } from './city.ts';
 import { restoreArmorPrerequisite } from './expansions.ts';
-import { CURRENT_VERSION, finishDecode, migrateToLatest } from './save-migrate.ts';
+import { CURRENT_VERSION, type DecodeUse, finishDecode, migrateToLatest } from './save-migrate.ts';
 import { resolveTerrainId, terrainTableFor } from './terrain-defs.ts';
 import type { Board, BoardUnit, City, GameState, Tile, Unit } from './types.ts';
 
@@ -27,7 +27,11 @@ export function encodeGameState(state: GameState): StoredGameState {
  * 版本处理：`version` 不再是"必须等于 4 否则丢档"（那等于发一次版老档全废），
  * 而是交给 `migrateToLatest` 逐级升到 `CURRENT_VERSION`。
  */
-export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral' = 'neutral'): GameState | null {
+export function decodeGameState(
+  raw: unknown,
+  fallbackRules: 'legacy' | 'neutral' = 'neutral',
+  use: DecodeUse = 'play',
+): GameState | null {
   if (!raw || typeof raw !== 'object') return null;
   const { units, cities, pieces, ...rest } = raw as Partial<GameState> & { pieces?: unknown };
   if (typeof rest.w !== 'number' || typeof rest.h !== 'number' ||
@@ -93,7 +97,8 @@ export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral
 
   if (pieces === undefined) {
     if (!Array.isArray(units) || !Array.isArray(cities) || !cities.every(validCity)) return null;
-    return migrateRuins(finishDecode({ ...rest, config, units, cities: cities.map((city) => ({ ...tagCity(city) })) } as GameState));
+    const state = { ...rest, config, units, cities: cities.map((city) => ({ ...tagCity(city) })) } as GameState;
+    return migrateRuins(finishDecode(state, use));
   }
 
   if (!Array.isArray(pieces) || units !== undefined || cities !== undefined) return null;
@@ -105,7 +110,7 @@ export function decodeGameState(raw: unknown, fallbackRules: 'legacy' | 'neutral
     else if (piece.kind === undefined && typeof piece.type === 'string') actors.push(piece);
     else return null;
   }
-  return migrateRuins(finishDecode({ ...rest, config, units: actors, cities: facilities } as GameState));
+  return migrateRuins(finishDecode({ ...rest, config, units: actors, cities: facilities } as GameState, use));
 }
 
 function validCity(city: City): boolean {

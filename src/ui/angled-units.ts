@@ -14,7 +14,7 @@ import { hasGroundProjection, paintReaction, reactRank, type Reaction } from './
 import { paintActivity, type UnitActivity } from './tactical-marks.ts';
 import { walkingLegs, type MarchFrame, type Step } from './march.ts';
 import { hand, hinge, type LimbPose } from './combat-joints.ts';
-import { combatModel, paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
+import { paintCombatModel, type CombatFrame, type CombatPose } from './combat-art.ts';
 import { registerUnitArtBridge } from './unit-art-bridge.ts';
 export { unitArtIdOf } from './unit-art-bridge.ts';
 import type { PlayerId } from '../core/types.ts';
@@ -734,7 +734,8 @@ export function paintAngledUnit(
 ): AngledUnitHitQuad {
   const layout = unitLayout(input);
   const { opts, spec, barY, hitTop } = layout;
-  const model = opts.combat && combatModel(opts.typeId);
+  // 造型跟随棋子，动作跟随本次实际选择的武器（包括裸机冲撞和矮人王投斧）。
+  const kind = opts.combat?.motion.kind;
   /*
    * ⚠️ **自定义画笔只替代"主体"，不替代整条流水线**（2026-12-13 修）。
    *
@@ -802,7 +803,7 @@ export function paintAngledUnit(
       }
     : (spec?.paint ?? paintLevy);
   const drawBody: typeof paint = opts.reaction ? (c, p, o) => paintReaction(c, p, o, paint) : paint;
-  if (model) paintCombatModel(ctx, opts, pal, model.kind, drawBody);
+  if (kind !== undefined && kind >= 0) paintCombatModel(ctx, opts, pal, kind, drawBody);
   else {
     if (opts.idle?.afloat) {
       ctx.translate(0, 0.62 * opts.idle.breath);

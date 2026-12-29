@@ -4631,6 +4631,10 @@ button.chapter-node.is-done.active {
 .mm-body[hidden] { display: none; }
 @media (min-width: 921px) {
   .main.board-docked:has(.tactical-minimap:not([hidden]), .bl-current) { --tool-head: 108px; }
+  /* 孵化时让出展开的小地图及间距，收起小地图后立即还原。 */
+  .main.board-docked:has(.tactical-minimap:not([hidden], .is-collapsed)):has(.card-egg) {
+    --tool-head: 252px;
+  }
   .main.board-docked > .side-drawer:not([data-context='idle']),
   #replay:not([hidden]) + .main.board-docked > .side-drawer:not([data-context='idle']) {
     max-height: max(94px, calc(100% - var(--tool-head) - 140px));

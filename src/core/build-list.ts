@@ -11,7 +11,8 @@
  * 为什么不收 `GameState`：规则书是离线生成的脚本，手里没有一局游戏，只有一张
  * 静态兵种表。把"查名字"和"判存在"交给调用方，这份代码就能两边共用。
  */
-import type { UnitTypeDef } from './types.ts';
+import type { GameState, PlayerId, UnitTypeDef } from './types.ts';
+import { productionEraFor } from './produce.ts';
 
 export interface BuildList {
   /** 过滤后确实存在的建筑 id，顺序与兵种数据里的 builds 一致 */
@@ -104,14 +105,18 @@ export function buildListOf(
      * 规则只写在这一个函数里，六个消费者各传一个查表函数即可，不会再跑偏。
      */
     eraOf?: (id: string) => number | undefined;
+    /** 对局中按实际城池开放跨代项目。静态目录没有玩家，保留这类项目供查阅。 */
+    context?: { state: Pick<GameState, 'cities'>; owner: PlayerId };
   } = {},
 ): BuildList {
   const exists = opts.exists ?? (() => true);
   const eraOf = opts.eraOf;
   const nameOf = opts.nameOf ?? ((id: string) => id);
-  const builderEra = def.era ?? 0;
-  const ids = (def.builds ?? []).filter(
-    (id) => exists(id) && (!eraOf || (eraOf(id) ?? 0) <= builderEra),
-  );
+  const ids = (def.builds ?? []).filter((id) => {
+    if (!exists(id)) return false;
+    if (!eraOf || (!opts.context && def.cityEraUnlocks?.includes(id))) return true;
+    const limit = opts.context ? productionEraFor(def, id, opts.context.state, opts.context.owner) : def.era;
+    return (eraOf(id) ?? 0) <= limit;
+  });
   return { ids, names: ids.map((id) => nameOf(id) ?? id) };
 }

@@ -1,4 +1,5 @@
 /** 普通战役的前线和开支共用同一份判断。所有推断来自行动方视图。 */
+import { counterRecruit } from './ai-combined-arms.ts';
 import { aiLevelOf } from './ai-meta.ts';
 import type { Choice } from './ai-recovery.ts';
 import type { TacticalMap } from './ai-tactics.ts';
@@ -84,12 +85,22 @@ function purchases(s: GameState, city: City, aim: CampaignOrder['aim'], foes: Un
     eraWindowOk(s, d, city.era) && canUseType(s, s.current, d.id) && produceAt(s, source, d).ok &&
     canPay(s.players[s.current], recruitPriceOf(s, s.current, d, source).total));
   const line = pool.filter(d => d.category === 'combat' && d.move > 0 && !d.armorFrame);
-  const ranged = line.slice().sort((a, b) => b.range - a.range || a.cost - b.cost)[0];
+  const ranked = line.slice().sort((a, b) => b.range - a.range || a.cost - b.cost);
+  const ranged = ranked[0];
+  if (aim === 'guard' && ranged) {
+    // 守城订单比通用招募优先，在排第一张订单时就看敌军与已有守军。仍留同代第二人和升级预算。
+    const offers = ranked.flatMap(def => {
+      const spawn = recruitSpawnCells(s, city.id, undefined, def.id)[0];
+      return spawn ? [{ def, spawn, gold: recruitPriceOf(s, s.current, def, source).gold }] : [];
+    });
+    const first = counterRecruit(s, { type: 'RECRUIT', unitType: ranged.id, cityId: city.id }, offers, new Set());
+    return [first.unitType, ...ranked.filter(d => d.id !== first.unitType).slice(0, 1).map(d => d.id)];
+  }
   const lead = aim === 'expand' ? investment(s, city, pool, foes, horizon)?.type :
     line.filter(d => d !== ranged).sort((a, b) =>
       (aim === 'cross' ? b.move - a.move : b.range - a.range) || a.cost - b.cost)[0]?.id;
   if (aim === 'expand' && !lead) return [];
-  return (aim === 'guard' ? [ranged?.id, lead] : [lead, ranged?.id]).filter((id): id is string => !!id);
+  return [lead, ranged?.id].filter((id): id is string => !!id);
 }
 
 /** 预留新兵费用和实际购买用同一个产兵池。预估时允许下一轮才付得起。 */

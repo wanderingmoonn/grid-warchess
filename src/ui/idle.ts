@@ -20,7 +20,7 @@ export interface IdlePose {
 export function idleCycle(unit: Unit, art: string, grouped = false) {
   const type = baseUnitType(unit.type);
   const kind = travelKind(type);
-  if (type !== art || (!kind && !isEarlyStructure(type))) return;
+  if (type !== art || kind === 'stone' || (!kind && !isEarlyStructure(type))) return;
   let seed = 17;
   for (const c of unit.id) seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
   // 大部队将同造型的待机错开成多组。用稳定编号分组，旋转、滚动不改变所属节拍。

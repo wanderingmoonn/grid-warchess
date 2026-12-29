@@ -21,6 +21,7 @@ import './style.css';
 import * as tutorial from './ui/tutorial.ts';
 import { createMatchReportFlow } from './ui/match-report-flow.ts';
 import { createSideDrawer } from './ui/side-drawer.ts';
+import { eggPlacement } from './ui/egg-placement.ts';
 import { createBasicsTutorialMatch } from './core/tutorial-basics-run.ts';
 import { createCrossingTutorialMatch } from './core/tutorial-crossing-run.ts';
 import { createBuildTutorialMatch } from './core/tutorial-build-run.ts';
@@ -121,7 +122,6 @@ import {
   distBetweenUnits,
   distToUnit,
   disbandRefundOf,
-  eggSpots,
   heroBlocked,
   activeSkillsOf,
   maxHpOf,
@@ -206,7 +206,9 @@ import {
 } from './ui/combat-feedback.ts';
 import type { CombatAction, CombatCue } from './ui/combat-feedback.ts';
 import { scopeBoardUi } from './ui/board-scope.ts';
+import type { ActionTrace } from './core/rules.ts';
 import { combatMotion, type CombatMotion } from './ui/combat-motion.ts';
+import { volleyMotion, type VolleyMotion } from './ui/combat-volley.ts';
 import type { BoardUi, BoardHit } from './ui/board.ts';
 import { fieldTwo } from '../scripts/lib/field-two.ts';
 import { boardIdOf, boardOf, EARTH, hasBoard, idxOn } from './core/board.ts';
@@ -997,6 +999,12 @@ let settledNotified = false;
  * 分开记，才不会因为改动了其中一个把另一个带坏。
  */
 let autoCardShown = false;
+let autoCardTimer = 0;
+
+function cancelAutoCard(): void {
+  if (autoCardTimer) window.clearTimeout(autoCardTimer);
+  autoCardTimer = 0;
+}
 /**
  * 这一局有没有人动过（2026-12-05 步 7）。
  *
@@ -1051,6 +1059,7 @@ let actionFilter = '';
 const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
+let pendingVolley: { view: PlayerView; motion: VolleyMotion } | undefined;
 
 const {
   reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -1223,6 +1232,7 @@ function invalidateAiRun(): number {
 
 /** 换入另一局或复盘时，先让上一局的执行失效。走子仍直接推进当前局面。 */
 function replaceMatchState(next: GameState): void {
+  cancelAutoCard();
   closeOrderMenu();
   unitOrders.reset();
   if (tutorial.tutorialOn()) tutorial.tutorialExit();
@@ -1751,7 +1761,7 @@ function selectedCity(s: GameState): City | undefined {
  * `panelInput()`，无限递归）。属性卡现在归普通面板（`panelContent` 的 detail），
  * `godUi()` 里不需要任何 panelInput 的东西。
  */
-function panelInput(known?: PlayerView): PanelInput {
+function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelInput {
   sideDrawer.syncLevelLog(state, replay !== null);
 
   const view = known ?? viewNow();
@@ -1760,6 +1770,7 @@ function panelInput(known?: PlayerView): PanelInput {
   return {
     view,
     orders,
+    eggHint,
     reliefHint: picked && unitOrders.filter === 'relief' ? orders?.detail(picked) : undefined,
     me: me(),
     // 注意用 view.state 而不是 state：面板同样不该看到视野外的东西
@@ -2255,7 +2266,8 @@ function render(): void {
    */
   const view = viewNow();
   // 地图列表的待命数/敌人红点跟着视图走；签名没变就不重建 DOM
-  updateDrawer(view, selectedOrderCaption(view));
+  const hatch = choosingEgg() ? eggPlacement(state) : undefined;
+  updateDrawer(view, selectedOrderCaption(view), hatch);
   syncBoardList(view);
   // 星图：盖在棋盘上的一层。没开就不画，开了才按当前视图算一遍
   starMapEl.hidden = !starOpen;
@@ -2347,7 +2359,8 @@ function render(): void {
     skillThreatTiles, 
     siegeTargets: siege,
     selectedCityId: selection.kind === 'city' ? selection.id : null,
-    placeable: computePlaceable(),
+    placingEgg: !!hatch?.cells.length,
+    placeable: hatch?.cells ?? computePlaceable(),
     // 框选：拖动中显示临时矩形，松手后显示提交的那一块
     marqueeTiles: godRectIndices(),
     threat,
@@ -2370,6 +2383,7 @@ function render(): void {
     impacts,
     hpDrops,
     combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
+    volley: pendingVolley?.view === view && pendingVolley.motion.board === activeBoardId ? pendingVolley.motion : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -2396,6 +2410,7 @@ function render(): void {
   const scopedUi = boardUiFor(boardUi, activeBoardId);
 
   pendingCombat = undefined;
+  pendingVolley = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -2452,11 +2467,11 @@ function render(): void {
      * 切到「战场概览」时自然显示。
      */
     renderGodBar();
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view, hatch), footerEl));
   } else {
     // 离开沙盒（新对局 / 导入 / 切回普通局）：签名作废，下次进上帝模式不拿旧签名挡重绘
     godSig = '';
-    keepSideScroll(() => renderPanel(sideEl, panelInput(view), footerEl));
+    keepSideScroll(() => renderPanel(sideEl, panelInput(view, hatch), footerEl));
     renderCommander();
   }
 
@@ -2656,10 +2671,21 @@ function render(): void {
       !autoCardShown
     ) {
       autoCardShown = true;
-      openBattleCardFlow();
+      // 通关和存档照常立即落地。只推迟自动打开的战报，避免挡住最后一击。
+      const tail = room ? 0 : Math.max(boardUi.combat?.durationMs ?? 0, boardUi.volley?.durationMs ?? 0);
+      if (tail > 0) {
+        const finished = state;
+        autoCardTimer = window.setTimeout(() => {
+          autoCardTimer = 0;
+          if (state === finished && state.winner && !replay && !closeTitle && !tutorial.tutorialOn()) openBattleCardFlow();
+        }, tail);
+      } else {
+        openBattleCardFlow();
+      }
     }
   } else if (!replay && !state.winner) {
     // 换局 / 读档 / 撤销回到中局：标志要跟着回去，否则下一局打完了不再提示
+    cancelAutoCard();
     settledNotified = false;
     autoCardShown = false;
   }
@@ -3574,6 +3600,14 @@ function clearSelection(): void {
   sideDrawer.closeDesktopDock();
 }
 
+/** 玩家当前可以直接点地球格孵化。选址、笔刷或已明确选中的技能先照原指令处理。 */
+function choosingEgg(): boolean {
+  if (state.pendingEgg?.owner !== state.current || activeBoardId !== EARTH || replay || watching()) return false;
+  if (boardOperation.spawnPlan || boardOperation.buildPlan || boardOperation.loadPlan || boardOperation.unloadPlan ||
+      boardOperation.pendingSkill || boardOperation.pendingDevice || boardOperation.forceMode) return false;
+  return godMode() ? godMyTurn() && godBrush.kind === 'none' : myTurn() && !aiBusy();
+}
+
 /** 建造者周围哪些空格可以盖东西（桥是唯一能盖在水上的） */
 function computePlaceable(): number[] {
   // 上帝模式：只有"摆城"需要提前点亮格子（2×2 的角放哪儿是有讲究的，
@@ -3584,12 +3618,6 @@ function computePlaceable(): number[] {
   // 水军选下水点：把能下水的几格点亮，点哪格就从哪格出。
   // 放在最前面——它是个"已经上膛"的操作，别的选择都该让位。
   if (boardOperation.spawnPlan) return boardOperation.spawnPlan.cells;
-
-  // 蛋落位也复用这一层橙格：轮到我了、手里还有一枚蛋，就把可选格点亮。
-  // 它比"点错了再弹提示"友好得多——玩家一眼就知道能放哪儿。
-  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    return eggSpots(state).map((p) => p.y * earthW(state) + p.x);
-  }
 
   // 下船选址复用同一层高亮（橙格 = 点这里）。两件事不会同时进行：
   // 一条船在等卸货时，不可能另有一个建造单位在选址。
@@ -4321,29 +4349,42 @@ function actionFeedbackView(action?: Action): PlayerView | null {
 /** 已采纳的新局面统一记录受击、烈度与战报；房间只在确认后走这里。 */
 function recordActionOutcome(
   before: GameState,
-  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats },
+  step?: { action: Action; actor: PlayerId; feedbackBefore?: PlayerView | null; combatDefeats?: CombatDefeats; trace?: ActionTrace },
   ai?: { before?: PlayerView; delay: number },
 ): number {
   const visible = ai?.before ?? step?.feedbackBefore;
   pendingCombat = undefined;
-  if (visible && step && isCombatAction(step.action) && uiMotionAllowed(boardEl) &&
-      boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+  pendingVolley = undefined;
+  if (visible && step && (isCombatAction(step.action) || step.trace?.volleys?.length) &&
+      uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
     const view = viewNow();
-    const motion = combatMotion(visible, view, step.action, activeBoardId, step.combatDefeats, ai?.delay);
-    if (motion) pendingCombat = { view, motion };
+    if (isCombatAction(step.action)) {
+      const motion = combatMotion(visible, view, step.action, activeBoardId, step.combatDefeats, ai?.delay, step.trace);
+      if (motion) pendingCombat = { view, motion };
+    }
+    if (step.trace?.volleys?.length) {
+      const moving = step.action.type === 'MOVE';
+      const toAi = step.action.type === 'END_TURN' && !room && !state.winner && isAiSide(state, state.current);
+      const volley = volleyMotion(visible, view, step.action, step.trace, activeBoardId,
+        moving ? pendingMovePath ?? undefined : undefined, me() ?? undefined, moving ? moveBudgetMs : undefined,
+        ai?.delay ?? (toAi ? AI_SPEED_MS[aiSpeed] : undefined), pendingCombat?.motion);
+      if (volley) pendingVolley = { view, motion: volley };
+    }
   }
   if (step?.feedbackBefore) {
     const after = viewNow();
-    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats);
+    const message = actionFeedback(step.feedbackBefore, after, step.action, step.combatDefeats, step.trace);
     if (message) {
       const cues = isCombatAction(step.action)
-        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats) : [];
+        ? combatResultCues(step.feedbackBefore, after, step.action, step.combatDefeats, step.trace) : [];
       showActionFeedback(message, cues);
       // 数字在命中时出现。重选、撤销会直接替换节点，不留延迟回调。
       const impactMs = pendingCombat?.motion.impactMs;
       if (impactMs) {
+        const reply = pendingCombat?.motion.reply;
+        const returned = reply ? reply.startMs + reply.motion.impactMs : impactMs;
         boardEl.querySelectorAll<HTMLElement>('.combat-cues[data-phase="result"] .combat-cue').forEach(node =>
-          node.animate?.([{ opacity: 0 }, { opacity: 0 }], impactMs));
+          node.animate?.([{ opacity: 0 }, { opacity: 0 }], node.dataset.side === 'self' ? returned : impactMs));
       }
     }
   }
@@ -4357,6 +4398,7 @@ function recordActionOutcome(
         : undefined;
     playActionSfx(before, state, step.action, {
       motion: pendingCombat?.motion,
+      volley: pendingVolley?.motion,
       defeats: step.combatDefeats,
       aiDelay: ai?.delay,
       moveSteps,
@@ -4526,7 +4568,8 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
    *
    * 确认动作成功后用 before 记录，既保留开火时的地形，也不奖励被规则拒绝的操作。
    */
-  const result = applyAction(state, action);
+  const trace: ActionTrace = {};
+  const result = applyAction(state, action, actor, trace);
   if (!result.ok) {
     pendingMovePath = null;
     playSfx('ui-deny');
@@ -4571,6 +4614,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
       undoLogMarks.shift();
     }
   }
+  const visualBefore = feedbackBefore ?? (trace.volleys?.length ? viewNow() : undefined);
   state = result.state;
   clearCombatPreview();
   boardOperation.combatInspectMode = false;
@@ -4581,7 +4625,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   }
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
-  recordActionOutcome(before, { action, actor, feedbackBefore, combatDefeats: result.combatDefeats });
+  recordActionOutcome(before, { action, actor, feedbackBefore: visualBefore, combatDefeats: result.combatDefeats, trace });
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -4604,6 +4648,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
     undoStack = [];
     undoLogMarks = [];
     clearSelection();
+    const openingShotMs = pendingVolley && pendingVolley.view === viewNow() ? pendingVolley.motion.durationMs : 0;
     render();
     if (!state.winner) {
       /*
@@ -4625,7 +4670,7 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
       }
       // 轮到 AI 就让它接着走（双 AI 时会一直走回人类或分出胜负）
       if (isAiSide(state, state.current)) {
-        void runAiLoop();
+        void runAiLoop(openingShotMs);
       } else if (!anyAiSide(state) && !tutorial.tutorialOn()) {
         // 只有两边都是人，才需要"把设备交给对方"。
         // 教程局也不弹：那一局的对面板由教程自己代按结束回合（见 ui/tutorial.ts），
@@ -5171,7 +5216,9 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   const latched = boardOperation.forceMode;
   const wantMove = latched === 'move' || mouse?.altKey === true;
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
-  if (targets.length && (latched === 'attack' || !wantMove) && !state.pendingEgg &&
+  const hatch = choosingEgg() ? eggPlacement(state) : undefined;
+  const placingEgg = !!hatch?.cells.length;
+  if (targets.length && (latched === 'attack' || !wantMove) && !placingEgg &&
     !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
     if (!keyed) coords = coordsFromEvent(e, targets);
   }
@@ -5203,7 +5250,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   const source = forceSource();
   if (source && coords && !coords.cityId && !wantMove && targets.length > 1 &&
       !boardOperation.buildPlan && !boardOperation.loadPlan && !boardOperation.unloadPlan &&
-      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !state.pendingEgg) {
+      !boardOperation.pendingSkill && !boardOperation.pendingDevice && !placingEgg) {
     const { x, y } = coords;
     const options = stackAt(x, y).filter(u => targets.includes(u.id));
     if (options.length > 1) {
@@ -5289,7 +5336,8 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     boardOperation.buildPlan ||
     boardOperation.loadPlan ||
     boardOperation.unloadPlan ||
-    (state.pendingEgg && state.pendingEgg.owner === state.current),
+    // 无合法橙格时要能正常移动和攻击，先腾出一个空中位置。
+    placingEgg,
   );
   const cell = coords ? idxOn(state, EARTH, coords.x, coords.y) : -1;
   const stackHere = coords ? stackAt(coords.x, coords.y) : [];
@@ -5439,11 +5487,9 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   // 手里有蛋且点中合法落蛋格（橙格）：优先落蛋，不被悬停空军抢走
-  if (coords && state.pendingEgg && state.pendingEgg.owner === state.current) {
-    if (eggSpots(state).some((p) => p.x === coords.x && p.y === coords.y)) {
-      dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
-      return;
-    }
+  if (coords && hatch?.cells.includes(cell)) {
+    dispatch({ type: 'PLACE_EGG', x: coords.x, y: coords.y });
+    return;
   }
 
   // 1) 可攻击的敌方目标（含同格压在友军/己方脚下或头顶的目标）→ 直接开火
@@ -5502,8 +5548,8 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   if (!coords) return;
-  if (state.pendingEgg && state.pendingEgg.owner === state.current) {
-    toast(`蛋只能放在原地的 ${state.pendingEgg.radius} 格内（橙格）`);
+  if (hatch?.cells.length) {
+    toast(hatch.caption);
     return;
   }
 
@@ -5734,6 +5780,7 @@ function handleAction(act: string, el: HTMLElement): void {
     case 'combat-aim': {
       boardOperation.combatInspectMode = !boardOperation.combatInspectMode;
       clearCombatPreview();
+      if (boardOperation.combatInspectMode) sideDrawer.collapseDrawer();
       render();
       if (boardOperation.combatInspectMode) toast('点一个红框目标查看交锋结果，确认后再攻击');
       return;
@@ -6590,6 +6637,7 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
 
     case 'battle-card':
+      cancelAutoCard();
       openBattleCardFlow();
       return;
 
@@ -7069,7 +7117,7 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 /** 测试服调试开关：冻结敌方 AI，开启后轮到 AI 席位时自动秒过回合（正式服恒为 false）。 */
 let betaAiFrozen = false;
 
-async function runAiLoop(): Promise<void> {
+async function runAiLoop(openingShotMs = 0): Promise<void> {
   if (replay) return;
   if (room) {
     if (onlineComputerReady()) await writeOnline((seat, revision) => autoRoomTurn(seat, revision, false));
@@ -7095,6 +7143,11 @@ async function runAiLoop(): Promise<void> {
    * 不是卡死，是每回合空过。这里用"单位的 moved/acted 有没有变"来判断，
    * 变了就是真做了事，没变就是空转。
    */
+  // 换手齐射和第一条 AI 指令会争用同一帧。只有看得见开火时才留一拍。
+  if (openingShotMs > 0) {
+    await sleep(openingShotMs);
+    if (token !== aiToken || aiPaused || state.winner) return;
+  }
   const activity = (): string =>
     state.units
       .map((u) => `${u.id}:${u.moved ? 1 : 0}${u.acted ? 1 : 0}:${u.hp}:${u.x},${u.y}`)
@@ -7344,8 +7397,9 @@ async function runAiTurn(
      * 2026-12-19：`uncontrolled` 删掉后，收容物各占独立席位（`@statue` 等，controller=ai），
      * 玩家本来就指挥不了它们；AI 替它们执行单兵 AI 动作时不需要再分叉——两种入口等价。
      */
-    const combatBefore = delay > 0 && isCombatAction(action) ? viewNow() : undefined;
-    const result = applyUnitAiAction(state, action);
+    const trace: ActionTrace | undefined = delay > 0 && !document.hidden ? {} : undefined;
+    const result = applyUnitAiAction(state, action, trace);
+    const combatBefore = trace && (isCombatAction(action) || trace.volleys?.length) ? viewNow() : undefined;
     if (!result.ok) {
       /*
        * **动作被拒要留痕**（2026-11-19）。
@@ -7390,7 +7444,7 @@ async function runAiTurn(
       }
     }
     rogueAfterAction(before, state);
-    const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats },
+    const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats, trace },
       { before: combatBefore, delay });
     persistMatch(state.winner ? 'immediate' : 'queued');
     if (action.type === 'RECRUIT') budget.recruited += 1;
@@ -7453,7 +7507,9 @@ async function runAiTurn(
    */
   const endActor = state.current;
   const beforeEnd = state;
-  const end = applyAction(state, { type: 'END_TURN' });
+  const endTrace: ActionTrace | undefined = delay > 0 && !document.hidden ? {} : undefined;
+  const end = applyAction(state, { type: 'END_TURN' }, endActor, endTrace);
+  const endView = endTrace?.volleys?.length ? viewNow() : undefined;
   if (end.ok) {
     state = end.state;
     /*
@@ -7461,9 +7517,14 @@ async function runAiTurn(
      * 而"轮到玩家"恰好就是这一次结束回合造成的（2026-11-19 修）。
      */
     rogueAfterAction(beforeEnd, state);
-    noteStep(endActor, { type: 'END_TURN' }, beforeEnd);
+    if (endView) {
+      recordActionOutcome(beforeEnd, { action: { type: 'END_TURN' }, actor: endActor, trace: endTrace },
+        { before: endView, delay });
+    } else {
+      noteStep(endActor, { type: 'END_TURN' }, beforeEnd);
+      noteTurnEnd();
+    }
   }
-  if (end.ok) noteTurnEnd();
   persistMatch();
   render();
   await sleep(delay);
@@ -7481,6 +7542,7 @@ let closeTitle: (() => void) | null = null;
 let saveSlotsDialog: ReturnType<typeof openSaveSlotsPanel> | null = null;
 
 function showTitle(opts: { pauseAi?: boolean } = {}): void {
+  cancelAutoCard();
   hideContextTip();
   removeModeCoach();
   document.getElementById('musou-guide-btn')?.remove();
@@ -11531,7 +11593,7 @@ let searchComposing = false;
  * 光标一律落在**末尾**——这两个框都是"边打边筛"，没有人在中间插入。
  */
 function repaintSearchPanel(act: string): void {
-  keepSideScroll(() => renderPanel(sideEl, panelInput(), footerEl));
+  keepSideScroll(() => renderPanel(sideEl, panelInput(undefined, choosingEgg() ? eggPlacement(state) : undefined), footerEl));
 
   const again = sideEl.querySelector<HTMLInputElement>(`[data-act="${act}"]`);
   if (!again) return;

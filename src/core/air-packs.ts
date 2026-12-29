@@ -24,9 +24,10 @@
 
 import { earthW, earthH } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
-import { DAMAGE_STAGE } from './ability-hooks.ts';
+import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
+import { boardIdOf } from './board.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
 import {
   CARRIER_LAUNCH_ABILITY_ID,
@@ -59,16 +60,7 @@ const AIR_SUPERIORITY: AbilityDef = {
   summary: '对空中层目标造成 +12 伤害。战斗机的本职。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (!c.api.isAirborne(c.state, c.foe)) return;
-          c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.isAirborne(c.state, target))],
   },
 };
 
@@ -84,16 +76,7 @@ const GROUND_STRIKE: AbilityDef = {
   summary: '对地面层目标造成 +14 伤害。强击机与攻击机的本职。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.unitLayer(c.state, c.foe) !== 'ground') return;
-          c.damage += 14;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(14, (c, target) => c.api.unitLayer(c.state, target) === 'ground')],
   },
 };
 
@@ -109,16 +92,7 @@ const ANTI_SHIP: AbilityDef = {
   summary: '对水面单位造成 +12 伤害。',
   group: 'attack',
   hooks: {
-    damage: [
-      {
-        stage: DAMAGE_STAGE.attackFlat,
-        apply: (c) => {
-          if (!c.foe) return;
-          if (c.api.utype(c.state, c.foe.type).domain !== 'water') return;
-          c.damage += 12;
-        },
-      },
-    ],
+    damage: [attackBonusAgainst(12, (c, target) => c.api.utype(c.state, target.type).domain === 'water')],
   },
 };
 
@@ -588,6 +562,7 @@ const AIRWING_OPS: AirwingOps = {
 
   launch: ({ state, carrier, plane }: LaunchCtx) => {
     if (!airEnabled(state)) return { ok: false as const, reason: '这一局没有开启空军扩展' };
+    if (carrier.owner !== state.current) return { ok: false as const, reason: '只能放飞己方的飞机' };
     const spec = deckSpecOf(state.unitTypes[carrier.type]);
     if (!spec) return { ok: false as const, reason: '这艘船没有甲板' };
     const spot = findAirspace(state, carrier, spec.launchRange);
@@ -604,8 +579,10 @@ const AIRWING_OPS: AirwingOps = {
       y: spot.y,
       hp: Math.min(def.maxHp, Math.max(1, plane.hp)),
       kills: plane.kills ?? 0,
-      moved: true, // 起飞占掉这一回合的移动：它刚从甲板上滑出去
-      acted: false,
+      moved: true, // 起飞始终占用移动。回收再放飞不返还已用的攻击与反击。
+      acted: plane.sortie?.acted ?? false,
+      ...(plane.sortie?.attacksLeft !== undefined ? { attacksLeft: plane.sortie.attacksLeft } : {}),
+      ...(plane.sortie?.countersLeft !== undefined ? { countersLeft: plane.sortie.countersLeft } : {}),
     };
     // 从带「旗舰」能力的航母（如航空母舰）起飞，获得常驻全图出击增益，不依赖半径
     if ((state.unitTypes[carrier.type]?.abilities ?? []).includes(CARRIER_LAUNCH_ABILITY_ID)) {
@@ -619,7 +596,13 @@ const AIRWING_OPS: AirwingOps = {
 
   recover: ({ state, carrier, plane }: RecoverCtx) => {
     if (!airEnabled(state)) return { ok: false as const, reason: '这一局没有开启空军扩展' };
-    if (!CARRIER_CAPABLE.has(plane.type)) return { ok: false as const, reason: '这种飞机上不了舰' };
+    if (carrier.owner !== state.current || plane.owner !== carrier.owner) {
+      return { ok: false as const, reason: '只能用己方母舰回收自己的飞机' };
+    }
+    if (boardIdOf(plane) !== boardIdOf(carrier)) return { ok: false as const, reason: '飞机和母舰不在同一张图上' };
+    if (!AIRWING_OPS.canBoard({ state, carrier, planeTypeId: plane.type })) {
+      return { ok: false as const, reason: '这种飞机上不了舰' };
+    }
     if (deckFree(state.unitTypes[carrier.type], carrier) <= 0) {
       return { ok: false as const, reason: '甲板满了' };
     }
@@ -663,6 +646,7 @@ const AIRWING_OPS: AirwingOps = {
     // 原来是固定 +8，对 70 血的舰载机要九回合才修满，等于没有整备——
     // 现在残血机进甲板两回合就能再战，甲板才真的能当机库用。
     for (const p of deckOf(carrier)) {
+      delete p.sortie;
       const max = state.unitTypes[p.type]?.maxHp ?? p.hp;
       p.hp = Math.min(max, p.hp + Math.ceil(max / 2));
     }

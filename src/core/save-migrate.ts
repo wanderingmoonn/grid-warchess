@@ -45,6 +45,7 @@
  * | `draft.ts` `pruneLegacyDraftPool` | 摘掉老选卡池里的磨坊 |
  * | `save.ts` `pruneUnknownUnits` | 摘掉已删除的兵种（弩手） |
  * | `customUnits.ts` `normalizeUnitTypes` | 整数抗性 → 倍率 |
+ * | `refreshFleetAndFlak` | 内嵌旧版原装潜艇、轻巡和高射炮的兵种表 |
  * | `bridges.ts` `migrateBridges` | 桥的老存法 → 单位 |
  * | `city.ts` `migrateRuins` | 废墟席位的归还资格 |
  *
@@ -56,7 +57,7 @@ import { migrateRuins } from './city.ts';
 import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
-import { aliasExpansionIds } from './expansions.ts';
+import { aliasExpansionIds, expansionById } from './expansions.ts';
 import { addItem, itemTableFor, itemDefIn } from './items.ts';
 import { canonicalGearId } from './roguelike/items.ts';
 import { DEFAULT_GOD_ABILITIES, normalizePlayerNames } from './setup.ts';
@@ -613,6 +614,7 @@ function moveOneSkillFx(sk: Record<string, unknown>): boolean {
   return true;
 }
 
+// refreshFleetAndFlak 只更新现有能力与视野，没有改名或废弃存档字段。
 export const MIGRATED_FIELDS: readonly string[] = [
   ...LEGACY_UNIT_FIELDS,
   ...LEGACY_MAGIC_FIELDS,
@@ -673,6 +675,54 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
   return { state: cur, report };
 }
 
+/** 继续玩时升级原装能力。带开局快照的战报沿用当时的武器，避免历史动作被新限制拦截。 */
+export type DecodeUse = 'play' | 'replay';
+
+function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
+  // 续玩与复盘可能共用一份快照。仅在需升级时复制兵种表和改动项。
+  let edits: GameState['unitTypes'] | undefined;
+  const patch = (id: string, fields: Partial<GameState['unitTypes'][string]>) => {
+    edits ??= { ...s.unitTypes };
+    edits[id] = { ...edits[id]!, ...fields };
+  };
+  const original = (id: string, ability: string) => {
+    const d = s.unitTypes[id];
+    if (use === 'replay' || s.config?.level?.units?.[id] || d?.id !== id) return;
+    if (d.abilities?.length === 1 && d.abilities[0] === ability) return d;
+  };
+  for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
+    const def = s.unitTypes[id];
+    if (!def?.abilities?.includes('nv-submerge')) continue;
+    if (def.layer != null && def.layer !== 'underwater') continue;
+    if (original(id, 'nv-submerge')) {
+      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike'] });
+    } else if (def.layer == null) {
+      patch(id, { layer: 'underwater' });
+    }
+  }
+  const cruiser = original('nv_light_cruiser', 'armor-pierce');
+  if (cruiser?.vision === 6) {
+    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw'] });
+  }
+  const flak = original('mod_flak', 'anti-air-2');
+  if (flak) patch(flak.id, { abilities: ['flak-fire'] });
+  // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
+  if (use === 'play') {
+    for (const [pack, id] of [['armor-era7', 'armor_engineer'], ['naval', 'nv-dock']] as const) {
+      const old = s.unitTypes[id];
+      if (!old || old.id !== id || old.cityEraUnlocks !== undefined || s.config?.level?.units?.[id]) continue;
+      const stock = expansionById(pack)?.units?.find((d) => d.id === id);
+      if (!stock?.cityEraUnlocks || old.category !== stock.category || old.era !== stock.era || old.name !== stock.name) continue;
+      const list = (d: typeof stock) => d.builds ?? d.produce?.units;
+      const projects = list(stock);
+      const saved = list(old);
+      if (!projects || !saved || projects.length !== saved.length || projects.some((v, i) => saved[i] !== v)) continue;
+      patch(id, { cityEraUnlocks: [...stock.cityEraUnlocks] });
+    }
+  }
+  if (edits) s.unitTypes = edits;
+}
+
 /**
  * 读档的统一后处理：**所有入口都该走这里**。
  *
@@ -684,7 +734,7 @@ export function migrateToLatest(s: GameState): { state: GameState; report: Migra
  * `decodeGameState` 里那几件"就地修"（地形名认不出 → 虚空、`pieces` 拆人城）
  * 留在那边，因为它们是**解码**的一部分：不修根本拼不出 `GameState`。
  */
-export function finishDecode(s: GameState): GameState {
+export function finishDecode(s: GameState, use: DecodeUse = 'play'): GameState {
   if (s.config?.campaignV2 && !s.config.campaignEconomy && s.mineSites?.length) {
     s.config.campaignEconomy = 'mines';
   }
@@ -692,11 +742,7 @@ export function finishDecode(s: GameState): GameState {
   normalizePlayerNames(s);
   if (s.unitTypes) {
     normalizeUnitTypes(s.unitTypes);
-    // 旧对局内嵌整份兵种表。补齐原版潜艇层级，保留自定义覆盖。
-    for (const id of ['nv_submarine', 'nv_fleet_sub', 'nv_attack_sub', 'nv_ssk']) {
-      const def = s.unitTypes[id];
-      if (def?.abilities?.includes('nv-submerge')) def.layer ??= 'underwater';
-    }
+    refreshStockUnitRules(s, use);
   }
   if (Array.isArray(s.config?.expansionIds)) {
     /*

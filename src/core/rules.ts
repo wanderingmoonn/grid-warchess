@@ -175,6 +175,7 @@ import {
   produceOf,
   producePop,
   produceUsableCount,
+  productionEraFor,
   scaleCost,
 } from './produce.ts';
 import {
@@ -825,6 +826,37 @@ export interface DamageEvent {
 }
 
 let damageLedger: DamageEvent[] | null = null;
+
+/** 单次本地结算的表现信息。可选，既不写入局面也不随房间快照发送。 */
+export interface ActionTrace {
+  weapon?: string;
+  countered?: boolean;
+  volleys?: Array<{
+    sourceId: string;
+    targetId: string;
+    board: BoardId;
+    x: number;
+    y: number;
+    splash: boolean;
+    defeated: boolean;
+  }>;
+}
+
+// 绑定正在结算的副本，把嵌套模拟、预览及其他对局隔开。常规 AI 搜索和服务端不订阅。
+const actionTraces = new WeakMap<GameState, ActionTrace>();
+
+function recordVolley(trace: ActionTrace, source: Unit, target: Unit, splash: boolean): void {
+  (trace.volleys ??= []).push({
+    sourceId: source.id,
+    targetId: target.id,
+    board: boardIdOf(target),
+    x: target.x,
+    y: target.y,
+    splash,
+    defeated: target.hp <= 0,
+  });
+}
+
 
 /** 开始记伤害流水（跑批脚本在开局前调一次） */
 export function startDamageLedger(): void {
@@ -2237,11 +2269,11 @@ export function outOfAmmo(s: GameState, u: Unit): boolean {
  * 只有一种情况会和兵种表不一样：弹药打光。炼金术士扔完六瓶之后不是"废了"，
  * 而是"退回近战"——它还有 atk，只是不再有那一段魔法伤害。
  */
-export function effectiveRange(s: GameState, u: Unit): number {
+export function effectiveRange(s: GameState, u: Unit, expansions = activeExpansions(s)): number {
   const def = utype(s, u.type);
   // 物品（远征装备等）：`ItemDef.mods.range`
   // 和 `def.range` 一起进：弹药打光退回近战时射程本来就是 1（不叠加）。
-  let range = def.range + itemModsOf(s, u).range;
+  let range = def.range + (u.items?.length ? itemModsOf(s, u).range : 0);
   if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
   // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
   //
@@ -2256,16 +2288,23 @@ export function effectiveRange(s: GameState, u: Unit): number {
   }
   // 扩展可以再改（浓雾封顶、暴雨缩短）。放在技能之后，
   // 因为"天气"是场上条件，该对任何来源的射程一视同仁。
-  for (const e of activeExpansions(s)) {
+  for (const e of expansions) {
     if (e.hooks.modifyRange) range = e.hooks.modifyRange({ state: s, unit: u, range });
   }
   return Math.max(1, range);
 }
 
+/** 只用于排除一定够不到的目标。高差最多延伸一格，独立武器和目标相关的扩展交给完整判定。 */
+export function attackSearchRadius(s: GameState, u: Unit, expansions = activeExpansions(s)): number {
+  const def = utype(s, u.type);
+  if (def.armorFrame || expansions.some((e) => e.hooks.modifyRangeAgainst)) return Infinity;
+  return effectiveRange(s, u, expansions) + 1;
+}
+
 /**
  * 攻击距离：**地面打空中时 +1**。
  *
- * 站在地上的兵够不着头顶那一层，要"往上多伸一格"才够得着。所以：
+ * 同格上空占一格射程。地面近战能打正上方，移到相邻格的上空才够不着。
  *   · 射程 1 的步兵打不到**隔壁那格**的飞行单位；
  *   · 射程 2 的弓手只在"零到一格"内打得中，两格开外就够不着了；
  *   · 但飞行单位"压着打"（同一格）时距离算 0+1=1，脚下的兵还是能还手——
@@ -2998,6 +3037,12 @@ export function attacksPerTurn(s: GameState, u: Unit): number {
 /** 这回合还剩几次攻击（没开始打时就是满的）。 */
 export function attacksLeftOf(s: GameState, u: Unit): number {
   return u.attacksLeft ?? attacksPerTurn(s, u);
+}
+
+/** 普通单位保留行动点扩展的透支首击。自动射击建筑从第一发起就必须有可用次数。 */
+function hasStrikeLeft(s: GameState, u: Unit): boolean {
+  if (u.attacksLeft !== undefined) return u.attacksLeft > 0;
+  return !utype(s, u.type).autoAttack || attacksPerTurn(s, u) > 0;
 }
 
 export function canAttack(u: Unit): boolean {
@@ -3761,6 +3806,18 @@ export function recruitPriceOf(
   return { price, unlockFee, total, gold: total[GOLD] ?? 0 };
 }
 
+/** 面板和扣费使用同一份产地报价。延续原来的整笔折扣，合计只取整一次。 */
+export function productionQuote(s: GameState, player: PlayerId, def: UnitTypeDef, source?: ProduceSource) {
+  const quote = recruitPriceOf(s, player, def, source);
+  if (source?.kind !== 'camp') return quote;
+  const scale = produceCostScale(utype(s, source.camp.type));
+  if (scale === 1) return quote;
+  const price = scaleCost(quote.price, scale);
+  const total = scaleCost(quote.total, scale);
+  const gold = total[GOLD] ?? 0;
+  return { price, unlockFee: gold - (price[GOLD] ?? 0), total, gold };
+}
+
 /**
  * 这个英雄现在能不能再招一个：场上已经有、或者蛋还等着孵，都不行。
  *
@@ -4307,9 +4364,29 @@ export function threatTiles(
   return out;
 }
 
-/** 射程内的敌方单位 */
 /**
- * 这一下能不能打到：射程够就行。
+ * 选敌纪律只约束直接出手。武器的层级限制还要约束波及伤害。
+ * 按目标当前所在层判断，包含同格叠放、临时升空和装甲悬浮。
+ */
+function attackRestriction(s: GameState, attacker: Unit, target: Unit, kind: 'direct' | 'damage'): string | null {
+  for (const h of hooksOfUnit(s, attacker)) {
+    const blocked = h.blockedTargetLayers?.[unitLayer(s, target)];
+    if (blocked) return blocked;
+    if (kind === 'direct') {
+      const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
+      if (why) return why;
+    }
+  }
+  return null;
+}
+
+/** 主动攻击、反击和威胁判断共用同一组目标限制。 */
+export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
+  return !attackRestriction(s, attacker, target, 'direct') && inStrikeRange(s, attacker, target);
+}
+
+/**
+ * 只判武器和射程，选敌限制由调用方统一处理。
  *
  * 桥曾经是个例外——"拆桥必须贴到桥头"（隔着河放箭打不塌）。那条规则是为了治
  * 一个真实的毛病：两边各架七八座、隔着河互相对射桥头，打满 200 回合谁也过不去。
@@ -4320,15 +4397,7 @@ export function threatTiles(
  * 只是一发只算一半；贴着桥头打才是满伤。于是"隔着河拆桥"变成一个又慢又费的
  * 消耗动作——想真的断掉这条路，还是得把部队压到桥边。
  */
-export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
-  /*
-   * 被恐惧光环吓到的单位这回合不能攻击（含反击，2026-12-20 巨型海鳗）。
-   * 追击（主动）那头另有 canAttackTarget 钩子拦；反击不走那里，所以在这里兜一道。
-   */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target });
-    if (why) return false;
-  }
+function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
   /*
    * 不同图上的两个单位，哪怕坐标在纸上"挨着"，也是隔着一个天空的。
    *
@@ -4374,28 +4443,21 @@ export function canStrike(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
-export function attackableTargets(s: GameState, unit: Unit): Unit[] {
-  if (!canAttack(unit)) return [];
-  /*
-   * 目标筛选：自己、同盟（`sameTeam`）都不能打——收容物各有独立席位（`@statue` 等），
-   * 同席同类永不互打、别的席位天然是敌人，不再需要「友伤」字段（2026-12-19 清掉）。
-   */
-  return s.units.filter(
-    (u) =>
-      u.id !== unit.id &&
-      // 同盟：友军不能被列为目标（AI 的候选表也走这里，少了这条它会反复
-      // 提一个"不能攻击友军"的动作，把回合耗在队友身上）
-      u.owner !== unit.owner && !sameTeam(s, unit.owner, u.owner) &&
-      canStrike(s, unit, u) &&
-      // 看得见才打得到（开雾时才管）。派生的候选列表和真正的校验共用这一条，
-      // 否则 AI 会提一个必被拒的动作，界面也会画一个点不动的红框。
-      //
-      // 这里也要过隐匿判定：藏在林子里的兵，格子看得见不等于**它**看得见。
-      // 以前只查地形，能打到是因为界面压根不画它、AI 又只吃 playerView，
-      // 属于"碰巧打不到"；把条件写进候选表，才是真的打不到。
-      // 不受控单位用自己的视野看（2026-12-17 起它不再给玩家提供视野）。
-      unitSeesTarget(s, unit, u),
+/** 手动候选、落位触发和每次自动转火共用，不能把自动射击退回到只比平面距离。 */
+function isAttackTarget(s: GameState, unit: Unit, target: Unit): boolean {
+  return (
+    target.hp > 0 &&
+    target.id !== unit.id &&
+    target.owner !== unit.owner &&
+    !sameTeam(s, unit.owner, target.owner) &&
+    canStrike(s, unit, target) &&
+    unitSeesTarget(s, unit, target)
   );
+}
+
+export function attackableTargets(s: GameState, unit: Unit): Unit[] {
+  if (utype(s, unit.type).autoAttack ? buildingShots(s, unit) <= 0 : !canAttack(unit)) return [];
+  return s.units.filter((u) => isAttackTarget(s, unit, u));
 }
 
 export function bridgeAttackAt(s: GameState, unit: Unit, x: number, y: number): Extract<CombatAction, { type: 'ATTACK' }> | null {
@@ -4427,7 +4489,7 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
 
 /** 射程内可用武器攻击的敌方城市。 */
 export function siegeTargets(s: GameState, unit: Unit): City[] {
-  if (unit.acted || unit.attacksLeft === 0 || underConstruction(unit) || !isArmed(s, unit)) return [];
+  if (unit.acted || !hasStrikeLeft(s, unit) || underConstruction(unit) || !isArmed(s, unit)) return [];
   return s.cities.filter((city) => {
     if (!isActiveCity(city)) return false;
     if (sameTeam(s, city.owner, unit.owner)) return false;
@@ -4465,6 +4527,7 @@ export function computeDamage(
   const owner = target.owner;
   if (owner === null) return 0;
   const isCity = isCityUnit(target);
+  if (!isCity && attackRestriction(s, attacker, target, 'damage')) return 0;
   const city = isCity ? target : undefined;
   const defender = isCity ? cityHookView(target, owner) : target;
   const dt = city ? undefined : utype(s, defender.type);
@@ -4776,11 +4839,13 @@ export function previewAttack(
   toDefender: number;
   toAttacker: number;
   counter: boolean;
-  hits: number; // 保留字段防 UI 报错，但固定为 1
+  hits: number;
   toSplash: number;
 } {
-  // 单次伤害
   const toDefender = computeDamage(s, attacker, defender);
+  if (!toDefender && attackRestriction(s, attacker, defender, 'damage')) {
+    return { toDefender: 0, toAttacker: 0, counter: false, hits: 0, toSplash: 0 };
+  }
 
   const survives = defender.hp - toDefender > 0;
   // 这次打完还吃不吃得到反击：看防守方剩余的反击次数
@@ -6075,6 +6140,12 @@ export function upgradeCostOf(s: GameState, city: City): number | null {
   return target ? target.cost : null;
 }
 
+/** 反应射击可以发生在对方的回合，但不能绕过施工、行动限制和充能次数。 */
+function buildingShots(s: GameState, b: Unit): number {
+  if (b.hp <= 0 || underConstruction(b) || !canAttack(b) || unitCommandBlock(s, b)) return 0;
+  return attacksLeftOf(s, b);
+}
+
 /**
  * 一座带反应射击的建筑，把**这一回合剩下的攻击次数**打光。
  *
@@ -6091,9 +6162,10 @@ export function upgradeCostOf(s: GameState, city: City): number | null {
  * 返回打出的总伤害。
  */
 function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
-  const def = utype(s, b.type);
-  let shots = attacksLeftOf(s, b);
+  let shots = buildingShots(s, b);
   if (shots <= 0) return 0;
+  const trace = actionTraces.get(s);
+  const def = utype(s, b.type);
 
   let hits = 0;
   let totalDmg = 0;
@@ -6112,34 +6184,14 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
     byVictim.set(u.owner, box);
   };
 
-  /**
-   * 这个目标能不能打：活着、在对面的图上、在射程内，而且**看得见**。
-   * "看得见才打得到"那条约束手动攻击和这里共用 `unitInSightOf`——
-   * 塔要是能照着自己看不见的人开火，藏在林子里的斥候在塔面前就等于没藏。
-   */
-  const canHit = (u: Unit): boolean =>
-    u.hp > 0 &&
-    /*
-     * **同盟不算敌人**（2026-11-17 修）。
-     *
-     * 这里原来写的是 `u.owner !== b.owner`：只排除"同一个主人"，不排除同盟。
-     * 关卡可以用 `seats.teams` 把两席编成一边，那种局里塔会把盟军当靶子打。
-     * 溅射那边一直用的是 `sameTeam()`，两条路口径不一致——现在统一。
-     */
-    !sameTeam(s, u.owner, b.owner) &&
-    s.units.includes(u) &&
-    boardIdOf(u) === boardIdOf(b) &&
-    distance(b, u) > 0 &&
-    distance(b, u) <= def.range &&
-    unitInSightOf(s, b.owner, u);
-
+  // 每发重查焦点和备选目标。先用占地最近距离排掉远处的单位，再与手动攻击共用完整判定。
   const targetOf = (): Unit | null => {
-    if (focus && canHit(focus)) return focus;
+    if (focus && s.units.includes(focus) && isAttackTarget(s, b, focus)) return focus;
     let best: Unit | null = null;
-    let bestD = 0;
+    let bestD = attackSearchRadius(s, b);
     for (const u of s.units) {
-      if (!canHit(u)) continue;
-      const d = distance(b, u);
+      const d = distBetweenUnits(s, b, u);
+      if (d > bestD || !isAttackTarget(s, b, u)) continue;
       if (!best || d < bestD || (d === bestD && u.hp < best.hp)) {
         best = u;
         bestD = d;
@@ -6154,7 +6206,11 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
 
     const dmg = computeDamage(s, b, target);
     // `kind: 'react'`：跑批按这个标签把反应射击的输出单独记一笔
-    hurtUnit(s, target, dmg, { source: b, kind: 'react' });
+    const primary = hurtUnit(s, target, dmg, { source: b, kind: 'react' });
+    if (trace) {
+      recordVolley(trace, b, target, false);
+      if (primary.victim !== target) recordVolley(trace, b, primary.victim, true);
+    }
     totalDmg += dmg;
     hits += 1;
     shots -= 1;
@@ -6182,7 +6238,8 @@ function buildingVolley(s: GameState, b: Unit, focus?: Unit): number {
         splashNames.add(cityName(v.unit as unknown as City));
         continue;
       }
-      hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
+      const hit = hurtUnit(s, v.unit, v.dmg, { source: b, kind: 'react' });
+      if (trace) recordVolley(trace, b, hit.victim, true);
       splashNames.add(utype(s, v.unit.type).name);
       noteVictim(v.unit, v.dmg);
       if (v.unit.hp > 0) runSplashHooks(s, b, v.unit, v.dmg);
@@ -6243,17 +6300,17 @@ export function reactionFireOn(s: GameState, unit: Unit): void {
   if (reactionDepth >= REACTION_MAX_DEPTH) return;
   unit.reactedTurn = s.turn;
 
-  const board = boardIdOf(unit);
+  // 先按落位目标确定哪些塔能响应，避免盟军、隐匿或超距单位触发无关的转火。
+  const expansions = activeExpansions(s);
   const foes = s.units.filter(
     (b) =>
       b.owner !== unit.owner &&
-      b.hp > 0 &&
       utype(s, b.type).autoAttack &&
+      b.hp > 0 &&
       !underConstruction(b) &&
-      boardIdOf(b) === board &&
-      distance(b, unit) > 0 &&
-      distance(b, unit) <= utype(s, b.type).range &&
-      unitInSightOf(s, b.owner, unit),
+      canAttack(b) &&
+      distBetweenUnits(s, b, unit) <= attackSearchRadius(s, b, expansions) &&
+      isAttackTarget(s, b, unit),
   );
   if (foes.length === 0) return;
 
@@ -6261,7 +6318,6 @@ export function reactionFireOn(s: GameState, unit: Unit): void {
   try {
     for (const b of foes) {
       if (!s.units.includes(b) || b.hp <= 0) continue;
-      if (attacksLeftOf(s, b) <= 0) continue;
       /*
        * 火力不因为"焦点死了"停下。
        *
@@ -6295,7 +6351,6 @@ function reactionVolleyAtTurnStart(s: GameState, owner: PlayerId): void {
   for (const b of buildings) {
     // 这一轮可能已经把塔自己打没了（连环爆），每座都重新确认一次
     if (!s.units.includes(b) || b.hp <= 0) continue;
-    if (attacksLeftOf(s, b) <= 0) continue;
     buildingVolley(s, b);
   }
   sweepDead(s);
@@ -6475,7 +6530,10 @@ function commandBlockedBy(s: GameState, action: Action): string | null {
     return null;
   }
   const unit = s.units.find((x) => x.id === action.unitId);
-  if (!unit) return null;
+  return unit ? unitCommandBlock(s, unit) : null;
+}
+
+function unitCommandBlock(s: GameState, unit: Unit): string | null {
   for (const e of activeExpansions(s)) {
     const reason = e.hooks.canCommand?.({ state: s, unit });
     if (reason) return reason;
@@ -7193,7 +7251,7 @@ function applyTerrainEvent(s: GameState, act: Extract<import('./level.ts').Level
   };
 }
 
-export function simulateCombat(s: GameState, action: Extract<Action, { type: 'ATTACK' | 'SIEGE' }>): ActionResult {
+export function simulateCombat(s: GameState, action: Extract<Action, { type: 'ATTACK' | 'SIEGE' }>, trace?: ActionTrace): ActionResult {
   const ledger = damageLedger;
   damageLedger = null;
   try {
@@ -7203,14 +7261,14 @@ export function simulateCombat(s: GameState, action: Extract<Action, { type: 'AT
         ...s.config,
         level: s.config.level ? { ...s.config.level, events: [] } : undefined,
       },
-    }, action);
+    }, action, undefined, trace);
   } finally {
     damageLedger = ledger;
   }
 }
 
-export function applyAction(s: GameState, action: Action, actor?: PlayerId): ActionResult {
-  return applyActionRaw(s, action, actor);
+export function applyAction(s: GameState, action: Action, actor?: PlayerId, trace?: ActionTrace): ActionResult {
+  return applyActionRaw(s, action, actor, trace);
 }
 
 /**
@@ -7220,12 +7278,17 @@ export function applyAction(s: GameState, action: Action, actor?: PlayerId): Act
  * （`@statue` 等，controller=ai），玩家本来就不能指挥它们——不再需要单独的入口。
  * 这个函数保留成 `applyAction(s, action, s.current)` 的别名（AI 主循环仍走它）。
  */
-export function applyUnitAiAction(s: GameState, action: Action): ActionResult {
-  return applyActionRaw(s, action, s.current);
+export function applyUnitAiAction(s: GameState, action: Action, trace?: ActionTrace): ActionResult {
+  return applyActionRaw(s, action, s.current, trace);
 }
 
 /** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
-function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionResult {
+function applyActionRaw(s: GameState, action: Action, actor?: PlayerId, trace?: ActionTrace): ActionResult {
+  if (trace) {
+    delete trace.weapon;
+    delete trace.countered;
+    delete trace.volleys;
+  }
   if (s.winner) return { ok: false, reason: '对局已结束' };
 
   const by = actor ?? s.current;
@@ -7260,6 +7323,7 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
 
   const blocked = commandBlockedBy(next, action);
   if (blocked) return { ok: false, reason: blocked };
+  if (trace) actionTraces.set(next, trace);
 
   const result: ActionResult = (() => {
     switch (action.type) {
@@ -7441,6 +7505,7 @@ function applyActionRaw(s: GameState, action: Action, actor?: PlayerId): ActionR
     fireUnitSpawnedForNew(result.state);
   }
 
+  if (trace) actionTraces.delete(next);
   return result;
 }
 
@@ -7681,13 +7746,17 @@ function strikeReadiness(s: GameState, attacker: Unit): string | null {
   if (underConstruction(attacker)) return `${utype(s, attacker.type).name} 还在施工，没装好武器`;
   if (attacker.acted) return '该单位本回合已经攻击过';
   if (!isArmed(s, attacker)) return `${utype(s, attacker.type).name} 没有武器，不能攻击`;
-  if (attacker.attacksLeft !== undefined && attacker.attacksLeft <= 0) return '该单位本回合没有剩余攻击次数';
+  if (!hasStrikeLeft(s, attacker)) return '该单位本回合没有剩余攻击次数';
   return null;
 }
 
 /** 普攻和攻城共用每次开火的资源与行动结算。 */
 function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, moduleId?: string | null): void {
   const def = utype(s, attacker.type);
+  if (def.armorFrame && weapon) {
+    const trace = actionTraces.get(s);
+    if (trace) trace.weapon = moduleId ?? 'ram';
+  }
   const name = def.name;
   if (typeof def.ammo === 'number') {
     setAmmoLeft(s, attacker, ammoLeftOf(s, attacker) - 1);
@@ -7774,10 +7843,8 @@ function doAttack(
     return { ok: false, reason: `看不见 ${utype(s, defender.type).name}（在视野外）` };
   }
 
-  // 反击判定也要按"还手的那个人"来算距离：地面兵够不着头顶的飞行单位，
-  // 就不能在被飞行单位贴脸打的时候原地还手。这里必须换成
-  // strikeDistance(defender, attacker)——写成攻击方的距离，等于只限制了
-  // 进攻、放过了防守，这条规则就形同虚设。
+  // 反击按还手方的距离算。地面近战能还击同格上空的对手，相邻格上空才超距。
+  // 下方的 canStrike(s, defender, attacker) 会从防守方重新计算攻击距离。
   // 装甲素体走"武器分支"：射程、伤害、溅射全看选中的那一件。
   // 普通兵 `armorFrame` 是 undefined，`wpn` 恒为 null，下面每一处都退回老路径。
   const frameDef = utype(s, attacker.type);
@@ -7790,7 +7857,7 @@ function doAttack(
   const wpnId: string | null = picked && picked.kind === 'weapon' ? picked.moduleId : null;
   const isRam = picked?.kind === 'ram';
 
-  if (!frameDef.armorFrame && !canStrike(s, attacker, defender)) {
+  if (!frameDef.armorFrame && !inStrikeRange(s, attacker, defender)) {
     return {
       ok: false,
       // 桥现在不再是"必须贴到桥头"：这一条只在射程真的不够时才会走到。
@@ -7822,10 +7889,8 @@ function doAttack(
    * 放在射程判完之后：先确保"打得到"，再问"想不想打"——
    * 反过来的话，玩家会看到"不打"的理由盖住"够不着"，反而更糊涂。
    */
-  for (const h of hooksOfUnit(s, attacker)) {
-    const why = h.canAttackTarget?.({ state: s, unit: attacker, target: defender });
-    if (why) return { ok: false, reason: why };
-  }
+  const restricted = attackRestriction(s, attacker, defender, 'direct');
+  if (restricted) return { ok: false, reason: restricted };
 
   const atkDef = utype(s, attacker.type);
   const atName = atkDef.name;
@@ -7919,7 +7984,6 @@ function doAttack(
     !noCounter &&
     defender.hp > 0 &&
     defender.countersLeft > 0 &&
-    !hooksOfUnit(s, defender).some((h) => h.canAttackTarget?.({ state: s, unit: defender, target: attacker })) &&
     !underConstruction(defender) &&
     // 看不见的东西没法还手。挨了远程冷枪、连人影都没看见，不该凭空反击；
     // 潜行/潜航/隐身那一发之所以能白打，靠的正是这条。
@@ -7934,6 +7998,8 @@ function doAttack(
     if (counterDmg > 0 && attacker.hp <= 0 && isMusouPlayer(s, defender.owner)) counterKiller = defender;
     
     // 消耗一次反击机会
+    const trace = actionTraces.get(s);
+    if (trace) trace.countered = true;
     defender.countersLeft -= 1; 
   }
 
@@ -8652,11 +8718,13 @@ export function buildSiteError(
    * 于是"落成即废"那一关把它拒了。现在产兵建筑按**自己的时代**产出，
    * 二代修出来的造船厂直接能下四代的船，一步跨两个时代。所以必须显式拦。
    *
-   * 判据用**建造者自己的时代**而不是城市的时代：这样整条链只有"时代"一个概念
-   * （营按自己的时代出兵，工兵按自己的时代盖房），不重新引入对后方城市的依赖。
+   * 只对显式声明的跨代项目借用己方城市时代。上级造船厂等仍要求相应时代的工匠。
    */
   const builderDef = utype(s, builder.type);
-  if (def.era > builderDef.era) {
+  if (def.era > productionEraFor(builderDef, def.id, s, builder.owner)) {
+    if (builderDef.cityEraUnlocks?.includes(def.id)) {
+      return `${def.name}需要己方拥有「${eraDef(def.era).name}」或更高时代的城市`;
+    }
     return `${def.name}要「${eraDef(def.era).name}」的工匠才修得起来`;
   }
 
@@ -9196,7 +9264,9 @@ export function produceAt(
     return { ok: false, reason: `${target.name} 只能被召唤出来` };
   }
 
-  const era = source.kind === 'city' ? source.city.era : utype(s, source.camp.type).era;
+  const era = source.kind === 'city'
+    ? source.city.era
+    : productionEraFor(utype(s, source.camp.type), target.id, s, owner);
 
   if (source.kind === 'city') {
     if (!isActiveCity(source.city)) return { ok: false, reason: '废墟无法产兵，先入驻重建' };
@@ -9341,8 +9411,6 @@ function doRecruit(
 
   /** 这个产兵点叫什么、能往哪些格子出兵 */
   let label = '';
-  /** 产兵点的造价倍率（produce.costScale）。城市永远是 1 */
-  let costScale = 1;
   let slots: Array<{ x: number; y: number }> = [];
   /**
    * 这次"从哪儿造"。往下传给 recruitPriceOf，扩展才能按产地定不同的价
@@ -9365,12 +9433,6 @@ function doRecruit(
     if (wait > 0) {
       return { ok: false, reason: `${campDef.name}刚产出一批，还要 ${wait} 回合才能再产` };
     }
-    costScale = produceCostScale(campDef);
-
-    // 产兵建筑按**自己的时代**出兵：想要新时代的兵，就在新地方再扎一座营，
-    // 或者直接把旧营拆了重盖。它不再跟随后方城市的时代（那是 2026-10-27 的
-    // "军工供货"设计，2026-11-08 删掉了——同一座营的产出能力不该被十几格外
-    // 某座城是否升级决定，玩家看不见这条因果）。
     label = campDef.name;
     priceSource = { kind: 'camp', camp };
 
@@ -9404,12 +9466,9 @@ function doRecruit(
   // 记在 state 里而不是兵种表里——兵种表是全局限定的，
   // 我解锁了天使不该等于对手也解锁了天使。
   //
-  // 这笔钱和兵价一起从 recruitPriceOf 出来：界面上的估价、AI 的采购判断
-  // 用的都是同一份口径，否则会出现"面板说够、执行时不够"的空转。
-  const quote = recruitPriceOf(s, s.current, def, priceSource);
-  // 造价倍率只作用在兵价上，不解锁费（英雄解锁是全局一次的事，不该被营打折）
-  const payCost = scaleCost(quote.total, costScale);
-  const unlockFee = quote.unlockFee;
+  // 产线折扣与英雄解锁只算一次，按钮、差额提示与实扣一致。
+  const quote = productionQuote(s, s.current, def, priceSource);
+  const { total: payCost, unlockFee } = quote;
 
   if (!canPay(player, payCost)) {
     const missing = missingLabel(player, payCost);
@@ -10136,28 +10195,28 @@ function castSkill(
  */
 export function eggSpots(s: GameState): Array<{ x: number; y: number }> {
   const egg = s.pendingEgg;
-  if (!egg) return [];
+  if (!egg || !s.unitTypes[egg.type] || !Number.isInteger(egg.x) || !Number.isInteger(egg.y) ||
+      !inBoundsOn(s, EARTH, egg.x, egg.y) || !Number.isSafeInteger(egg.radius) || egg.radius < 0) return [];
   const out: Array<{ x: number; y: number }> = [];
-  for (let dy = -egg.radius; dy <= egg.radius; dy++) {
-    for (let dx = -egg.radius; dx <= egg.radius; dx++) {
-      if (Math.abs(dx) + Math.abs(dy) > egg.radius) continue;
-      const x = egg.x + dx;
-      const y = egg.y + dy;
-      if (!inBoundsOn(s, EARTH, x, y)) continue;
+  const { w, h } = boardOf(s, EARTH);
+  // 联机投影也要列出落点。无论导入的半径多大，最多看一张棋盘。
+  for (let y = Math.max(0, egg.y - egg.radius); y <= Math.min(h - 1, egg.y + egg.radius); y++) {
+    const reach = egg.radius - Math.abs(y - egg.y);
+    for (let x = Math.max(0, egg.x - reach); x <= Math.min(w - 1, egg.x + reach); x++) {
       if (canStandAt(s, x, y, egg.type, {}, EARTH)) out.push({ x, y });
     }
   }
   return out;
 }
 
-/** 把蛋放到指定格并孵出来。范围外、格子上有人，都会被拒。 */
+/** 把蛋放到指定格并孵出来。范围外或同层位置被占用时拒绝。 */
 function doPlaceEgg(s: GameState, x: number, y: number): ActionResult {
   const egg = s.pendingEgg;
   if (!egg) return { ok: false, reason: '现在没有等待孵化的蛋' };
   if (egg.owner !== s.current) return { ok: false, reason: '这不是你的蛋' };
   const spots = eggSpots(s);
   if (!spots.some((p) => p.x === x && p.y === y)) {
-    return { ok: false, reason: `蛋只能放在原地 ${egg.radius} 格内的空地上` };
+    return { ok: false, reason: `请在原地 ${egg.radius} 格内选择空中没有单位的橙格` };
   }
   const def = utype(s, egg.type);
   const born = makeUnit(s, egg.owner, egg.type, x, y);
@@ -11070,8 +11129,11 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
  * 自己就是 owner），不再有「不受控单位改用自身视野」的特例。
  */
 export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
-  if (!s.fog) return true;
-  return tileVisibleTo(s, viewer.owner, u.x, u.y, boardIdOf(u)) && !isHiddenFrom(s, u, viewer.owner);
+  if (s.fog || !utype(s, viewer.type).autoAttack) return unitInSightOf(s, viewer.owner, u);
+  // 关闭雾层仍须能点到实际目标格。自动射击没有鼠标落点，多格目标可选其任意可见格。
+  const board = boardIdOf(u);
+  if (canSeeTile(s, viewer.owner, u.x, u.y, board)) return true;
+  return footprintOf(s, u) > 1 && tilesOfUnit(s, u).some((p) => canSeeTile(s, viewer.owner, p.x, p.y, board));
 }
 
 /**

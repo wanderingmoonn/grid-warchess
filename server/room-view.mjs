@@ -1,6 +1,6 @@
-import { boardIdOf, boardIds, boardOf, EARTH } from '../src/core/board.ts';
+import { boardIdOf, boardIds, boardOf, EARTH, idxOn } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
-import { cityTiles } from '../src/core/rules.ts';
+import { cityTiles, eggSpots } from '../src/core/rules.ts';
 import { seatsOf } from '../src/core/types.ts';
 
 /** The room response is an allowlist, distinct from the full state used by the rules engine. */
@@ -73,6 +73,11 @@ export function roomView(full, seat, publicSeed, view) {
     id, { ...board, tiles: projectedTiles(id) },
   ]));
 
+  // 雾里无法从可见单位推断空中是否有位置。只给正在孵化的席位合法格，不附带阻挡者。
+  const egg = source.pendingEgg?.owner === seat ? source.pendingEgg : undefined;
+  const pendingEgg = egg && full.current === seat
+    ? { ...egg, landingCells: eggSpots(full).map(p => idxOn(full, EARTH, p.x, p.y)) }
+    : egg;
   return {
     version: source.version, bridgeFormat: source.bridgeFormat, seed: publicSeed, config, unitTypes: source.unitTypes,
     turn: source.turn, current: source.current, w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
@@ -90,7 +95,7 @@ export function roomView(full, seat, publicSeed, view) {
     overlays: full.overlays?.shadow
       ? { shadow: full.overlays.shadow.filter((i) => visible[EARTH]?.has(i)) } : undefined,
     revealed: source.revealed,
-    pendingEgg: source.pendingEgg?.owner === seat ? source.pendingEgg : undefined,
+    pendingEgg,
     fallen: source.fallen?.filter((record) => record.owner === seat),
   };
 }

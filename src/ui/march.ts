@@ -1,14 +1,16 @@
 import { boardIdOf, boardOf } from '../core/board.ts';
 import type { PlayerView } from '../core/fog.ts';
+import type { Unit } from '../core/types.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import type { CombatPose } from './combat-art.ts';
 import type { LimbPose } from './combat-joints.ts';
 import type { IdlePose } from './idle.ts';
 
 type Cell = { x: number; y: number };
-export type Travel = 'foot' | 'ride' | 'cart' | 'ship' | 'elephant';
+export type Travel = 'foot' | 'ride' | 'cart' | 'ship' | 'elephant' | 'stone';
 // 仅为有原画动作的兵种播放。用兵种本体判定，借用棋子外观的雕像不继承步态。
 const groups: Record<Travel, string[]> = {
+  stone: ['statue'],
   foot: [
     'militia',
     'ge',
@@ -391,10 +393,12 @@ export function planMarch(
   paths: ReadonlyMap<string, Cell[]> | undefined,
   me?: string,
   budget?: number,
+  /** 规则确认在落点阵亡时，仍可播放本次可见的行军。 */
+  arrival?: Unit,
 ): March | undefined {
   if (!paths || paths.size !== 1 || !previous || previous.board !== view.board || budget === 0) return;
   const [id, path] = [...paths][0];
-  const u = view.state.units.find((v) => v.id === id);
+  const u = view.state.units.find((v) => v.id === id) ?? (arrival?.id === id ? arrival : undefined);
   const old = previous.state.units.find((v) => v.id === id);
   if (
     !u ||
@@ -419,7 +423,7 @@ export function planMarch(
     if (now && then && (!now.has(p.y * w + p.x) || !then.has(p.y * w + p.x))) return;
   }
   const isAir = type.startsWith('af_') || type.startsWith('missile-');
-  const pace = isAir
+  const pace = kind === 'stone' ? 39 : isAir
     ? type === 'af_balloon'
       ? 172
       : type.startsWith('missile-')
@@ -445,7 +449,7 @@ function smooth(v: number) {
 export function marchFrame(m: March, elapsed: number): MarchFrame {
   const t = Math.min(1, Math.max(0, elapsed / m.durationMs));
   const span = m.path.length - 1;
-  const progress = 0.56 * t + 0.44 * smooth(t);
+  const progress = m.kind === 'stone' ? smooth(t) : 0.56 * t + 0.44 * smooth(t);
   const distance = span * progress;
   const index = Math.min(span - 1, Math.floor(distance));
   const weight = smooth(t * 7) * smooth((1 - t) * 7);
@@ -459,6 +463,13 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
   const phase = tau * stride;
   const swing = Math.sin(phase) * weight;
   const travel = distance * 26;
+  // 只有合法且全程可见的移动才走到这里。雕像保持借用外观的原姿势，无呼吸或步态。
+  if (m.kind === 'stone') {
+    return {
+      kind: m.kind, from: m.path[index], to: m.path[index + 1], fraction: distance - index,
+      front: { phase, weight }, back: { phase, weight }, bob: 0, tilt: 0, travel, gliding: true,
+    };
+  }
   const foot = m.kind === 'foot';
   const ride = m.kind === 'ride';
   const ship = m.kind === 'ship';

@@ -308,7 +308,8 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
-import { ammoLeftOf, setAmmoLeft } from '../src/core/rules.ts';
+import { ammoLeftOf, cloneState, setAmmoLeft } from '../src/core/rules.ts';
+import { enterMemoScope, exitMemoScope } from '../src/core/memo.ts';
 import {
   grantTempAbility,
   applyAction,
@@ -380,6 +381,7 @@ import {
   rebuildCost,
   recruitCost,
   recruitPriceOf,
+  productionQuote,
   recruitResCost,
   recruitSpawnCells,
   orderedStatuses,
@@ -507,6 +509,8 @@ import { auditSkillDecls, effectHandlerOf, implOf, implOfSkillId, registerEffect
 
 import { run as runCultivation } from './tests/packs/cultivation.test.ts';
 import { run as runSpace } from './tests/packs/space.test.ts';
+import { run as runTargetLayers } from './tests/packs/target-layers.test.ts';
+import { run as runFireParity } from './tests/packs/fire-parity.test.ts';
 import { run as runChapter } from './tests/chapter.test.ts';
 import { run as runChallengeCost } from './tests/challenge-cost.test.ts';
 import { run as runCityOccupied } from './tests/city-occupied.test.ts';
@@ -4953,7 +4957,26 @@ test('魔法依然无视护甲', () => {
   assert.equal(dmg, 20, '魔法应无视护甲打出全额');
 });
 
-test('狂暴：掉到半血以下才加攻，50%', () => {
+test('狼人半血时仍狂暴但不回血，低于半血才触发嗜血，回到半血以上会退出狂暴', () => {
+  const s = fresh({ expansionIds: FANTASY });
+  const wolf = place2(s, 'A', 'werewolf', 5, 5);
+  const target = place2(s, 'B', 'rifleman', 5, 4);
+  const half = Math.floor(wolf.hp / 2);
+  const normal = computeDamage(s, wolf, target);
+  wolf.hp = half;
+  const angry = computeDamage(s, wolf, target);
+  assert.ok(angry > normal);
+  const later = (state: GameState) => state.units.find((u) => u.id === wolf.id)!;
+  // 生命上限若是奇数，取整后的血量已经低于一半。
+  if (half * 2 === s.unitTypes.werewolf!.maxHp) assert.equal(later(fullCycle(s)).hp, half);
+  wolf.hp = half - 1;
+  const next = fullCycle(s);
+  const healed = later(next);
+  assert.ok(healed.hp > half);
+  assert.equal(computeDamage(next, healed, next.units.find((u) => u.id === target.id)!), normal);
+});
+
+test('狂暴：生命为一半或更低时攻击提高 50%', () => {
   const s = fresh({ expansionIds: FANTASY });
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
@@ -4963,10 +4986,10 @@ test('狂暴：掉到半血以下才加攻，50%', () => {
   const bers = place2(s, 'A', 'berserker', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
   const full = computeDamage(s, bers, tgt);
-  // 半血**以下**才算狂暴：maxHp 是奇数时 ceil 会落在半血之上，这里取 floor
+  // 包括半血：maxHp 是奇数时 ceil 会落在半血之上，这里取 floor
   const half = Math.floor(s.unitTypes.berserker!.maxHp / 2);
 
-  // 只多一点点血就不狂暴——这条边界比 1.25 这个系数更容易写错
+  // 只多一点点血就不狂暴。
   bers.hp = half + 1;
   assert.equal(computeDamage(s, bers, tgt), full, '还剩一半多，没到狂暴的份上');
 
@@ -12730,9 +12753,7 @@ test('上帝模式也造不出这一局升不到的城', () => {
 });
 
 test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
-  // 飞行单位绕开一切地形，而地面近战**够不着头顶**（strikeDistance 给地面打空中 +1）。
-  // 这是空中单位的卖点，但必须有个解法，否则就是"谁有飞机谁赢"。
-  // 解法就是防空导弹：它只对飞行目标加成，对地面照旧。
+  // 近战能对付正上方的敌人。防空导弹能隔格对空，专精只对飞行目标加成。
   const ids = ['pack-contemporary', 'pack-contemporary-war', 'pack-modern'];
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9904);
   s.units = [];
@@ -12780,8 +12801,8 @@ test('对空：防空导弹打飞机 ×1.6，打地面照旧', () => {
   assert.ok(airDmg > groundDmg, '对空必须比打同血同甲的地面目标更疼，否则这条能力等于没有');
 });
 
-test('地面近战够不着头顶的直升机', () => {
-  // 防空能力之所以必须存在：巡 1 的步兵打不到贴着它飞的直升机（strikeDistance +1）。
+test('地面近战打不到相邻格上空的无人机', () => {
+  // 平面距离 1，再加上对空高度 1。
   const ids = ['pack-contemporary', 'pack-contemporary-war'];
   const s = fresh({ startEra: 6, size: 12, expansionIds: ids }, 9905);
   s.units = [];
@@ -12791,7 +12812,7 @@ test('地面近战够不着头顶的直升机', () => {
   s.current = 'A';
   refreshMemory(s);
   const r = applyAction(s, { type: 'ATTACK', unitId: foot.id, targetId: heli.id });
-  assert.equal(r.ok, false, '射程 1 的地面单位打不到空中目标');
+  assert.equal(r.ok, false, '射程 1 的地面单位打不到相邻格的空中目标');
 });
 
 console.log('\n编制 · 遣散');
@@ -12910,6 +12931,36 @@ test('旁边只剩一个重伤的人，天使也会开「降临」', () => {
   const a = aiNextAction(s, NO_ECONOMY);
   assert.equal(a?.type, 'HERO_SKILL', '一个重伤的也该救');
   assert.equal(a?.type === 'HERO_SKILL' ? a.skillId : '', 'descend');
+});
+
+test('不死鸟重生只让同层占位排除落点，选格不把雾中敌兵当作可见威胁', () => {
+  const s = arena(fresh({ expansionIds: FANTASY, godMode: true, aiVision: true }));
+  s.fog = true;
+  s.current = 'A';
+  s.pendingEgg = { owner: 'A', type: 'phoenix', x: 8, y: 8, radius: 2, hpRatio: 0.5 };
+  place2(s, 'A', 'militia', 0, 0);
+  place2(s, 'B', 'militia', 15, 15);
+  for (const next of [aiNextAction, aiNextActionV3]) {
+    const g = cloneState(s);
+    const a = next(cloneState(g), NO_ECONOMY);
+    assert.ok(a?.type === 'PLACE_EGG');
+    const ground = place2(g, 'B', 'militia', a.x, a.y);
+    assert.ok(!playerView(g, 'A', false, true).state.units.some(u => u.id === ground.id));
+    assert.deepEqual(next(cloneState(g), NO_ECONOMY), a, '未发现的地面兵不改变空中落点');
+    const air = place2(g, 'B', 'harpy', a.x, a.y);
+    assert.ok(!playerView(g, 'A', false, true).state.units.some(u => u.id === air.id));
+    assert.ok(!applyAction(g, a).ok);
+    const b = next(cloneState(g), NO_ECONOMY);
+    assert.ok(b?.type === 'PLACE_EGG' && applyAction(g, b).ok, '首次选格就能孵化');
+    const retry = next(cloneState(g), NO_ECONOMY, new Set([JSON.stringify(b)]));
+    assert.ok(retry?.type === 'PLACE_EGG' && applyAction(g, retry).ok);
+    assert.notDeepEqual(retry, b, '不重复使用已被拒绝的落点');
+    for (const p of eggSpots(g)) place2(g, 'B', 'harpy', p.x, p.y);
+    assert.equal(eggSpots(g).length, 0);
+    assert.notEqual(next(cloneState(g), NO_ECONOMY)?.type, 'PLACE_EGG', '没有空位时不提交非法选格');
+    const end = applyAction(g, { type: 'END_TURN' });
+    assert.ok(end.ok && !end.state.pendingEgg);
+  }
 });
 
 test('不死鸟倒下后，AI 会自己去孵蛋，孵出来的不会再复活', () => {
@@ -20492,6 +20543,48 @@ console.log('\n空军扩展');
 /** 空军两包 + 各自需要的前置，测试里反复要写 */
 const AIR_ALL = ['pack-contemporary', 'naval-fleet', 'naval-modern', 'air-corps', 'air-modern'];
 
+test('舰队支援只惠及相邻己方水面舰，潜艇留给潜母，移动面板和决策缓存一致', () => {
+  const base = createMatch({
+    ...DEFAULT_CONFIG, size: 20, startEra: 6, holdWinner: true, expansionIds: AIR_ALL,
+  }, 8448);
+  base.units = [];
+  for (let y = 7; y <= 11; y++) for (let x = 1; x <= 18; x++) putTerrain(base, x, y, 'water');
+  const cases: Array<[string, number, 'A' | 'B']> = [
+    ['nv_frigate', 1, 'A'], ['nv_frigate', 2, 'A'], ['nv_frigate', 1, 'B'],
+    ['nv_submarine', 1, 'A'], ['nv_fleet_sub', 1, 'A'], ['nv_attack_sub', 1, 'A'], ['nv_ssk', 1, 'A'],
+    ['militia', 1, 'A'], ['tank', 1, 'A'], ['farmer', 1, 'A'], ['af_fighter', 1, 'A'], ['nv_oil_platform', 1, 'A'],
+  ];
+  for (const [type, gap, owner] of cases) {
+    const s = cloneState(base);
+    if (['militia', 'tank', 'farmer'].includes(type)) putTerrain(s, 9, 9, 'plain');
+    const u = place(s, owner, type, 9, 9);
+    u.hp = Math.floor(u.hp / 2);
+    // 用同一单位不带两艘支援舰的结果作对照，排除自身恢复、地形等影响。
+    const expected = type === 'nv_frigate' && gap === 1 && owner === 'A';
+    const debug = [type, gap, owner].join('/');
+    const initial = movePower(s, u);
+    const reach = reachableTiles(s, u).size;
+    s.current = 'B';
+    const after = (state: GameState) => {
+      const r = applyAction(state, { type: 'END_TURN' });
+      assert.ok(r.ok, debug);
+      return r.state.units.find(t => t.id === u.id)!.hp;
+    };
+    const hp = after(s);
+    place(s, 'A', 'nv_oiler', 9 - gap, 9);
+    place(s, 'A', 'nv_repair_ship', 9 + gap, 9);
+    const verify = () => {
+      assert.equal(movePower(s, u) > initial, expected, debug);
+      assert.equal(effectiveStats(s, u).move, movePower(s, u), debug);
+      assert.equal(reachableTiles(s, u).size > reach, expected, debug);
+    };
+    verify();
+    enterMemoScope();
+    try { verify(); } finally { exitMemoScope(); }
+    assert.equal(after(s) > hp, expected, debug);
+  }
+});
+
 test('空军：两包都注册上，18 个兵种全在空气层', () => {
   const ids = new Set(allAbilities().map((a) => a.id));
   const planes = AIR.units ?? [];
@@ -23636,6 +23729,8 @@ test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、�
   const rush = musouEvolveLine(start, egg.id, ['magic-dragon']);
   assert.equal(rush.players.A.gold, 50);
   assert.equal(musouEvolveLine(rush, sword.id, ['berserker']).players.A.gold, 0);
+  const shield = musouEvolveLine(start, sword.id, ['rune-guardian']);
+  assert.ok(shield.players.A.gold > 0 && shield.players.A.gold < start.players.A.gold);
   const guard = musouEvolveLine(start, sword.id, ['paladin']);
   assert.equal(guard.players.A.gold, 0);
   const waiting = decodeGameState(encodeGameState(fullCycle(guard)))!;
@@ -27451,6 +27546,172 @@ test('轨道引导：标下去，下一回合开始时 3×3 里的一起挨 156'
   assert.ok(!marksOf(r.state).some((m) => m.kind === 'armor-lance'), '标用一次就没了');
 });
 
+test('甲板回收保留本轮攻击和反击余量，己方下回合恢复，旧甲板也能放飞', () => {
+  const s = fresh({ expansionIds: ['naval', 'air'] });
+  flatten(s);
+  s.current = 'A';
+  s.fog = false;
+  s.units = [];
+  const carrier = spawn(s, 'nv_light_carrier', 'A', 5, 6);
+  const plane = spawn(s, 'af_naval_plane', 'A', 5, 5);
+  const foe = spawn(s, 'nv_fleet_carrier', 'B', 7, 5);
+  foe.hp *= 4;
+  plane.countersLeft = 0;
+  const launch = (state: GameState) => {
+    const r = applyAction(state, { type: 'LAUNCH', unitId: carrier.id });
+    assert.ok(r.ok);
+    const launched = r.state.units.find((u) => u.type === plane.type)!;
+    assert.ok(launched.moved);
+    return { state: r.state, launched };
+  };
+  const attack = { type: 'ATTACK', unitId: plane.id, targetId: foe.id } as const;
+  const shot = applyAction(s, attack);
+  assert.ok(shot.ok);
+  const used = shot.state.units.find((u) => u.id === plane.id)!;
+  const docked = applyAction(shot.state, { type: 'RECOVER', unitId: carrier.id, planeId: plane.id });
+  assert.ok(docked.ok);
+  const saved = decodeGameState(JSON.parse(JSON.stringify(encodeGameState(docked.state))))!;
+  const again = launch(saved);
+  assert.equal(again.launched.acted, used.acted);
+  assert.equal(again.launched.attacksLeft, used.attacksLeft);
+  assert.equal(again.launched.countersLeft, used.countersLeft);
+  assert.equal(again.launched.hp, used.hp);
+  assert.ok(!applyAction(again.state, { ...attack, unitId: again.launched.id }).ok);
+
+  const enemy = applyAction(saved, { type: 'END_TURN' });
+  assert.ok(enemy.ok);
+  const own = applyAction(enemy.state, { type: 'END_TURN' });
+  assert.ok(own.ok);
+  const ready = launch(own.state);
+  assert.ok(!ready.launched.acted);
+  assert.ok(applyAction(ready.state, { ...attack, unitId: ready.launched.id }).ok);
+  const old = saved.units.find((u) => u.id === carrier.id)!;
+  delete deckOf(old)[0]!.sortie;
+  assert.ok(!launch(saved).launched.acted, '未记录本轮消耗的旧甲板可照常使用');
+});
+
+test('甲板只接收己方同图可上舰机型，未开火、还剩部分攻击和不同飞机互不串次数', () => {
+  const s = fresh({ expansionIds: ['naval', 'air'] });
+  s.current = 'A';
+  s.units = [];
+  const c = spawn(s, 'nv_fleet_carrier', 'A', 5, 5);
+  const a = spawn(s, 'af_naval_plane', 'A', 4, 5);
+  const b = spawn(s, 'af_naval_plane', 'A', 5, 6);
+  const enemy = spawn(s, 'af_naval_plane', 'B', 6, 5);
+  const balloon = spawn(s, 'af_balloon', 'A', 5, 4);
+  const recover = (st: GameState, plane: Unit) =>
+    applyAction(st, { type: 'RECOVER', unitId: c.id, planeId: plane.id });
+  assert.ok(!recover(s, enemy).ok);
+  assert.ok(!recover(s, balloon).ok);
+  a.board = 'moon';
+  assert.ok(!recover(s, a).ok);
+  delete a.board;
+  a.attacksLeft = 1;
+  a.countersLeft = 0;
+  b.acted = true;
+  b.attacksLeft = 0;
+  const r = recover(s, a);
+  assert.ok(r.ok);
+  const q = recover(r.state, b);
+  assert.ok(q.ok);
+  const one = applyAction(q.state, { type: 'LAUNCH', unitId: c.id });
+  assert.ok(one.ok);
+  const active = one.state.units.find((t) => t.owner === 'A' && t.type === a.type)!;
+  assert.ok(!active.acted);
+  assert.equal(active.attacksLeft, a.attacksLeft);
+  const two = applyAction(one.state, { type: 'LAUNCH', unitId: c.id });
+  assert.ok(two.ok);
+  assert.ok(two.state.units.find((t) => t.type === b.type && t.owner === 'A' && t.id !== active.id)?.acted);
+});
+
+test('续玩补齐原装跨代项目，复盘、改过的名单、明确关闭和原始快照不变', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8', 'naval'], startEra: 8 });
+  const units = ['nv-dock', 'armor_engineer'];
+  const old = JSON.parse(JSON.stringify(encodeGameState(s)));
+  for (const id of units) delete old.unitTypes[id].cityEraUnlocks;
+  const live = decodeGameState(old)!;
+  const replay = decodeGameState(old, 'neutral', 'replay')!;
+  for (const id of units) {
+    assert.ok(s.unitTypes[id]!.cityEraUnlocks?.length);
+    assert.deepEqual(live.unitTypes[id]!.cityEraUnlocks, s.unitTypes[id]!.cityEraUnlocks);
+    assert.equal(old.unitTypes[id].cityEraUnlocks, undefined);
+    assert.equal(replay.unitTypes[id]!.cityEraUnlocks, undefined);
+  }
+  old.unitTypes['nv-dock'].produce.units.pop();
+  old.unitTypes.armor_engineer.cityEraUnlocks = [];
+  const custom = decodeGameState(old)!;
+  assert.equal(custom.unitTypes['nv-dock']!.cityEraUnlocks, undefined);
+  assert.deepEqual(custom.unitTypes.armor_engineer!.cityEraUnlocks, []);
+  delete old.unitTypes.armor_engineer.cityEraUnlocks;
+  old.config.level = { units: { armor_engineer: old.unitTypes.armor_engineer } };
+  assert.equal(decodeGameState(old)!.unitTypes.armor_engineer!.cityEraUnlocks, undefined);
+});
+
+test('工程机组只凭己方完好城市解锁聚变设施，低代工人仍不能越级建船厂', () => {
+  const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8', 'naval'], startEra: 7 });
+  s.current = 'A';
+  s.players.A.gold = 100000;
+  s.units = [];
+  flatten(s);
+  const worker = spawn(s, 'armor_engineer', 'A', 6, 6);
+  const lower = spawn(s, 'laborer', 'A', 6, 9);
+  spawn(s, 'militia', 'B', 12, 12);
+  const own = s.cities.find((c) => c.owner === 'A')!;
+  const foe = s.cities.find((c) => c.owner === 'B')!;
+  const menu = () => buildListOf(s.unitTypes[worker.type]!, {
+    context: { state: s, owner: worker.owner }, eraOf: (id) => s.unitTypes[id]?.era,
+  }).ids;
+  const build = (unitType: string) => applyAction(s, { type: 'BUILD', unitId: worker.id, unitType, x: 7, y: 6 });
+  const targets = ['armor_fusion', 'armor_yard', 'armor_cmd'];
+  foe.era = s.unitTypes.armor_fusion!.era;
+  assert.ok(build('armor_coal').ok);
+  for (const id of targets) assert.ok(!menu().includes(id) && !build(id).ok);
+  own.era = foe.era;
+  for (const id of targets) assert.ok(menu().includes(id) && build(id).ok);
+  setTile(s, 7, 9, 'water');
+  assert.ok(!applyAction(s, { type: 'BUILD', unitId: lower.id, unitType: 'nv-shipyard', x: 7, y: 9 }).ok);
+  own.ruined = true;
+  for (const id of targets) assert.ok(!menu().includes(id) && !build(id).ok);
+});
+
+test('船坞等己方城市解锁对应战船，保留原折扣、船型名单和产兵限制', () => {
+  const s = fresh({ expansionIds: ['naval'], startEra: 2 });
+  s.current = 'A';
+  s.players.A.gold = 100000;
+  s.units = [];
+  flatten(s, 'water');
+  const camp = spawn(s, 'nv-dock', 'A', 6, 6);
+  spawn(s, 'nv_dromon', 'B', 12, 12);
+  const source = { kind: 'camp', camp } as const;
+  const own = s.cities.find((c) => c.owner === 'A')!;
+  const foe = s.cities.find((c) => c.owner === 'B')!;
+  const recruit = (unitType: string) => applyAction(s, { type: 'RECRUIT', unitId: camp.id, unitType });
+  const targets = ['nv_carrack', 'nv_treasure_ship'];
+  foe.era = s.unitTypes.nv_carrack!.era;
+  assert.ok(recruit('nv_dromon').ok);
+  for (const id of targets) assert.ok(!produceAt(s, source, s.unitTypes[id]!).ok && !recruit(id).ok);
+  own.era = foe.era;
+  for (const id of targets) {
+    const def = s.unitTypes[id]!;
+    assert.ok(produceAt(s, source, def).ok);
+    const bought = recruit(id);
+    assert.ok(bought.ok);
+    const scale = s.unitTypes[camp.type]!.produce!.costScale!;
+    const quote = productionQuote(s, 'A', def, source);
+    assert.equal(quote.gold, Math.round(def.cost * scale));
+    assert.equal(s.players.A.gold - bought.state.players.A.gold, quote.gold);
+    const bank = s.players.A.gold;
+    s.players.A.gold = quote.gold - 1;
+    assert.ok(!recruit(id).ok);
+    s.players.A.gold++;
+    assert.ok(recruit(id).ok);
+    s.players.A.gold = bank;
+  }
+  assert.ok(!recruit('nv_galleon').ok);
+  own.ruined = true;
+  for (const id of targets) assert.ok(!recruit(id).ok);
+});
+
 test('航母：收和放都由玩家决定（不再自动回收，也不再自动放飞）', () => {
   const s = fresh({ expansionIds: [...BASE.expansionIds, 'naval', 'air'] });
   s.current = 'A';
@@ -28111,6 +28372,8 @@ test('AI 内核：实验 AI v3 能活进 config，网络内核仍只认两席局
 // 太空扩展的用例在 `tests/packs/space.test.ts`：改那一包时单独跑
 // `npm run test:space` 就行，这里调一次保证全量两边不漂。
 runSpace();
+runTargetLayers();
+runFireParity();
 runAngledSmoke();
 // 关卡主线路线图（章 / 节点 / 进度）：纯数据 + 纯函数，见 `tests/chapter.test.ts`
 runChapter();

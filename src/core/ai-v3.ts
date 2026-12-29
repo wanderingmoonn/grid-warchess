@@ -1,3 +1,5 @@
+import { fieldOrders, needsFieldMission, type FieldOrders } from './ai-field.ts';
+import { combinedAction, type Offer } from './ai-combined-arms.ts';
 import {
   autonomousCampaign, campaignOrder, formations, marchScore, needsExit, rankSpending, spending,
   type CampaignSpend, type March,
@@ -136,7 +138,7 @@ import { neutralFacilities } from './city.ts';
 import { GOLD, canPay, payRes, resOf } from './resources.ts';
 import type { ResourceCost } from './resources.ts';
 import {
-  builderStandbyScore, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
+  builderStandbyScore, chooseEggAction, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
   MEMORY_MAX_AGE, noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
 import { terrainArmorOf } from './ability-registry.ts';
@@ -6229,6 +6231,7 @@ function unitCandidates(
   mayBuild: (def: UnitTypeDef) => boolean,
   traits: AiTraits,
   rejected: ReadonlySet<string>,
+  tasks?: FieldOrders,
 ): Candidate[] {  const out: Candidate[] = [];
   /*
    * 被接管、且这一手没有动作可做的兵（`claim: []`，比如仙帝在沉眠地歇着）
@@ -6357,12 +6360,17 @@ function unitCandidates(
     }
   }
 
-  if (!unit.moved && def.move > 0) {
+  // 任务只指定目的地，仍须通过原有的可达、折返和重建检查。
+  const duty = tasks?.prepare(unit, out);
+  if (!unit.moved && def.move > 0 && (!duty || duty.move)) {
     // A failed hidden path is excluded by the runner; try another observed route.
     const me = s.current;
     let best: Candidate | null = null;
     for (const i of reachableTiles(s, unit).keys()) {
       const { x, y } = xyOn(s, EARTH, i);
+      if (duty?.move && (duty.move.x !== x || duty.move.y !== y)) continue;
+      const reserved = tasks?.lane.get(i);
+      if (reserved && reserved !== unit.id && unitLayer(s, unit) === 'ground') continue;
       if (rejected.has(aiActionKey({ type:'MOVE',unitId:unit.id,x,y }))) continue;
       // 空地废墟走进去要付重建费。掏不起就换个落点——
       // rules 的 doMove 会拒绝，AI 提出来又是一次整回合中断。
@@ -6441,6 +6449,7 @@ function unitCandidates(
         }
       }
       if (def.armorFrame) score = armorMoveScore(s, me, unit, x, y, score);
+      if (duty?.move) score = Math.max(score, duty.score ?? 0);
       if (!best || score > best.score) {
         best = { action: { type: 'MOVE', unitId: unit.id, x, y }, score };
       }
@@ -6461,7 +6470,7 @@ function unitCandidates(
 
   // ── 海军：装卸 ──
   // 只对运输船生成；别的船走上面的开火/走位就够了
-  if (def.domain === 'water' && hasHold(def)) {
+  if (def.domain === 'water' && hasHold(def) && !tasks?.handlesCarrier(def.id)) {
     out.push(...navalTransferCandidates(s, unit, all));
   }
 
@@ -6860,36 +6869,6 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
   return null;
 }
 
-/**
- * 蛋放哪：离敌人越远越好，但别离家太远。
- *
- * 两个条件会打架——躲到地图另一头最安全，可这个英雄要重跑十回合才回得来。
- * 所以用"威胁距离封顶 6 格"折算，再拿离自家城市的距离去扣。
- */
-function eggPlacement(view: GameState, me: PlayerId, rejected: ReadonlySet<string>): { x: number; y: number } | null {
-  const spots = eggSpots(view);
-  if (spots.length === 0) return null;
-  const foes = enemyUnitsOf(view, me).filter((f) => utype(view, f.type).category === 'combat');
-  const own = citiesOf(view, me);
-
-  let best: { x: number; y: number } | null = null;
-  let bestScore = -Infinity;
-  for (const p of spots) {
-    if (rejected.has(aiActionKey({ type: 'PLACE_EGG', x: p.x, y: p.y }))) continue;
-    let threat = 6;
-    for (const f of foes) threat = Math.min(threat, distance(f, p));
-    const home =
-      own.length > 0
-        ? own.reduce((m, c) => Math.min(m, Math.abs(c.x - p.x) + Math.abs(c.y - p.y)), Infinity)
-        : 0;
-    const score = threat * 10 - home * 1.5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = p;
-    }
-  }
-  return best;
-}
 
 /**
  * 本回合的计划：钱要攒着干什么，队形要不要收缩。
@@ -7541,7 +7520,8 @@ function buildPlan(
     const big = abandonMode
       ? undefined
       : makeablePool
-          .filter((d) => goldOf(d) > gold && reach(goldOf(d), SAVE_HORIZON))
+          .filter((d) => (!needsFieldMission(d.id) || !isCampaignMode(s)) &&
+            goldOf(d) > gold && reach(goldOf(d), SAVE_HORIZON))
           .sort((a, b) => effOf(b) - effOf(a))[0];
     if (big && (nowEff <= 0 || effOf(big) > nowEff * 1.2)) {
       goals.push({
@@ -8021,6 +8001,8 @@ function recruitCandidate(
    * 等于把"相对偏好"放大成平方，越调越偏。
    */
   econWeight = 1,
+  offers?: Offer[],
+  tasks?: FieldOrders,
 ): Candidate | null {
   // 没传就是"不带战术倾向"（指挥官模式排产草稿、单元测试都会走这条），
   // 权重全零时下面每一条加成都是 0，行为和改动前一模一样。
@@ -8109,9 +8091,8 @@ function recruitCandidate(
       return false;
     };
     if (d.category === 'building') return reject('建筑不归采购管');
-    // 运输船目前只给玩家用：AI 还没有"装船—渡河—上岸"这套计划能力，
-    // 让它买一条自己不会用的船，等于白烧 60 金。
-    if (hasHold(d)) return reject('AI 不会用运输船');
+    // 只有能规划装卸和航线的船才参加自主采购。
+    if (hasHold(d) && !tasks?.handlesCarrier(d.id)) return reject('缺少运输任务');
     // 召唤物只认召唤者：AI 花 45 金买一个骷髅，等于给死灵法师的赠品单独付钱。
     if (d.summonedOnly) return reject('召唤物不采购');
     // 退役兵种（types.ts 的 legacy）：定义留着只为老存档能显示，AI 别去买
@@ -8292,10 +8273,6 @@ function recruitCandidate(
       deny('desperate', d.id);
       continue;
     }
-    if (!recruitSpawnCells(s,src.kind==='city' ? src.id : undefined,src.kind==='camp' ? src.id : undefined,d.id).length) {
-      deny('无出兵格');
-      continue;
-    }
     // 英雄第一次要付解锁费：只看造价会让 AI 在"差一点钱"的时候反复选中又放弃。
     // 这笔钱和规则层、界面估价共用 recruitPriceOf 一份口径——三处各算一次，
     // 迟早会出现"AI 以为买得起、规则层说资源不足、这一格生产序列静默空转"。
@@ -8320,7 +8297,12 @@ function recruitCandidate(
     // 水军看地图：干地上造出来的船只是八十金的靶子。
     // 干湿两张图差得非常多（开阔 2% / 双河 25%），所以这条不能靠"有没有邻水格"判断——
     // 一个池塘边上也能造船，但它开不出去。
-    if (d.domain === 'water' && wet < WATER_MIN_SHARE) {
+    const bid = tasks?.bid(d, slotsFor(d), quote.gold, produceSource);
+    if (bid === null) {
+      deny('无合适的前线任务', d.id);
+      continue;
+    }
+    if (!bid && d.domain === 'water' && wet < WATER_MIN_SHARE) {
       deny('水域太少', d.id);
       continue;
     }
@@ -8419,16 +8401,14 @@ function recruitCandidate(
          * 老写法对开阔图是对的（船确实换不过陆军的性价比），但群岛图上它把
          * 唯一能过海的手段也一起压死了：50 局基线里水军只占 1.1% 的建造数。
          */
-        score -= 8 * (1 - seaDemand);
-        // 有点水但不宽裕：船能开，只是绕不开岸，别当主力
-        if (wet < WATER_GOOD_SHARE) score -= 10 * (1 - seaDemand);
+        // 已经核实会合点和受益战舰的支援单不再按全图水域占比重复扣分。
+        if (!bid?.fleetSupport) {
+          score -= 8 * (1 - seaDemand);
+          if (wet < WATER_GOOD_SHARE) score -= 10 * (1 - seaDemand);
+        }
         if (seaDemand >= 0.99) score += 10;
-        // 运输船按 atk 算效率永远是 0（它不开炮），只能单独按"有没有船"给分
-        if (hasHold(d)) {
-          score += (myTransports === 0 ? 40 : myTransports < 3 ? 22 : 0) * seaDemand;
-          // 没有船的时候先把船凑齐，再谈护航
-          if (myTransports >= 3) score -= 6;
-        } else if (myTransports > 0) {
+        // 运输价值已由具体航线估算，普通护航舰仍按舰队需求评分。
+        if (!bid && myTransports > 0) {
           score += 6 * seaDemand;
         }
       }
@@ -8546,14 +8526,14 @@ function recruitCandidate(
         continue;
       }
       //    地图越糙，慢兵的处境越糟：不是"慢一点"，是"只能待在平原上"
-      if (d.move <= 1) score -= 10 + rough * 130;
+      if (!bid && d.move <= 1) score -= 10 + rough * 130;
 
       // ② 别爆兵：多一个战斗单位的边际价值随兵力下降。
       //    高时代尤其明显 —— 堆一屋子低时代步兵只是给对面送人头和击杀数。
       score -= Math.min(38, combatCount * 1.6);
 
-      // ③ 有当代兵就不堆上一代的
-      score -= (src.era - d.era) * 11;
+      // ③ 高时代主战兵会替换旧兵，现役编队仍需要原来的专职维修和补给。
+      if (!bid?.fleetSupport) score -= (src.era - d.era) * 11;
 
       // ── 战术倾向：这一局到底要什么样的兵 ──
       // 骚扰要"跑得快、够得远"：它不指望打赢会战，只指望对面抓不到它。
@@ -8680,17 +8660,25 @@ function recruitCandidate(
       src.kind === 'camp'
         ? { type: 'RECRUIT', unitId: src.id, unitType: d.id }
         : { type: 'RECRUIT', cityId: src.id, unitType: d.id };
+    if (bid) {
+      score += bid.score;
+      action.x = bid.spawn.x;
+      action.y = bid.spawn.y;
+    }
 
     if (d.category === 'economy') score *= econWeight;
+    if (!bid && offers && d.category === 'combat') {
+      offers.push({ def: d, gold: quote.gold, spawn: slotsFor(d)[0]! });
+    }
     if (tracing) scored.push(d.id);
     if (ordered) {
-      if (!tracing) return { action, score };
+      if (!tracing && !tasks) return { action, score };
       requested = { action, score };
     }
     if (!best || score > best.score) best = { action, score };
   }
 
-  if (requested) best = requested;
+  if (requested && !(best?.action.type === 'RECRUIT' && best.action.x !== undefined)) best = requested;
   if (tracing) {
     // 走到了评分这一步、但没被选中的，记成"分数偏低"——它和"被过滤器挡住"是两回事，
     // 混在一起看就会把"时代没解锁"和"够强但打不过同价位的选择"搞混。
@@ -9364,11 +9352,10 @@ function aiNextActionCoreInner(
     : budget.recruited < recruitCap;
   const mayUpgrade = commander ? head === ORDER_UPGRADE && budget.upgraded < 1 : budget.upgraded < budget.maxUpgrade;
 
-  // 蛋还等着落位：先处理掉。不处理的话这一方会一直卡在"等你选蛋"上，
-  // 而 rules 层虽然会在结束回合时兜底，但那是"最后手段"，位置是随机凑合的。
-  if (s.pendingEgg && s.pendingEgg.owner === me) {
-    const spot = eggPlacement(view, me, rejected);
-    if (spot) return { type: 'PLACE_EGG', x: spot.x, y: spot.y };
+  // 和玩家高亮共用合法格，威胁评分只读取己方视野。
+  if (s.pendingEgg?.owner === me) {
+    const hatch = chooseEggAction(view, eggSpots(s), rejected);
+    if (hatch) return hatch;
   }
 
   const candidates: Candidate[] = [];
@@ -9884,8 +9871,15 @@ function aiNextActionCoreInner(
       }
     }
   }
+  const authorized = strategist.mayAttack(s, me);
+  const mayAttack = authorized && !fields.holdFire;
+  const tasks = depth === 0 && checkMarch && authorized
+    ? fieldOrders(playerViewNow, dry, fields.tactical, claimedIdleIds(view),
+      plan.savingFor === 'rebuild' || !!front.length || !!mood.abandonedCityId || !!fields.pullHome,
+      !plan.savingFor && !plan.campaign?.cover)
+    : undefined;
   for (const u of myUnitsNow) {
-    const own = unitCandidates(view, u, fields, mayBuild, traits, rejected);
+    const own = unitCandidates(view, u, fields, mayBuild, traits, rejected, tasks);
     const skill = skillCandidate(view, u);
 
     /*
@@ -9933,6 +9927,8 @@ function aiNextActionCoreInner(
   // 这一回合"要不要养海军"：整回合只算一次（里面有一次全图 flood fill），
   // 别让它跟着每个产兵点、每个候选兵种重算。
   const seaDemandNow = seaDemand(view, me);
+  const answers = depth === 0 && checkMarch && autonomousCampaign(playerViewNow)
+    ? new Map<string, Offer[]>() : undefined;
 
   if (mayRecruit) {
     for (const city of citiesOf(view, me)) {
@@ -9947,6 +9943,7 @@ function aiNextActionCoreInner(
       // 已经决定放弃的城不再往里面出兵：兵出在门口就是给对面送的，
       // 而且这一档的钱要留着换时代/英雄。（只剩它一座时就照常造，别把自己憋死。）
       if (city.id === mood.abandonedCityId && citiesOf(view, me).length > 1) continue;
+      const offers: Offer[] | undefined = answers && !plan.savingFor && !plan.campaign ? [] : undefined;
       const c = recruitCandidate(
         view,
         { kind: 'city', id: city.id, x: city.x, y: city.y, era: city.era },
@@ -9962,7 +9959,10 @@ function aiNextActionCoreInner(
          * 而战斗单位带质量项能到 100 上下——不放大到 2~3 倍，经济永远排不上。
          */
         fields.weights.econ * (1 + 3 * fields.developBias),
+        offers,
+        tasks,
       );
+      if (c && offers && c.action.type === 'RECRUIT' && c.action.x === undefined) answers!.set(city.id, offers);
       if (c) candidates.push(c);
     }
     // 产兵建筑：按自己的档位出兵（2026-11-08 删掉"军工供货"）。
@@ -9981,6 +9981,8 @@ function aiNextActionCoreInner(
           mood,
           seaDemandNow,
           fields.weights.econ,
+          undefined,
+          tasks,
         );
         if (c) candidates.push(c);
       }
@@ -10013,7 +10015,6 @@ function aiNextActionCoreInner(
    * 拦得太宽会让双方一起龟缩（P4 的教训），所以这条闸故意开得很窄。
    */
   // 开火闸门由 `DECISIVE_PLAN` 给（`holdFire`），不再是这里临时算的一个布尔
-  const mayAttack = strategist.mayAttack(s, me) && !fields.holdFire;
   const post = depth === 0 && front.length && mayAttack && plan.stance !== 'trade'
     ? defendRebuiltCities(playerViewNow, front, fields.tactical, candidates, claimedIdleIds(view), rejected, cityDistanceField)
     : undefined;
@@ -10023,8 +10024,13 @@ function aiNextActionCoreInner(
   for (let i=candidates.length-1;i>=0;i--) {
     const action=candidates[i]!.action;
     if (!mayAttack && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
-      candidates.splice(i, 1);
-      continue;
+      // 暂缓决战时，仍可从安全炮位射击、敲墙或窃金。指挥官禁攻时没有自主任务。
+      const duty = tasks?.duties.get(action.unitId);
+      if (!duty?.firing && !(action.type === 'SIEGE' && duty?.action?.type === 'SIEGE' &&
+          duty.action.cityId === action.cityId)) {
+        candidates.splice(i, 1);
+        continue;
+      }
     }
     if (rejected.has(aiActionKey(action)) || (action.type === 'REBUILD' && !canIssueRebuild(s, action))) {
       candidates.splice(i, 1);
@@ -10050,6 +10056,7 @@ function aiNextActionCoreInner(
       }
     }
   }
+  tasks?.reserve(candidates);
   if (plan.campaign) rankSpending(candidates, plan.campaign);
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.score - a.score);
@@ -10171,6 +10178,10 @@ function aiNextActionCoreInner(
   if (tied.length > 1) {
     const pick = tied[Math.floor(aiNoise(s) * tied.length)];
     if (pick) best = pick;
+  }
+  if (answers && !planned) {
+    const action = combinedAction(view, best.c, candidates, answers, rejected);
+    if (action !== best.c.action) best = { ...best, c: { ...best.c, action } };
   }
   if (depth === 0) {
     noteRetreat(s, view, fields.tactical, best.c.action);

@@ -1,12 +1,11 @@
 import { EARTH, boardIdOf, boardOf, idxOn } from './board.ts';
 import { supportsFortifiedRebuild } from './config.ts';
-import { activeExpansions } from './expansions.ts';
 import type { PlayerView } from './fog.ts';
 import { gridLabel } from './grid-label.ts';
 import { xyOn } from './query.ts';
 import {
   attacksPerTurn, canSiegeAt, cityTiles, damageToCity, incomeOf, isActiveCity, isArmed,
-  canMove, distBetweenUnits, effectiveRange, movePower, reachableTiles, rebuildCost, rebuiltCityHp, sameTeam, underConstruction,
+  attackSearchRadius, canMove, distBetweenUnits, movePower, reachableTiles, rebuildCost, rebuiltCityHp, sameTeam, underConstruction,
 } from './rules.ts';
 import type { City, GameState, PlayerId, Unit } from './types.ts';
 
@@ -84,8 +83,7 @@ export interface CityFire {
 
 /** 相隔太远的敌军无需为每座城寻路。地形最多增加一格，独立武器或特殊射程交给完整判定。 */
 export function approachRange(s: GameState, u: Unit, movement: number): number {
-  if (s.unitTypes[u.type]?.armorFrame || activeExpansions(s).some(e => e.hooks.modifyRangeAgainst)) return Infinity;
-  return movement + effectiveRange(s, u) + 1;
+  return movement + attackSearchRadius(s, u);
 }
 
 /** 只读本方视野。重建预览只算原地直击；救城与驻防还能检查下一手可到达的射击位置。 */

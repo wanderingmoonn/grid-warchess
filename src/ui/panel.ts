@@ -69,7 +69,7 @@ import {
   rechargeQuote,
   unitDraw,
 } from '../core/armor.ts';
-import { canProduce, isProducer, produceEveryTurns } from '../core/produce.ts';
+import { canProduce, isProducer, produceEveryTurns, productionEraFor } from '../core/produce.ts';
 import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
@@ -122,6 +122,7 @@ import {
   ordersOf,
   produceAt,
   recruitResCost,
+  productionQuote,
   recruitSpawnCells,
   rebuildCost,
   rebuiltCityHp,
@@ -177,6 +178,8 @@ export interface StarPanelInfo {
 export interface PanelInput {
   /** null 表示当前不可下令。独立面板未提供快照时由本方视图计算。 */
   orders?: OrderSnapshot | null;
+  /** 与棋盘共用的孵化提示，不能从裁剪过的可见单位反推落点。 */
+  eggHint?: { title: string; hint: string };
   reliefHint?: string;
   rogueUnit?: RosterUnit;
   view: PlayerView;
@@ -994,15 +997,12 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
   // 不写在最上面的话，玩家会以为点了没反应。
   const egg = s.pendingEgg;
   const eggMine = !!egg && !readOnly && egg.owner === me && s.current === me;
+  const hatch = eggMine ? input.eggHint : undefined;
   const eggBanner = !egg
     ? ''
-    : `<div class="card" style="border-color:#c9a227">
-         <div class="card-title">${eggMine ? '选一格孵化' : '蛋在等着'}</div>
-         <div class="hint">${
-           eggMine
-             ? `不死鸟的蛋落在 ${String.fromCharCode(65 + egg.x)}${egg.y + 1} 附近。点棋盘上的橙格放它，孵化后带 ${Math.round(egg.hpRatio * 100)}% 生命。`
-             : `${s.players[egg.owner].name} 手里还有一枚没孵化的蛋。`
-         }</div>
+    : `<div class="card card-egg" style="border-color:#c9a227">
+         <div class="card-title">${hatch?.title ?? '蛋在等着'}</div>
+         <div class="hint">${hatch?.hint ?? `${escapeHtml(s.players[egg.owner].name)} 手里还有一枚没孵化的蛋。`}</div>
        </div>`;
 
   /* 2026-12-20 R2 / B 步：expansionIds 里可能有子条目 id（如 bloodbath），名字走 expansionNameOf */
@@ -1928,7 +1928,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                        .map((t) => terrainNameOf(t))
                        .join('/')}`
                    : b.autoAttack
-                     ? `反应射击 ${b.range} 格`
+                     ? `反应射击 · 基础射程 ${b.range} 格`
                      : b.incomeByTerrain || b.income || b.yield
                        ? `产出 ${yieldShort(b)}`
                        : '工事') + (siteNeed ? ` · ${siteNeed}` : '');
@@ -3142,6 +3142,7 @@ function yieldShort(def: UnitTypeDef): string {
  */
 function buildListFor(s: GameState, def: UnitTypeDef, seat: PlayerId): BuildList {
   return buildListOf(def, {
+    context: { state: s, owner: seat },
     nameOf: (id) => s.unitTypes[id]?.name ?? UNIT_TYPES[id]?.name ?? id,
     /*
      * 两层过滤，缺一个就会"看得到、点不动"：
@@ -3180,14 +3181,9 @@ function recruitButton(
   disabledReason = '',
   budget?: CityBudget,
 ): string {
-  const price = recruitResCost(s, me, def, source);
-  // 英雄的价钱是"造价 + 首次解锁费"，按钮上必须显示合计：
-  // 看到 300 金的按钮却扣了 450，玩家只会觉得算错了。
-  const unlockFee =
-    def.hero === true && !(s.unlocked?.[me] ?? []).includes(def.id) ? (def.unlockCost ?? 0) : 0;
+  const { total: payCost, unlockFee } = productionQuote(s, me, def, source);
   const heroReason = heroBlocked(s, me, def);
   const aliveHere = heroReason !== null;
-  const payCost = unlockFee > 0 ? { ...price, gold: (price.gold ?? 0) + unlockFee } : price;
   // 下单模式下不看"现在够不够钱"：钱是 AI 执行那一回合才花的，
   // 用当下的余额把按钮禁掉，等于逼玩家先把钱攒够再来排计划。
   const blocked =
@@ -3323,7 +3319,7 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
       canProduce(def, d).ok &&
       // 档位与选卡：这一档本来就造不到的，不进"还造不出来"那一堆
       // （否则一座空白名单的军营会把整张兵种表都灰着列出来）
-      eraWindowOk(s, d, era) &&
+      eraWindowOk(s, d, productionEraFor(def, d.id, s, camp.owner)) &&
       canUseType(s, camp.owner, d.id),
   );
   const verdictOf = (d: UnitTypeDef) => produceAt(s, { kind: 'camp', camp }, d);
@@ -3429,9 +3425,8 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
     <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
     <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
     ${
-      // 不还手的产兵建筑（宗门大殿：枪口 0）就别写"1 格内每回合 0 点"了
-      def.atk > 0
-        ? `<div class="info-row"><span>反应射击</span><b>${def.range} 格内进入即打，每发 ${def.atk} 点</b></div>`
+      def.autoAttack
+        ? `<div class="info-row"><span>反应射击</span><b>基础射程 ${def.range} 格，按手动攻击判定</b></div>`
         : ''
     }
     <div class="info-row"><span>时代</span><b>${supplyLine}</b></div>

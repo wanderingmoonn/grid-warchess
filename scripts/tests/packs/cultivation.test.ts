@@ -2113,14 +2113,14 @@ export function run() {
     // `fly` 是"掠水"，水上**可以停**（见 rules.tileStandsOk 的注释）。
     assert.ok(reach.has(idx(s, 6, 5)), '悬在空中层，水面照样能停');
 
-    // 空中层的两个连带效果：地形一概不挡、地面射程 1 够不着
+    // 空中层的两个连带效果：地形一概不挡、地面射程 1 够不着相邻格上空
     const mountain = s.tiles[idx(s, 8, 5)];
     (mountain as { terrain: string }).terrain = 'mountain';
     assert.equal(canStandAt(s, 8, 5, 'cultivation-artifact-wood'), true, '高山也能停');
     const grunt = place2(s, 'B', 'militia', 4, 5); // 和飞剑相邻（真实距离 1）
     assert.equal(distBetweenUnits(s, grunt, sword), 1, '前提：真的是隔壁那格');
     assert.equal(strikeDistance(s, grunt, sword), 2, '打空中的目标要按 +1 距离算');
-    assert.equal(canStrike(s, grunt, sword), false, '射程 1 的地面兵够不着头顶那一层');
+    assert.equal(canStrike(s, grunt, sword), false, '射程 1 的地面兵够不着相邻格的飞剑');
   });
 
   test('青木剑产地：相邻森林 或 2 块己方灵田', () => {

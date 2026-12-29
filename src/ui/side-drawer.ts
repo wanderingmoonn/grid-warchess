@@ -166,7 +166,7 @@ export function createSideDrawer(deps: {
     });
   }
 
-  function updateDrawer(view: PlayerView, orderCaption?: string): void {
+  function updateDrawer(view: PlayerView, orderCaption?: string, egg?: { title: string; caption: string }): void {
     const { state, starOpen, selectedKind, camp, replaying, limitedReplay, moveAvailable, attackAvailable, godTab } = getDrawerState();
     const unit = selectedUnit(view.state);
     const city = selectedCity(view.state);
@@ -241,7 +241,7 @@ export function createSideDrawer(deps: {
     drawerEl.querySelector('[data-act="drawer-toggle"]')?.setAttribute('aria-expanded', String(drawerExpanded));
     const desktopTitle = drawerEl.querySelector<HTMLElement>('[data-ref="desktop-title"]');
     if (desktopTitle && desktopTitle.textContent !== title) desktopTitle.textContent = title;
-    for (const [key, value] of [['title', title], ['caption', caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
+    for (const [key, value] of [['title', egg?.title ?? title], ['caption', egg?.caption ?? caption], ['state', drawerExpanded ? '收起详情' : '展开详情']]) {
       const label = drawerEl.querySelector<HTMLElement>(`[data-ref="drawer-${key}"]`);
       if (label && label.textContent !== value) label.textContent = value;
     }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { aiDebugPlan as advancedPlan, aiNextAction as advancedAction } from '../src/core/ai-v3.ts';
+import { combineFire, counterRecruit } from '../src/core/ai-combined-arms.ts';
 import { campaignOrder, formations, marchScore, needsExit, rankSpending, spending } from '../src/core/ai-campaign.ts';
 import { defendRebuiltCities, notePost, rebuiltFront } from '../src/core/ai-garrison.ts';
 import type { Choice } from '../src/core/ai-recovery.ts';
@@ -1650,5 +1651,147 @@ for (const [level, choose] of [['tactic', aiNextAction], ['advanced', advancedAc
     assert.equal(s.aiFocus?.A?.campaign?.main, before.main);
   });
 }
+
+// 第六阶段。用真兵种走决策入口和规则结算，按实战计算凑出两人能合击的剩余生命。
+function firingLine(level: 'tactic' | 'advanced', era: 2 | 5): GameState {
+  const s = createMatch({
+    ...DEFAULT_CONFIG, size: 16, startEra: era, playerCount: 2, aiOpponent: true, aiLevel: level,
+    aiBrain: 'script', aiSeats: ['A', 'B'], firstSide: 'A', mapStyle: 'open',
+    expansionIds: [...DEFAULT_CONFIG.expansionIds, ...(era === 5 ? ['era-arms', 'pack-contemporary', 'naval', 'air'] : [])],
+  }, era === 2 ? 126612 : 126601);
+  s.fog = era === 5;
+  s.turn = 15;
+  s.round = 8;
+  s.players.A.gold = era === 5 ? 450 : 0;
+  s.players.B.gold = 10;
+  s.units = [];
+  s.cities = (['A', 'B'] as const).map((owner, i) =>
+    ({ ...s.cities.find(c => c.owner === owner)!, x: i ? 13 : 3, y: i ? 12 : 6 }));
+  for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+    const c = s.cities.find(c => x >= c.x && y >= c.y && x < c.x + c.size && y < c.y + c.size);
+    s.tiles[y * s.w + x] = { terrain: c ? 'city' : 'plain', cityId: c?.id ?? null };
+  }
+  return s;
+}
+function soldier(s: GameState, owner: PlayerId, type: string, x: number, y = 6): Unit {
+  const u: Unit = {
+    id: 'u' + s.nextUnitSeq++, type, owner, x, y, hp: s.unitTypes[type]!.maxHp,
+    kills: 0, moved: false, acted: false,
+  };
+  s.units.push(u);
+  return u;
+}
+
+for (const [level, choose] of [['tactic', aiNextAction], ['advanced', advancedAction]] as const) {
+  test(`${level} 守城订单按侦察到的空袭换防，隐藏目标不改变决定，点名和预算仍有效`, () => {
+    const s = firingLine(level, 5);
+    const unseen = structuredClone(s);
+    const plane = soldier(s, 'B', 'af_fighter', 7);
+    assert(!playerView(s, 'A', false, true).state.units.some(u => u.id === plane.id));
+    assert.deepEqual(choose(structuredClone(s)), choose(unseen));
+    const scout = soldier(s, 'A', 'scout', 5, 5);
+    scout.moved = scout.acted = true;
+    assert(playerView(s, 'A', false, true).state.units.some(u => u.id === plane.id));
+    const cityId = s.cities[0]!.id;
+    const manual = choose(structuredClone(s), { ...DEFAULT_BUDGET, order: 'tank', orderSite: cityId });
+    assert.deepEqual(manual, { type: 'RECRUIT', cityId, unitType: 'tank' });
+    // 高级 AI 的名额至少等于可用产能，按实际已用名额封住产线。
+    const blocked = choose(structuredClone(s), { ...DEFAULT_BUDGET, recruited: s.w * s.h });
+    assert(blocked?.type !== 'RECRUIT');
+    const a = choose(s);
+    assert(a?.type === 'RECRUIT' && a.cityId === cityId && a.unitType === 'mod_flak');
+    const r = applyAction(s, a);
+    assert(r.ok);
+    const gun = r.state.units.find(u => u.type === a.unitType)!;
+    assert(gun.acted && gun.moved && canStrike(r.state, gun, plane));
+    assert(previewAttack(r.state, gun, plane).toDefender >= plane.hp);
+  });
+
+  test(`${level} 长弓先手骑士收尾，敌方有反击时两人都不掉血`, () => {
+    const s = firingLine(level, 2);
+    const knight = soldier(s, 'A', 'knight', 6);
+    const bow = soldier(s, 'A', 'longbow', 4);
+    const enemy = soldier(s, 'B', 'spearman', 7);
+    knight.moved = bow.moved = true;
+    enemy.hp = previewAttack(s, knight, enemy).toDefender + previewAttack(s, bow, enemy).toDefender;
+    assert(previewAttack(s, knight, enemy).toAttacker > 0);
+    const a = choose(s);
+    assert(a?.type === 'ATTACK' && a.unitId === bow.id && a.targetId === enemy.id);
+    const r = applyAction(s, a);
+    assert(r.ok);
+    const next = choose(r.state);
+    assert(next?.type === 'ATTACK' && next.unitId === knight.id && next.targetId === enemy.id);
+    const end = applyAction(r.state, next);
+    assert(end.ok);
+    assert(!end.state.units.some(u => u.id === enemy.id));
+    for (const own of [bow, knight]) assert.equal(end.state.units.find(u => u.id === own.id)?.hp, own.hp);
+  });
+
+  test(`${level} 骑士能收尾时保留长弓的另一条射线`, () => {
+    const s = firingLine(level, 2);
+    const knight = soldier(s, 'A', 'knight', 6);
+    const bow = soldier(s, 'A', 'longbow', 4);
+    const weak = soldier(s, 'B', 'spearman', 7);
+    const flank = soldier(s, 'B', 'knight', 4, 4);
+    knight.moved = bow.moved = true;
+    weak.hp = Math.min(previewAttack(s, bow, weak).toDefender, previewAttack(s, knight, weak).toDefender);
+    assert(!canStrike(s, knight, flank) && canStrike(s, bow, flank));
+    const a = choose(s);
+    assert(a?.type === 'ATTACK' && a.unitId === knight.id && a.targetId === weak.id);
+    const r = applyAction(s, a);
+    assert(r.ok);
+    const b = choose(r.state);
+    assert(b?.type === 'ATTACK' && b.unitId === bow.id && b.targetId === flank.id);
+    assert(applyAction(r.state, b).ok);
+  });
+}
+
+test('一发守军炮弹不能同时覆盖两架飞机，刚买的防空兵计入下轮；拒单或钱不够时不换兵', () => {
+  const s = firingLine('tactic', 5);
+  const city = s.cities[0]!;
+  const gun = soldier(s, 'A', 'mod_atgun', 5, 5);
+  gun.acted = true;
+  const one = soldier(s, 'B', 'af_fighter', 7, 7);
+  one.hp = 1;
+  const order = { type: 'RECRUIT', cityId: city.id, unitType: 'tank' } as const;
+  const check = (v: GameState, rejected = new Set<string>()) => counterRecruit(v, order,
+    ['tank', 'mod_flak'].map(id => ({
+      def: v.unitTypes[id]!, gold: recruitPriceOf(v, 'A', v.unitTypes[id]!, { kind: 'city', city }).gold,
+      spawn: recruitSpawnCells(v, city.id, undefined, id)[0]!,
+    })), rejected);
+  assert(canStrike(s, gun, one));
+  assert.equal(check(s), order);
+  const two = soldier(s, 'B', 'af_fighter', 7);
+  two.hp = 1;
+  assert(canStrike(s, gun, two));
+  const buy = check(s);
+  assert.equal(buy.unitType, 'mod_flak');
+  // 同威胁的两架飞机。老炮够得着两架，新兵出门只能打其中一架。交换出场顺序不该漏防。
+  s.units.reverse();
+  assert.deepEqual(check(s), buy);
+  assert.equal(check(s, new Set([aiActionKey(buy)])), order);
+  const r = applyAction(s, buy);
+  assert(r.ok);
+  r.state.players.A.gold = s.players.A.gold;
+  assert.equal(check(r.state), order);
+  s.players.A.gold = 0;
+  assert.equal(check(s), order);
+});
+
+test('没有安全收尾时维持原指令，不能借用另一队的火力或触发指定攻击', () => {
+  const s = firingLine('advanced', 2);
+  const k = soldier(s, 'A', 'knight', 6);
+  const b = soldier(s, 'A', 'longbow', 4);
+  const e = soldier(s, 'B', 'spearman', 7);
+  const lead = { type: 'ATTACK', unitId: k.id, targetId: e.id } as const;
+  const second = { type: 'ATTACK', unitId: b.id, targetId: e.id } as const;
+  const options = [{ action: lead, score: 2 }, { action: second, score: 1 }];
+  assert.equal(combineFire(s, lead, options), lead);
+  e.hp = previewAttack(s, k, e).toDefender + previewAttack(s, b, e).toDefender;
+  assert.equal(combineFire(s, lead, [options[0]!, { ...options[1]!, ignoreRisk: true }]), lead);
+  b.owner = 'B';
+  assert.equal(combineFire(s, lead, options), lead);
+});
+
 
 console.log(`${passed} AI optimization tests passed`);

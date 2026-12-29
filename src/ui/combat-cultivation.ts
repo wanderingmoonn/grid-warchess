@@ -190,6 +190,8 @@ export const cultivationMoves: JointMove[] = [
   close('body-cultivator', 21, 0.64, 0.62, 0.25),
   close('blood-cultivator', 20, 0.68, 0.64, 0.24),
   close('soul-cultivator', 20, 0.72, 0.64, 0.24),
+  // 灵体仍能发动攻击，使用魂光短促闪击，不借用修士肉身。
+  ranged('cultivator-spirit', 'qi', [0, -13.5], 0.22, 0.25),
   // 3 宗门工人
   close('cultivation-servant', 16, 0.74, 0.64, 0.23),
   close('cultivation-deacon', 17, 0.72, 0.62, 0.23),
