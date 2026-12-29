@@ -1,12 +1,13 @@
 /**
  * 在真实招募时刻换一手，后续两方照常行动。先让原购买续打并逐步核对记录，再用相同难度、地图和预算试替购。
  * 输入为 probe-unit-careers.mjs 的一行。
- * node --experimental-strip-types scripts/probe-unit-switch.mjs 动作序号(从1数) 候选兵ID < 单场.json
+ * Get-Content -Raw -Encoding utf8 单场.json | node --experimental-strip-types scripts/probe-unit-switch.mjs 动作序号(从1数) 候选兵ID [试验移动力]
+ * 可选的移动力仅替换换购分支中的单位定义。场上已有同型兵时不做试验，途中再次招募同型兵则单独计数。
  */
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { text } from 'node:stream/consumers';
 import { createMatch } from '../src/core/setup.ts';
 import { applyAction, startDamageLedger, drainDamageLedger, unitIncomeAt } from '../src/core/rules.ts';
 import { DEFAULT_BUDGET, aiStepCap, aiActionKey, aiProgressFingerprint, aiStallGuard } from '../src/core/ai-meta.ts';
@@ -111,7 +112,7 @@ const count = (budget, a) => {
   if (a.type === 'RECRUIT') budget.recruited++;
 };
 
-function prefix(game, index) {
+export function purchasePrefix(game, index) {
   let s = createMatch(configOf(game), game.seed);
   let budget = { ...DEFAULT_BUDGET };
   for (const { by, ...a } of game.actions.slice(0, index - 1)) {
@@ -124,8 +125,13 @@ function prefix(game, index) {
   return { s, budget };
 }
 
-function continueFrom(game, index, entry, unit, ai, horizon, verify) {
+function continueFrom(game, index, entry, unit, ai, horizon, verify, move) {
   let s = entry.s;
+  if (move != null) {
+    assert(Number.isSafeInteger(move) && move >= 1, '试验移动力须为正整数');
+    assert(!s.units.some((t) => t.type === unit), '场上已有同型单位，无法只测这次换购');
+    s = { ...s, unitTypes: { ...s.unitTypes, [unit]: { ...s.unitTypes[unit], move } } };
+  }
   const side = s.current;
   const other = side === 'A' ? 'B' : 'A';
   const { by, ...buy } = game.actions[index - 1];
@@ -156,6 +162,7 @@ function continueFrom(game, index, entry, unit, ai, horizon, verify) {
     teamDamage: 0,
     incoming: 0,
   };
+  if (move != null) Object.assign(score, { move, extraRecruits: 0 });
   const endTurn = entry.s.turn + 2 * horizon;
   let id;
   function act(a, required) {
@@ -176,6 +183,7 @@ function continueFrom(game, index, entry, unit, ai, horizon, verify) {
     }
     const next = r.state;
     const find = (x) => s.units.find((t) => t.id === x) ?? next.units.find((t) => t.id === x);
+    if (move != null && id && a.type === 'RECRUIT' && a.unitType === unit) score.extraRecruits++;
     if (!id) {
       const newborn = next.units.find(
         (t) => t.owner === side && t.type === unit && !s.units.some((o) => o.id === t.id),
@@ -250,19 +258,20 @@ function continueFrom(game, index, entry, unit, ai, horizon, verify) {
   return score;
 }
 
-export async function trySwitch(game, index, unit, { horizon = 5 } = {}) {
+export async function trySwitch(game, index, unit, { horizon = 5, move } = {}) {
   const row = game.offers.find((t) => t.index === index);
   assert(row?.ids.includes(unit));
   const ai = await loadAi(game.level);
-  const entry = prefix(game, index);
+  const entry = purchasePrefix(game, index);
   assert(row.orders, '换购对照需要原购买时的 AI 计划');
   Object.assign(entry.s, structuredClone(row.orders));
   const original = game.actions[index - 1].unitType;
   const current = continueFrom(game, index, entry, original, ai, horizon, true);
-  const trial = continueFrom(game, index, entry, unit, ai, horizon, false);
+  const trial = continueFrom(game, index, entry, unit, ai, horizon, false, move);
   return { current, trial };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const game = JSON.parse(readFileSync(0, 'utf8'));
-  console.log(JSON.stringify(await trySwitch(game, +process.argv[2], process.argv[3])));
+  const game = JSON.parse(await text(process.stdin));
+  const move = process.argv[4] == null ? undefined : Number(process.argv[4]);
+  console.log(JSON.stringify(await trySwitch(game, +process.argv[2], process.argv[3], { move })));
 }

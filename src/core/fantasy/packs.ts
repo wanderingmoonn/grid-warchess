@@ -511,7 +511,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'berserk',
     aiValue: { bonus: 0.15 },
     name: '狂暴',
-    summary: '生命降到一半以下时攻击 +50%。半血之前它只是个普通兵，半血之后才是麻烦。',
+    summary: '生命降到一半或更低时，攻击 +50%。',
     group: 'attack',
     hooks: {
       statAttack: [
@@ -1269,14 +1269,14 @@ const KNIGHTS: Expansion = {
   hooks: {},
   units: [
     // ── 2 级：四种完全不同的"怎么站住" ────────────────────────────────────
-    // 剑士是这一档的尺子：便宜、能顶、没有花招。别的兵和它比价格。
+    // 同开时代军备时，剑士比重装步兵便宜，保留低价盾墙的用途。
     {
       id: 'swordsman',
       name: '剑士',
       short: '剑',
       era: 2,
       category: 'combat',
-      cost: 70,
+      cost: 60,
       move: 2,
       atk: 14,
       armor: 4,
@@ -1384,14 +1384,14 @@ const KNIGHTS: Expansion = {
       },
       abilities: ['heal-aura', 'purge'],
     },
-    // 盗贼：攻城顺手捞钱。它存在的意义是让"打不动城墙"也有一点回报。
+    // 盗贼要打出实际城伤才能窃金。压低与斥候的价差，让早期劫掠有机会回本。
     {
       id: 'thief',
       name: '盗贼',
       short: '贼',
       era: 2,
       category: 'combat',
-      cost: 85,
+      cost: 65,
       move: 3,
       atk: 13,
       armor: 2,
@@ -1975,7 +1975,7 @@ const BEASTS: Expansion = {
       // 满血它只是个厚实的肉盾，掉到一半才变成需要优先处理的麻烦。
       atk: 22,
       armor: 5,
-      maxHp: 70,
+      maxHp: 84,
       range: 1,
       vision: 4,
       abilities: ['berserk', 'bloodlust'],

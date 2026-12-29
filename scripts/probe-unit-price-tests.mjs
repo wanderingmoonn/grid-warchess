@@ -8,11 +8,15 @@ import { pathToFileURL } from 'node:url';
 import { byId, troops, playField } from './probe-unit-duels.mjs';
 import { inspect } from './probe-unit-arena.mjs';
 
+// 盗贼的甲回看调整前的价格。盗贼与狼人均已调过面板或价格，乙只单测接敌距离。
 export const studies = [
   ['swordsman', 'anc_hoplite', 55, { atk: 18 }, '攻击 14 → 18', [100, 120, 165, 190, 220]],
-  ['thief', 'scout', 65, { atk: 15, move: 4 }, '攻击 13 → 15，移动 3 → 4', [100, 140, 165, 200, 260]],
-  ['werewolf', 'vampire', 200, { maxHp: 84 }, '生命 70 → 84', [300, 420, 480, 620, 740]],
+  ['thief', 'scout', 85, { move: 4 }, '移动 3 → 4', [100, 140, 165, 200, 260]],
+  ['werewolf', 'vampire', 200, { move: 4 }, '移动 3 → 4', [300, 420, 480, 620, 740]],
   ['cataphract', 'royal-cavalry', 180, { maxHp: 82 }, '生命 67 → 82', [280, 380, 460, 560, 680]],
+  ['rune-guardian', 'paladin', 145, { maxHp: 60 }, '生命 50 → 60', [240, 300, 360, 450, 500]],
+  ['royal-guard', 'clockwork-golem', 235, { move: 3 }, '移动 2 → 3', [300, 480, 540, 690, 790]],
+  ['water-elemental', 'fire-elemental', 145, { move: 4 }, '移动 3 → 4', [200, 300, 360, 440, 500]],
   ['gp_sharpshooter', 'musketeer', 115, { range: 5 }, '射程 4 → 5', [180, 240, 290, 360, 440]],
   ['cnt_mlrs', 'cnt_sph', 450, { range: 9 }, '射程 8 → 9', [700, 930, 1100, 1400, 1600]],
 ];
@@ -101,10 +105,14 @@ export function priceSweep(id, target) {
   const cache = new Map();
   const rows = [];
   const base = cases[0].gold,
-    min = cases[1].gold;
+    alternate = cases[1].gold;
+  assert.notEqual(base, alternate);
+  assert(Object.entries(cases[2].candidate).some(([k, v]) => k !== 'id' && byId[id][k] !== v));
   const step = base <= 100 ? 5 : base <= 300 ? 10 : 20;
   const probes = [];
-  for (let gold = min; gold < base; gold += step) probes.push({ ...cases[0], gold });
+  const direction = Math.sign(base - alternate);
+  for (let i = 0; i < Math.abs(base - alternate); i += step)
+    probes.push({ ...cases[0], gold: alternate + direction * i });
   probes.push(cases[0], cases[2], cases[3]);
   for (const x of probes) {
     const u = byId[x.unit];
@@ -143,7 +151,7 @@ export function priceSweep(id, target) {
         ? '参照'
         : x.gold === base
           ? '现行'
-          : x.gold === min
+          : x.gold === alternate
             ? '甲'
             : '试价';
     rows.push({

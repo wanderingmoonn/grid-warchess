@@ -1,5 +1,7 @@
 # 第六阶段复核 · 八个时代的兵种定位、克制和购买价值
 
+> 此文保留调整前的数据。剑士 60 金、狼人 84 生命、盗贼 65 金的新结果及其余 35 种兵的建议，见[三兵调整与持续零购复核](ANALYSIS-THREE-UNIT-BALANCE-2026-12-29.md)。
+
 2026 年 12 月 29 日。任务分支 `feat/unit-tactics`。完整名单见[418 项单位手册](UNIT-FIELD-GUIDE-2026-12-29.md)。另见[战术基线](ANALYSIS-UNIT-TACTICS-2026-12-28.md)和[攻击关系第一次复核](ANALYSIS-TARGET-LAYERS-2026-12-28.md)。
 
 ## 应该先试哪几处

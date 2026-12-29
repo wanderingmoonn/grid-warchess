@@ -4956,7 +4956,26 @@ test('魔法依然无视护甲', () => {
   assert.equal(dmg, 20, '魔法应无视护甲打出全额');
 });
 
-test('狂暴：掉到半血以下才加攻，50%', () => {
+test('狼人半血时仍狂暴但不回血，低于半血才触发嗜血，回到半血以上会退出狂暴', () => {
+  const s = fresh({ expansionIds: FANTASY });
+  const wolf = place2(s, 'A', 'werewolf', 5, 5);
+  const target = place2(s, 'B', 'rifleman', 5, 4);
+  const half = Math.floor(wolf.hp / 2);
+  const normal = computeDamage(s, wolf, target);
+  wolf.hp = half;
+  const angry = computeDamage(s, wolf, target);
+  assert.ok(angry > normal);
+  const later = (state: GameState) => state.units.find((u) => u.id === wolf.id)!;
+  // 生命上限若是奇数，取整后的血量已经低于一半。
+  if (half * 2 === s.unitTypes.werewolf!.maxHp) assert.equal(later(fullCycle(s)).hp, half);
+  wolf.hp = half - 1;
+  const next = fullCycle(s);
+  const healed = later(next);
+  assert.ok(healed.hp > half);
+  assert.equal(computeDamage(next, healed, next.units.find((u) => u.id === target.id)!), normal);
+});
+
+test('狂暴：生命为一半或更低时攻击提高 50%', () => {
   const s = fresh({ expansionIds: FANTASY });
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
@@ -4966,10 +4985,10 @@ test('狂暴：掉到半血以下才加攻，50%', () => {
   const bers = place2(s, 'A', 'berserker', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
   const full = computeDamage(s, bers, tgt);
-  // 半血**以下**才算狂暴：maxHp 是奇数时 ceil 会落在半血之上，这里取 floor
+  // 包括半血：maxHp 是奇数时 ceil 会落在半血之上，这里取 floor
   const half = Math.floor(s.unitTypes.berserker!.maxHp / 2);
 
-  // 只多一点点血就不狂暴——这条边界比 1.25 这个系数更容易写错
+  // 只多一点点血就不狂暴。
   bers.hp = half + 1;
   assert.equal(computeDamage(s, bers, tgt), full, '还剩一半多，没到狂暴的份上');
 
@@ -23637,6 +23656,8 @@ test('龙醒双塔可以当场孵龙兼升狂战士，也能先升圣骑士、�
   const rush = musouEvolveLine(start, egg.id, ['magic-dragon']);
   assert.equal(rush.players.A.gold, 50);
   assert.equal(musouEvolveLine(rush, sword.id, ['berserker']).players.A.gold, 0);
+  const shield = musouEvolveLine(start, sword.id, ['rune-guardian']);
+  assert.ok(shield.players.A.gold > 0 && shield.players.A.gold < start.players.A.gold);
   const guard = musouEvolveLine(start, sword.id, ['paladin']);
   assert.equal(guard.players.A.gold, 0);
   const waiting = decodeGameState(encodeGameState(fullCycle(guard)))!;
