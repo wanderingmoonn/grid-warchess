@@ -388,6 +388,9 @@ const musou: Chapter = {
     { num: '06', levelId: 'level:musou-stonefall' },
     { num: '07', levelId: 'level:musou-lantern' },
     { num: '08', levelId: 'level:musou-eclipse' },
+    { num: '09', levelId: 'level:musou-drum' },
+    { num: '10', levelId: 'level:musou-whale' },
+    { num: '11', levelId: 'level:musou-steel' },
   ].map(({ num, levelId }) => ({ id: levelId, levelId, num })),
 };
 

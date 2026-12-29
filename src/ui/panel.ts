@@ -3830,7 +3830,7 @@ function challengeChip(c: ChallengeEvalResult): string {
   const mark = failed ? '✗ ' : met ? '✓ ' : '';
   const stat = !m ? c.progressText || '获胜得星'
     : m.floor !== undefined ? m.label + ' ' + m.value + ' · 底线 ' + m.floor
-    : m.remaining ? m.label + ' ' + m.value + ' 回合'
+    : m.remaining ? m.label + ' ' + m.value + (m.clock === 'round' ? ' 轮' : ' 回合')
     : m.label + ' ' + m.value + '/' + m.goal + (m.best === undefined ? '' : ' 杀');
   const ratio = m ? Math.min(1, Math.max(0, m.value / Math.max(1, m.goal))) : 0;
   const best = m?.best === undefined ? '' : '<span class="challenge-best">最高 ' + m.best + '</span>';

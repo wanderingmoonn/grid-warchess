@@ -20,6 +20,8 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   defenders: string;
   /** 守军的一次性开局金，之后靠击杀进化。 */
   openingGold: number;
+  /** 固定赏金只用于高造价的机械化敌群。省略时按敌军造价结算。 */
+  goldPerKill?: number;
   /** 指定通用树时使用本关的扩展与价格，不注入前三关的守城专属单位。 */
   general?: { expansions: NonNullable<LevelDef['expansions']>; costTable?: MusouConfig['costTable'] };
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
@@ -62,6 +64,7 @@ export function musouDefense(d: Defense): LevelDef {
     expansions: d.general?.expansions ?? { require: ['pack-contemporary', 'era-arms'] },
     musou: d.general ? {
       evolution: 'general-v1',
+      ...(d.goldPerKill !== undefined ? { goldPerKill: d.goldPerKill } : {}),
       ...(d.general.costTable ? { costTable: d.general.costTable } : {}),
     } : {
       evolution: 'defense-v1',

@@ -57,6 +57,9 @@ import { musouDragonVale } from '../levels/musou-05-dragon-vale.ts';
 import { musouStonefall } from '../levels/musou-06-stonefall.ts';
 import { musouLantern } from '../levels/musou-07-lantern.ts';
 import { musouEclipse } from '../levels/musou-08-eclipse.ts';
+import { musouDrum } from '../levels/musou-09-drum.ts';
+import { musouWhale } from '../levels/musou-10-whale.ts';
+import { musouSteel } from '../levels/musou-11-steel.ts';
 /* 第 2 章「铁器」五关（2026-12-06）。2a / 2b 是二选一的两条岔路 */
 import { mainCh2Recon } from '../levels/main-ch2-01-recon.ts';
 import { mainCh2Assault } from '../levels/main-ch2-02a-assault.ts';
@@ -1625,6 +1628,9 @@ export const LEVELS: LevelDef[] = [
   musouStonefall,
   musouLantern,
   musouEclipse,
+  musouDrum,
+  musouWhale,
+  musouSteel,
   /* ── 玩家关 1：孤城（防守）────────────────────────────────── */
   {
     id: 'level:lone-city',

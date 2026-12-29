@@ -392,6 +392,34 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '先分头削弱双王，留好两次出手。',
   },
 
+  'level:musou-drum': {
+    levelId: 'level:musou-drum',
+    theme: 'musou',
+    code: '无双战令 · 09',
+    commander: '破阵校尉',
+    quote: '鼓声一停，我们就从正门走进去。',
+    victoryLine: '最后一面鼓滚下了山坡。江上有人接过鼓槌，敲响船舷。',
+    defeatLine: '撕开盾垒后，留一人看住两侧山道。',
+  },
+  'level:musou-whale': {
+    levelId: 'level:musou-whale',
+    theme: 'musou',
+    code: '无双战令 · 10',
+    commander: '老舵手',
+    quote: '海面上有两条白线。那是锚缆，顺着找。',
+    victoryLine: '白鲸沉到了港底。岸上的铁轨却还在震。',
+    defeatLine: '先选好火船的去路。留下弩兵，岸上的敌人会直扑望潮台。',
+  },
+  'level:musou-steel': {
+    levelId: 'level:musou-steel',
+    theme: 'musou',
+    code: '无双战令 · 11',
+    commander: '南站调度员',
+    quote: '三条轨道，听起来却像同一台机器。',
+    victoryLine: '铁轨终于安静下来。南站亮起了通行的绿灯。',
+    defeatLine: '重壳在中路，炮架在东，炉心在西。拆一层，向下一条路转移火力。',
+  },
+
   /* ── 收容章节（2 关） ── */
   'level:containment-01-evac': {
     levelId: 'level:containment-01-evac',

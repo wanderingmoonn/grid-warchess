@@ -656,7 +656,7 @@ export function run() {
 
   test('无双独立成章，零星通关即可逐关开放，沿用旧进度键和原关序', () => {
     const chapter = chapterById('musou')!;
-    const oldIds = ['lone-scout', 'twin-crossings', 'desert-command', 'stone-harbor', 'dragon-vale']
+    const oldIds = ['lone-scout', 'twin-crossings', 'desert-command', 'stone-harbor', 'dragon-vale', 'stonefall', 'lantern', 'eclipse']
       .map((key) => 'level:musou-' + key);
     const ids = sideLevels().filter((l) => l.musou).map((l) => l.id);
     assert.deepEqual(chapter.nodes.map((n) => n.levelId), ids);
