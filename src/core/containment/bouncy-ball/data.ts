@@ -20,7 +20,6 @@
  *   · 可拾取（无深度）：可被拾取。
  */
 import type { ItemDef, UnitTypeDef } from '../../types.ts';
-import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -117,7 +116,7 @@ export const BOUNCY_BALL_ITEM: ItemDef = {
     '（每回合最多 3 次，越跑越快），撞击单位或城市造成速度²的物理伤害。' +
     '相邻的任何单位都能把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。',
   owner: CONTAINMENT_ID,
-  slot: SLOT_ANOMALY,
+  slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
   unitForm: { type: BOUNCY_BALL_UNIT, onRelease: 'unit' },

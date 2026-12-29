@@ -10,7 +10,6 @@
  * 也就是说：除内生损耗外、深度 < 5000 的影响全部被拒（普通攻击/法术/状态/位移/心智/即死都挡）。
  */
 import type { ItemDef } from '../../types.ts';
-import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -35,7 +34,7 @@ export const POWER_ARMOR_ITEM: ItemDef = {
   summary:
     '无效化所有作用到穿戴者身上的影响。',
   owner: CONTAINMENT_ID,
-  slot: SLOT_ANOMALY,
+  slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
   ability: POWER_ARMOR_ABILITY,

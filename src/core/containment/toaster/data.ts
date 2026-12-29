@@ -9,7 +9,6 @@
  *     且单兵 AI 是**随机乱走、不攻击**。
  */
 import type { ItemDef } from '../../types.ts';
-import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 物品 id */
@@ -82,7 +81,7 @@ export const TOASTER_ITEM: ItemDef = {
     `${TOASTER_STACKS_PER_TURN} 层「我是一个烤面包机」（层数 = 剩余回合数）；` +
     `层数超过 ${TOASTER_TURN_LIMIT} 时，这个单位改属「烤面包机」阵营，只会随机乱走、不攻击。`,
   owner: CONTAINMENT_ID,
-  slot: SLOT_ANOMALY,
+  slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
   ability: TOASTER_AURA_ABILITY,

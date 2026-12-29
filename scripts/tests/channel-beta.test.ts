@@ -212,7 +212,9 @@ await checkAsync('首页与开局面板按渠道动态切换肉鸽 2.0、测试�
       42,
       { tab: 'levels' },
     );
-    doc.querySelector<HTMLElement>('.start-nav [data-tab="expansions"]')!.click();
+    // 2026-12-27：扩展配置整页已删，改成从「战役」页点「扩展配置」弹层进（以前是 data-tab="expansions"）
+    doc.querySelector<HTMLElement>('.start-nav [data-tab="battle"]')!.click();
+    doc.querySelector<HTMLElement>('[data-act="configure-packs"]')!.click();
     assert.ok(doc.querySelector('[data-exp="city-works"]'), '测试服应展示城郭与物料');
     assert.ok(doc.querySelector('[data-exp="armor-era7"]'), '测试服应展示装甲时代');
     assert.ok(doc.querySelector('[data-exp="armor-era8"]'), '测试服应展示聚变时代');

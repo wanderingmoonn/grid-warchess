@@ -12,7 +12,6 @@
  * **光环内所有信息深度 >0 且 < 该锚当前深度 的机制被无效化**；深度 0（普通攻击/普通状态……）照常生效。
  */
 import type { ItemDef, UnitTypeDef } from '../../types.ts';
-import { SLOT_ANOMALY } from '../../items.ts';
 import { CONTAINMENT_ID } from '../constants.ts';
 
 /** 归并键（三种形态共用） */
@@ -127,7 +126,7 @@ export const PERSONAL_ANCHOR_ITEM: ItemDef = {
   name: PERSONAL_ANCHOR_NAME,
   summary: `携带后获得一个半径 1 格的光环：光环内所有信息深度大于 0 且小于光环深度（初始 ${ANCHOR_AURA_DEPTH}，可提升）的机制被无效化。`,
   owner: CONTAINMENT_ID,
-  slot: SLOT_ANOMALY,
+  slot: 'anomaly',
   activate: 'passive',
   visible: 'always',
   ability: PERSONAL_ANCHOR_AURA_ABILITY,

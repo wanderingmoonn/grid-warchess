@@ -33,6 +33,8 @@ export const containmentMoves: JointMove[] = [
   { ...ranged('reaper', 'qi', [8.5, -18.0], 0.34, 0.42), scale: 0.28 },
   close('bouncy-ball', 28, 0.42, 0.44, 0.21),
   { ...ranged('gel-lump', 'ball', [6.8, -7.5], 0.4, 0.46), scale: 0.26 },
+  // 异空间「死境之门」衍生物：黑色人影（近身双爪夺心）
+  close('black-figure', 21, 0.5, 0.54, 0.22),
 ];
 
 /** 黑暗动乱扩展（全部 23 个可攻击单位：影系 / 血系 / 骨系 / 诡异系 / 眷属 / 卫系 / 帝系） */
