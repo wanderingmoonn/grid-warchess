@@ -1148,7 +1148,7 @@ function fantasyTraits(u: UnitTypeDef): string {
     parts.push(ref('summon', `召唤 ${what} ${u.summon.every}回合×${u.summon.max}`));
   }
   if (u.ammo) parts.push(ref('ammo', `弹药 ${u.ammo}`));
-  if (u.hero) parts.push(ref('hero', `英雄${u.unlockCost ? ` 解锁 ${u.unlockCost}` : ''}`));
+  if (hasFlag(u, 'hero')) parts.push(ref('hero', `英雄${u.unlockCost ? ` 解锁 ${u.unlockCost}` : ''}`));
   if (u.summonedOnly) parts.push(ref('summoned-only'));
   if (u.decays) parts.push(ref('decay', `自损 ${u.decays}/回合`));
   if (u.splitInto) parts.push(ref('split', `死后分裂 ${FANTASY_NAMES.get(u.splitInto) ?? u.splitInto}`));

@@ -209,11 +209,7 @@ export function describeUnit(
    * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
    * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
    */
-  if (def.hero) {
-    lines.push(
-      `英雄：同方场上限 1 个；首次招募需支付 ${def.unlockCost ?? 0} 金解锁，此后永久开放。`,
-    );
-  }
+  // 2026-12-30 能力化：「英雄」改由能力 summary 出（悬停能力词条可见），解锁金由 valueLabel 现算。
   if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
   if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命。`);
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），

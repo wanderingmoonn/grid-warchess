@@ -1486,6 +1486,8 @@ export interface AbilityHooks {
   navalSurface?: boolean;
   /** 水下单位（2026-12-29 能力化）：有这条能力的单位在水下层占格（以前 `domain:'water' + layer:'underwater'`）。 */
   navalUnderwater?: boolean;
+  /** 英雄（2026-12-30 能力化）：有这条能力的单位是英雄（同方场上限 1 个 + 首次招募解锁金，数值在 `def.unlockCost`）。 */
+  hero?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

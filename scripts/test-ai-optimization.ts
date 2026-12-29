@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { aiMood, aiActiveMood, aiLevelOf, aiNextAction, aiActionKey, aiDebugPlan, flankSplit, foeOutput, savingAllowance, cityThreatUrgency, cityDistanceField, DEFAULT_BUDGET, aiStallGuard, aiProgressFingerprint } from '../src/core/ai.ts';
 import { aiDebugPlan as advancedPlan, aiNextAction as advancedAction } from '../src/core/ai-v3.ts';
 import { combineFire, counterRecruit } from '../src/core/ai-combined-arms.ts';
@@ -222,7 +223,7 @@ for (const breached of [false,true]) test(`A viable retreat delivers development
         budget.recruited++;
         const d=s.unitTypes[a.unitType]!;
         if(d.category==='economy')economy++;
-        if(d.hero)heroes++;
+        if(hasFlag(d, 'hero'))heroes++;
       }
       if(a.type==='UPGRADE') {
         if (abandoned) assert.notEqual(a.cityId,abandoned,`不该升级弃城 ${abandoned}`);
@@ -245,7 +246,7 @@ for (const breached of [false,true]) test(`A viable retreat delivers development
 test('Retreat cannot rely on an obsolete hero or an unavailable city upgrade',()=>{
   const s=arena(); s.players.A.gold=4000; s.cities[0]!.hp=7;
   for (const city of s.cities) city.era=5;
-  for (const def of Object.values(s.unitTypes)) if (def.hero) def.era=1;
+  for (const def of Object.values(s.unitTypes)) if (hasFlag(def, 'hero')) def.era=1;
   unit(s,'A','farmer',3,12);
   for(let i=0;i<3;i++)unit(s,'B','militia',3+i,2,{cost:400,maxHp:100,atk:45});
   assert.equal(aiMood(s).abandonedCityId,null);
@@ -418,7 +419,7 @@ test('换血：编制满了会解散最差的那个，换更好的兵',()=>{
   const s = arena();
   // 把英雄从兵种表里摘掉：英雄的"攒钱"优先级会盖住换血（见 buildPlan 的 savingFor），
   // 这一条要单独量换血本身，别让攒英雄把它挤掉。
-  for(const [id,d] of Object.entries(s.unitTypes)) if(d.hero) delete s.unitTypes[id];
+  for(const [id,d] of Object.entries(s.unitTypes)) if(hasFlag(d, 'hero')) delete s.unitTypes[id];
   s.fog = false; s.current='A'; s.turn=40;
   /*
    * 编制塞满：20 个民兵（火器时代的旧货）+ 6 个农民。
@@ -459,7 +460,7 @@ test('换血：编制满了会解散最差的那个，换更好的兵',()=>{
 });
 test('换血：编制没满时不会去拆自己的兵',()=>{
   const s = arena();
-  for(const [id,d] of Object.entries(s.unitTypes)) if(d.hero) delete s.unitTypes[id];
+  for(const [id,d] of Object.entries(s.unitTypes)) if(hasFlag(d, 'hero')) delete s.unitTypes[id];
   s.fog=false; s.current='A'; s.turn=40;
   for(let i=0;i<10;i++) unit(s,'A','militia',1+(i%3),5+Math.floor(i/3));
   for(const c of s.cities) if(c.owner==='A') c.era=6;
@@ -504,7 +505,7 @@ test('攒钱意向：目标没了就换，不会抱着死目标',()=>{
   const firstGoal = s.aiFocus?.A?.save?.goal;
   assert.ok(firstGoal, '先立一个攒钱意向');
   // 英雄从兵种表里没了（关掉那个包 / 选卡没收录）：这一条必须接得住
-  for(const [id,d] of Object.entries(s.unitTypes)) if(d.hero) delete s.unitTypes[id];
+  for(const [id,d] of Object.entries(s.unitTypes)) if(hasFlag(d, 'hero')) delete s.unitTypes[id];
   s.turn=17;
   const p = aiDebugPlan(s,'A');
   if (firstGoal === 'hero') {

@@ -25,6 +25,7 @@
  * 运行：node --experimental-strip-types scripts/audit-stats.ts
  */
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { isNaval } from '../src/core/naval.ts';
 import { availableExpansions } from '../src/core/expansions.ts';
 import { abilityValue, combatCore } from '../src/core/unit-value.ts';
@@ -81,8 +82,8 @@ const allUnits = Object.values(s.unitTypes).filter((d) => d.category === 'combat
  * 不在 `atk/hp/armor` 里。硬塞进来只会让"技能"那一列被少数极端值带偏。
  * 它们照旧出现在结果里，只是不参与解权重。
  */
-const heroIds = new Set(allUnits.filter((d) => d.hero).map((d) => d.id));
-const all = allUnits.filter((d) => !d.hero);
+const heroIds = new Set(allUnits.filter((d) => hasFlag(d, 'hero')).map((d) => d.id));
+const all = allUnits.filter((d) => !hasFlag(d, 'hero'));
 
 /** 特征：ln(dpr), ln(ehp), ln(rangeT), ln(moveT), ln(visionT), ln(abilityT) */
 const NAMES = ['ln(输出)', 'ln(等效血)', 'ln(射程)', 'ln(移速)', 'ln(视野)', 'ln(技能)', 'ln(时代)', '空中层', '水域'];
@@ -149,7 +150,7 @@ rows.sort((a, b) => b.ratio - a.ratio);
 
 const line = (r: Row): string =>
   `   ${r.d.name.padEnd(9)} ${r.d.id.padEnd(18)} 价 ${String(r.d.cost).padStart(4)} · 模型 ${String(Math.round(r.fair)).padStart(4)} · ` +
-  `比 ${r.ratio.toFixed(2)}${r.d.hero ? '(英雄)' : ''} · 攻 ${String(r.d.atk).padStart(2)} 血 ${String(r.d.maxHp).padStart(3)} 甲 ${String(r.d.armor).padStart(2)} ` +
+  `比 ${r.ratio.toFixed(2)}${hasFlag(r.d, 'hero') ? '(英雄)' : ''} · 攻 ${String(r.d.atk).padStart(2)} 血 ${String(r.d.maxHp).padStart(3)} 甲 ${String(r.d.armor).padStart(2)} ` +
   `移 ${String(r.d.move).padStart(2)} 视 ${String(r.d.vision).padStart(2)} 射 ${String(r.d.range ?? 1).padStart(2)}`;
 
 console.log('\n② 溢价最狠的 15 个（花了冤枉钱）');

@@ -3285,7 +3285,7 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         !!elementOfDef(u) ||
         !!u.summon ||
         !!u.ammo ||
-        !!u.hero ||
+        hasFlag(u, 'hero') ||
         !!u.decays ||
         !!u.splitInto ||
         (Object.keys(weakOfDef(u)).length > 0);
@@ -3297,7 +3297,7 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
 test('英雄包装十二个英雄，外加跟班的召唤物', () => {
   const pack = EXPANSIONS.find((e) => e.id === 'fantasy')!;
   const units = pack.units ?? [];
-  const heroes = units.filter((u) => u.hero === true);
+  const heroes = units.filter((u) => hasFlag(u, 'hero'));
   assert.equal(heroes.length, 12);
   for (const u of heroes) {
     assert.ok((u.unlockCost ?? 0) > 0, `${u.name} 应该有解锁费`);
@@ -3316,7 +3316,7 @@ test('英雄包装十二个英雄，外加跟班的召唤物', () => {
 
 test('英雄血量整体上调一档，造价只跟着挪一点点', () => {
   const heroes = (EXPANSIONS.find((e) => e.id === 'fantasy')!.units ?? []).filter(
-    (u) => u.hero === true,
+    (u) => hasFlag(u, 'hero'),
   );
   // 只卡下限和上限，不锁具体数字：以后微调面板不该让这条测试变红，
   // 但"血被打回原样"和"贵到变成第二道钱墙"这两种退化必须拦住。
@@ -5437,7 +5437,7 @@ test('九头蛇：不再是英雄，强再生是被动', () => {
    */
   const s = fresh({ expansionIds: FANTASY });
   const def = s.unitTypes.hydra!;
-  assert.equal(def.hero ?? false, false, '不再占英雄位');
+  assert.equal(hasFlag(def, 'hero'), false, '不再占英雄位');
   assert.equal(def.skills ?? undefined, undefined, '没有主动技');
   assert.ok((def.abilities ?? []).includes('regenerate-plus'), '强再生还是被动');
 });
@@ -12443,7 +12443,7 @@ test('AI 在指挥官模式下也按含解锁费的价格判断买不买得起',
 test('英雄的唯一性：蛋还没孵出来，也不能再造一只', () => {
   const s = heroPost();
   const def = s.unitTypes['phoenix']!;
-  assert.ok(def.hero && def.era <= 4, '这一条要一个能造的不死鸟');
+  assert.ok(hasFlag(def, 'hero') && def.era <= 4, '这一条要一个能造的不死鸟');
   const city = citiesOf(s, 'A')[0]!;
   // 先造一只，再让它"倒下"留下一枚蛋——规则层的唯一性检查必须把蛋也算进去
   const first = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'phoenix' });

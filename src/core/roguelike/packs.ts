@@ -2,7 +2,7 @@ import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
 import { isNaval } from '../naval.ts';
 import { isExpansionHidden } from '../channel.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../expansions.ts';
-import { abilityById } from '../ability-registry.ts';
+import { abilityById, hasFlag } from '../ability-registry.ts';
 import { CULTIVATOR_IDS } from '../cultivation/identity.ts';
 import { unitPower } from '../unit-value.ts';
 import type { UnitTypeDef } from '../types.ts';
@@ -219,7 +219,7 @@ const UTILITY_MEMO = new Map<string, boolean>();
 export function isUtilityUnitDef(def: UnitTypeDef): boolean {
   const hit = UTILITY_MEMO.get(def.id);
   if (hit !== undefined) return hit;
-  if (def.category !== 'combat' || def.hero || CULTIVATOR_IDS.has(def.id)) {
+  if (def.category !== 'combat' || hasFlag(def, 'hero') || CULTIVATOR_IDS.has(def.id)) {
     UTILITY_MEMO.set(def.id, false);
     return false;
   }
@@ -245,7 +245,7 @@ export function resolveUnitDef(type: string | null | undefined): UnitTypeDef | u
 }
 
 export function isHeroUnit(type: string | null | undefined): boolean {
-  return !!resolveUnitDef(type)?.hero;
+  return hasFlag(resolveUnitDef(type), 'hero');
 }
 
 /** 兵种所属扩展 ID（原版兵返回 null）。 */
@@ -369,7 +369,7 @@ export function expeditionPoolForEra(
   const push = (u: UnitTypeDef) => {
     if (seen.has(u.id) || (u.era ?? 1) !== era) return;
     if (!unitEligibleInPack(u, active)) return;
-    if (opts?.heroesOnly ? !u.hero : !opts?.includeHeroes && u.hero) return;
+    if (opts?.heroesOnly ? !hasFlag(u, 'hero') : !opts?.includeHeroes && hasFlag(u, 'hero')) return;
     seen.add(u.id);
     out.push(u.id);
   };

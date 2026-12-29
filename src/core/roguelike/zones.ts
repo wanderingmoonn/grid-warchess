@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { hasFlag } from '../ability-registry.ts';
 import type { LevelDef } from '../level.ts';
 import { nextRandom } from '../rng.ts';
 import type { Chest, GameState, Unit } from '../types.ts';
@@ -495,15 +496,15 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
   const activePacks = normalizeExpeditionPacks(state.config.expansionIds);
   const { theme } = zoneScenario(zone, seed, activePacks);
   const rawPool = theme.packId ? theme.units : (zone.guards.length ? zone.guards : theme.units);
-  const pool = rawPool.filter(t => state.unitTypes[t]?.category === 'combat' && !state.unitTypes[t]?.hero)
+  const pool = rawPool.filter(t => state.unitTypes[t]?.category === 'combat' && !hasFlag(state.unitTypes[t], 'hero'))
     .sort((a, b) => state.unitTypes[a]!.cost - state.unitTypes[b]!.cost);
   if (!pool.length) return [];
   const rawOuter = outerGuardPool(zone, theme, activePacks, pool)
-    .filter(t => state.unitTypes[t]?.category === 'combat' && !state.unitTypes[t]?.hero)
+    .filter(t => state.unitTypes[t]?.category === 'combat' && !hasFlag(state.unitTypes[t], 'hero'))
     .sort((a, b) => state.unitTypes[a]!.cost - state.unitTypes[b]!.cost);
   const outerPool = rawOuter.length ? rawOuter : pool;
   const heroPool = theme.heroes.filter(t => !!state.unitTypes[t]);
-  const hasEnemyHero = state.units.some(u => u.owner === 'B' && u.hp > 0 && state.unitTypes[u.type]?.hero);
+  const hasEnemyHero = state.units.some(u => u.owner === 'B' && u.hp > 0 && hasFlag(state.unitTypes[u.type], 'hero'));
   const spawned = candidates.slice(0, waveIndex < 3 ? 2 : 3).map(({ p }, idx): Unit & { aiAutonomy: number } => {
     const useHero = waveIndex >= 3 && idx === 0 && !hasEnemyHero && heroPool.length > 0;
     // 波次强度梯度：第 1 波全员上一时代预警轻骑；第 2 波 1 上一时代 + 1 本时代；第 3 波起全员本时代主力。

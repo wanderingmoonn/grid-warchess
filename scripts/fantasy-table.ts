@@ -12,6 +12,7 @@
  * 用法：npm run fantasy:table
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { availableExpansions } from '../src/core/expansions.ts';
 import {
@@ -65,7 +66,7 @@ for (const e of fantasy) {
     if (!d) continue;
     const core = combatCore(d);
     const notes: string[] = [];
-    if (d.hero) notes.push('英雄');
+    if (hasFlag(d, 'hero')) notes.push('英雄');
     if ((d as { summonedOnly?: boolean }).summonedOnly) notes.push('只能召唤');
     if (d.category !== 'combat') notes.push(d.category === 'economy' ? '经济' : d.category === 'builder' ? '工程' : d.category);
     rows.push({

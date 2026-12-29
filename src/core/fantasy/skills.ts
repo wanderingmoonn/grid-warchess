@@ -1,4 +1,5 @@
 import { DIRS } from '../ability-hooks.ts';
+import { hasAbility } from '../abilities.ts';
 import { resistOfDef, weakOfDef } from '../magic-fields.ts';
 import { addCustomPlus, elementMul, magicOf } from './magic.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
@@ -49,7 +50,7 @@ addSkillPart('raise-dead', 'run', (c) => {
       r.turn >= (c.state.round ?? 1) - 1 &&
       !r.revived &&
       !!c.state.unitTypes[r.type] &&
-      c.state.unitTypes[r.type]!.hero !== true,
+      !hasAbility(c.state.unitTypes[r.type], 'hero'),
   );
   if (pool.length === 0) {
     c.result.ok = false;

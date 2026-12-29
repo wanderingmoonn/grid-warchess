@@ -615,7 +615,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -4571,7 +4571,7 @@ export function recruitPriceOf(
   source?: ProduceSource,
 ): { price: ResourceCost; unlockFee: number; total: ResourceCost; gold: number } {
   const price = recruitResCost(s, player, def, source);
-  const needUnlock = def.hero === true && !revivalType(s, player, def.id) && !(s.unlocked?.[player] ?? []).includes(def.id);
+  const needUnlock = hasFlag(def, 'hero') && !revivalType(s, player, def.id) && !(s.unlocked?.[player] ?? []).includes(def.id);
   const unlockFee = needUnlock ? Math.max(0, def.unlockCost ?? 0) : 0;
   const total: ResourceCost = { ...price };
   if (unlockFee > 0) total[GOLD] = (total[GOLD] ?? 0) + unlockFee;
@@ -4598,7 +4598,7 @@ export function productionQuote(s: GameState, player: PlayerId, def: UnitTypeDef
  * 蛋还没孵的时候能再买一只，场上最后站起来两只不死鸟。
  */
 export function heroBlocked(s: GameState, player: PlayerId, def: UnitTypeDef): string | null {
-  if (def.hero !== true) return null;
+  if (!hasFlag(def, 'hero')) return null;
   const sameHero = (type: string): boolean => type === def.id || baseUnitType(type) === def.id;
   if (s.units.some((u) => u.owner === player && u.hp > 0 && sameHero(u.type))) {
     return `${def.name} 是英雄，场上只能有一个`;

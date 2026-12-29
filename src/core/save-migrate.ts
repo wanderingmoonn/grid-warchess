@@ -269,7 +269,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     from: 19,
-    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack / bridges / domain 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement；domain:water 补 naval-surface（水下另补 naval-underwater）',
+    what: '兵种机制能力化（2026-12-29~30）：老存档兵种表的 blocksVision / autoAttack / bridges / domain / hero 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement；domain:water 补 naval-surface（水下另补 naval-underwater）；hero 补 hero',
     run: (s) => {
       migrateLegacyUnitMechanics(s);
       return s;
@@ -294,7 +294,7 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
   if (!types) return;
   for (const def of Object.values(types)) {
     if (!def) continue;
-    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string };
+    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string; hero?: boolean };
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;
     const hasCarryHold = !!legacy.carry?.hold;
@@ -304,7 +304,8 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     const hasPlacement = !!(legacy.adjacent || legacy.buildOn);
     const hasBridge = legacy.bridges === true;
     const hasWaterDomain = legacy.domain === 'water';
-    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge && !hasWaterDomain) continue;
+    const hasHero = legacy.hero === true;
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge && !hasWaterDomain && !hasHero) continue;
     const ab = new Set(def.abilities ?? []);
     if (hasBlocks) ab.add('blocks-vision');
     if (hasAuto) ab.add('reaction-shot');
@@ -314,6 +315,7 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     if (hasProduce) ab.add('camp');
     if (hasPlacement) ab.add('placement');
     if (hasBridge) ab.add('bridge');
+    if (hasHero) ab.add('hero');
     /* 2026-12-29 能力化：原 `domain: 'water'` → naval-surface；带 layer:'underwater' 的（潜艇）加 naval-underwater */
     if (hasWaterDomain) {
       ab.add('naval-surface');
@@ -324,6 +326,7 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     delete (def as unknown as { autoAttack?: boolean }).autoAttack;
     delete (def as unknown as { bridges?: boolean }).bridges;
     delete (def as unknown as { domain?: string }).domain;
+    delete (def as unknown as { hero?: boolean }).hero;
   }
 }
 
@@ -715,6 +718,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'autoAttack',
   'bridges',
   'domain',
+  'hero',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */

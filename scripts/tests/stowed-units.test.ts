@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hasFlag } from '../../src/core/ability-registry.ts';
 import { JSDOM } from 'jsdom';
 import '../../src/core/expansions.ts';
 
@@ -135,7 +136,7 @@ test('英雄进入运输机/货箱/在途火箭/烂柯棋局后均禁止重复�
   }, 103);
   s.players.A.gold = 99999;
   const cityA = s.cities.find((c) => c.owner === 'A')!;
-  const heroDef = Object.values(s.unitTypes).find((d) => d.hero === true && d.category === 'combat' && d.era <= 5)!;
+  const heroDef = Object.values(s.unitTypes).find((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= 5)!;
   assert.ok(heroDef, '应存在可招募的奇想英雄');
 
   s.units = s.units.filter((u) => u.owner !== 'A');

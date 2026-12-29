@@ -78,7 +78,7 @@ function crossing(ctx: FieldContext, ship: Unit, path: Point[], buying: boolean)
     const d = s.unitTypes[u.type];
     return !busy.has(u.id) && !duties.has(u.id) && !u.acted && !u.stranded && !u.cargo?.length &&
       (u.ferryBoostTurn === undefined || u.ferryBoostTurn < recent) &&
-      d.category === 'combat' && d.atk > 0 && !d.hero && d.move > 0 && !crossesWater(d) &&
+      d.category === 'combat' && d.atk > 0 && !hasFlag(d, 'hero') && d.move > 0 && !crossesWater(d) &&
       !isNaval(d) && unitLayer(s, u) === 'ground' && !hasFlag(d, 'amphibious') &&
       !hasFlag(d, 'terrainPhase') && distance(u, ship) <= d.move + 1 &&
       canHold(def, d).ok;

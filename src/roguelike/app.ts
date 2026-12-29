@@ -16,7 +16,7 @@ import {
 import { EXPANSIONS } from '../core/expansions.ts';
 import { expForRank, REALMS, totalHpBonusForRank } from '../core/cultivation/progression.ts';
 import { moveForRank, realmArmorBase, realmAtkBase, realmRangeBase } from '../core/cultivation/stats.ts';
-import { abilityById } from '../core/ability-registry.ts';
+import { abilityById, hasFlag } from '../core/ability-registry.ts';
 import {
   addUnits,
   applyDecision,
@@ -399,7 +399,7 @@ export function armyRow(r: RunState, entry: ArmyEntry): string {
     wound !== undefined && wound < 0.995
       ? `<i class="rg-hurt">伤 ${Math.round(wound * 100)}%</i>`
       : '';
-  const tag = def?.hero ? '<i class="rg-hero">英雄</i>' : '';
+  const tag = hasFlag(def, 'hero') ? '<i class="rg-hero">英雄</i>' : '';
   return `<div class="rg-armyrow">
     <div class="rg-armyhead">
       <span class="n">${escapeHtml(name)}${entry.count > 1 ? ` ×${entry.count}` : ''}</span>

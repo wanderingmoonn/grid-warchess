@@ -24,7 +24,7 @@
 import { UNIT_TYPES } from '../core/config.ts';
 import { isNaval } from '../core/naval.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../core/expansions.ts';
-import { abilityById } from '../core/ability-registry.ts';
+import { abilityById, hasFlag } from '../core/ability-registry.ts';
 import { unitPower } from '../core/unit-value.ts';
 import { CULTIVATOR_IDS } from '../core/cultivation/identity.ts';
 import type { UnitTypeDef } from '../core/types.ts';
@@ -431,7 +431,7 @@ export function isUtilityUnit(id: string): boolean {
   const hit = UTILITY_MEMO.get(id);
   if (hit !== undefined) return hit;
   const def = UNIT_TYPES[id] ?? EXPANSIONS.flatMap((e) => e.units ?? []).find((u) => u.id === id);
-  if (!def || def.category !== 'combat' || CULTIVATOR_IDS.has(id) || def.hero) {
+  if (!def || def.category !== 'combat' || CULTIVATOR_IDS.has(id) || hasFlag(def, 'hero')) {
     UTILITY_MEMO.set(id, false);
     return false;
   }

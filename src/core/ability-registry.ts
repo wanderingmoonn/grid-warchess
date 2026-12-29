@@ -177,11 +177,11 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
-  def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater',
+  def: UnitTypeDef | undefined | null,
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero',
   extra?: string[],
 ): boolean {
-  return hooksFor(def, extra).some((h) => h[flag] === true);
+  return hooksFor(def ?? undefined, extra).some((h) => h[flag] === true);
 }
 
 /** 此单位可免疫的最高负面状态等级（0 = 不免疫） */

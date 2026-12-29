@@ -2683,9 +2683,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 105,
     range: 6,
     vision: 6,
-    hero: true,
+
     unlockCost: 180,
-    abilities: ['forest-walk', 'woodland', 'elf-shot'],
+    abilities: ['hero', 'forest-walk', 'woodland', 'elf-shot'],
     skills: [
       {
         id: 'forest-tide',
@@ -2721,9 +2721,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 120,
     range: 1,
     vision: 3,
-    hero: true,
+
     unlockCost: 80,
-    abilities: ['shield-wall'],
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'war-cry',
@@ -2756,9 +2756,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 101,
     range: 1,
     vision: 4,
-    hero: true,
+
     unlockCost: 150,
-    abilities: ['aura-armor', 'shield-wall'],
+    abilities: ['hero', 'aura-armor', 'shield-wall'],
     skills: [
       {
         id: 'throw-axe',
@@ -2815,11 +2815,11 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicAtk': 10,
       'fantasy-core:element': 'fire'
     },
-    hero: true,
+
     unlockCost: 220,
     flight: true,
     layer: 'air',
-    abilities: ['rebirth'],
+    abilities: ['hero', 'rebirth'],
     skills: [
       {
         id: 'dive',
@@ -2864,13 +2864,13 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 法抗 14 让它不至于被对面一发法师打回原形：至尊法师该是"法师里的法师"，
     // 对轰的时候不能比对面脆。
     splash: 2,
-    hero: true,
+
     unlockCost: 350,
     // 属性不再只是"这一回合上什么状态"，而是四种形态：
     // 火/水继续压状态，自然变成自愈，暗变成纯粹的伤害放大（见 element-mastery）。
     // 「同源护壁」是这次加的：火属性的至尊法师被火打只吃一半——
     // 它自己的属性就是它的护甲，切属性同时在换"怕什么、不怕什么"。
-    abilities: ['element-mastery', 'element-ward'],
+    abilities: ['hero', 'element-mastery', 'element-ward'],
     skills: [
       {
         id: 'shift',
@@ -2904,11 +2904,11 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
     },
-    hero: true,
+
     unlockCost: 250,
     flight: true,
     layer: 'air',
-    abilities: ['heal-aura'],
+    abilities: ['hero', 'heal-aura'],
     skills: [
       {
         id: 'descend',
@@ -2943,9 +2943,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     // 视野 5 → 7：刺客要挑"从哪边绕过去"，看不清两格外的援兵就挑不了
     vision: 7,
-    hero: true,
+
     unlockCost: 180,
-    abilities: ['kill-rush', 'armor-pierce', 'first-strike'],
+    abilities: ['hero', 'kill-rush', 'armor-pierce', 'first-strike'],
     skills: [
       {
         id: 'vanish',
@@ -2983,8 +2983,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 222,
     range: 2,
     vision: 4,
-    hero: true,
+
     unlockCost: 200,
+    abilities: ['hero'],
     traits: {
       'fantasy-core:weak': { fire: 1.5 }
     },
@@ -3070,9 +3071,9 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicRes': 3,
       'fantasy-core:element': 'dark'
     },
-    hero: true,
+
     unlockCost: 160,
-    abilities: ['element-ward'],
+    abilities: ['hero', 'element-ward'],
     skills: [
       {
         id: 'raise-dead',
@@ -3114,9 +3115,9 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicRes': 5,
       'fantasy-core:element': 'light'
     },
-    hero: true,
+
     unlockCost: 220,
-    abilities: ['shield-wall'],
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'holy-banner',
@@ -3169,10 +3170,10 @@ const HERO_UNITS: UnitTypeDef[] = [
     },
     splash: 1,
     splashLine: true,
-    hero: true,
+
     unlockCost: 260,
     requiresPack: 'pack-contemporary',
-    abilities: ['shield-wall'],
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'ascend',
@@ -3221,10 +3222,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 代价是地形护甲对它不再生效——这是空中层本来就有的交易。
     flight: true,
     layer: 'air',
-    hero: true,
+
     // 300 → 350（2026-11-10）：上一轮刚给它加过射程和陨卵的选点自由，
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
     unlockCost: 350,
+    abilities: ['hero'],
     requiresPack: 'pack-contemporary',
     skills: [
       {

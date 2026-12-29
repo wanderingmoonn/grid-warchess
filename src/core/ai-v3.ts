@@ -683,11 +683,11 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     eraCosts.length > 0
       ? clamp01((gold + inc * 5) / Math.max(1, Math.min(...eraCosts)))
       : 0;
-  const heroOwned = my.some((u) => def(u).hero);
+  const heroOwned = my.some((u) => hasFlag(def(u), 'hero'));
   const heroCost = heroOwned
     ? null
     : (Object.values(s.unitTypes)
-        .filter((d) => d.hero && d.category === 'combat' && d.era <= era)
+        .filter((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= era)
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0] ?? null);
   const heroReach = heroCost
     ? clamp01((gold + inc * 6) / Math.max(1, (heroCost.cost ?? 0) + (heroCost.unlockCost ?? 0)))
@@ -868,7 +868,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
   const canCashIn = !!fallback && (
     fallbackCost !== null && canFund({ gold: fallbackCost }) ||
     !heroOwned && Object.values(s.unitTypes).some(d => {
-      if (!d.hero || d.category !== 'combat' || d.era > fallback.era || d.era < fallback.era-1) return false;
+      if (!hasFlag(d, 'hero') || d.category !== 'combat' || d.era > fallback.era || d.era < fallback.era-1) return false;
       const price = recruitResCost(s,me,d);
       const unlock = (s.unlocked?.[me] ?? []).includes(d.id) ? 0 : (d.unlockCost ?? 0);
       return canFund({ ...price, gold: (price.gold ?? 0) + unlock });
@@ -4417,7 +4417,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
     !airLayer(def) &&
     // 英雄和攻城器不吃这条：它们本来就是"单点突破"的工具，跟着队形走反而不会打仗。
     // 实测英雄档从 15 胜 1 负掉到 11 胜 5 负，就是被这条拦住的原因。
-    def.hero !== true &&
+    !hasFlag(def, 'hero') &&
     !(def.abilities ?? []).includes('siege-master') &&
     Number.isFinite(all.lineRef) &&
     before < all.lineRef;
@@ -5025,7 +5025,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   const ab = def.abilities ?? [];
   // 英雄不算攻城器：九头蛇带 siege-master 是因为它砸墙也疼，
   // 但它进阵容是去当主力的，阵容里不给它记"攻城"这一档。
-  if (!def.hero && ab.includes('siege-master')) return 'siege';
+  if (!hasFlag(def, 'hero') && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
   const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
@@ -6795,7 +6795,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
             !r.revived &&
             !!view.unitTypes[r.type] &&
             // 英雄不能被招魂：别让 AI 反复点一个注定被规则拒掉的技能
-            view.unitTypes[r.type]!.hero !== true,
+            !hasFlag(view.unitTypes[r.type], 'hero'),
         );
         if (mine.length === 0) break;
         let best = 0;
@@ -7299,12 +7299,12 @@ function buildPlan(
 
   // 没有英雄时，把"最便宜的那个能用的英雄"当成攒钱目标。
   // 注意 unlockCost 要一起算进去——只算造价会让 AI 到店门口发现差一笔解锁费。
-  const heroOwned = my.some((u) => utype(s, u.type).hero);
+  const heroOwned = my.some((u) => hasFlag(utype(s, u.type), 'hero'));
   const maxEra = myCities.reduce((m, c) => Math.max(m, c.era), 1);
   const heroDef = heroOwned
     ? null
     : Object.values(s.unitTypes)
-        .filter((d) => d.hero && d.category === 'combat' && d.era <= maxEra && myCities.some(c =>
+        .filter((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= maxEra && myCities.some(c =>
           !c.ruined && c.id!==mood.abandonedCityId && c.era>=d.era && c.era<=d.era+1))
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
   const heroCost = heroDef
@@ -8319,7 +8319,7 @@ function recruitCandidate(
     if (plan.savingFor && !plan.urgent && !order && !(ordered && plan.savingFor === 'era')) {
       // 目标本身就是它（攒英雄）：到店就买，别被自己的冻结额度挡住
       const isTarget =
-        (plan.savingFor === 'hero' && d.hero) ||
+        (plan.savingFor === 'hero' && hasFlag(d, 'hero')) ||
         (plan.savingFor === 'unit' && plan.targetUnitId === d.id);
       // 回本 ≤8 回合的经济单位不冻结：它是"以后每回合多几金"，停了等于
       // 把攒钱速度砍掉一半。工匠（现在一个都没有时）同理，第一座磨坊/粮仓
@@ -8485,7 +8485,7 @@ function recruitCandidate(
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
       // 原来是"钱够就 +14"，等于第一座城一升级就把钱砸在英雄上，
       // 后面没钱出兵，英雄一个人守空城。英雄是"带兵打"的，不是"替兵打"的。
-      if (d.hero) {
+      if (hasFlag(d, 'hero')) {
         if (plan.savingFor === 'hero' && gold >= price + unlockFee) {
           // 计划已经为它攒了好几回合，到店就买。120 分足以压过任何兵种，
           // 但不至于让它在"钱还不够"的时候被选中（上面已经 continue 掉了）。
@@ -8974,7 +8974,7 @@ export function planOrders(s: GameState, player: PlayerId = s.current): string[]
     // 只扣兵价的话，投影里的余额会比真局面多出那笔解锁费，
     // 后面几格排进去的兵到执行时其实买不起。
     payRes(proj.players[player], recruitPriceOf(proj, player, def).total);
-    if (def.hero === true) {
+    if (hasFlag(def, 'hero')) {
       const paid = (proj.unlocked ??= {});
       const mine = (paid[player] ??= []);
       if (!mine.includes(def.id)) mine.push(def.id);

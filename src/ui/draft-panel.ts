@@ -15,7 +15,7 @@ import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
-import { abilityById } from '../core/ability-registry.ts';
+import { abilityById, hasFlag } from '../core/ability-registry.ts';
 import { airLayer, underwaterLayer } from '../core/rules.ts';
 import { EXPANSIONS, unitSourceIdOf, unitSourceOf } from '../core/expansions.ts';
 import { resourceName } from '../core/resources.ts';
@@ -350,7 +350,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
     `<span class="dp-tag">${eraDef(def.era).name}</span>`,
     `<span class="dp-tag">${CATEGORY_LABEL[def.category] ?? def.category}</span>`,
   ];
-  if (def.hero) tags.push('<span class="dp-tag is-hero">英雄</span>');
+  if (hasFlag(def, 'hero')) tags.push('<span class="dp-tag is-hero">英雄</span>');
   if (isNaval(def) && DOMAIN_LABEL['water']) tags.push(`<span class="dp-tag">${DOMAIN_LABEL['water']}</span>`);
   /*
    * 空中层只有一种标签。
@@ -385,7 +385,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   for (const [id, n] of Object.entries(def.costRes ?? {})) {
     if (typeof n === 'number' && n > 0) costBits.push(`${n} ${resourceName(id as ResourceId)}`);
   }
-  if (def.hero && def.unlockCost) costBits.push(`解锁 ${def.unlockCost} 金`);
+  if (hasFlag(def, 'hero') && def.unlockCost) costBits.push(`解锁 ${def.unlockCost} 金`);
 
   return `<article class="draft-pick">
     <header class="dp-head">

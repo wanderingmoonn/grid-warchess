@@ -7,6 +7,7 @@
 
 import { openingObjective } from './core/level-objective.ts';
 import { isNaval } from './core/naval.ts';
+import { hasFlag } from './core/ability-registry.ts';
 import { installBetaStorageIsolation } from './core/beta-storage.ts';
 import { isBetaChannel } from './core/channel.ts';
 import { notifyBetaDevtools, registerMainBetaBridge } from './ui/beta-devtools-bridge.ts';
@@ -10180,7 +10181,7 @@ function slotCost(unitId: string, paid?: Set<string>): number {
   const def = state.unitTypes[unitId];
   if (!def) return 0;
   const quote = recruitPriceOf(state, commanderSeat(), def);
-  if (!def.hero || !paid) return quote.gold;
+  if (!hasFlag(def, 'hero') || !paid) return quote.gold;
   if (paid.has(def.id)) return Math.max(0, quote.gold - quote.unlockFee);
   paid.add(def.id);
   return quote.gold;
