@@ -250,7 +250,7 @@ function criticalHull(ctx: FieldContext, u: Unit, price: number, delayed: boolea
 type Aid = { at: Point; count: number; score: number };
 function support(
   ctx: FieldContext, ship: Unit, path: Point[], fleet: Unit[], buying: boolean,
-  priority?: (u: Unit) => boolean,
+  eligible?: (u: Unit) => boolean, priority?: (u: Unit) => boolean,
 ): Aid | undefined {
   const { s, map } = ctx;
   const repair = ship.type === 'nv_repair_ship';
@@ -258,10 +258,12 @@ function support(
   let best: Aid | undefined;
   for (const at of path) {
     const moved = { ...ship, x: at.x, y: at.y };
-    if (map.exposure(moved).damage > 0) continue;
+    // 先确认支援舰能安全停在邻格，再为真正能接上的主舰比较航程和射界。
+    const nearby = fleet.filter(ally => distBetweenUnits(s, moved, ally) === 1);
+    if (!nearby.length || map.exposure(moved).damage > 0) continue;
     let count = 0, value = 0, urgent = false;
-    for (const ally of fleet) {
-      if (distBetweenUnits(s, moved, ally) !== 1) continue;
+    for (const ally of nearby) {
+      if (eligible && !eligible(ally)) continue;
       const gain = repair ? Math.min(3, s.unitTypes[ally.type].maxHp - ally.hp) : 1;
       if (gain <= 0) continue;
       count++;
@@ -386,9 +388,11 @@ export function navalDuties(ctx: FieldContext) {
         ship.type === 'nv_battleship' ? 'bombard' : 'patrol');
       if (line) duties.set(ship.id, line.steps ? sail(ctx, ship, line, 142) : { firing: !map.exposure(ship).lethal });
     } else if (!ship.moved) {
-      const group = ship.type === 'nv_repair_ship' ? damaged : fleet.filter(u =>
-        !u.moved && distBetweenUnits(s, ship, u) <= 3 * speed + 1 && gainsTurn(u));
-      const aid = group.length ? support(ctx, ship, chart(s, ship, 3 * speed), group, false) : undefined;
+      const repair = ship.type === 'nv_repair_ship';
+      const group = (repair ? damaged : fleet).filter(u =>
+        (repair || !u.moved) && distBetweenUnits(s, ship, u) <= 3 * speed + 1);
+      const aid = group.length ? support(ctx, ship, chart(s, ship, 3 * speed), group, false,
+        repair ? undefined : gainsTurn) : undefined;
       // 维修看本轮最终落点，补给则要赶在主力移动之前就位。
       if (aid) duties.set(ship.id, sail(ctx, ship, aid.at, ship.type === 'nv_repair_ship' ? 18 : 210));
       else if (!map.exposure(ship).damage) duties.set(ship.id, {});
@@ -413,17 +417,20 @@ export function navalDuties(ctx: FieldContext) {
           // 伤舰能立即出港参战时，先让它选炮位，不能为即将空出的泊位买维修舰。
           const group = (repair ? damaged : fleet).filter(u => !busy.has(u.id) && !u.cargo?.length &&
             distBetweenUnits(s, ship, u) <= d.move + 1 &&
-            (repair ? !map.exposure(u).damage && (u.moved || holding(u)) : (u.moved || !u.acted) && gainsTurn(u)));
+            (repair || u.moved || !u.acted));
           if (!group.length) continue;
+          const eligible = repair
+            ? (u: Unit) => !map.exposure(u).damage && (u.moved || holding(u))
+            : gainsTurn;
           const priority = (u: Unit) => {
             if (repair) return criticalHull(ctx, u, d.cost, false);
             const shot = extra(u);
             return !u.moved && s.unitTypes[u.type].cost >= d.cost && !!shot?.decisive && distance(shot.at, ship) > 0;
           };
           // 新船当轮不能移动。远处单舰必须能稳守炮位等到维修，补给则只预判已停泊编队。
-          const now = support(ctx, ship, path.slice(0, 1), group, true, priority);
+          const now = support(ctx, ship, path.slice(0, 1), group, true, eligible, priority);
           const aid = now ?? support(ctx, ship, path.slice(1),
-            repair ? group : group.filter(u => u.moved), true,
+            repair ? group : group.filter(u => u.moved), true, eligible,
             repair ? u => holding(u) && criticalHull(ctx, u, d.cost, true) : undefined);
           if (aid) score = 65 + Math.min(aid.score + (repair && aid.count === 1 ? 10 : 0), 30);
         } else {
