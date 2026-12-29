@@ -138,6 +138,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 56,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 98, forest: 54, city: 36, plain: 24 },
   },
   {
@@ -153,6 +154,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 50,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 94, city: 62, forest: 36, hill: 28 },
   },
 
@@ -328,6 +330,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 72,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 145, forest: 80, city: 56, plain: 38 },
   },
   {
@@ -343,6 +346,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 64,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 140, city: 92, forest: 54, hill: 44 },
   },
 

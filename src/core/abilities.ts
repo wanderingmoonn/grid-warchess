@@ -387,6 +387,19 @@ export const CORE_ABILITIES: AbilityDef[] = [
     },
     hooks: { carryDeck: true },
   },
+  /*
+   * 地形产金（2026-12-29 兵种机制能力化 · 剩余字段第 2 项）：
+   * 以前是兵种表上的 `incomeByTerrain: {...}` 字段，原版 10 个（5 经济 + 5 建筑）+ 扩展 15 个在用。
+   * 「有这条能力」= 这个兵按所站地形产金（`hooks.terrainIncome`）；数值表仍留在
+   * `def.incomeByTerrain`（能力参数）——`info.ts` 的说明句改由能力 summary 出。
+   */
+  {
+    id: 'terrain-income',
+    name: '地形产金',
+    summary: '按所站地形产出金币；站在相邻水域时额外加金（战役2.0 临水翻倍）。',
+    group: 'support',
+    hooks: { terrainIncome: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

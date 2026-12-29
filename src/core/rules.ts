@@ -18,7 +18,7 @@
  * （见 ability-hooks.ts 的说明）。以前这一层是一长串 `if (hasAbility(def,'xxx'))`，
  * 于是每加一个扩展兵种都要改这个文件，rules.ts 慢慢变成了一张兵种清单。
  */
-import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
+import { campaignEconomyGold, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
 import { CITY_DIVERSION, mineGold, type MineSite } from './campaign-mines.ts';
 import {
   ARMOR_STAGE,
@@ -612,7 +612,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -6844,8 +6844,10 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
     } else if (def.yield) {
       for (const [id, n] of Object.entries(def.yield)) add(id, n);
     }
-    // 金币沿用老的两条：写了表就按表（站错地方就是 0），没写表才用固定值
-    if (def.incomeByTerrain) add(GOLD, def.incomeByTerrain[surfaceTerrain(tile)] ?? 0);
+    // 金币沿用老的两条：写了表就按表（站错地方就是 0），没写表才用固定值。
+    // 2026-12-29 能力化：地形产金表要走 `terrain-income` 能力（没挂能力 = 不产金）。
+    const terrainIncome = terrainIncomeOf(def);
+    if (terrainIncome) add(GOLD, terrainIncome[surfaceTerrain(tile)] ?? 0);
     else add(GOLD, def.income);
   } else if (def.yield) {
     for (const [id, n] of Object.entries(def.yield)) add(id, n);

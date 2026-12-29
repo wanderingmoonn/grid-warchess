@@ -434,6 +434,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
      *   · **沙丘**：干沙 → 全场最低，只比"不能站"好一点。
      * 值与同单位相邻档保持比例（谷地≈平原×1.15、台地≈丘陵×0.8、沼泽≈平原×0.25、沙丘≈平原×0.1）。
      */
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 7, forest: 3, hill: 4, city: 0, plateau: 3, valley: 9, marsh: 2, dune: 1 },
   },
   herder: {
@@ -449,6 +450,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 18,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 8, plain: 4, forest: 2, city: 0, plateau: 10, valley: 6, marsh: 3, dune: 2 },
   },
   laborer: {
@@ -497,6 +499,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 24,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 8, hill: 5, forest: 4, city: 0, plateau: 4, valley: 9, marsh: 2, dune: 1 },
   },
 
@@ -591,7 +594,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
      * 进森林还要付整步——"在自家林地挪一格等于走两格"，这个手感是错的。
      * 穿上林之后森林不再减速，它就真的成了"林子里的搬运工"。
      */
-    abilities: ['forest-walk'],
+    abilities: ['forest-walk', 'terrain-income'],
     incomeByTerrain: { forest: 12, hill: 5, plain: 3, city: 0, plateau: 2, valley: 4, marsh: 2, dune: 1 },
   },
   miller: {
@@ -643,6 +646,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 28,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 13, forest: 8, hill: 6, city: 4, plateau: 3, valley: 14, marsh: 6, dune: 1 },
   },
 
@@ -780,6 +784,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 24,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 20, forest: 12, hill: 8, city: 6, plateau: 9, valley: 24, marsh: 4, dune: 2 },
   },
   engineer: {
@@ -831,6 +836,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     vision: 3,
     // 城市 20 → 30（2026-11-01）：火器档唯一"城里赚钱"的建筑。
     // 180 局里它几乎没被造过——20/回合撑不起 180 金造价 + 36 点工期。
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 30, plain: 10, hill: 6, forest: 6, plateau: 7, valley: 8, marsh: 3, dune: 2 },
   },
 
@@ -951,6 +957,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 3,
     // 城市 30 → 40（2026-11-01）：和工厂同一条理由，4 代这一档更依赖它回本
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 40, plain: 14, hill: 9, forest: 9, plateau: 10, valley: 11, marsh: 4, dune: 3 },
   },
 
@@ -1035,6 +1042,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 30,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 48, city: 32, forest: 19, hill: 16, plateau: 20, valley: 56, marsh: 8, dune: 4 },
   },
   crew: {
@@ -1085,6 +1093,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 60,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 34, city: 22, forest: 14, hill: 14, plateau: 15, valley: 26, marsh: 6, dune: 5 },
   },
 

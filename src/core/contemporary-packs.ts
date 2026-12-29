@@ -214,6 +214,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 32,
     range: 2,
     vision: 4,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 62, city: 42, forest: 24, hill: 21 },
   },
   {
@@ -273,6 +274,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 64,
     range: 2,
     vision: 4,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 72, plain: 68, valley: 50, plateau: 34, forest: 32, hill: 32 },
   },
   {
@@ -544,6 +546,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 68, city: 44, forest: 27, hill: 24 },
   },
   {

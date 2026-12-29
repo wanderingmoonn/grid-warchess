@@ -269,7 +269,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     from: 19,
-    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck 能力',
+    what: '兵种机制能力化（2026-12-29）：老存档兵种表的 blocksVision / autoAttack 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck 能力；incomeByTerrain 补 terrain-income 能力',
     run: (s) => {
       migrateLegacyUnitMechanics(s);
       return s;
@@ -294,17 +294,19 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
   if (!types) return;
   for (const def of Object.values(types)) {
     if (!def) continue;
-    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown } };
+    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown };
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;
     const hasCarryHold = !!legacy.carry?.hold;
     const hasCarryDeck = !!legacy.carry?.deck;
-    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck) continue;
+    const hasTerrainIncome = !!legacy.incomeByTerrain;
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome) continue;
     const ab = new Set(def.abilities ?? []);
     if (hasBlocks) ab.add('blocks-vision');
     if (hasAuto) ab.add('reaction-shot');
     if (hasCarryHold) ab.add('carry-hold');
     if (hasCarryDeck) ab.add('carry-deck');
+    if (hasTerrainIncome) ab.add('terrain-income');
     def.abilities = [...ab];
     delete (def as unknown as { blocksVision?: boolean }).blocksVision;
     delete (def as unknown as { autoAttack?: boolean }).autoAttack;

@@ -1474,6 +1474,8 @@ export interface AbilityHooks {
   carryHold?: boolean;
   /** 甲板（同上）：有这条能力的单位带 `carry.deck`——能停舰载机。 */
   carryDeck?: boolean;
+  /** 地形产金（2026-12-29 能力化）：有这条能力的单位按所站地形产金（数值在 `def.incomeByTerrain`）。 */
+  terrainIncome?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

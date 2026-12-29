@@ -6,7 +6,7 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
+import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { hasFlag } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
@@ -310,10 +310,11 @@ export function describeUnit(
         .join(' ');
       if (items) lines.push(`基础产出（未计扩展加成）：${items}`);
     }
-    if (def.incomeByTerrain) {
-      const parts = (Object.keys(def.incomeByTerrain) as Terrain[])
+    const terrainIncome = terrainIncomeOf(def);
+    if (terrainIncome) {
+      const parts = (Object.keys(terrainIncome) as Terrain[])
         .map((t) => {
-          const v = campaignEconomyGold(s.config, def, def.incomeByTerrain?.[t] ?? 0);
+          const v = campaignEconomyGold(s.config, def, terrainIncome[t] ?? 0);
           return `${TERRAIN_INFO[t].name} +${v}`;
         })
         .join(' · ');
@@ -399,7 +400,7 @@ export function describeTerrain(t: Terrain, s?: GameState): string[] {
 export function currentIncomeText(s: GameState, typeId: string): string {
   const def = s.unitTypes[typeId];
   if (!def) return '';
-  const table = def.incomeByTerrain;
+  const table = terrainIncomeOf(def);
   if (!table) return '';
   const best = (Object.keys(table) as Terrain[]).sort(
     (a, b) => (table[b] ?? 0) - (table[a] ?? 0),
@@ -410,7 +411,7 @@ export function currentIncomeText(s: GameState, typeId: string): string {
 
 /** 单位是不是"经济型"，UI 用来决定显不显示产出说明 */
 export function isEarner(def: UnitTypeDef): boolean {
-  return !!def.incomeByTerrain || typeof def.income === 'number';
+  return hasTerrainIncome(def) || typeof def.income === 'number';
 }
 
 /* ------------------------------------------------------------------ */

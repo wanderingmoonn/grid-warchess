@@ -23,7 +23,10 @@
 | **3. 试点 B · 反应射击** | `autoAttack` 改能力：10 个兵在用、35 处引用（规则/AI/面板/编辑器/关卡数据），说明区现在手写一句「反应射击与手动攻击共用目标规则和次数…」要删掉、改由能力 `summary` 出 | 同上 + 说明区不再有那句手写文字；老测试全绿 | ✅ **完成**（2026-12-29：能力 `reaction-shot`（`hooks.reactionShot`）+ `FlagName`/`grantsFlags`/`hasFlag` 清单补 `reactionShot`；rules.ts 5 处、ai.ts/ai-v3.ts/ai-tactics.ts 13 处、panel.ts 3 处、info.ts 1 处、build-manual.ts 1 处全部改查 `hasFlag(..., 'reactionShot')`；兵种表 10 个（5 炮塔 + 5 军营）+ 扩展 9 个（era 5 / contemporary 3 / cultivation 1）+ 关卡 2 个 + `__city__` 伪装对象改挂能力；`UnitTypeDef.autoAttack` 字段删除；编辑器 `autoAttack` 复选框删掉（改从能力池勾「反应射击」）；`info.ts` 手写说明句删掉、只留「基础射程 N 格」；规则书重新生成（能力 226 条）；test-rules 4 处、chapter/field-motion 测试改守能力写法；tsc 绿、test:rules 2093/0、test:ui 530/0、chapter 73/0、field-motion 全过、vision-los 27/0。**顺带**：试点 A 能力名从「挡视野」改「视野遮挡」（用户 2026-12-29 定）） |
 | **4. 试点验收 → 定类型** | 两步试点跑完停下来给用户看：① 怎么改的（一个字段 → 一条能力的完整样子）；② 面板/规则书/说明区/测试四处变成什么样；然后定「机制字段 → 能力」的通用写法（钩子接哪、说明谁出、`valueLabel` 要不要用） | 用户确认这个写法，后面每批照它做 | 未完成 |
 | **5a. 本体 · carry（货舱/甲板）** | 拆两条能力 `carry-hold`（货舱）/ `carry-deck`（甲板），`hooks.carryHold`/`carryDeck` + 三处清单；`carry.ts` 的 `carryOf` 改成用纯函数 `hasAbility`（不引 ability-registry，避免循环）；原版 1（渡船）+ 扩展 19 + 无双 `musou_ferry` 共 20 个兵种挂能力；`valueLabel` 现算「上限 2」「3 机位 · 起降半径 2 格」并在面板词条悬停拼上；`info.ts` 那两段手写「货舱：…」「甲板：…」删掉；`def.carry` 数据保留（数值参数） | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 228 条能力（+2）；渡船说明区不再有手写货舱句、能力词条有「货舱（上限 2）」 | ✅ **完成**（2026-12-29） |
-| **5b. 本体 · incomeByTerrain（地形产金）** | 按 §四·二 顺序第 2 项 | 同 5a | 未完成 |
+| **5b. 本体 · incomeByTerrain（地形产金）** | 能力 `terrain-income`（`hooks.terrainIncome`）+ 三处清单补 `terrainIncome`；数值表仍留 `def.incomeByTerrain`；`campaign-economy.ts` 新增 `terrainIncomeOf` / `hasTerrainIncome`（走能力）；`rules.ts` 产金、`info.ts` 说明与 `isEarner` 改走 helper；25 个兵种挂能力（原版 10：经济 5 + 建筑 5；扩展 15：装甲 4、城郭 4、当代 3、时代军备 3、海军 1）；v20 存档迁移补 `incomeByTerrain → terrain-income` | 同 5a | ✅ **完成**（2026-12-29） |
+| **5c. 本体 · produce + adjacent + buildOn（军营/选址）** | 按 §四·二 顺序第 3 项 | 同上 | 未完成 |
+| **5d. 本体 · bridges（架桥）** | 按 §四·二 顺序第 4 项（60 处引用） | 同上 | 未完成 |
+| **5e. 本体 · domain（水军）** | 放最后做（139 处引用） | 同上 | 未完成 |
 | **6. 奇想** | 奇想包的机制字段 + 手写说明迁到能力（魔法攻击/抗性/属性/弱点/抗性/弹药/召唤/属性切换等，见 §六 待清点） | 同第 5 步 | 未完成 |
 | **7. 海军 / 空军** | 同上 | 同第 5 步 | 未完成 |
 | **8. 修真** | 同上（修真本来就已经能力化了一部分：真元/法术等走能力，要查还有哪些写死） | 同第 5 步 | 未完成 |

@@ -409,7 +409,7 @@ export interface StatusDef {
    * 读的地方仍然只有 `hasFlagOn` 一处：它先问兵种表和能力，
    * 再问身上有没有状态在贡献这个标记。
    */
-  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck'>;
+  grantsFlags?: ReadonlyArray<'immuneSplash' | 'noCounter' | 'passThrough' | 'crossesWater' | 'airLayer' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome'>;
 
   /**
    * **状态级的扩展沙盒**——和 `UnitTypeDef.traits` / `TerrainDef.traits` /

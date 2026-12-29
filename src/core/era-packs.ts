@@ -1132,6 +1132,7 @@ const GUNPOWDER: UnitTypeDef[] = [
      * docs/ANALYSIS-QUARTERMASTER-2026-11-11.md；复现用
      * `npm run probe:econ-payback`（支持 --qm 试算，不改表）。
      */
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 16, plain: 9, hill: 5, forest: 4 },
   },
   {
@@ -1377,6 +1378,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 55,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 34, plain: 16, hill: 10, forest: 8 },
   },
   {
@@ -1553,6 +1555,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 56, plain: 34, hill: 19, forest: 17 },
   },
   {
