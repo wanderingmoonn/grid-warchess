@@ -27,8 +27,9 @@
 | **5c. 本体 · produce + adjacent + buildOn（军营/选址）** | 能力 `camp`「军营」（`hooks.camp`）+ `placement`「选址要求」（`hooks.placement`）；三处清单补 camp/placement；`produceOf` 改查 `hasAbility(def,'camp')`；`adjacentRequirementOf` 与 rules 建造校验的 buildOn 判定改查 `hasFlag(def,'placement')`；数值仍在 `def.produce` / `def.adjacent` / `def.buildOn`；原版 5 军营挂 camp+placement、3 桥挂 placement、扩展 27 个挂 placement；`info.ts` 删「军营类：…」手写句；v20 迁移补 produce→camp、adjacent/buildOn→placement；老迁移 `rewriteOneUnitType` 翻译后也挂能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 232 条能力；手验 `isProducer(camp)=true`、去掉 camp 能力后 isProducer=false | ✅ **完成**（2026-12-29） |
 | **5d. 本体 · bridges（架桥）** | 能力 `bridge`「架桥」（`hooks.bridge`）+ 三处清单补 bridge；`bridges.ts` 加 `isBridgeDef(def)`（走 `hasAbility(def,'bridge')`）；66 处 `.bridges` 引用全部改 `isBridgeDef(...)`（rules 14、ai 10、ai-v3 11、bridges 6、main 4、其余 21 处 + scripts 7 处）；3 个桥兵种 `bridges:true` → `abilities:['bridge','placement']`；删 `UnitTypeDef.bridges` 字段；`info.ts` 删「架于…」手写句；v20 迁移补 bridges→bridge + `MIGRATED_FIELDS` 登记 bridges | 同上 + 桥测试改守能力写法 | ✅ **完成**（2026-12-29） |
 | **5e. 本体 · domain（水军）** | 水军拆两条能力：`naval-surface`「水面单位」+ `naval-underwater`「水下单位」（潜艇：4 个潜艇两条都挂；水面船 46 个只挂 naval-surface）。新增 `core/naval.ts` 的 `isNaval` / `isNavalSurface` / `isNavalUnderwater`（走 `hasAbility`）；125+ 处 `domain === 'water'` 判断统一改 `isNaval`（含 scripts / 测试 / 关卡数据）；50 个水军兵种 `domain:'water'` → `abilities` 挂能力；删 `UnitTypeDef.domain` 字段；`seasons/climate.ts` 的 `isNaval` 重导 `core/naval.ts`；v20 迁移补 `domain:water → naval-surface`（layer underwater 另补 naval-underwater）+ `MIGRATED_FIELDS` 登记 domain；`refreshStockUnitRules` 旧船能力列表补 naval | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 234 条能力（+2）；手验 isNaval 对船/潜艇/民兵 | ✅ **完成**（2026-12-29） |
-| **6. 奇想** | 奇想包的机制字段 + 手写说明迁到能力（魔法攻击/抗性/属性/弱点/抗性/弹药/召唤/属性切换等，见 §六 待清点） | 同第 5 步 | 未完成 |
+| **6. 奇想** | 84 兵 / 15 字段清点见 §六·一；按 §六·二 顺序做：`hero`+`unlockCost` → `summon` → `hatch` → `splitInto`/`mergeInto` → `obstacle` → `decays` → `ammo`。**不做**：`summonedOnly`（用户 2026-12-30 定）、`skills`（技能按钮已有）、`flight`+`layer`（放后面和海军/空军一起）、`traits` 魔法属性（数值直读）。**先等用户说开工再动** | 同第 5 步 | 未完成（**计划已定，未开工**） |
 | **7. 海军 / 空军** | 同上 | 同第 5 步 | 未完成 |
+| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）；和海军/空军那批一起做（用户 2026-12-30 定：不混进奇想） | 同第 5 步 | 未完成 |
 | **8. 修真** | 同上（修真本来就已经能力化了一部分：真元/法术等走能力，要查还有哪些写死） | 同第 5 步 | 未完成 |
 | **9. 黑暗动乱** | 同上 | 同第 5 步 | 未完成 |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
@@ -247,7 +248,7 @@
 
 | 批次 | 范围 | 状态 |
 |---|---|---|
-| 奇想 | 见 §六·一 清点（2026-12-30） | 清点完成、**待用户拍板** |
+| 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
 | 海军 / 空军 | 船、舰、飞机、航母等（待清点） | 未开始 |
 | 修真 | 真元/法术/丹药（部分已能力化，待查剩余） | 未开始 |
 | 黑暗动乱 | 待清点 | 未开始 |
@@ -267,9 +268,9 @@
 | 字段 | 干什么 | 奇想用量 | 全仓用量 | 引用点 | 说明区手写句 |
 |---|---|---|---|---|---|
 | `hero` | 英雄：同方场上限 1 个、首次招募要付解锁金 | 12 | 12 | **52** | `info.ts:214` |
-| `unlockCost` | 英雄解锁金 | 12 | 12 | 1 | 同上 |
+| `unlockCost` | 英雄解锁金（和 `hero` 合成一条能力） | 12 | 12 | 1 | 同上 |
 | `skills` | 英雄天赋技能（技能数组：如 `forest-tide`） | 13 | 36 | 走 `skillsOf` | 面板技能按钮（不手写） |
-| `summonedOnly` | 只能靠召唤登场，不能城市生产 | 10 | 70 | **43** | `info.ts:217` |
+| `summonedOnly` | 只能靠召唤登场，不能城市生产 | 10 | 70 | **43** | `info.ts:217` —— **不做成能力**（2026-12-30 用户定） |
 | `summon` | 召唤：每 N 回合在相邻空格召 1 个（魔/骨/幻影） | 5（全部挂了 `summoner` 能力） | 5 | 18 | `info.ts:186-192` |
 | `splitInto` | 阵亡分裂目标（挂了 `split` 能力） | 2 | 2 | 1 | `split` 能力已出 |
 | `mergeInto` | 合成目标（大史莱姆→牢大） | 1 | 1 | 2 | 无 |
@@ -302,36 +303,35 @@
 - `traits` 里的纯数字属性（魔攻/魔抗/属性/弱点/抗性）——**是数据，不是开关**（同 `incomeByTerrain` 的处理：数值留在数据里，加一条能力只是给玩家看）。
 - `burst` / `splash` / `splashLine`（数值/基础属性，用户定：不迁）。
 
-### 六·二、修改方案（草案，先看方案、不动手）
+### 六·二、修改方案（2026-12-30 拍板，见 §六·三 决定记录）
 
 **按「收益 ÷ 复杂度」排：**
 
 | 顺序 | 字段 | 能力 id（草案） | name（草案） | summary（草案） | 挂哪些兵 |
 |---|---|---|---|---|---|
-| 1 | `summonedOnly` | `summon-only` | 仅可召唤 | 「不能在城市生产，只能通过召唤登场。」 | 10 个奇想兵（+全仓 70 个待议） |
-| 2 | `hero` + `unlockCost` | `hero` | 英雄 | 「同方场上限 1 个；首次招募需支付 N 金解锁，此后永久开放。」（`valueLabel` 现算 N） | 12 个英雄 |
-| 3 | `summon` | `summoner`（**已存在**） | 召唤 | 现在的 `summoner` 能力已有；`info.ts` 那句可删（能力 summary 已出） | 5 个（全已挂） |
-| 4 | `hatch` | `hatch` | 孵化 | 「经过 N 回合孵化成 X。」 | 1（魔龙卵） |
-| 5 | `splitInto` / `mergeInto` | `split`（**已存在**）/ `merge` | 分裂 / 合成 | `split` 能力已有；`mergeInto` 新建「合成」 | 2 + 1 |
-| 6 | `obstacle` | `obstacle` | 阻挡 | 「自己人也无法通过。」 | 12（土墙 + era-arms 10 + 1） |
-| 7 | `decays` | `decays` | 自损 | 「每回合自损 N 点生命。」 | 1（土墙） |
-| 8 | `ammo` | `ammo` | 弹药 | 「弹药 N 发，耗尽后魔法段归零、射程降为 1。」 | 1（炼金术士） |
-| 9 | `skills` | 待定（英雄天赋技能是「技能」不是「能力」） | — | — | 13 |
+| 1 | `hero` + `unlockCost` | `hero` | 英雄 | 「同方场上限 1 个；首次招募需支付 N 金解锁，此后永久开放。」（`valueLabel` 现算 N） | 12 个英雄 |
+| 2 | `summon` | `summoner`（**已存在**） | 召唤 | 现在的 `summoner` 能力已有；`info.ts` 那句可删（能力 summary 已出） | 5 个（全已挂） |
+| 3 | `hatch` | `hatch` | 孵化 | 「经过 N 回合孵化成 X。」 | 1（魔龙卵） |
+| 4 | `splitInto` / `mergeInto` | `split`（**已存在**）/ `merge` | 分裂 / 合成 | `split` 能力已有；`mergeInto` 新建「合成」 | 2 + 1 |
+| 5 | `obstacle` | `obstacle` | 阻挡 | 「自己人也无法通过。」 | 12（土墙 + era-arms 10 + 1） |
+| 6 | `decays` | `decays` | 自损 | 「每回合自损 N 点生命。」 | 1（土墙） |
+| 7 | `ammo` | `ammo` | 弹药 | 「弹药 N 发，耗尽后魔法段归零、射程降为 1。」 | 1（炼金术士） |
 
-**说明区口径**（按 §五）：`info.ts` 里 `summonedOnly` / `hero` / `decays` / `summon` / `ammo` 这几句手写句删掉，
-改由能力 `summary` 出（`valueLabel` 现算数字）。`skills` 是面板技能按钮带的，不手写。
+**不做成能力**（2026-12-30 用户定）：`summonedOnly`（仅可召唤）——保持字段；
+`skills`（英雄天赋技能）——保持字段（它已是面板上的技能按钮）；
+`flight` + `layer`（飞行）——放后面单独一步、和海军/空军那批一起做；
+`traits` 里的魔法属性（魔攻/魔抗/属性…）——先不加能力（数值留在 `traits`，`magic-fields.ts` 已有统一读数）。
 
-### 六·三、要用户拍板的（4 个）
+**说明区口径**（按 §五）：`info.ts` 里 `hero` / `decays` / `summon` / `ammo` 这几句手写句删掉，
+改由能力 `summary` 出（`valueLabel` 现算数字）。`summonedOnly` / `skills` 不动。
 
-1. **`flight` + `layer`（全仓 52 个飞行兵）现在迁不迁**？——它不是一个包的事，
-   奇想独占 14 个、其它包 38 个。建议**不在这批做**，单独放「飞行层」一步（和海军/空军那批一起），
-   免得把全仓 52 个兵的移动层改动混进奇想。
-2. **`traits` 里的魔法属性**要不要加一条「魔法攻击/抗性」能力（数值留 `traits`，能力只负责悬停文案）？
-   我倾向**先不加**——它们是数值（`magic-fields.ts` 已有统一读数），玩家看说明区已经有那几行；
-   要做的话 `valueLabel` 现算魔攻/抗性，类似 `terrain-income`。
-3. **`hero` 和 `unlockCost` 合并成一条能力还是两条**？我倾向合并（一条「英雄」、`valueLabel` 现算解锁金）。
-4. **`skills`（英雄天赋技能）要不要能力化**？它已是 `UnitTypeDef.skills`（不是 `abilities`），
-   而且面板已有技能按钮。我倾向**不动**——它不是「机制」而是「技能」，玩家已能点到。
+### 六·三、决定记录（2026-12-30 用户拍板）
+
+1. **`summonedOnly` 不做成能力**（用户原话：「'只能靠召唤登场'就不用做成能力了」）——保持普通字段，说明句也留着。
+2. **`flight` + `layer`（全仓 52 个飞行兵）放后面单独一步**，和海军/空军那批一起做，不混进奇想。
+3. **`traits` 里的魔法属性先不加能力**（数值留在 `traits`，`magic-fields.ts` 已有统一读数）。
+4. **`hero` + `unlockCost` 合并成一条能力**（一条「英雄」、`valueLabel` 现算解锁金）。
+5. **`skills`（英雄天赋技能）不动**（它已是面板上的技能按钮，不是「机制」）。
 
 ---
 
