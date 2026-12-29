@@ -2024,7 +2024,7 @@ function renderDebugHud(): void {
     `level=${state.config.level?.id ?? '-'} revision=${roomRevision} 已提交=${roomSession.pushOkCount}`,
     // 最近两条 AI 调度痕迹：排查"电脑不行动"时截图就能读到（2026-11-19）
     `ai: ${aiTrace.slice(-3).join(' | ') || '(无)'}`,
-    `aiLoop running=${aiLoopState.running} token=${aiLoopState.token} settled=${aiLoopState.settledCount} since=${aiLoopState.startedAt ? Math.round((Date.now() - aiLoopState.startedAt) / 1000) + 's' : '-'} aiTrace.len=${aiTrace.length}`,
+    `aiLoop running=${aiLoopState.running} token=${aiLoopState.token} settled=${aiLoopState.settledCount} since=${aiLoopState.startedAt ? Math.round((Date.now() - aiLoopState.startedAt) / 1000) + 's' : '-'} beat=${aiLoopState.lastBeatAt ? Math.round((Date.now() - aiLoopState.lastBeatAt) / 1000) + 's前' : '-'} kicks=${aiLoopState.kicks} aiTrace.len=${aiTrace.length}`,
     `empty=${aiEmptyTurns} 单位=${state.units.length} 城=${state.cities.map((c) => `${c.owner}:${c.hp}`).join(',')}`,
     `快照=${lastSnapUpdated ? `${Math.round((Date.now() - Date.parse(lastSnapUpdated)) / 1000)}秒前` : '-'}` +
       ` 拉取=${lastSnapAt ? `${Math.round((Date.now() - lastSnapAt) / 1000)}秒前` : '-'} 远端=${lastSnapHead || '-'}`,
@@ -7287,10 +7287,57 @@ let betaAiFrozen = false;
  * 最近一次 runAiLoop 的 token、是否在跑、以及它的 Promise 有没有 settled。
  * `?aitrace=1` 时写进 debug-hud，方便截图；`__aiLoopState` 给回归测试读。
  */
-let aiLoopState: { token: number; running: boolean; settledCount: number; startedAt: number } = {
+let aiLoopState: {
+  token: number; running: boolean; settledCount: number; startedAt: number;
+  /** 最近一次「真走了一步」的时间（看门狗用：loop 还在跑但心跳太久没动 = 卡在半路） */
+  lastBeatAt: number;
+  /** 看门狗因为心跳超时而强行重新驱动的次数（正常应为 0；>0 说明曾经卡过） */
+  kicks: number;
+  lastKickAt: number;
+  /** 最近一次看门狗重新驱动时，当时循环的状态（排查用） */
+  lastKickReason: string;
+} = {
   token: 0, running: false, settledCount: 0, startedAt: 0,
+  lastBeatAt: 0, kicks: 0, lastKickAt: 0, lastKickReason: '',
 };
 (window as unknown as { __aiLoopState?: () => typeof aiLoopState }).__aiLoopState = () => ({ ...aiLoopState });
+/**
+ * 测试口子（只在无头测试用的 `?aitest=1` 下挂）：把局面推到「轮到 AI 但循环不在跑」。
+ * 只给冒烟测试模拟"循环半路没了"的现场用，玩家正常玩碰不到（和 __rogueTest 同一手法）。
+ */
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('aitest')) {
+  (window as unknown as Record<string, unknown>).__aiTest = {
+    /**
+     * 模拟"循环半路没了"的现场（只给冒烟测试用）。
+     *
+     * 把画面翻到 AI 席 → 立刻把循环标成「已退出」→ **把这一刻算作轮次已经停了 10 秒**：
+     * 看门狗 500ms 一拍、要求局面 1.5s 没动才动手；翻完回合后 1.5 秒内 AI 的那一手
+     * 早跑完了（没东西真的卡住），所以要让测试不空等这一手，就把看门狗的计时器
+     * 拨到"已经过去 10s"——这等价于真卡住时「局面一直没动」。
+     * 不动**规则**，只动看门狗的计时（`aiWatchAt`）。
+     */
+    forceStuckAiTurnForTest: (): boolean => {
+      const r = applyAction(state, { type: 'END_TURN' });
+      if (!r.ok) return false;
+      state = r.state;
+      cachedView = null;
+      render();
+      aiLoopState.running = false;
+      aiLoopState.settledCount += 1;
+      // 看门狗第一次 tick 看到「局面签名变了」会把计时器重置成"现在"——这里把签名也
+      // 同步成新局面的，并把上次变动时间拨到 10 秒前（等价于"局面一直没动、已经等了 10s"）。
+      aiWatchSig = [
+        state.turn,
+        state.current,
+        state.units.length,
+        state.units.reduce((n, u) => n + (u.moved ? 1 : 0) + (u.acted ? 1 : 0), 0),
+        state.winner ?? '-',
+      ].join('|');
+      aiWatchAt = Date.now() - 10000;
+      return isAiSide(state, state.current);
+    },
+  };
+}
 
 async function runAiLoop(): Promise<void> {
   if (replay) return;
@@ -7306,6 +7353,7 @@ async function runAiLoop(): Promise<void> {
   loopInfo.token = token;
   loopInfo.running = true;
   loopInfo.startedAt = Date.now();
+  loopInfo.lastBeatAt = Date.now();
   try {
     await runAiLoopInner(token);
   } finally {
@@ -7664,6 +7712,8 @@ async function runAiTurn(
     const attackMs = recordActionOutcome(before, { action, actor, combatDefeats: result.combatDefeats },
       { before: combatBefore, delay });
     persistMatch(state.winner ? 'immediate' : 'queued');
+    // 心跳：AI 真的挪了一步（看门狗按它判断"还在动"还是"卡在半路"）
+    aiLoopState.lastBeatAt = Date.now();
     if (action.type === 'RECRUIT') budget.recruited += 1;
     if (action.type === 'UPGRADE') budget.upgraded += 1;
 
@@ -9340,10 +9390,28 @@ function aiWatchdog(): void {
     aiWatchAt = now;
     return;
   }
+  /*
+   * 2026-12-29 用户：加 ?debug=1 或 ?aitrace=1 就不会卡，点一下格子也立刻动——
+   * 说明**循环本身半路没了**（不是慢）：只看「局面变没变」不够，因为卡住时局面也不变，
+   * 看门狗会盲踢 `kickAiIfNeeded`，下一拍又踢，循环从头重来，局面还是那个局面。
+   * 现在的第二道判据是循环的**心跳**：`aiLoopState.running` 为真且 `lastBeatAt`
+   * 超过 8 秒没刷新 = 循环卡在某个 await 上（跑着的循环每走一步都会写心跳，所以
+   * 正常跑再也不是「被看门狗误伤」的对象）；`running` 为假 = 循环已经退出没人叫。
+   */
   if (now - aiWatchAt < 1500) return;
+  const loop = aiLoopState;
+  const heartbeatStale = loop.lastBeatAt > 0 && now - loop.lastBeatAt > 8000;
+  if (loop.running && !heartbeatStale) {
+    // 循环在跑、而且还在出步——看门狗不插手
+    return;
+  }
   // 局面确实停在原地：补一脚，并把这件事记下来（下次排查有据可查）
   aiWatchAt = now;
-  console.warn('[ai] 看门狗：轮到电脑但局面 1.5s 没动，重新驱动');
+  const why = loop.running ? '循环在跑但 8s 没有一步动作（卡在某个 await）' : '循环已经退出（running=false 没人再叫它）';
+  console.warn(`[ai] 看门狗：轮到电脑但局面 1.5s 没动，重新驱动（${why}）`);
+  loop.kicks += 1;
+  loop.lastKickAt = now;
+  loop.lastKickReason = why;
   aiWatchKicks += 1;
   // 多次恢复仍无进展时，按本机诊断偏好记录一次故障。
   if (aiWatchKicks >= 3 && now - aiWatchUploadAt > 60000) {

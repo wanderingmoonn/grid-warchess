@@ -14667,6 +14667,74 @@ await checkAsync('容-2「蜡」：轮到蜡像 AI 时，不必点任何格子�
   }
 });
 
+await checkAsync('AI 循环卡住时，看门狗必须能认出「循环没了 / 心跳停了」并重新驱动（不是只盯着局面不变）', async () => {
+  /*
+   * 2026-12-29 用户：加 ?debug=1 或 ?aitrace=1 就不会卡、点一下格子也立刻动——
+   * 说明卡的是「循环本身半路没了」，不是慢。看门狗以前只看「局面变没变」，
+   * 卡住时局面也不变，于是盲踢、盲踢、再盲踢，循环从头重来，局面还是那个局面。
+   * 这条守的是新规则：看门狗按循环的**活状态 / 心跳**判断——
+   *   · running=false（循环退出没人叫）→ 1.5s 后重新驱动，kicks 记 1；
+   *   · running=true 但 lastBeatAt 超过 8s 没刷新 → 也算卡了，重新驱动；
+   *   · 正常在跑、每步都有心跳的循环 → 看门狗不插手（kicks=0）。
+   * 做法：带 ?aitest=1 开机（测试口子只在这时挂），走实机一样的路径：
+   *   点首页「继续上一局」→ 等蜡像这一手走完 → 用口子把回合翻到蜡像席并标成「循环已退出」
+   *   （= 卡住现场）→ 看门狗 1.5s 内必须补一脚并留下原因 → 这一手还得真能走完。
+   */
+  let st = createMatch(
+    { ...DEFAULT_CONFIG, level: levelById('level:containment-02-wax')!, expansionIds: ['containment'] }, 12345,
+  );
+  for (let i = 0; i < 13; i += 1) {
+    const r = applyAction(st, { type: 'END_TURN' });
+    assert.ok(r.ok);
+    st = r.state;
+  }
+  assert.equal(st.current, '@wax-effigy');
+  const w = bootWith(st, '?loadSave=1&aitest=1');
+  try {
+    const d = w.document;
+    // 首页挡住时先点「继续上一局」——和玩家实际走的路一样（?loadSave=1 只跳过读档，不跳过首页）
+    if (d.querySelector('.title-screen')) {
+      d.querySelector<HTMLElement>('[data-title="continue"]')?.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    }
+    // 先把开机这一手走完、回合回到玩家
+    let settled = false;
+    for (let i = 0; i < 160; i += 1) {
+      await wait(100);
+      const endBtn = d.querySelector<HTMLButtonElement>('[data-act="end-turn"]');
+      if (i > 3 && endBtn && !endBtn.disabled) { settled = true; break; }
+    }
+    assert.equal(settled, true, '前置：开机这一手应该能走完回到玩家');
+    const hook = (w as unknown as { __aiTest?: {
+      forceStuckAiTurnForTest?: () => boolean;
+    } }).__aiTest;
+    assert.ok(hook?.forceStuckAiTurnForTest, '测试口子 __aiTest 应该在（?aitest=1）');
+    const loopOf = () => (w as unknown as { __aiLoopState?: () => {
+      running: boolean; kicks: number; lastKickReason: string;
+    } }).__aiLoopState?.();
+    /* 卡住现场：回合翻到蜡像席、循环标成"已退出"、局面签名不变。
+     * 这和「循环半路没了、回合还在 AI 席」一模一样——只有看门狗能补这一脚。 */
+    assert.equal(hook!.forceStuckAiTurnForTest!(), true, '应该能把回合翻到蜡像席');
+    assert.equal(loopOf()?.running, false, '模拟现场：此刻循环不在跑');
+    let kicked = false;
+    for (let i = 0; i < 60; i += 1) {
+      await wait(100);
+      if ((loopOf()?.kicks ?? 0) > 0) { kicked = true; break; }
+    }
+    assert.equal(kicked, true, '循环没了（running=false）时，看门狗必须在 1.5s 后重新驱动');
+    assert.ok((loopOf()?.lastKickReason ?? '').includes('循环已经退出'), `重新驱动的原因要记下来，实际：${loopOf()?.lastKickReason}`);
+    // 重新驱动后这一手还得真能走完
+    let finished = false;
+    for (let i = 0; i < 200; i += 1) {
+      await wait(100);
+      const endBtn = d.querySelector<HTMLButtonElement>('[data-act="end-turn"]');
+      if (endBtn && !endBtn.disabled) { finished = true; break; }
+    }
+    assert.equal(finished, true, '被看门狗重新驱动之后，蜡像这一手应该能走完');
+  } finally {
+    w.close();
+  }
+});
+
 check('编辑器栏列出五张示例关，测试夹具不出现', () => {
   click('[data-tab="editor"]');
   const ids = [...doc.querySelectorAll<HTMLElement>('[data-level]')].map((el) => el.dataset.level);
