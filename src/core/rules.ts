@@ -612,7 +612,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -12170,7 +12170,7 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
   const out = new Set<number>();
   const board = boardOf(s, id);
   // 仅对这一次视野求并集有效。单位移动、击杀或换图后重新筛选，不会沿用旧遮挡。
-  const blockers = s.units.filter(u => boardIdOf(u) === id && s.unitTypes[u.type]?.blocksVision === true);
+  const blockers = s.units.filter(u => boardIdOf(u) === id && hasFlagOn(s, u, 'blocksVision'));
 
   forEachVisionSource(s, p, (b, cx, cy, r, unit) => {
     if (b !== id) return;

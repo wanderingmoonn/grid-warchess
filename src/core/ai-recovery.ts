@@ -11,6 +11,7 @@ import {
   siegeTargets, underConstruction, visionOf,
 } from './rules.ts';
 import { visionCircleCells } from './sight.ts';
+import { blocksVisionOf } from './block-vision-hook.ts';
 import { seatsOf, type Action, type City, type GameState, type Unit } from './types.ts';
 
 type Move = Extract<Action, { type: 'MOVE' }>;
@@ -58,7 +59,7 @@ export function supportMoves(
   const s = view.state, me = s.current;
   let best: Move | undefined, value = 0;
   const scan = guns.length ? undefined : {
-    seen, blockers: s.units.filter(u => boardIdOf(u) === EARTH && s.unitTypes[u.type]?.blocksVision === true),
+    seen, blockers: s.units.filter(u => boardIdOf(u) === EARTH && blocksVisionOf(s.unitTypes[u.type])),
   };
   const ready = guns.length ? [] : army.filter(u => canAttack(u) && !idle.has(u.id) && !underConstruction(u) && isArmed(s, u));
   for (const u of army) {

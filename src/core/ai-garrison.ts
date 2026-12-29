@@ -13,6 +13,7 @@ import {
   unitLayer, visionOf,
 } from './rules.ts';
 import { visionCircleCells } from './sight.ts';
+import { blocksVisionOf } from './block-vision-hook.ts';
 import type { Action, City, GameState, Unit } from './types.ts';
 
 type Move = Extract<Action, { type: 'MOVE' }>;
@@ -86,7 +87,7 @@ function choosePost(
 ): Move | undefined {
   const s = view.state;
   if (!needGuard && !s.fog) return;
-  const scan = { seen, blockers: s.units.filter(u => boardIdOf(u) === EARTH && s.unitTypes[u.type]?.blocksVision === true) };
+  const scan = { seen, blockers: s.units.filter(u => boardIdOf(u) === EARTH && blocksVisionOf(s.unitTypes[u.type])) };
   let best: Move | undefined, score = 0, route: number[] | undefined;
   for (const u of army) {
     if (!fighter(s, u) || idle.has(u.id) || !canMove(u) || underConstruction(u)) continue;

@@ -329,6 +329,19 @@ export const CORE_ABILITIES: AbilityDef[] = [
       ],
     },
   },
+  /*
+   * 挡视线（2026-12-29 兵种机制能力化 · 试点 A）：
+   * 以前是兵种表上的 `blocksVision: true` 字段，5 个炮塔类建筑（箭塔/石堡/炮台/要塞/碉堡）
+   * 各写一次，规则在 sight.ts / rules.ts / AI 三处读字段，**玩家在说明区一个字都看不到**。
+   * 迁成能力后：规则查询走 hasAbility(def, 'blocks-vision')，能力词条在面板上可见。
+   */
+  {
+    id: 'blocks-vision',
+    name: '挡视野',
+    summary: '站在它身后的敌人看不见它后面的格子；站高处或空中看不受影响。',
+    group: 'defense',
+    hooks: { blocksVision: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

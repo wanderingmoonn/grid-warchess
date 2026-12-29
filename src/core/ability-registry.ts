@@ -23,6 +23,7 @@ import { EXPANSIONS } from './expansions.ts';
 import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
 import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.ts';
+import { injectBlocksVisionLookup } from './block-vision-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -44,6 +45,9 @@ for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])])
 injectAbilityLookup((id) => byId.get(id));
 /* 能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
 injectAbilitySkillLookup((id) => byId.get(id)?.skills);
+/* 挡视野（2026-12-29 能力化）：`sight.ts`（底层、被 query.ts 引用）不能 import 本模块，
+ * 走 `block-vision-hook.ts` 的注入口。判据 = 能力 `blocks-vision` 的 hooks.blocksVision。 */
+injectBlocksVisionLookup((def) => (def ? hasFlag(def, 'blocksVision') : false));
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。
@@ -174,7 +178,7 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
   def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain',
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision',
   extra?: string[],
 ): boolean {
   return hooksFor(def, extra).some((h) => h[flag] === true);

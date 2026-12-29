@@ -1455,6 +1455,14 @@ export interface AbilityHooks {
   /** 免疫溅射 */
   immuneSplash?: boolean;
   /**
+   * 挡视线（2026-12-29 能力化）：有这个能力的单位会挡住身后一格——它自己看得见，
+   * 它后面的格子看不见；但「从高处看低处、空中看」永远不被遮挡（按脚下高度 + 1 比）。
+   *
+   * 以前是兵种表上的 `blocksVision` 字段，5 个炮塔类建筑各写一次、玩家在说明区
+   * 一个字都看不到。迁成能力后，它能在能力词条里被玩家看到。
+   */
+  blocksVision?: boolean;
+  /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
    * null = 不表态。核心只负责问，不比深度。
