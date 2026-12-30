@@ -95,7 +95,6 @@ import {
   attacksPerTurn,
   splashRadiusOf,
   splashRatioOf,
-  buildingAt,
   citiesOf,
   cityById,
   cityName,
@@ -200,8 +199,6 @@ export interface PanelInput {
   me: PlayerId | null;
   selectedUnit: Unit | null;
   selectedCityId: string | null;
-  /** 选中的军营（自己的军营点开就是产兵面板） */
-  selectedCampId: string | null;
   /** 点空地时选中的地形，用来显示地形说明 */
   selectedTile: { x: number; y: number } | null;
   /**
@@ -425,7 +422,7 @@ export interface PanelInput {
    *   · `'base'`（缺省）= 基础信息（抬头 / 行动徽章 / 血条 / 状态行 / 属性网格）；
    *   · `'action'` = 动作（攻击预览 / 技能 / 单位动作 / 进阶 / 单位管理 / 说明等基础信息以外的一切）；
    *   · `'pack'` = 背包 / 装备（装备格、丹药列表、装甲装配、脚下物品）。
-   * 只在选中单位时有意义；选中城市/军营/地形时不传。
+   * 只在选中单位时有意义；选中城市/地形时不传。
    */
   unitTab?: 'base' | 'action' | 'pack';
   /**
@@ -1013,8 +1010,9 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       }
     : null;
   // 选中单位时，详情卡由 renderUnitTab 按页签分发（基础信息 / 动作 / 背包）；
-  // 城市 / 军营 / 地形优先（选了城就不画单位卡，和原来 renderDetail 的分支顺序一致）。
-  const detail = input.selectedUnit && !input.selectedCityId && !input.selectedCampId && !input.selectedTile
+  // 城市 / 地形优先（选了城就不画单位卡，和原来 renderDetail 的分支顺序一致）。
+  // 军营现在就是普通单位（不再有专门的产兵面板），产兵块在「动作」页。
+  const detail = input.selectedUnit && !input.selectedCityId && !input.selectedTile
     ? renderUnitTab(input.selectedUnit, input, unitTab, myTurn)
     : renderDetail(input, myTurn);
   const logHtml = renderLog(input);
@@ -1129,7 +1127,7 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
     { key: 'report', html: renderReport(s, input.report) },
     ...(unitTabRow ? [unitTabRow] : []),
     { key: 'detail', html: `<div class="card card-detail${
-      input.selectedUnit || input.selectedCityId || input.selectedCampId || input.selectedTile
+      input.selectedUnit || input.selectedCityId || input.selectedTile
         ? ' card-detail-live'
         : ''
     }">${detail}</div>` },
@@ -1640,7 +1638,7 @@ function unitActionBlock(
 export function detailCardHtml(input: PanelInput, myTurn: boolean): string {
   // 选中单位时和侧栏同一个入口：按 unitTab 分发（基础信息 / 动作 / 背包），
   // 没指定 unitTab（沙盒等调用方）保持原来的整卡。
-  const card = input.selectedUnit && !input.selectedCityId && !input.selectedCampId && !input.selectedTile && input.unitTab
+  const card = input.selectedUnit && !input.selectedCityId && !input.selectedTile && input.unitTab
     ? renderUnitTab(input.selectedUnit, input, input.unitTab, myTurn)
     : renderDetail(input, myTurn);
   return `<div class="card">${card}</div>`;
@@ -1875,16 +1873,16 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const refund = disbandRefundOf(s, selectedUnit);
   const canDisband = !spectator && selectedUnit.owner === me && myTurn;
   const canBuildNow = mine && !selectedUnit.acted;
-  const under = buildingAt(s, selectedUnit.x, selectedUnit.y);
-  const underCampDef = under ? utype(s, under.type) : null;
-  const underCamp =
-    under && !readOnly && under.owner === me && isProducer(underCampDef) ? under : null;
   const elNow = elementOf(s, selectedUnit);
   const hasMastery = (def.abilities ?? []).includes('element-mastery');
   const canShift = cycleOfDef(def).length > 1;
   const buildables = buildListFor(s, def, selectedUnit.owner).ids
     .map((id) => s.unitTypes[id])
     .filter((x): x is UnitTypeDef => !!x);
+  /* 敌方的产兵建筑：基础信息页给一句说明（动作页里没有产兵块可看） */
+  const campFoeLine = isProducer(def) && !campIsMine(input, selectedUnit, me)
+    ? campFoeHint(s, selectedUnit)
+    : '';
   const notes = describeUnit(s, def, undefined, selectedUnit);
   const customLines: string[] = [];
   for (const e of activeExpansions(s)) {
@@ -2082,10 +2080,11 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
         <div class="unit-chip ${selectedUnit.owner.toLowerCase()}${chipArt ? ' has-art' : ''}">${chipArt ?? def.short}</div>
         <div>
           <div class="unit-title">${escapeHtml(unitDisplayName(s, selectedUnit))}</div>
-          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
+          <div class="unit-sub">${s.players[selectedUnit.owner].name} · ${isProducer(def) ? '前线产兵点' : layerName(s, selectedUnit)} · ${CATEGORY_NAME[def.category] ?? '单位'}${bounty > 0 ? ` · 击杀 +${bounty} 金` : ''}</div>
           ${!mine && !spectator && s.config.level?.musou?.chainTarget === selectedUnit.type ? '<div class="unit-sub">主动击杀后可继续攻击</div>' : ''}
         </div>
       </div>
+      ${campFoeLine}
       <div class="unit-readiness" aria-label="单位行动状态">${status
         .map((label) => {
           const ready = label.startsWith('可移动') || label.startsWith('当前有目标');
@@ -2105,13 +2104,6 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
         ${uiIcon('swords')}<span>${input.combatInspectMode ? '退出攻击预览' : '攻击预览'}</span></button>` : ''}
       ${mine && myTurn && canHold ? `<button type="button" class="btn btn-sm btn-block unit-hold" data-act="idle-hold"
         aria-pressed="${!!held}" title="留守只跳过本轮轮巡，仍可手动操作">${uiIcon('flag')} ${held ? '解除留守' : '本轮留守'}</button>` : ''}
-      ${
-        underCamp
-          ? `<button class="btn btn-sm btn-block" data-act="open-camp" data-id="${underCamp.id}" style="margin-top:10px">
-              打开脚下的军营（${underCampDef?.name}）
-             </button>`
-          : ''
-      }
       ${
         // 当前属性：至尊法师每回合自己切一次，而属性决定"打出去带什么状态、
         // 暗形态下魔法段还 ×1.5"。不显示就是在让人猜——那个词会变成一枚纯装饰的徽标。
@@ -2311,8 +2303,17 @@ function renderUnitAction(input: PanelInput, myTurn: boolean, selectedUnit: Unit
                  .join('')
          }
        </div>`;
+  /* 产兵建筑（军营 / 炼器炉 / 宗门大殿……）：产兵列表、包/时代筛选、搜索都收在「动作」页里
+   *（2026-12-30 用户：原来点军营直接进专门的产兵面板、没有页签，现在军营就是普通单位，
+   *  产兵这块搬到动作页）。敌方的产兵建筑只留一句说明。 */
+  const campBlock = isProducer(def)
+    ? campIsMine(input, selectedUnit, me)
+      ? campRecruitBlock(input, myTurn, selectedUnit, me)
+      : campFoeHint(s, selectedUnit)
+    : '';
   return `
       ${mine && myTurn ? skillBlock(s, [selectedUnit]) : ''}
+      ${campBlock}
       ${carrierBlock(s, selectedUnit, mine && myTurn)}
       ${mine && myTurn ? unitActionBlock(s, selectedUnit, me, actionOpts) : ''}
       ${cargoBlock}
@@ -2393,7 +2394,7 @@ function floorDropsHtml(
 }
 
 function renderDetail(input: PanelInput, myTurn: boolean): string {
-  const { view, me: meRaw, selectedUnit, selectedCityId, selectedCampId, selectedTile } = input;
+  const { view, me: meRaw, selectedUnit, selectedCityId, selectedTile } = input;
   /*
    * 上帝模式 `me` 为 null → 占位用**当前行动方** `view.state.current`
    * （不是 'A'，见 panelContent 的长注释）。这样 `mine = owner === me`
@@ -2407,11 +2408,6 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
    */
   const board = input.activeBoard ?? EARTH;
   const seenTiles = s.fog ? new Set(view.visibleByBoard?.[board] ?? view.visible) : null;
-
-  // 军营：自己点开就是产兵面板，跟城市那套是一回事
-  if (selectedCampId) {
-    return renderCamp(input, myTurn);
-  }
 
   if (selectedCityId) {
     return renderCity(input, myTurn);
@@ -3337,32 +3333,29 @@ const DIRS_4: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /**
- * 军营面板。
+ * 产兵建筑（军营 / 炼器炉 / 宗门大殿……）的通用小工具。
  *
- * 军营就是"能往前推的产兵点"：产兵规则和城市一模一样，唯一的区别是
- * 它自己没有时代——时代跟着最近的那座己方城市走，城丢了兵就补不上。
- * 所以这里要把"补给来自哪座城、是几级"写清楚，否则玩家不知道为什么
- * 忽然造不出高级兵了。
+ * 军营现在就是普通单位：点它走单位侧栏的三页签（基础信息 / 动作 / 背包），
+ * 产兵按钮、筛选、搜索都在「动作」页里（见 `campRecruitBlock`）。
+ * 基础信息页只写这座营的底子（血条、时代、营门四邻）。
  */
-function renderCamp(input: PanelInput, myTurn: boolean): string {
-  const { view, me: meRaw, selectedCampId } = input;
-  const s = view.state;
-  const me: PlayerId = meRaw ?? s.current;
-  const actionOpts = actionOptsOf(input);
-  const camp = selectedCampId ? s.units.find((u) => u.id === selectedCampId) : undefined;
-  if (!camp) return '';
+function campIsMine(input: PanelInput, camp: Unit, me: PlayerId): boolean {
+  return input.spectator !== true && input.commander !== true && camp.owner === me;
+}
 
+/**
+ * 产兵块：可建造名单 + 扩展包筛选 + 时代筛选 + 搜索框 + 按钮列表。
+ * 放在单位侧栏的「动作」页（2026-12-30 用户：把军营造兵、兵种筛选搜索挪到动作里）。
+ */
+function campRecruitBlock(input: PanelInput, myTurn: boolean, camp: Unit, me: PlayerId): string {
+  const { view } = input;
+  const s = view.state;
   const def = utype(s, camp.type);
   // 同城市面板：指挥官模式里军营也是"我的"，产兵列表照常显示，点下去是排进队列
   const ordering = input.commander === true;
-  const mine = input.spectator !== true && camp.owner === me;
+  const mine = campIsMine(input, camp, me);
   const budget = mine && myTurn && defenseEnabled(input) ? cityBudget(view, me) : undefined;
   const queueFull = ordering && ordersOf(s, me).length >= CONFIG.commanderSlots;
-  const ratio = camp.hp / def.maxHp;
-
-  // 产兵建筑按**自己的档位**出兵（2026-11-08 删掉"军工供货"之后）：
-  // 想要新时代的兵，就盖新时代的营，或者把旧营拆了重盖。它不再看后方城市。
-  const era = def.era;
 
   // 兵从四邻出来。这两个数字只给下面的提示文案用，**能不能造**一律问规则层：
   // 判据按兵种分（飞行兵能停在水面上），自己数一遍 landSlots 必然和
@@ -3389,19 +3382,13 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
    *   · 产地条件决定**灰不灰**——白名单里有、但附近没森林/时代不够的，
    *     照样列出来并写明原因，否则玩家永远不知道自己错过了什么，
    *     也不知道该把炉子挪到哪儿。
-   *
-   * 以前条件不满足是直接从列表里消失的。炼器炉那种"挨着什么就出什么"的
-   * 建筑一旦这么写，玩家连"原来还有一件木器"都看不见。
    */
   const candidates = Object.values(s.unitTypes).filter(
     (d) =>
       d.category !== 'building' &&
       !d.summonedOnly &&
       !d.legacy &&
-      // 白名单：不在 produce.units 里的根本不出现
       canProduce(def, d).ok &&
-      // 档位与选卡：这一档本来就造不到的，不进"还造不出来"那一堆
-      // （否则一座空白名单的军营会把整张兵种表都灰着列出来）
       eraWindowOk(s, d, productionEraFor(def, d.id, s, camp.owner)) &&
       canUseType(s, camp.owner, d.id),
   );
@@ -3456,10 +3443,6 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
 
   /**
    * 白名单里有、但条件不满足的：按乙档灰着列出来，把原因写在按钮上。
-   *
-   * 这一堆同样会很长（炼器炉能收几十种木器），所以走同一套收纳。
-   * 但它的门槛独立算：不能因为"能造的有 200 种"就把这堆也按 12 条切，
-   * 也不能因为它自己有 40 条就把能造的那几行也折了。
    */
   let gatedGroup = '';
   if (gated.length > 0) {
@@ -3482,79 +3465,34 @@ function renderCamp(input: PanelInput, myTurn: boolean): string {
       ? emptyRecruitHint(q, pack, eraFilter, buildable.length, '这座营')
       : grouped) + gatedGroup;
 
-  // 档位是这座营自己的，不看后方城市。写清楚是因为玩家会本能地以为"我的城已经五代了，这座营怎么还只出二代兵"。
-  const supplyLine = `${eraDef(era).name}`;
-
-  /*
-   * 状态行（中毒 / 灼烧 / 减速……）在**自己的**军营卡上也要画一遍。
-   *
-   * 自己的产兵建筑走的是 `renderCamp` 这条支路，不是通用单位卡——于是同一座
-   * 军营，**敌方**点开有状态徽章、自己点开什么都没有（2026-11-12 实机反馈：
-   * "看不到自己中了什么状态，只能看见敌方的"）。军营是要挨打的建筑，
-   * 中毒掉血却看不到来源，是最难查的一类"我的东西怎么自己少了血"。
-   */
-  const statusHtml = statusRow(camp);
-
-  return `
-    <div class="unit-head">
-      <div class="unit-chip ${camp.owner.toLowerCase()}" style="border-radius:8px">${def.short}</div>
-      <div>
-        <div class="unit-title">${def.name}</div>
-        <div class="unit-sub">${s.players[camp.owner].name} · 前线产兵点</div>
-      </div>
-    </div>
-    <div class="hpbar"><i style="width:${ratio * 100}%;background:${barColor(ratio)}"></i></div>
-    ${statusHtml}
-    <div class="info-row"><span>生命</span><b>${camp.hp} / ${def.maxHp}</b></div>
-    <div class="info-row"><span>攻击 / 护甲</span><b>${def.atk} / ${def.armor}</b></div>
+  return `<div class="card-title" style="margin-top:14px">${
+      ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
+    }</div>
+    ${ordering && queueFull ? '<div class="hint">队列已满，请删除或执行。</div>' : ''}
+    ${mine ? `${packRow(buildable, pack)}${eraChipRow(buildable, eraFilter)}${recruitSearchBox(q, shown.length, buildable.length)}${groups}` : ''}
     ${
-      hasFlag(def, 'reactionShot')
-        ? `<div class="info-row"><span>反应射击</span><b>基础射程 ${def.range} 格，按手动攻击判定</b></div>`
+      input.spawnPick
+        ? `<div class="hint" style="margin-top:10px">为「${
+            s.unitTypes[input.spawnPick.type]?.name ?? input.spawnPick.type
+          }」选择亮起的水面；点别处取消。</div>`
         : ''
     }
-    <div class="info-row"><span>时代</span><b>${supplyLine}</b></div>
-    ${budgetPanel(budget)}
-    ${
-      mine
-        ? `<div class="card-title" style="margin-top:14px">${
-                    ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
-                  }</div>
-           ${ordering && queueFull ? '<div class="hint">队列已满，请删除或执行。</div>' : ''}
-           ${packRow(buildable, pack)}
-           ${eraChipRow(buildable, eraFilter)}
-           ${recruitSearchBox(q, shown.length, buildable.length)}
-           ${groups}
-           ${
-             /*
-              * 扩展给这座"营"挂的操作（宗门大殿的研发 / 遗弃）。
-              *
-              * 必须画在**军营面板**里，不是单位详情卡：产兵建筑点开走的是
-              * `renderCamp` 这条支路，压根不会走到 `renderDetail` 的那一份。
-              * 以前只画在详情卡上，于是宗门大殿永远只剩"招募弟子"——
-              * 研发和遗弃两个按钮根本不存在。
-              */
-             mine && myTurn ? unitActionBlock(s, camp, me, actionOpts) : ''
-           }
-           ${
-             input.spawnPick
-               ? `<div class="hint" style="margin-top:10px">为「${
-                   s.unitTypes[input.spawnPick.type]?.name ?? input.spawnPick.type
-                 }」选择亮起的水面；点别处取消。</div>`
-               : ''
-           }
-           <div class="hint" style="margin-top:10px">
-             营门四邻：${landOpen} 个空位${
-               waterSlots.length > 0 ? `、${waterSlots.length} 格空水面` : ''
-             }。
-             <br />按军营时代出兵。
-             ${ordering ? '<br />执行队列时扣费出兵。' : ''}
-           </div>`
-        : `<div class="hint" style="margin-top:12px">
-             这是${s.players[camp.owner].name}的产兵建筑。
-           </div>`
-    }
-  `;
+    <div class="hint" style="margin-top:10px">
+      营门四邻：${landOpen} 个空位${
+        waterSlots.length > 0 ? `、${waterSlots.length} 格空水面` : ''
+      }。
+      <br />按军营时代出兵。
+      ${ordering ? '<br />执行队列时扣费出兵。' : ''}
+    </div>`;
 }
+
+/**
+ * 敌方（或观战）点开的产兵建筑：只读一行说明。
+ */
+function campFoeHint(s: GameState, camp: Unit): string {
+  return `<div class="hint" style="margin-top:12px">这是${s.players[camp.owner].name}的产兵建筑。</div>`;
+}
+
 
 /**
  * 战报。

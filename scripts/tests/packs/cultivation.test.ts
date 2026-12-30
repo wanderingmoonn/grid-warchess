@@ -5782,7 +5782,6 @@ export function run() {
         me: 'A',
         selectedUnit: unit,
         selectedCityId: null,
-        selectedCampId: null,
         selectedTile: null,
       },
       true,
@@ -6163,7 +6162,7 @@ test('状态悬停说明能读到"这次加了几点"，不是只有静态文案
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     const ctx = () => ({
       view: playerView(s, 'A'), me: 'A' as const, selectedUnit: u,
-      selectedCityId: null, selectedCampId: null, selectedTile: null,
+      selectedCityId: null, selectedTile: null,
     });
 
     // ① 有数据：用 detail

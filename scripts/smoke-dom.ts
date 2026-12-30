@@ -1392,7 +1392,6 @@ check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能
     me: 'A',
     selectedUnit: st.units.find((x) => x.id === u!.id)!,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const text = (host.textContent ?? '').replace(/\s+/g, ' ');
@@ -1408,7 +1407,6 @@ check('侧栏：内容没变就不重写，变了必须重写', () => {
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -1448,7 +1446,6 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
     return (el.querySelector('.battle-resources')!.children[1] as HTMLElement);
@@ -1521,7 +1518,7 @@ check('守城反攻在废墟面板按当前席位显示重建后的耐久', () =
   for (const former of ['A','B'] as const) {
     city.formerOwner = former;
     renderPanel(el, { view: playerView(st, 'A'), me:'A', selectedUnit:null, selectedCityId:city.id,
-      selectedCampId:null, selectedTile:null });
+      selectedTile:null });
     assert.ok(el.querySelector('[data-act="rebuild-city"]'));
     const estimate = el.querySelector('.city-defense');
     assert.ok(estimate, '已知城址应同时给出重建预估');
@@ -1551,7 +1548,6 @@ check('城市详情：中立废墟提示重建', () => {
     me: 'A',
     selectedUnit: null,
     selectedCityId: city.id,
-    selectedCampId: null,
     selectedTile: null,
   });
   const html = el.innerHTML;
@@ -1641,7 +1637,6 @@ check('重绘侧栏不替换「结束回合」那个节点（换了它会漏画�
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     } as never);
   };
@@ -1715,7 +1710,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: 'A',
     selectedUnit: frame,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     /* 2026-12-21 单位侧栏页签：装配在「背包 / 装备」页 */
     unitTab: 'pack',
@@ -1736,7 +1730,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: 'A',
     selectedUnit: frame,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     unitTab: 'base',
   });
@@ -1780,7 +1773,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: 'A',
     selectedUnit: frame,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     unitTab: 'pack',
   });
@@ -1823,7 +1815,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   /* 2026-12-23：电力条现在挂在单位属性卡里（照空间站供电），没选单位就不画（没有属性卡）。 */
@@ -1846,7 +1837,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: 'A',
     selectedUnit: bare.units.find((u) => u.id === 'frame2') ?? null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const t3 = (host3.textContent ?? '').replace(/\s+/g, ' ');
@@ -1882,7 +1872,6 @@ check('装配坞：每件装备写着数据与耗电，插槽与电力收支都�
     me: null,
     selectedUnit: godFrame,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     unitTab: 'base',
     godTab: 'panel',
@@ -1913,7 +1902,6 @@ check('浓雾蔽野：对面的钱袋是打探不到的情报', () => {
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       ...extra,
     });
@@ -1947,7 +1935,6 @@ check('雾里点格子：地形和敌情都不该被点出来', () => {
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: { x, y },
     });
   const xyOf = (st: ReturnType<typeof createMatch>, i: number) => ({
@@ -2046,9 +2033,9 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
     me: 'A',
     selectedUnit: sect,
     selectedCityId: null,
-    // 关键：产兵建筑被点开时就是这个字段被设上
-    selectedCampId: sect.id,
     selectedTile: null,
+    /* 产兵列表和扩展按钮都在「动作」页（2026-12-30 用户：军营就是普通单位，产兵挪到动作页） */
+    unitTab: 'action',
   });
 
   const html = host.innerHTML;
@@ -2079,7 +2066,6 @@ check('多次攻击兵的面板写"还剩几次"，不是"几段"', () => {
       me: 'A',
       selectedUnit: mine!,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -2134,7 +2120,6 @@ check('潜行兵的面板写着"隐蔽中 / 已现形"', () => {
       me: 'A',
       selectedUnit: scout!,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -2168,7 +2153,6 @@ check('溅射兵的属性卡里有「溅射」这一格（半径按"现在这一
       me: 'A',
       selectedUnit: mine!,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -2196,7 +2180,6 @@ check('没有浓雾的对局里，对面的金币照旧显示', () => {
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   assert.ok((host.textContent ?? '').includes('金币 321'), '普通对局不遮');
@@ -2406,7 +2389,6 @@ check('修真灵田的面板写全多资源收入，不只金币', () => {
     me: 'A',
     selectedUnit: field,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const row = [...host.querySelectorAll<HTMLElement>('.info-row')].find((el) =>
@@ -2466,8 +2448,9 @@ check('炼器炉面板：条件不满足的法器灰着列出来，并写清缺�
       me: 'A',
       selectedUnit: forge,
       selectedCityId: null,
-      selectedCampId: forge.id,
       selectedTile: null,
+      /* 产兵列表在「动作」页（2026-12-30 用户：军营造兵、筛选搜索挪到动作里） */
+      unitTab: 'action',
     });
   };
 
@@ -2534,7 +2517,6 @@ check('军营面板不列法器：campOnly 的东西不该出现在普通产兵�
     me: 'A',
     selectedUnit: camp,
     selectedCityId: null,
-    selectedCampId: camp.id,
     selectedTile: null,
   });
   assert.equal(
@@ -2588,7 +2570,6 @@ check('建造列表按档位过滤：高过工兵时代的建筑不列出来', (
     me: 'A',
     selectedUnit: builder,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   assert.ok(host.querySelector('[data-act="build"][data-type="camp"]'), '一代军营该列出来');
@@ -2632,7 +2613,6 @@ check('详情面板显示的是算上修正的真实数值', () => {
     me: 'A',
     selectedUnit: vet,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const html = host.innerHTML;
@@ -2679,7 +2659,6 @@ check('属性卡：数值排成两列，标签在上、数值在下', () => {
     me: 'A',
     selectedUnit: unit,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
 
@@ -2744,7 +2723,6 @@ check('建造面板按用途分组：防御 / 营地 / 经济 / 桥', () => {
     me: 'A',
     selectedUnit: laborer,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
 
@@ -2856,7 +2834,6 @@ check('城内地面位站满时，空军按钮还能点（人口满了不等于�
     me: 'A',
     selectedUnit: null,
     selectedCityId: city.id,
-    selectedCampId: null,
     selectedTile: null,
   });
 
@@ -2962,7 +2939,6 @@ check('选卡：建造单位的按钮和悬停都不列没选到的建筑', () =
     me: 'A',
     selectedUnit: builder,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   assert.equal(
@@ -2984,7 +2960,6 @@ check('选卡：建造单位的按钮和悬停都不列没选到的建筑', () =
     me: 'A',
     selectedUnit: null,
     selectedCityId: city!.id,
-    selectedCampId: null,
     selectedTile: null,
   });
   const tips = Array.from(cityHost.querySelectorAll('.hover-tip')).map((t) => t.textContent ?? '');
@@ -3301,7 +3276,6 @@ check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑�
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       ...input,
     });
@@ -3338,7 +3312,7 @@ check('状态徽章：自己人和敌人都看得见（含自己的产兵建筑�
     return u;
   };
   const mineCamp = put('A', 5, 5);
-  paint({ selectedUnit: mineCamp, selectedCampId: mineCamp.id });
+  paint({ selectedUnit: mineCamp });
   assert.ok(host.textContent?.includes('中毒'), '自己的军营也要写中毒');
   assert.equal(host.querySelectorAll('.status-chip').length >= 1, true, '自己的军营要有状态徽章');
 
@@ -4319,21 +4293,27 @@ check('军营面板列出兵种，并写清自己是哪一档', () => {
     me: 'A',
     selectedUnit: camp,
     selectedCityId: null,
-    selectedCampId: camp.id,
     selectedTile: null,
+    unitTab: 'action',
   });
 
-  const html = host.innerHTML;
-  assert.ok(html.includes('前线产兵点'), '面板应该标明这是产兵点');
-  // 2026-11-08：营按自己的档位出兵，不再"补给来自某座城"。
-  // 这里是城升到了二级、营还是一级，所以面板必须写一级，而不是跟着城写铁器。
-  assert.ok(html.includes('时代'), '应该写清这座营自己的时代');
-  assert.ok(html.includes('青铜'), '一级营就是青铜时代——不随后方城市变化');
-  assert.ok(!html.includes('铁器'), '不能把后方城市的时代写成营的时代');
-  assert.ok(html.includes('反应射击'), '军营会替自己开火（敌人踏进射程就打）');
+  /* 动作页：产兵列表（2026-12-30 用户：军营造兵、兵种筛选搜索都在动作页） */
   assert.ok(host.querySelectorAll('.recruit-btn').length >= 5, '军营应该和城市一样列兵种');
   // 一级营出不了二级兵：既不列在可造里，也不该灰着挂在"还造不出来"
   assert.equal(host.querySelector('[data-type="spearman"]'), null, '一级营根本不该列二级兵');
+
+  /* 基础信息页：这座营自己的时代（不随后方城市）。 */
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: camp,
+    selectedCityId: null,
+    selectedTile: null,
+    unitTab: 'base',
+  });
+  const baseText = host.textContent ?? '';
+  assert.ok(baseText.includes('青铜'), '一级营就是青铜时代——不随后方城市变化');
+  assert.ok(!baseText.includes('铁器'), '不能把后方城市的时代写成营的时代');
 });
 
 check('敌军军营不给你产兵，并提示打掉它', () => {
@@ -4372,12 +4352,10 @@ check('敌军军营不给你产兵，并提示打掉它', () => {
     me: 'A',
     selectedUnit: camp,
     selectedCityId: null,
-    selectedCampId: camp.id,
     selectedTile: null,
   });
 
   assert.equal(host.querySelectorAll('.recruit-btn').length, 0, '敌方军营不该给产兵按钮');
-  assert.ok(host.innerHTML.includes('产兵建筑'), '应该提示这是敌方的产兵点');
 });
 
 console.log('\n渡船面板');
@@ -4441,7 +4419,6 @@ check('渡船面板有货舱、装载和卸载', () => {
     me: 'A',
     selectedUnit: ferry,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     unitTab: 'action', // 货舱在「动作」页
   });
@@ -5513,7 +5490,6 @@ check('技能：面板列出技能，冷却中的置灰', () => {
       me: 'A',
       selectedUnit: hero,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       unitTab: 'action', // 技能在「动作」页
     });
@@ -5546,7 +5522,6 @@ check('技能：面板列出技能，冷却中的置灰', () => {
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
   paintDefault();
@@ -5612,7 +5587,6 @@ check('英雄面板：隐匿显示剩余发数，至尊法师显示当前属性'
       me: 'A',
       selectedUnit: u,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       unitTab,
     });
@@ -5681,7 +5655,6 @@ check('行动点面板：还剩多少 E、这一回合花在哪、单价为什�
       me: 'A',
       selectedUnit: u,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
   const text = (): string => host.textContent ?? '';
@@ -5751,7 +5724,6 @@ check('新英雄的技能按钮挂上了对应技能', () => {
       me: 'A',
       selectedUnit: unit,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       unitTab: 'action', // 技能在「动作」页
     });
@@ -5787,7 +5759,6 @@ check('大史莱姆不进产线：召唤物只能从裂殖里出来', () => {
     me: 'A',
     selectedUnit: null,
     selectedCityId: city.id,
-    selectedCampId: null,
     selectedTile: null,
   });
   assert.ok(host.querySelector('[data-type="slime-boss"]'), '牢大是英雄，可以在城市里招');
@@ -5817,7 +5788,6 @@ check('产兵搜索框：按名字/包名过滤，兵种带扩展包徽标', () 
       me: 'A',
       selectedUnit: null,
       selectedCityId: city!.id,
-      selectedCampId: null,
       selectedTile: null,
       recruitQuery: q,
       recruitPack: pack,
@@ -5909,7 +5879,6 @@ check('筛选把整页清空时，筛选栏与「清掉筛选」都必须还在�
       me: 'A',
       selectedUnit: null,
       selectedCityId: city!.id,
-      selectedCampId: null,
       selectedTile: null,
       recruitPack: pack,
       recruitEra: era,
@@ -5973,7 +5942,6 @@ check('产兵双筛选：扩展包 + 时代，两维是"与"，再点一次回�
       me: 'A',
       selectedUnit: null,
       selectedCityId: city!.id,
-      selectedCampId: null,
       selectedTile: null,
       recruitQuery: q,
       recruitPack: pack,
@@ -6075,7 +6043,6 @@ check('热座指挥官：底栏是「提交作战计划」，交完就变「已�
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       commander: true,
       planHotseat,
@@ -6120,7 +6087,6 @@ check('旧兵不再被时代下限吃掉：五代城照样列得出民兵', () =
     me: 'A',
     selectedUnit: null,
     selectedCityId: city!.id,
-    selectedCampId: null,
     selectedTile: null,
   });
 
@@ -6411,7 +6377,6 @@ check('己方战报只给自己的条目和战损，观战才看全部', () => {
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       logSide,
     });
@@ -6443,7 +6408,7 @@ check('战报里的席位不在 players 表里也不炸（收容物席位被删/
   renderPanel(host, {
     view: playerView(st, 'A'),
     me: 'A',
-    selectedUnit: null, selectedCityId: null, selectedCampId: null, selectedTile: null,
+    selectedUnit: null, selectedCityId: null, selectedTile: null,
     logSide: null,
   });
   const text = host.querySelector('.log')?.textContent ?? '';
@@ -8900,7 +8865,6 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
     me: 'A',
     selectedUnit: builder,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const html = host.innerHTML;
@@ -10296,7 +10260,6 @@ check('结算卡：上传失败要说清是哪一步不对，并给下一步', (
     me: 'A' as const,
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   };
 
@@ -10635,7 +10598,6 @@ check('选卡模式下，城市的「升级后可解锁」只列这一局真能�
       me: 'A',
       selectedUnit: null,
       selectedCityId: city.id,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -11034,7 +10996,6 @@ check('状态栏：中毒/灼烧/减速挂在兵身上时要看得见', () => {
       me: 'A',
       selectedUnit: u,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
 
@@ -11075,7 +11036,6 @@ check('三人局认输之后：顶栏要说"你已认输"，按钮不再假装�
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const text = host.textContent ?? '';
@@ -11108,7 +11068,6 @@ check('三人局城被打光：顶栏说"你的城全丢了"，席位栏把这�
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
   const text = host.textContent ?? '';
@@ -11145,7 +11104,6 @@ check('同盟局结算：顶栏写队名、"盟友"标在队友头上', () => {
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
   });
 
@@ -13288,7 +13246,6 @@ check('战报卡：入口只看「打没打完」，不看结算卡那套条件'
       me: 'A',
       selectedUnit: null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       ...extra,
     });
@@ -13423,7 +13380,6 @@ check('对局中选卡模式下，点自己/对面的城会显示对应的名单
       me: 'A',
       selectedUnit: null,
       selectedCityId: cityId,
-      selectedCampId: null,
       selectedTile: null,
     });
     return host;
@@ -13452,7 +13408,6 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
     me: 'A',
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     canUndo: true,
   });
@@ -13536,7 +13491,6 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
       me: 'A',
       selectedUnit: silo as never,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       unitTab: 'base',
     });
@@ -13551,7 +13505,6 @@ check('火箭发射井：属性卡写着燃料与货舱，加注/发射按钮都
       me: 'A',
       selectedUnit: silo as never,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
       unitTab: 'action',
     });
@@ -14466,7 +14419,7 @@ check('龙蛋显示免费孵化倒计时，破壳后展示三条独立的魔龙�
   const egg = s.units.find((u) => u.type === 'dragon-egg')!;
   for (const left of [2, 1, 0]) {
     const selectedUnit = s.units.find((u) => u.id === egg.id)!;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedTile: null });
     const block = host.querySelector('.evolve-block')!;
     const choices = block.querySelectorAll<HTMLButtonElement>('[data-act="evolve"]');
     if (left === 0) {
@@ -14494,7 +14447,7 @@ check('无双战场显示真实赏金，城市升级不承诺产金', () => {
   updateBattleStatus(status, st, 'A', false);
   assert.equal(status.querySelector('[data-ref="battle-income"]')?.textContent, '0 金');
   assert.match(status.querySelector('[data-ref="battle-income-stat"]')?.getAttribute('title') ?? '', /城市不产金/);
-  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  const input = { view: playerView(st, 'A'), me: 'A' as const, selectedTile: null, selectedCityId: null };
   renderPanel(host, { ...input, selectedUnit: null, selectedCityId: st.cities[0]!.id });
   assert.ok(host.textContent?.includes('城市不产金'));
   assert.ok(host.textContent?.includes('城市免费跟进'));
@@ -14544,7 +14497,7 @@ check('自制无双面板显示本局终点、扩展专长和暂时不能进化�
     const selectedUnit = s.units.find((u) => u.owner === 'A')!;
     selectedUnit.type = type;
     s.players.A.gold = 1000;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedTile: null });
   };
   const button = (t: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${t}"]`);
   draw('militia');
@@ -14570,7 +14523,7 @@ check('无双面板在花钱前列出完整进化树，选择后只显示剩余�
   const unitId = s.units.find((u) => u.owner === 'A')!.id;
   function draw(): void {
     const selectedUnit = s.units.find((u) => u.id === unitId)!;
-    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedCampId: null, selectedTile: null });
+    renderPanel(host, { view: playerView(s, 'A'), me: 'A', selectedUnit, selectedCityId: null, selectedTile: null });
   }
   const button = (to: string) => host.querySelector<HTMLButtonElement>(`[data-act="evolve"][data-to="${to}"]`);
   const advance = (toType: string) => {
@@ -14619,7 +14572,7 @@ check('困难顶栏只展示勾选项，显示限时、本回合击杀与最高�
   const unit = s.units.find((u) => u.owner === 'A')!;
   unit.type = 'tank';
   s.players.A.gold = 500;
-  const input = { me: 'A' as const, selectedCampId: null, selectedTile: null, selectedCityId: null };
+  const input = { me: 'A' as const, selectedTile: null, selectedCityId: null };
   renderPanel(host, { ...input, view: playerView(s, 'A'), selectedUnit: unit });
   assert.doesNotMatch(host.querySelector('[data-to="ct_tank"]')?.textContent ?? '', /满级追加/);
   const result = applyAction(s, { type: 'EVOLVE', unitId: unit.id, toType: 'ct_tank' });
@@ -16875,13 +16828,13 @@ check('信息层级：单位与对局管理默认收起，重绘保留展开状�
   const unit = st.units.find((candidate) => candidate.owner === 'A' && st.unitTypes[candidate.type]?.category === 'combat')!;
   const paint = (forceMode?: 'move') => renderPanel(host, {
     view: playerView(st, 'A'), me: 'A', selectedUnit: unit,
-    selectedCityId: null, selectedCampId: null, selectedTile: null, forceMode,
+    selectedCityId: null, selectedTile: null, forceMode,
   });
   st.players.A.res = { materials: 17 };
   // 「可移动」徽章在基础信息页；「单位管理 / 进阶操作」折叠在动作页——分开验
   renderPanel(host, {
     view: playerView(st, 'A'), me: 'A', selectedUnit: unit,
-    selectedCityId: null, selectedCampId: null, selectedTile: null, unitTab: 'base',
+    selectedCityId: null, selectedTile: null, unitTab: 'base',
   });
   assert.ok(host.querySelector('.battle-resources')?.textContent?.includes(String(st.players.A.gold)));
   assert.ok(host.querySelector('.battle-extra-resources')?.textContent?.includes('17'));
@@ -16909,7 +16862,7 @@ check('生产列表：金币不足时解释原因，仍可展开完整属性', (
   renderPanel(host, {
     view: playerView(st, 'A'), me: 'A', selectedUnit: null,
     selectedCityId: st.cities.find((city) => city.owner === 'A')!.id,
-    selectedCampId: null, selectedTile: null,
+    selectedTile: null,
   });
   const entry = host.querySelector<HTMLElement>('.recruit-wrap')!;
   assert.ok(entry.querySelector<HTMLButtonElement>('.recruit-btn')?.disabled);
@@ -18090,7 +18043,6 @@ check('修士改境界后，属性卡的内容跟着变', () => {
     me: 'A' as const,
     selectedUnit: u!,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     activeBoard: 'earth' as const,
     star: null,
@@ -18125,7 +18077,6 @@ check('背包页：无品质的收容物物品不显示品质徽标（品质是�
     selectedUnit: u,
     unitTab: 'pack',
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: null,
     activeBoard: 'earth' as const,
     star: null,
@@ -18151,7 +18102,6 @@ check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位�
     me: 'A' as const,
     selectedUnit: null,
     selectedCityId: null,
-    selectedCampId: null,
     selectedTile: { x, y },
     activeBoard: 'earth' as const,
     star: null,

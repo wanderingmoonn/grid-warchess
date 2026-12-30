@@ -159,7 +159,6 @@ test('英雄进入运输机/货箱/在途火箭/烂柯棋局后均禁止重复�
     selectedCityId: cityA.id,
     selectedUnit: null,
     selectedTile: null,
-    selectedCampId: null,
     unitTab: 'base',
   });
   const btn = host.querySelector<HTMLButtonElement>(`button[data-type="${heroDef.id}"]`);

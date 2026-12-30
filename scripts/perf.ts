@@ -382,7 +382,6 @@ async function runScenario(
       me,
       selectedUnit: picked ?? null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
   }
@@ -418,7 +417,6 @@ async function runScenario(
       me,
       selectedUnit: picked ?? null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
   }
@@ -483,7 +481,6 @@ async function runScenario(
       me,
       selectedUnit: sel ?? null,
       selectedCityId: null,
-      selectedCampId: null,
       selectedTile: null,
     });
     const panelMs = performance.now() - t;

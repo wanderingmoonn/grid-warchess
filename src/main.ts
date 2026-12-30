@@ -610,7 +610,7 @@ const sideDrawer = createSideDrawer({
     state,
     starOpen,
     selectedKind: selection.kind,
-    camp: selection.kind === 'unit' && selection.as === 'camp',
+    camp: (() => { if (selection.kind !== 'unit') return false; const sid: string = selection.id; const u = state.units.find((x) => x.id === sid); return !!u && isProducer(utype(state, u.type)); })(),
     replaying: replay !== null,
     limitedReplay: !!replaySeat,
     moveAvailable: reach.length > 0,
@@ -939,7 +939,7 @@ function syncTopbarBadges(): void {
  */
 type Selection =
   | { kind: 'none' }
-  | { kind: 'unit'; id: string; as?: 'camp' }
+  | { kind: 'unit'; id: string }
   | { kind: 'city'; id: string }
   | { kind: 'tile'; x: number; y: number };
 
@@ -1814,7 +1814,6 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
-    selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
     /* 选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
     selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
@@ -1891,7 +1890,7 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
      * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释）。
      */
     /* 单位侧栏页签：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
-    ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
+    ...(picked && selection.kind === 'unit'
       ? {
           unitTab: unitTabFor === picked.id ? unitTab : 'base',
           armorSlot:
@@ -3774,6 +3773,17 @@ function activeBoardView(view: PlayerView): PlayerView {
   return scoped;
 }
 
+/**
+ * 选中自己的产兵建筑（军营 / 宗门大殿……）：和普通选中一样，但默认页签落在「动作」页
+ *（产兵列表、扩展包/时代筛选、搜索都在动作页）。
+ */
+function selectCampDefault(u: Unit): void {
+  selectUnit(u);
+  unitTab = 'action';
+  unitTabFor = u.id;
+  render();
+}
+
 function selectUnit(u: Unit): void {
   const changed = selectedUnitId() !== u.id;
   if (changed) {
@@ -3787,25 +3797,6 @@ function selectUnit(u: Unit): void {
   boardOperation.loadPlan = null;
   boardOperation.unloadPlan = null;
   selection = { kind: 'unit', id: u.id };
-  refreshSelection();
-  render();
-}
-
-/**
- * 选中军营：直接进产兵面板。
- *
- * 军营是建筑，本来就没有移动/攻击可选，所以点它跟点城市是一类操作；
- * 只有自己（或同盟视角）的军营才这么处理，敌方的还是走普通单位面板看属性。
- */
-function selectCamp(u: Unit): void {
-  if (selection.kind !== 'unit' || selection.as !== 'camp' || selection.id !== u.id) {
-    sideEl.scrollTop = 0;
-    recruitQuery = '';
-  }
-  sideDrawer.closeDesktopDock();
-  boardOperation.buildPlan = null;
-  boardOperation.spawnPlan = null;
-  selection = { kind: 'unit', id: u.id, as: 'camp' };
   refreshSelection();
   render();
 }
@@ -5032,9 +5023,9 @@ function inspectAt(coords: BoardHit | null): void {
   // 2026-12-16：4 格全占的城市，连点同一格翻到"城市"时 pickUnitId 返回 null → 落到下面的 cityAt 分支打开城市
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
-    // 自己的军营点开是产兵面板，只读的时候也一样：
-    // "这座营还能出什么"是它身上最值得看的一条（沙盒模式下退回普通选中）
-    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
+    // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
+    // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
+    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
     else selectUnit(u);
     return;
   }
@@ -5653,7 +5644,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
+      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
       else selectUnit(u);
       return;
     }
@@ -6276,21 +6267,14 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'open-camp': {
-      const id = el.dataset.id;
-      if (!id) return;
-      const camp = state.units.find((u) => u.id === id);
-      if (!camp) return;
-      selectCamp(camp);
-      return;
-    }
-
     case 'recruit': {
       const type = el.dataset.type;
       if (!type) return;
       const def = state.unitTypes[type];
       const cityId = selection.kind === 'city' ? selection.id : undefined;
-      const campId = selection.kind === 'unit' && selection.as === 'camp' ? selection.id : undefined;
+      const selId: string | null = selection.kind === 'unit' ? selection.id : null;
+      const selUnit = selId ? state.units.find((x) => x.id === selId) : undefined;
+      const campId = selUnit && selUnit.owner === me() && isProducer(utype(state, selUnit.type)) ? selUnit.id : undefined;
 
       // 水军：能下水的位置不止一格时，先让玩家点一格。
       //
