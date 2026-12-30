@@ -23,16 +23,16 @@
  *   ① 城防过半：守下时城池全程损血不超过一半（`holdHalfWall`）；
  *   ② 痛击来敌：任意 4 轮内击杀 3 个敌军（`killWindow` 8/3）——守城关在用钱造兵的节奏里
  *      打出一次反击（原来这颗是「精兵少损」，能不停造兵的守城关里 AI 一局损几十个，不适用）；
- *   ③ 俭以持家：守下时手里攒下的钱不超过 `C05A_SAVE_MAX` 金（`goldMax`，新判据）——
- *      半衰期下还在攒钱的人，钱会被砍没。
+ *   ③ 备战充足：守下时手里还**有**不少于 `C05A_KEEP_MIN` 金（`minGold`，现成判据）——
+ *      半衰期每回合收入砍半，守到最后还留着这么多钱，说明平时有盈余、攒下来了。
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C05A_SURVIVE_ROUNDS = 30;
 
-/** 「俭以持家」：守下时手里攒的钱上限（金币） */
-export const C05A_SAVE_MAX = 100;
+/** 「备战充足」：守下时手里剩下的金币下限（`minGold`）——半衰期每回合砍半，攒到这么多说明平时有盈余 */
+export const C05A_KEEP_MIN = 100;
 
 /**
  * 20×16。`.` 平原 `f` 森林 `h` 丘陵。玩家城 2×2 占 (2,12)~(3,13)；
@@ -117,9 +117,9 @@ export const containment05aHalving: LevelDef = {
   /*
    * 困难三星（标题一律 4 字）：
    *   ① 城防过半：守下时城血全程没掉到一半以下（现成判据 holdHalfWall）；
-   *   ② 精兵少损：守下时阵亡 ≤ 6（现成判据 maxLosses）；
-   *   ③ 俭以持家：守下时手里攒的钱 ≤ C05A_SAVE_MAX（新判据 goldMax）——
-   *      半衰期会把存钱砍半，攒得多说明没在花钱。
+   *   ② 痛击来敌：任意 4 轮内击杀 3 个敌军（现成判据 killWindow）；
+   *   ③ 备战充足：守下时手里还留有不少于 C05A_KEEP_MIN 金（现成判据 minGold）——
+   *      半衰期每回合收入砍半，守到最后还能留着这么多钱，说明平时攒下了盈余。
    */
   challenges: [
     {
@@ -135,10 +135,10 @@ export const containment05aHalving: LevelDef = {
       check: { kind: 'killWindow', count: 3, withinTurns: 8 },
     },
     {
-      id: 'c05a-save',
-      title: '俭以持家',
-      desc: `守下时手里攒下的钱不超过 ${C05A_SAVE_MAX} 金`,
-      check: { kind: 'goldMax', max: C05A_SAVE_MAX },
+      id: 'c05a-keep',
+      title: '备战充足',
+      desc: `守下时手里还留有不少于 ${C05A_KEEP_MIN} 金`,
+      check: { kind: 'minGold', min: C05A_KEEP_MIN },
     },
   ],
   onlyGoals: true,

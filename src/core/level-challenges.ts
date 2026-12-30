@@ -176,11 +176,6 @@ export type LevelChallengeCheck =
   | { kind: 'minAlive'; min: number }
   /** 通关时我方手上至少剩余 `min` 金币 */
   | { kind: 'minGold'; min: number }
-  /**
-   * 通关时我方手上剩余金币不超过 `max`（2026-12-30 加；C-5a 半衰期「俭以持家」用：
-   * 半衰期下攒钱会被砍半，攒得多说明没在花钱）。
-   */
-  | { kind: 'goldMax'; max: number }
   /** 全程未升级城市时代 */
   | { kind: 'noUpgrade' }
   /** 仅需勾选对应增难修饰并获胜即可得星（不写 check 时的默认行为） */
@@ -894,13 +889,6 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const ok = gold >= check.min;
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.min} 金` };
-    }
-
-    if (check.kind === 'goldMax') {
-      const gold = state.players[me]?.gold ?? 0;
-      const ok = gold <= check.max;
-      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
-      return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.max} 金` };
     }
 
     if (check.kind === 'topKillerType') {

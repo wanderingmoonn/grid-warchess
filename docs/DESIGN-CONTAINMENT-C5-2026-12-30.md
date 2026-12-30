@@ -206,7 +206,8 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
 - 20×16 守城关：A 城西南 (2,12)、B 城东北 (16,2)，各 6 兵（照 C-4：坦克/重机枪/突击队/装甲车 + 强击机/活塞战斗机；敌人 5 兵），初始时代 5。
 - `expansions.require: ['halving', 'air', 'pack-contemporary']`（只开半衰期一条世界规则子条目；它会带回收容包本体），`forbid: ['dawn-time','normal','death-end']`。
 - 胜利：`survive` 30 轮（`C05A_SURVIVE_ROUNDS`）；负：城破/全灭。
-- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ **痛击来敌**（`killWindow` 8/3：任意 4 轮内击杀 3 个敌军）/ **俭以持家**（新判据 `goldMax`，`C05A_SAVE_MAX = 100` 金——半衰期下攒钱会被砍半）。
+- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ **痛击来敌**（`killWindow` 8/3：任意 4 轮内击杀 3 个敌军）/ **备战充足**（`minGold`，`C05A_KEEP_MIN = 100` 金：守下时手里还留有不少于这么多钱）。
+  - 2026-12-31 用户二改：「『俭以持家』这个词条也不好，为了对抗半衰期玩家肯定会造很多经济单位，那么最后钱不可能少于 100，换一个攒钱的词条，胜利时手中有大于若干金币」→ 从 `goldMax`（不超过 100）反过来改成 `minGold`（不少于 100），删掉临时加的 `goldMax` 判据；简报只描述现状（去掉「攒着不花会被砍半」「每回合把钱花出去」这类提示）。
   - 2026-12-31 用户：「这些能造兵的守城关不适合用这个『精兵少损』词条，换一个」→ 第二颗星从 `maxLosses 6` 换成 `killWindow`（AI 每局都能打出 4 轮 5~7 杀，有区分度、不钉阵亡数）。
 - 章节分叉：C-4 `next: ['containment-5a','containment-5b']`；C-5a `requires: ['containment-4'] at (4,0)`；C-5b 占位节点 `levelId: ''` `requires: ['containment-4'] at (4,1)`。之后 C-6 汇合写 `requiresAny: ['containment-5a','containment-5b']`（打任意一条就能到后面）。
   - 占位节点：`nodeState` 永远 locked；`validateLevel` 的 `require` 里不能同时写包和子条目（所以 require 只写 `halving`）。

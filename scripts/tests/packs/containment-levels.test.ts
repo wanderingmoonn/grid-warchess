@@ -239,7 +239,7 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
   assert.ok(chals.some((c) => c.check?.kind === 'holdHalfWall'), '一颗星：城防过半');
   assert.ok(chals.some((c) => c.check?.kind === 'killWindow'), '一颗星：痛击来敌（killWindow）');
-  assert.ok(chals.some((c) => c.check?.kind === 'goldMax'), '一颗星：俭以持家（goldMax）');
+  assert.ok(chals.some((c) => c.check?.kind === 'minGold'), '一颗星：备战充足（minGold）');
   /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
   const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
   assert.ok(s.config.expansionIds.includes('halving'), '建局后半衰期在');
@@ -248,22 +248,18 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   assert.ok(s.units.filter((u) => u.owner === 'A').some((u) => (s.unitTypes[u.type]?.abilities ?? []).some((a) => a === 'fly-over') || s.unitTypes[u.type]?.layer === 'air'), '玩家开局兵里有空军');
 });
 
-test('新判据 goldMax：通关时手里攒的钱超过上限 → 失星；没超 → 等结算', () => {
+test('minGold：通关时手里留下的金币不够下限 → 失星；够 → 通过', () => {
   const lv = levelById('level:containment-05a-halving');
-  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-save'] }, 12345);
-  const before = evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-save');
-  assert.equal(before?.status, 'pending', '没打完 → 还没定星');
-  const limit = lv.challenges.find((c) => c.id === 'c05a-save').check.max;
-  s.players.A.gold = limit + 1;
-  const over = evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-save');
-  assert.equal(over?.status, 'pending', '没打完时钱多也只是记录，不定星');
-  // 模拟通关：直接设赢家看判定
-  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-save'] }, 12345);
+  const chk = lv.challenges.find((c) => c.id === 'c05a-keep').check;
+  const floor = chk.min;
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
+  assert.equal(evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pending', '没打完 → 还没定星');
+  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
   s2.winner = 'A';
-  s2.players.A.gold = limit + 1;
-  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-save')?.status, 'fail', '通关时攒的钱超过上限 → 失星');
-  s2.players.A.gold = limit;
-  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-save')?.status, 'pass', '刚好到上限 → 通过');
+  s2.players.A.gold = floor - 1;
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'fail', '通关时钱不够下限 → 失星');
+  s2.players.A.gold = floor;
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pass', '刚好到下限 → 通过');
 });
 
 run();
