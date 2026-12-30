@@ -37,7 +37,7 @@
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
 | **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **9. 黑暗动乱** | 见 §六·七 清点（2026-12-30）：27 兵、**41 条能力已在**（影/血/骨/蝗/仆从/傀儡/裔系/帝碑/衰败 全在 `Expansion.abilities`）；**剩「身份」类按 id 硬判**（仙帝/裔系/不能吞噬/沉眠地，候选做成能力）+ 仆从vs怪异无词条；`flight` 9 个跟着 §九；**发现 `isWard` 的 `heir-` 前缀永远不成立** | 同第 5 步 | 清点完成、**未开工** |
+| **9. 黑暗动乱** | 见 §六·七 清点 + 拍板（2026-12-30）：身份类已能力化——新增 4 条身份能力 `corpse-emperor`「尸骸仙帝」/ `slumber-site`「沉眠地」/ `not-devourable`「不可吞噬」/ `heir-kin`「裔系」；`isEmperor` / `inSlumber` / `isDevourBanned` / `isWard` 改查能力；顺手修 `isWard` 的 `heir-` 前缀失效（现在按能力）；AI 相关不补词条 | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
 | **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | 未完成 |
@@ -257,7 +257,7 @@
 | 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
 | 海军 / 空军 | 见 §六·四 清点（2026-12-30）：已完成——能力已基本能力化，上舰白名单改能力（carrier-capable / carrier-receiver）；飞行层挪到 §九（收容包之后）；footprint 是属性不迁 | ✅ 完成（2026-12-30） |
 | 修真 | 见 §六·六 清点（2026-12-30）：身份/流派/灵矿/produceNear 已能力化（+8 条能力）；体修误挂已修 | ✅ 完成（2026-12-30） |
-| 黑暗动乱 | 见 §六·七 清点（2026-12-30）：41 条能力已在；身份类（仙帝/裔系/不能吞噬/沉眠地）候选 + `isWard` 前缀 bug | 清点完成、**未开工** |
+| 黑暗动乱 | 见 §六·七（2026-12-30）：身份类已能力化（4 条新能力），`isWard` 前缀 bug 已修；AI 相关不补词条 | ✅ 完成（2026-12-30） |
 | 收容 | 已按能力化写完，查漏 | 未开始 |
 
 ### 六·一、奇想清点（2026-12-30，**先看方案、未开工**）
@@ -480,7 +480,7 @@
 老存档：`refreshStockUnitRules` 按旧名单补 `cultivator` + 流派能力、按 `artifact`/`produceNear` 旧字段补 3 条能力。
 规则书：250 条能力（+8）。验证：tsc 0、test:rules 2093/0、test:ui 530/0。
 
-### 六·七、黑暗动乱清点（2026-12-30，**先看方案、未开工**）
+### 六·七、黑暗动乱清点（2026-12-30，**已定并已做完**）
 
 黑暗动乱只有一个大文件 `src/core/dark-turmoil-packs.ts`（8648 行），**27 个兵 + 41 条能力**，
 能力全部在 `DARK_TURMOIL.abilities`（`Expansion.abilities`）里、兵种表 `abilities` 也挂齐了。
@@ -533,18 +533,28 @@
 - `AI`（`unitAi` 21 个 profile）、`manualNotes`、`manualDiagram`。
 - `summonedOnly`、`aiAutonomy`、`aiProfile`（兵种数据字段，和 H 之前一样不算机制）。
 
-#### E. 要用户拍板的
+#### E. 拍板 + 做完（2026-12-30 用户定：**AI 相关不用能力词条，其他按倾向来**）
 
-① **身份类**（尸骸仙帝 / 裔系 / 不能吞噬 / 沉眠地）：做不做成能力？
-**我倾向做**（和修真「修炼者」「法器」同一套路：给兵挂能力、判定改 `hasAbility`）；
-② **仆从 vs 怪异**（听不听指挥）——`aiAutonomy` 是数值、规则书手写分类，要不要给个能力词条；
-③ **血系 AI 的按 id 配对**（影主→血核、血肉→蚀影）——我倾向**不做**（那是 AI 逻辑不是兵种机制）；
-④ 那 **9 个带 `flight`/`layer: 'air'` 的兵**跟着 §九 飞行层一起做，这里不动。
+做了 4 条**身份能力**（都在 `DARK_TURMOIL.abilities`，`hasAbility` 查）：
 
-**顺带发现**：`isWard` 写的是 `u.type.startsWith('heir-')`，但裔系 3 个兵的 id 是 `kindred` / `descendant` / `offspring`
-（**都不是 `heir-` 开头**）——所以 `isWard` 的第二个条件**永远不成立**，血医只护仙帝、不护裔系。
-这大概率是 bug（裔系改名后忘了改判断），要修的话建议顺势和能力化一起改（按能力判，不靠前缀）。
-（这次只清点，没改代码。）
+| 能力 | 挂给谁 | 替换的硬判 |
+|---|---|---|
+| `corpse-emperor`「尸骸仙帝」 | 尸骸仙帝 1 个 | `isEmperor`、`u.type === EMPEROR` 9 处（出山/遗言/面板/AI 找仙帝） |
+| `slumber-site`「沉眠地」 | 沉眠地 1 个 | `inSlumber`、`u.type === SLUMBER`（找沉眠地 3 处） |
+| `not-devourable`「不可吞噬」 | 骨灰罐 / 成帝碑 / 沉眠地 3 个 | `isDevourBanned`（吞噬技能 + AI 吃人） |
+| `heir-kin`「裔系」 | 眷属 / 后裔 / 子嗣 3 个 | `isWard` 的 `startsWith('heir-')`（**这个判断原来永远不成立**——裔系 3 个兵 id 是 `kindred`/`descendant`/`offspring`，都不是 `heir-` 开头，血医只护仙帝不护裔系——顺手修了） |
+
+判定函数改成收 `state` 查 `state.unitTypes[type]` 的能力：`isEmperor(state, u)`、`isDevourBanned(state, type)`、`isWard(state, u)`；
+`inSlumber` 内部改 `hasAbility(state.unitTypes[s.type], 'slumber-site')`。超脱召回按 `not-devourable` + `transcend` 找骨灰罐、
+成帝碑按 `knowledge-pollution` 找。
+
+**没做的（用户定）**：
+- **仆从 vs 怪异**（`aiAutonomy` 那种听不听指挥）——**AI 相关，不补能力词条**；
+- **血系 AI 按 id 配对**（影主→血核、血肉→蚀影）——AI 逻辑，不做；
+- **9 个 `flight`/`layer: 'air'` 兵**跟着 §九 飞行层一起做。
+
+规则书：254 条能力（+4）。验证：tsc 0、test:rules 2093/0、test:ui 530/0。
+（`npm run probe:dark-turmoil` 有 4 项失败，改动前后**完全一样**——是存量问题：衰败用例里 `s.fog=false` 的建局让对局 1 回合就判完，不是这次改出来的。）
 
 ---
 

@@ -32,6 +32,7 @@ import { magicAtkOfDef } from './magic-fields.ts';
 import type { Expansion } from './expansions.ts';
 import { DAMAGE_STAGE, HIT_STAGE, STRIKE_STAGE, TURN_START } from './ability-hooks.ts';
 import type { AbilityApi } from './ability-hooks.ts';
+import { hasAbility } from './abilities.ts';
 import type { AbilityDef } from './abilities.ts';
 import type { Action, BoardId, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { transformUnitType } from './unit-transform.ts';
@@ -128,7 +129,9 @@ const EMPEROR_CYCLE: AbilityDef = {
         stage: TURN_START.self,
         apply: (c) => {
           const { state, self } = c;
-          const home = state.units.find((u) => u.owner === self.owner && u.type === SLUMBER && u.hp > 0);
+          const home = state.units.find(
+            (u) => u.owner === self.owner && hasAbility(state.unitTypes[u.type], 'slumber-site') && u.hp > 0,
+          );
           if (home) self.custom = { ...(self.custom ?? {}), homeX: home.x, homeY: home.y };
           const out = Number(self.custom?.outTurns ?? 0);
           self.custom = { ...(self.custom ?? {}), outTurns: inSlumber(state, self) ? 0 : out + 1 };
@@ -141,8 +144,9 @@ const EMPEROR_CYCLE: AbilityDef = {
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
-/** 这个单位是不是尸骸仙帝 */
-const isEmperor = (u: { type: string }): boolean => u.type === EMPEROR;
+/** 这个单位是不是尸骸仙帝（挂了「尸骸仙帝」能力）。 */
+const isEmperor = (state: GameState, u: { type: string }): boolean =>
+  hasAbility(state.unitTypes[u.type], 'corpse-emperor');
 
 /** 读我们自己的寿元（没写过就是 undefined） */
 function lifespanOf(u: Unit): number | undefined {
@@ -158,7 +162,7 @@ function yearsLeft(u: Unit): number {
 /** 附近有没有沉眠地 */
 function inSlumber(state: GameState, u: Unit): boolean {
   for (const s of state.units) {
-    if (s.owner !== u.owner || s.type !== SLUMBER || s.hp <= 0) continue;
+    if (s.owner !== u.owner || !hasAbility(state.unitTypes[s.type], 'slumber-site') || s.hp <= 0) continue;
     if (dist(s, u) <= SLUMBER_RADIUS) return true;
   }
   return false;
@@ -223,6 +227,7 @@ const EMPEROR_DEF: UnitTypeDef = {
   aiAutonomy: 0.35,
   aiProfile: 'emperor-cycle',
   abilities: [
+    'corpse-emperor',
     'swift-aging',
     'emperor-cycle',
     'blood-clot',
@@ -276,6 +281,7 @@ const SLUMBER_DEF: UnitTypeDef = {
   range: 0,
   vision: 5,
   summonedOnly: true,
+  abilities: ['slumber-site', 'not-devourable'],
 };
 
 /* ══════════════════════════════════════════════════════════════════
@@ -304,8 +310,8 @@ const SLUMBER_DEF: UnitTypeDef = {
  * 写在函数里而不是模块顶层常量：这三个 id 定义在本文件靠后的段落，
  * 顶层建 Set 会撞上 TDZ。
  */
-function isDevourBanned(type: string): boolean {
-  return type === FUNERARY_URN || type === IMPERIAL_STELE || type === SLUMBER;
+function isDevourBanned(state: GameState, type: string): boolean {
+  return hasAbility(state.unitTypes[type], 'not-devourable');
 }
 
 addSkillPart('soul-devour', 'run', (c) => {
@@ -324,7 +330,7 @@ addSkillPart('soul-devour', 'run', (c) => {
     c.result.reason = '那一格没有可以吞的同伴';
     return;
   }
-  if (isDevourBanned(victim.type)) {
+  if (isDevourBanned(c.state, victim.type)) {
     c.result.ok = false;
     c.result.reason = '那不是食物——它吞不掉自己的过去。';
     return;
@@ -366,7 +372,7 @@ addSkillPart('soul-devour', 'ai', (c) => {
 
   const reach = c.skill.radius ?? 2;
   const candidates = c.allies
-    .filter((a) => a.id !== c.unit.id && a.hp > 0 && dist(a, c.unit) <= reach && !isDevourBanned(a.type))
+    .filter((a) => a.id !== c.unit.id && a.hp > 0 && dist(a, c.unit) <= reach && !isDevourBanned(c.state, a.type))
     // 境界低的先吃；同境界吃便宜的（省得先吃掉主力）
     .sort((a, b) => {
       const ra = Number(a.custom?.rank ?? 0);
@@ -2787,8 +2793,9 @@ const AURA_CAP = 12;
 /** 影蚀之血超过最大生命的这个比例就死 */
 const CORRUPT_RATIO = 0.3;
 
-/** 是不是"该护着的人"：仙帝本人，或者裔系（id 前缀） */
-const isWard = (u: Unit): boolean => u.type === EMPEROR || u.type.startsWith('heir-');
+/** 是不是"该护着的人"：仙帝本人，或者裔系（查能力，不再按 id 前缀） */
+const isWard = (state: GameState, u: Unit): boolean =>
+  hasAbility(state.unitTypes[u.type], 'corpse-emperor') || hasAbility(state.unitTypes[u.type], 'heir-kin');
 
 /**
  * 血医"看得见的潜力半径"：光环之外再多几格。
@@ -3069,7 +3076,7 @@ const WARD_THREAT_RANGE = 3;
 
 /** 护的人（仙帝、裔系）现在被威胁了吗 */
 function wardThreatened(c: UnitAiCtx): boolean {
-  const wards = c.allies.filter((a) => a.hp > 0 && isWard(a));
+  const wards = c.allies.filter((a) => a.hp > 0 && isWard(c.state, a));
   return wards.some((w) => c.foes.some((f) => f.hp > 0 && dist(f, w) <= WARD_THREAT_RANGE));
 }
 
@@ -3519,7 +3526,7 @@ const KINDRED_DEF: UnitTypeDef = {
   summonedOnly: true,
   aiAutonomy: 0.25,
   aiProfile: 'heir-order',
-  abilities: ['break-lineage', 'leave-food', 'heir-withdraw', 'scorn-city', 'kindred-convert'],
+  abilities: ['break-lineage', 'leave-food', 'heir-withdraw', 'scorn-city', 'kindred-convert', 'heir-kin'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:shadow': 1 },
 };
@@ -3547,6 +3554,7 @@ const DESCENDANT_DEF: UnitTypeDef = {
     'heir-withdraw',
     'scorn-city',
     'heir-summon-descendant',
+    'heir-kin',
   ],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:shadow': 1 },
@@ -3577,6 +3585,7 @@ const OFFSPRING_DEF: UnitTypeDef = {
     'heir-withdraw',
     'scorn-city',
     'heir-summon-offspring',
+    'heir-kin',
   ],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 20, 'dark-turmoil:shadow': 1 },
@@ -3841,7 +3850,7 @@ const URN_DEF: UnitTypeDef = {
   vision: 4,
   summonedOnly: true,
   // 罐子不只是遗物：它自己也在往黑暗里吐东西（黑暗之源 + 衍脉）
-  abilities: ['transcend', 'dark-source', 'lineage-well'],
+  abilities: ['transcend', 'dark-source', 'lineage-well', 'not-devourable'],
   traits: { 'dark-turmoil:shadow': 10 },
 };
 
@@ -3860,7 +3869,7 @@ const STELE_DEF: UnitTypeDef = {
   range: 0,
   vision: 5,
   summonedOnly: true,
-  abilities: ['knowledge-pollution'],
+  abilities: ['knowledge-pollution', 'not-devourable'],
   traits: { 'dark-turmoil:shadow': 3 },
 };
 
@@ -3942,7 +3951,7 @@ const SWIFT_AGING: AbilityDef = {
               state,
               self,
               undefined,
-              self.type === EMPEROR ? '尸骸仙帝寿元耗尽，化作一地白骨' : '红尘仙寿元耗尽，散作尘埃',
+              isEmperor(state, self) ? '尸骸仙帝寿元耗尽，化作一地白骨' : '红尘仙寿元耗尽，散作尘埃',
             );
           }
         },
@@ -4065,7 +4074,7 @@ function tickStowedSwiftAging(state: GameState, player: PlayerId): void {
       state.log.push({
         turn: state.turn,
         player,
-        text: self.type === EMPEROR ? '尸骸仙帝在载具中寿元耗尽，化作一地白骨' : '红尘仙在载具中寿元耗尽，散作尘埃',
+        text: isEmperor(state, self) ? '尸骸仙帝在载具中寿元耗尽，化作一地白骨' : '红尘仙在载具中寿元耗尽，散作尘埃',
         open: true,
       });
     }
@@ -4251,7 +4260,7 @@ const EMPEROR_CYCLE_AI: UnitAiProfile = {
     /* 寿元见底（≤10）：先吃身边最近的自己人续命 */
     if (left <= STARVE_LEFT) {
       const bite = c.allies
-        .filter((a) => a.id !== unit.id && a.hp > 0 && dist(a, unit) <= 2 && !isDevourBanned(a.type))
+        .filter((a) => a.id !== unit.id && a.hp > 0 && dist(a, unit) <= 2 && !isDevourBanned(c.state, a.type))
         .sort((a, b) => dist(a, unit) - dist(b, unit))[0];
       if (bite) {
         acts.push({ type: 'HERO_SKILL', unitId: unit.id, skillId: 'devour', targetX: bite.x, targetY: bite.y });
@@ -4394,7 +4403,7 @@ const MORTAL_IMMORTAL_AI: UnitAiProfile = {
     const outTurns = Number(unit.custom?.outTurns ?? 0);
 
     /* 仙帝在这一局里忙不忙 */
-    const emperor = c.allies.find((a) => a.type === EMPEROR && a.hp > 0);
+    const emperor = c.allies.find((a) => isEmperor(c.state, a) && a.hp > 0);
     const emperorOut = !!emperor && !inSlumber(c.state, emperor);
 
     /*
@@ -4429,7 +4438,7 @@ const MORTAL_IMMORTAL_AI: UnitAiProfile = {
 
     /* ── rest / back：回沉眠地附近待着 ─────────────────────────── */
     if (phase === 'rest' || phase === 'back') {
-      const slumber = c.allies.find((a) => a.type === SLUMBER && a.hp > 0);
+      const slumber = c.allies.find((a) => hasAbility(c.state.unitTypes[a.type], 'slumber-site') && a.hp > 0);
       if (!slumber) {
         return { claim: { actions: [], reason: `休息：没有沉眠地（寿元 ${left}）` } };
       }
@@ -4537,7 +4546,7 @@ const HEIR_ORDER: UnitAiProfile = {
      * 第三条是必要的兜底：裔系自己只投下 1 格暗影，站在空地上时"最深处"就是脚下，
      * 不给兜底的话它会站在原地"撤离"，看起来像卡住了。
      */
-    const slumber = c.allies.find((a) => a.type === SLUMBER && a.hp > 0);
+    const slumber = c.allies.find((a) => hasAbility(c.state.unitTypes[a.type], 'slumber-site') && a.hp > 0);
     const deep = deepestShadow(state, c.unit);
     const weakCity = state.cities.find(
       (city) => !city.ruined && city.owner !== c.unit.owner && city.era <= WITHDRAW_ERA,
@@ -5229,7 +5238,7 @@ const BONE_UNNAMED_AI: UnitAiProfile = {
     if (hard) acts.push({ type: 'ATTACK', unitId: unit.id, targetId: hard.id });
 
     /* 目标：仙帝（>4 格才靠近）；没有仙帝就沉进暗影最深处 */
-    const emperor = c.allies.find((a) => a.type === EMPEROR && a.hp > 0);
+    const emperor = c.allies.find((a) => isEmperor(c.state, a) && a.hp > 0);
     let goal: { x: number; y: number } | null = null;
     if (emperor) {
       if (dist(emperor, unit) > 4) goal = emperor;
@@ -5265,6 +5274,44 @@ const BONE_UNNAMED_AI: UnitAiProfile = {
  * 要遍历 EXPANSIONS，而 EXPANSIONS 正在导入这个文件——同一个循环依赖坑（见 unit-ai）。
  * 本包的面板只印自己的词条，本地表够用。
  */
+
+/* ══════════════════════════════════════════════════════════════════
+ * 身份能力：这个包里的兵**是什么**，用能力声明，判定查能力（不按兵种 id）
+ * ══════════════════════════════════════════════════════════════════ */
+
+/** 「尸骸仙帝」：本包的 boss。出山/回巢、寿元耗尽的遗言、面板状态都靠它认。 */
+const CORPSE_EMPEROR: AbilityDef = {
+  id: 'corpse-emperor',
+  name: '尸骸仙帝',
+  summary: '黑暗动乱的源头：寿元将尽时出山，缺食物时连自己人一起吃。',
+  group: 'support',
+};
+
+/** 「沉眠地」：仙帝歇脚的地方。判「在不在沉眠地附近」、以及吞噬的黑名单都靠它认。 */
+const SLUMBER_SITE: AbilityDef = {
+  id: 'slumber-site',
+  name: '沉眠地',
+  summary: '仙帝歇脚的建筑：在它附近衰老减半；它不能被吞噬。',
+  group: 'support',
+};
+
+/** 「不可吞噬」：骨灰罐 / 成帝碑 / 沉眠地——仙帝自己的来历，不能当食物。 */
+const NOT_DEVOURABLE: AbilityDef = {
+  id: 'not-devourable',
+  name: '不可吞噬',
+  summary: '仙帝自己的来历（骨灰罐 / 成帝碑 / 沉眠地），吞噬不能拿它当食物。',
+  group: 'support',
+};
+
+/** 「裔系」：仙帝的子嗣一脉（眷属 / 后裔 / 子嗣）。血医护着它们。 */
+const HEIR_KIN: AbilityDef = {
+  id: 'heir-kin',
+  name: '裔系',
+  summary: '仙帝的子嗣一脉：血医会把它们和仙帝一起当作该护着的人。',
+  group: 'support',
+};
+
+
 for (const a of [
   SHADOW_POSSESS,
   SHADOW_SPAWN,
@@ -5304,6 +5351,10 @@ for (const a of [
   LINEAGE_WELL,
   SWIFT_AGING,
   EMPEROR_CYCLE,
+  CORPSE_EMPEROR,
+  SLUMBER_SITE,
+  NOT_DEVOURABLE,
+  HEIR_KIN,
   /*
    * 「衰败」那条也必须进这张表，否则**面板上什么都不显示**（它是新加的能力，
    * 忘了登记，2026-12-01 实测发现的）。
@@ -8202,6 +8253,10 @@ export const DARK_TURMOIL: Expansion = {
     LINEAGE_WELL,
     SWIFT_AGING,
     EMPEROR_CYCLE,
+    CORPSE_EMPEROR,
+    SLUMBER_SITE,
+    NOT_DEVOURABLE,
+    HEIR_KIN,
   ],
   // 三个兵的"本能"。走 Expansion.unitAi 而不是在包里自己注册：
   // unit-ai.ts 在模块初始化时要读 EXPANSIONS，包再去 import 它就是循环。
@@ -8301,7 +8356,9 @@ export const DARK_TURMOIL: Expansion = {
      */
     onUnitKilled: ({ state, api, victim }) => {
       if (victim.type !== EMPEROR) return;
-      const urn = state.units.find((u) => u.owner === victim.owner && u.type === FUNERARY_URN && u.hp > 0);
+      const urn = state.units.find(
+        (u) => u.owner === victim.owner && hasAbility(state.unitTypes[u.type], 'not-devourable') && hasAbility(state.unitTypes[u.type], 'transcend') && u.hp > 0,
+      );
       if (!urn) return;
       const revives = Number(urn.custom?.revives ?? 0);
       const baseMax = state.unitTypes[EMPEROR]?.maxHp ?? 1;
@@ -8342,7 +8399,7 @@ export const DARK_TURMOIL: Expansion = {
       if (!isSteleReader(state, unit.type)) return [];
       if (unit.custom?.doomAt) return [];
       const stele = state.units.find(
-        (u) => u.type === IMPERIAL_STELE && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
+        (u) => hasAbility(state.unitTypes[u.type], 'knowledge-pollution') && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
       );
       if (!stele) return [];
       return [
@@ -8357,7 +8414,7 @@ export const DARK_TURMOIL: Expansion = {
     onUnitAction: ({ state, unit, actionId }) => {
       if (actionId !== 'read-stele') return null;
       const stele = state.units.find(
-        (u) => u.type === IMPERIAL_STELE && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
+        (u) => hasAbility(state.unitTypes[u.type], 'knowledge-pollution') && u.hp > 0 && Math.abs(u.x - unit.x) + Math.abs(u.y - unit.y) <= 1,
       );
       if (!stele) return '碑不在旁边了';
       if (!isSteleReader(state, unit.type)) return '还扛不住碑文，现在去读只会变成那些东西';
@@ -8479,7 +8536,7 @@ export const DARK_TURMOIL: Expansion = {
         lines.push(`影蚀之血：${Math.round(corrupt)} / ${Math.round(max * CORRUPT_RATIO)}（满了就死）`);
       }
 
-      if (isEmperor(unit)) {
+      if (isEmperor(state, unit)) {
         lines.push(`寿元：${lifespanWords(yearsLeft(unit))}`);
         lines.push(inSlumber(state, unit) ? '正在沉眠地休整（衰老减半）' : '在外行走（衰老加快）');
       }
