@@ -71,7 +71,7 @@ export const DAWN_TIME_RULE: Expansion = {
   },
   /*
    * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：
-   * 标题行带 `<!-- unlock: level:containment-05b-dawntime -->` → 通关 C-5b 才放出（目前 C-5b 还没做）。
+   * 标题行带 `<!-- unlock: level:containment-05b-dawntime -->` → 通关 C-5b 才放出。
    */
   manualNotes: [
     '## 破晓之时 <!-- unlock: level:containment-05b-dawntime -->',

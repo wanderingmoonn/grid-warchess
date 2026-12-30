@@ -195,6 +195,18 @@ export function run() {
     }
   });
 
+  test('规则书页面：世界规则子条目（半衰期/破晓之时/常态/死亡终结）通关前是黑块，半衰期通 C-5a 才放出', () => {
+    const count = (doc: Document, gate: string) => doc.querySelectorAll(`.m-gate[data-gate="${gate}"]`).length;
+    const before = openManual(pageHtml, []);
+    assert.ok(count(before, 'containment-5a') > 0, '没通 C-5a 时半衰期（标题/引言/补充规则）被锁着');
+    assert.ok(count(before, 'containment-5b') > 0, '没通 C-5b 时破晓之时被锁着');
+    assert.equal((before.body.textContent ?? '').includes('收入结算之后'), false, '没通 C-5a 不露半衰期正文');
+    const after = openManual(pageHtml, ['containment-4', 'containment-5a']);
+    assert.equal(count(after, 'containment-5a'), 0, '通了 C-5a 半衰期解锁');
+    assert.equal((after.body.textContent ?? '').includes('收入结算之后'), true, '通了 C-5a 看得到半衰期规则');
+    assert.ok(count(after, 'containment-5b') > 0, 'C-5b 破晓之时仍锁着（没通）');
+  });
+
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
     const d = openManual(pageHtml, ['containment-1', 'containment-2']);
     const text = d.body.textContent ?? '';

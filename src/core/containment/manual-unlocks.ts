@@ -62,6 +62,8 @@ const LV1 = 'level:containment-01-evac';
 const LV2 = 'level:containment-02-wax';
 const LV3 = 'level:containment-03-aircandy';
 const LV4 = 'level:containment-04-pool';
+/* 第五关岔路 a「半衰期」（C-5a）；岔路 b「破晓之时」（C-5b）的关卡 id 预留：`level:containment-05b-dawntime` */
+const LV5A = 'level:containment-05a-halving';
 
 /** 第一关「撤离」通关后放出来的那部分：只有凝视 */
 const GATE_LV1: ManualGate = [LV1];
@@ -71,6 +73,8 @@ const GATE_LV2: ManualGate = [LV2];
 const GATE_LV3: ManualGate = [LV3];
 /** 第四关「血池」通关后放出来的那部分：献祭池（献祭 / 扩散 / 收割者） */
 const GATE_LV4: ManualGate = [LV4];
+/** 第五关 a「半衰期」通关后放出来的那部分：半衰期（这条世界规则 + 它的能力「半衰期」） */
+const GATE_LV5A: ManualGate = [LV5A];
 /** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
@@ -245,8 +249,8 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-lizard-counter-displace`]: GATE_NEVER,
   [`ab-lizard-resist`]: GATE_NEVER,
   [`ab-lizard-counter-mind`]: GATE_NEVER,
-  // 世界规则四只（子条目里的能力）：关卡还没写 → 先锁着
-  [`ab-halving-decay`]: GATE_NEVER,
+  // 世界规则四只（子条目里的能力）：已经有关卡的按关卡解锁，没写的先锁着
+  [`ab-halving-decay`]: GATE_LV5A, // 通 C-5a「半衰期」放出
   [`ab-dawn-time-strike`]: GATE_NEVER,
   [`ab-dawn-born`]: GATE_NEVER,
   [`ab-dawn-assimilate`]: GATE_NEVER,

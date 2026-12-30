@@ -461,6 +461,16 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '守住了。血池没有吞掉这座城。',
     defeatLine: '池子会自己长，没人喂它就一圈一圈往外扩。别把自己的兵留在池子上过夜。',
   },
+  'level:containment-05a-halving': {
+    levelId: 'level:containment-05a-halving',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-5a',
+    commander: 'O5-简报员',
+    quote: '世界换了一套规矩：每方回合一开始，收入结算之后，手里的资源就减半。攒着不花，钱会自己没掉；两边都一样。',
+    tip: '每回合尽量把钱花出去——造兵、升级都行；攒着就会被砍半。守到第 30 轮。',
+    victoryLine: '守住了。这座城学会了在半衰期里过日子。',
+    defeatLine: '钱攒着不花会被砍半，兵跟不上、城就守不住。',
+  },
 };
 
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {

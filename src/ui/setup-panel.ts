@@ -2268,6 +2268,15 @@ export function openSetupPanel(
         chapter: Chapter,
       ): string => {
         const lv = levelById(view.node.levelId);
+        /* 占位节点（还没做出来的岔路，`levelId` 是空串）：不是数据坏了，是「还没做」。
+         * 2026-12-30 分叉先占位（如 C-5b 破晓之时）。 */
+        if (!view.node.levelId) {
+          return `<div class="chapter-node is-placeholder" title="这一关还没做">
+            <span class="chapter-node-thumb"><i class="chapter-node-soon">···</i>${numBadge(view.node)}</span>
+            <b>${esc(view.node.title ?? view.node.id)}</b>
+            <i>还没做</i>
+          </div>`;
+        }
         // 关卡查不到时不能说"点不动"，要说清楚是数据坏了——不然会以为是个 bug
         if (!lv) {
           return `<div class="chapter-node is-broken" title="这一关的数据找不到">

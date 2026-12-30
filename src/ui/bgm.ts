@@ -548,7 +548,7 @@ export function hasVisibleShadow(viewState: GameState): boolean {
 function dedicatedBattleTrack(state: GameState, opts?: BgmContext): BgmTrackId | null {
   const level = state.config.level?.id;
   if (isMusouFinalWave(state)) return 'musou:final';
-  if (level === 'level:containment-01-evac' || level === 'level:containment-02-wax' || level === 'level:containment-03-aircandy' || level === 'level:containment-04-pool') return 'containment';
+  if (level === 'level:containment-01-evac' || level === 'level:containment-02-wax' || level === 'level:containment-03-aircandy' || level === 'level:containment-04-pool' || level === 'level:containment-05a-halving') return 'containment';
   if (opts?.boss || level === 'level:main-ch2-stronghold') return 'rogue:boss';
   // 帝骸渡在公开剧情揭幕后切歌。其他战役只依据已看到的暗影兵。
   const dark = level === 'level:bone-sea'

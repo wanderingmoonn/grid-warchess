@@ -609,12 +609,29 @@ function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
  * 直接报错——写错一个 id 的后果是"这内容永远锁着"，不会有人在页面上喊疼，
  * 不如让 `npm run manual` 当场失败。
  */
+/**
+ * 占位节点（`levelId` 空串，还没做的岔路，如 C-5b 破晓之时）：解锁标记里写的关卡 id
+ * （`level:containment-05b-dawntime`）现在还不存在，按**编号**（`5b`）对上占位节点。
+ * 门槛先按占位节点自己的 id 算——页面脚本判通关记录里有没有它，现在永远没有 = 永远锁着；
+ * 等关卡做好、节点填上 levelId，`nodeOfLevel` 就会换成真正的节点。找不到 → undefined（写错）。
+ */
+function placeholderNodeFor(levelId: string): { id: string } | undefined {
+  const tag = /-(\d+[a-z])-/i.exec(levelId)?.[1];
+  if (!tag) return undefined;
+  const short = tag.replace(/^0+/, '');
+  return CHAPTERS.flatMap((c) => c.nodes).find(
+    (n) => !n.levelId && (n.num === `C-${tag}` || n.id.includes(`-${tag}`) || n.id.includes(`-${short}`)),
+  );
+}
+
 function gateAttr(gate: ManualGate): string {
   if (gate.length === 0) return '';
   const nodeIds = gate.map((levelId) => {
     const hit = nodeOfLevel(CHAPTERS, levelId);
-    if (!hit) throw new Error(`规则书解锁条件指向了不存在的关卡：${levelId}`);
-    return hit.node.id;
+    if (hit) return hit.node.id;
+    const ph = placeholderNodeFor(levelId);
+    if (ph) return ph.id;
+    throw new Error(`规则书解锁条件指向了不存在的关卡：${levelId}`);
   });
   return [...new Set(nodeIds)].join('|');
 }
@@ -647,6 +664,8 @@ function maskHtml(html: string): string {
  * `lockedHtml` 可覆盖（比如词条整行锁）。
  */
 function lockHtml(gate: ManualGate, inner: string, lockedHtml: string = maskHtml(inner)): string {
+  /* 开发版（`forceOpen`）：不涂黑，直接给原文 */
+  if (lockState.forceOpen) return inner;
   return `<span class="m-gate" data-gate="${esc(gateAttr(gate))}">${lockedHtml}<template>${inner}</template></span>`;
 }
 
@@ -4853,7 +4872,8 @@ for (const e of EXPANSIONS) {
     for (const raw of r.manualNotes ?? []) {
       const { gate } = takeMark(raw);
       for (const lv of gate ?? []) {
-        if (!nodeOfLevel(CHAPTERS, lv)) {
+        /* 占位节点（还没做的岔路）的关卡 id 允许现在还不存在：gateAttr 会按编号对上占位节点 */
+        if (!nodeOfLevel(CHAPTERS, lv) && !placeholderNodeFor(lv)) {
           throw new Error(`${r.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
         }
       }

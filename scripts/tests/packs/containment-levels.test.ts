@@ -213,6 +213,59 @@ test('新修饰 terrainBoost（ring）：围着血池往外 5 层全变成难走
   for (const t of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(cnt(boosted, t) > cnt(base, t), `环里变出了${t}`);
 });
 
+test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目、两席对战、守 30 轮；章节分叉 C-5a / C-5b', () => {
+  const lv = levelById('level:containment-05a-halving');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const ch = CHAPTERS.find((c) => c.id === 'containment');
+  const node4 = ch.nodes.find((n) => n.id === 'containment-4');
+  assert.deepEqual(node4?.next, ['containment-5a', 'containment-5b'], 'C-4 之后分叉去 C-5a / C-5b');
+  const node5a = ch.nodes.find((n) => n.id === 'containment-5a');
+  const node5b = ch.nodes.find((n) => n.id === 'containment-5b');
+  assert.ok(node5a && node5b, '两条岔路都在章里');
+  assert.equal(node5a.num, 'C-5a');
+  assert.equal(node5b.num, 'C-5b');
+  assert.ok(node5a.requires?.includes('containment-4'), 'C-5a 的前置是 C-4');
+  assert.ok(node5b.requires?.includes('containment-4'), 'C-5b 的前置是 C-4（显式写，不然会被串成一条链）');
+  assert.equal(node5b.levelId, '', 'C-5b 还没做，是占位节点');
+  /* 关卡本身：开半衰期、两席、守 30 轮、三星 */
+  const req = lv.expansions?.require ?? [];
+  assert.ok(req.includes('halving'), '必须开半衰期子条目');
+  assert.equal((lv.seats?.count ?? 2) >= 2, true, '两席对战（守城关要有敌人）');
+  assert.ok(lv.goals.some((g) => g.kind === 'survive' && g.seat === 'A'), '胜利条件 = 守到轮数');
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三颗星');
+  for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
+  assert.ok(chals.some((c) => c.check?.kind === 'holdHalfWall'), '一颗星：城防过半');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：精兵少损');
+  assert.ok(chals.some((c) => c.check?.kind === 'goldMax'), '一颗星：俭以持家（goldMax）');
+  /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
+  const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
+  assert.ok(s.config.expansionIds.includes('halving'), '建局后半衰期在');
+  assert.ok(s.units.some((u) => u.owner === 'A'), '玩家有开局兵');
+  assert.ok(s.units.some((u) => u.owner === 'B'), '敌人有开局兵');
+  assert.ok(s.units.filter((u) => u.owner === 'A').some((u) => (s.unitTypes[u.type]?.abilities ?? []).some((a) => a === 'fly-over') || s.unitTypes[u.type]?.layer === 'air'), '玩家开局兵里有空军');
+});
+
+test('新判据 goldMax：通关时手里攒的钱超过上限 → 失星；没超 → 等结算', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-save'] }, 12345);
+  const before = evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-save');
+  assert.equal(before?.status, 'pending', '没打完 → 还没定星');
+  const limit = lv.challenges.find((c) => c.id === 'c05a-save').check.max;
+  s.players.A.gold = limit + 1;
+  const over = evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-save');
+  assert.equal(over?.status, 'pending', '没打完时钱多也只是记录，不定星');
+  // 模拟通关：直接设赢家看判定
+  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-save'] }, 12345);
+  s2.winner = 'A';
+  s2.players.A.gold = limit + 1;
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-save')?.status, 'fail', '通关时攒的钱超过上限 → 失星');
+  s2.players.A.gold = limit;
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-save')?.status, 'pass', '刚好到上限 → 通过');
+});
+
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

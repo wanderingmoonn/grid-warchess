@@ -13579,11 +13579,20 @@ check('左侧导航只有关卡 / 战役 / 远征 / 编辑器；收容章节永�
   assert.ok(doc.querySelector('[data-chapter="containment"]'), '收容章节一直在');
   click('[data-tab="battle"]');
   click('[data-act="configure-packs"]');
-  /* 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）要出现 */
-  assert.ok(
-    [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'halving'),
-    '收容包下面出现正式子条目「半衰期」',
-  );
+  /*
+   * 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）在收容包下面——
+   * 2026-12-30 用户：世界规则也是明牌 → 没通关前它们画成黑块（`.expansion-subitem.is-redacted`，
+   * 里面没有可勾的 input、一个字都不露），不是显形的勾选框。
+   */
+  const redactedSubs = [...doc.querySelectorAll<HTMLElement>('.expansion-subitem.is-redacted')];
+  assert.ok(redactedSubs.length >= 4, '收容包下面的四条世界规则（未通关时）都要做成黑块（.expansion-subitem.is-redacted）');
+  for (const el of redactedSubs) {
+    assert.equal((el.textContent ?? '').trim(), '', '黑块里不许露出名字/说明文字');
+    assert.equal(el.querySelector('input'), null, '黑块不能勾');
+  }
+  assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('半衰期'), '未通关时世界规则的名字不露出来');
+  /* 没锁的子条目（如 tactics 的 12 条）照常是能勾的勾选框 */
+  assert.ok([...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="tactics"]')].length > 0, '没锁的子条目照常显示成勾选框');
   assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
   click('[data-exp="containment"]');
   click('[data-act="packs-done"]');

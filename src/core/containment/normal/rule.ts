@@ -39,8 +39,8 @@ export const NORMAL_RULE: Expansion = {
     },
   },
   /*
-   * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：
-   * 标题行带 `<!-- unlock: -->` → 通关对应关卡才放出（关卡还没写，先锁着）。
+   * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：标记现在是空的（永远锁），
+   * 等对应关卡做好再把关卡 id 填进 `<!-- unlock: ... -->`。
    */
   manualNotes: [
     '## 常态 <!-- unlock: -->',

@@ -400,6 +400,8 @@ export function run() {
   test('章里的每一个 levelId 都查得到关卡（两处对得上）', () => {
     for (const ch of CHAPTERS) {
       for (const node of ch.nodes) {
+        /* 占位节点（还没做的岔路，levelId 是空串，如 C-5b 破晓之时）：不算错 */
+        if (!node.levelId) continue;
         assert.ok(
           levelById(node.levelId),
           `章「${ch.title}」的节点「${node.id}」指向 ${node.levelId}，但查不到这张关`,
@@ -772,6 +774,8 @@ export function run() {
     for (const ch of CHAPTERS) {
       if (ch.kind === 'tutorial') continue;
       for (const node of ch.nodes) {
+        /* 占位节点（还没做的岔路）：没有关卡可查，跳过 */
+        if (!node.levelId) continue;
         const lv = levelById(node.levelId);
         assert.ok(lv, `${ch.id}/${node.id} 指向的关卡应该存在`);
         /* 1 席关卡（只有 A 一家，如 C-4「血池」）没有敌人——敌人是收容物自己刷的

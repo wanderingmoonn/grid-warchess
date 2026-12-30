@@ -52,6 +52,8 @@ function earliestVictory(level: LevelDef) {
 export function run() {
   test('章节里的限时挑战不早于必经的胜利回合，规则挑战有修正或对应的关卡事件', () => {
     for (const chapter of CHAPTERS) for (const node of chapter.nodes) {
+      /* 占位节点（还没做的岔路，levelId 空串）：没有关卡可查 */
+      if (!node.levelId) continue;
       const level = levelById(node.levelId);
       assert.ok(level, node.levelId);
       const all = resolveLevelChallenges(level);

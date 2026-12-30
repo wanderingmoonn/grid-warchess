@@ -194,3 +194,28 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
 - 世界规则四条的设计稿：`docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`。
 - 分叉写法：`src/levels/chapters.ts` 主线 `main-3` / `main-4` / `main-5` / `main-6`（`next` / `requires` / `requiresAny` / `at`）；
   战报卡「分叉不出下一关按钮」在 `src/main.ts` 的 `chapterNext()`。
+
+
+---
+
+## 八、落地记录（2026-12-30 晚，作者口径）
+
+> 作者原话：「先做半衰期，打任意一条就能到后面，半衰期做成一个简单的守城关，另外我发现世界规则类也是"明牌"的 @截图，要和规则书一起变成黑色方块才行。」
+
+### 8.1 C-5a「半衰期」：`src/levels/containment-05a-halving.ts`
+- 20×16 守城关：A 城西南 (2,12)、B 城东北 (16,2)，各 6 兵（照 C-4：坦克/重机枪/突击队/装甲车 + 强击机/活塞战斗机；敌人 5 兵），初始时代 5。
+- `expansions.require: ['halving', 'air', 'pack-contemporary']`（只开半衰期一条世界规则子条目；它会带回收容包本体），`forbid: ['dawn-time','normal','death-end']`。
+- 胜利：`survive` 30 轮（`C05A_SURVIVE_ROUNDS`）；负：城破/全灭。
+- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ 精兵少损（`maxLosses` 6）/ **俭以持家**（新判据 `goldMax`，`C05A_SAVE_MAX = 100` 金——半衰期下攒钱会被砍半）。
+- 章节分叉：C-4 `next: ['containment-5a','containment-5b']`；C-5a `requires: ['containment-4'] at (4,0)`；C-5b 占位节点 `levelId: ''` `requires: ['containment-4'] at (4,1)`。之后 C-6 汇合写 `requiresAny: ['containment-5a','containment-5b']`（打任意一条就能到后面）。
+  - 占位节点：`nodeState` 永远 locked；`validateLevel` 的 `require` 里不能同时写包和子条目（所以 require 只写 `halving`）。
+  - `gateAttr`/规则书校验容忍占位节点：关卡 id 按编号对上占位节点（`level:containment-05b-dawntime` → `containment-5b`）。
+- 模拟（5 种子，AI 对 AI）：普通 4 胜 1 负（30 轮守住）；三星里「精兵少损 ≤6」明显太紧（AI 每局损 14~31），数值待实机调。
+
+### 8.2 世界规则子条目「也是明牌」→ 和规则书一起变黑块
+- 根因：世界规则四条（半衰期/破晓之时/常态/死亡终结）在开局面板里是显形勾选框（名字+summary），而规则书里它们的补充规则是锁着的（`manualNotes` 标 `<!-- unlock: -->`）。
+- 修法：给四条子条目各写 `manualNotes`（带解锁标记：半衰期 → `level:containment-05a-halving`；破晓之时 → `level:containment-05b-dawntime`；常态/死亡终结 → 空标记 = 永远锁）——
+  - 规则书生成器 `build-manual.ts`：`takeMark` 改用 core 的 `takeUnlockMark`（单一实现）；子条目的**名字/summary 引言**按标记锁（小册子 `smallSection` 和包册 `packBookHtml` 两处）；`lockHtml` 尊重 `forceOpen`（开发版不涂黑）。
+  - 开局面板 `setup-panel.ts`：`subRuleManualLocked(r, cleared)` —— 子条目写了标记且没通关 → 整行换成黑块（`<i class="m-black">` 逐字黑格 + 无勾选框，`.expansion-subitem.is-redacted`）；没写标记的子条目（tactics 的 12 条）照常。
+  - 百科/单位的词条锁（`CONTAINMENT_TERM_GATES`）：半衰期能力 `ab-halving-decay` 改 `GATE_LV5A`（通 C-5a 放出），其余世界规则能力仍 `GATE_NEVER`。
+- 验证：tsc 0；test:rules 2109/0；test:ui 全绿（smoke-dom 531/0）；containment-manual 17/0；containment-levels 13/0；test:css/contrast ✓；lint:boards ✓；`npm run manual` 产物同步（含 dev 版）。
