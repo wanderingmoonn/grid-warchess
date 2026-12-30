@@ -93,6 +93,27 @@ export function run() {
     }
   });
 
+  test('收容第三关：甜味空气糖 / 万能药瓶的补充规则通关后整条放出来', () => {
+    const lv3 = 'level:containment-03-aircandy';
+    const cleared = new Set([lv3]);
+    const notes = CONTAINMENT.manualNotes ?? [];
+    const gateOf = (line: string) => {
+      const m = line.match(/<!--\s*unlock:\s*(.*?)\s*-->/);
+      return m ? m[1]!.split(/\s+/).filter(Boolean) : undefined; // undefined = 没写标记 = 永远显示
+    };
+    /* 只看各自的「补充规则」那一行（标题行是 `## 名字`；别把别的条目里顺带提到这两样的句子也算进来） */
+    const ruleOf = (key: string) => notes.filter((l) => !l.startsWith('## ') && l.includes(key));
+    const potion = ruleOf('万能药瓶');
+    const candy = ruleOf('甜味空气糖');
+    assert.ok(potion.length > 0 && candy.length > 0, '规则书里有糖和药瓶的补充规则');
+    for (const l of [...potion, ...candy]) {
+      const g = gateOf(l);
+      assert.ok(Array.isArray(g) && g.length > 0, `「${l.slice(0, 20)}…」应带解锁标记（不是永远显示）`);
+      assert.equal(manualGateOpen(g, cleared), true, '通关 C-3 后这一条放出来');
+      assert.equal(manualGateOpen(g, new Set()), false, '没通关 C-3 前仍锁着');
+    }
+  });
+
   test('恐怖老人 / 不灭孽蜥：两关都通了也全部涂黑（还没写对应关卡）', () => {
     const both = new Set(['level:containment-01-evac', 'level:containment-02-wax']);
     const stillLocked = Object.entries(CONTAINMENT_TERM_GATES).filter(
@@ -145,6 +166,16 @@ export function run() {
     assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
     assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
+  });
+
+  test('规则书页面：通了第三关 → 糖和药瓶的补充规则换出来（没通时是黑块）', () => {
+    /* 页面上有两处会提到这两件物品：物品表（介绍文案，不锁）和补充规则（锁）。
+     * 要验的是补充规则：数「带 data-gate=containment-3 的 .m-gate 块」有几块。 */
+    const count = (doc: Document) => doc.querySelectorAll('.m-gate[data-gate="containment-3"]').length;
+    const before = count(openManual(pageHtml, []));
+    const after = count(openManual(pageHtml, ['containment-3']));
+    assert.ok(before > 0, '没通 C-3 时糖/药瓶的补充规则块还锁着（标着 containment-3 的 gate）');
+    assert.equal(after, 0, '通了 C-3 这些块都换出来（还剩 0 块锁着）');
   });
 
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
