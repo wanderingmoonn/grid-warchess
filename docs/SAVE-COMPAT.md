@@ -60,7 +60,7 @@ v4 ─[M5]→ v5 ─[M6]→ v6 ─[M7]→ v7 ─[M8]→ v8 ─[M9]→ v9 ─[M10
 | **M17** | 丹药搬进 `Unit.items`：`custom.pills`（种类→颗数）→ `slot:'pill'` 的一件一颗实例（uid 由 `nextItemSeq` 发）；`pieces` 形状在 `finishDecode` 里搬（2026-12-20，R3 物品层 E 步） |
 | **M18** | 装备搬进 `Unit.items`：`#g:` 派生兵种 id（`militia~R1#g:sword+leather`）拆回基础兵种（保留 `~R1`/`~L2` 前缀）+ `slot:'gear'` 的物品实例；`pieces` 形状在 `finishDecode` 里搬（2026-12-21，R3 物品层 H 步） |
 | **M19** | 图的类型 `shadow` 改名 `space`（异空间）：世界阴面 / 口袋次元 / 曲速泡统一归这一类（2026-12-25） |
-| **M20** | 兵种机制能力化（2026-12-29~30）：老存档兵种表的 `blocksVision` / `autoAttack` / `bridges` / `domain` / `hero` / `obstacle` / `decays`（→能力并删字段）；`carry` 补 `carry-hold`/`carry-deck`、`incomeByTerrain` 补 `terrain-income`、`produce` 补 `camp`、`adjacent`/`buildOn` 补 `placement`、`domain:water` 补 `naval-surface`（水下另补 `naval-underwater`）、`hatch`/`mergeInto` 补 `hatch`/`fuse`（并删字段）；`unlockCost`/`splitInto` → `traits['fantasy-core:xxx']`（走扩展沙盒 unitStats） |
+| **M20** | 兵种机制能力化（2026-12-29~30）：老存档兵种表的 `blocksVision` / `autoAttack` / `bridges` / `domain` / `hero` / `obstacle` / `decays`（→能力并删字段）；`carry` 补 `carry-hold`/`carry-deck`、`incomeByTerrain` 补 `terrain-income`、`produce` 补 `camp`、`adjacent`/`buildOn` 补 `placement`、`domain:water` 补 `naval-surface`（水下另补 `naval-underwater`）、`hatch`/`mergeInto` 补 `hatch`/`fuse`（并删字段）；`unlockCost`/`splitInto` → `traits['fantasy-core:xxx']`（走扩展沙盒 unitStats）；`ammo` 补 `ammo` 能力并删字段 |
 
 - `MIN_READABLE_VERSION = 4`：比它老的直接拒绝。定在 4 而不是 1，是因为 v4 之前
   连 `pieces` 这个形状都没有，**没有真档能验证**，硬猜一个迁移等于埋一个静默错。

@@ -1084,13 +1084,8 @@ export interface UnitTypeDef {
   // unlockCost 字段也已删除（2026-12-30 · 奇想对核心的污染清理）：是奇想包的东西 →
   // 走扩展沙盒 `Expansion.unitStats`（奇想声明 `unlockCost` 键），存 `def.traits['fantasy-core:unlockCost']`，
   // 核心用 `numUnitStat(def, 'unlockCost')` 读。
-  /**
-   * 弹药：每局最多能攻击几次。用完还能打，只是魔法段归零、射程掉到 1。
-   *
-   * 给炼金术士这种"东西有限"的单位准备的——它的强不在于打得狠，
-   * 而在于前几发能改变战场形状。
-   */
-  ammo?: number;
+  // ammo 字段已删除（2026-12-30 能力化 · 奇想 6g）：只有炼金术士 1 个兵、1 个值（6），
+  // 数值写进能力 `ammo` 的钩子（`hooks.ammo: 6`），核心用 `ammoOf(def)` 读。
   /**
    * 只能被召唤，不能从产线生产。
    *

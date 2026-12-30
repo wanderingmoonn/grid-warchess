@@ -168,7 +168,7 @@ export function describeUnit(
       `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：耗尽后魔法段归零、射程降为 1。`);
+  // 2026-12-30 能力化（奇想 6g）：弹药手写句删掉，改由能力 ammo 的 summary 出。
   // 2026-12-30 能力化（奇想 6b）：「召唤」这句手写说明删掉了——
   // 由能力「召唤」（summoner）的 summary 出，数字（每 N 回合 / 上限）由 valueLabel 现算。
   if (cycleOfDef(def).length > 0) {

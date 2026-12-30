@@ -16,7 +16,7 @@ import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
-import { abilityById, hasFlag } from '../core/ability-registry.ts';
+import { abilityById, ammoOf, hasFlag } from '../core/ability-registry.ts';
 import { airLayer, underwaterLayer } from '../core/rules.ts';
 import { EXPANSIONS, unitSourceIdOf, unitSourceOf } from '../core/expansions.ts';
 import { resourceName } from '../core/resources.ts';
@@ -378,7 +378,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   if (mRes) stats.push(statCell('魔抗', mRes));
   if (def.splash) stats.push(statCell('溅射', `${def.splash}${def.splashLine ? '（直线）' : ''}`));
   if (def.burst && def.burst > 1) stats.push(statCell('连击', def.burst));
-  if (def.ammo) stats.push(statCell('弹药', def.ammo));
+  if (ammoOf(def) > 0) stats.push(statCell('弹药', ammoOf(def)));
   if (def.income) stats.push(statCell('产出', `${def.income} 金/回合`));
 
   const src = unitSourceOf(def.id);

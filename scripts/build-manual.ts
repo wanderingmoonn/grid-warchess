@@ -23,7 +23,7 @@ import type { ItemDef } from '../src/core/types.ts';
 import '../src/core/roguelike/items.ts';
 import { ITEMS } from '../src/core/roguelike/items.ts';
 // 能力表是"核心 + 各扩展贡献"合并出来的：规则书要印全，不能只印本体的那几条。
-import { abilityById, allAbilities, hasFlag } from '../src/core/ability-registry.ts';
+import { abilityById, allAbilities, ammoOf, hasFlag } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
@@ -1148,7 +1148,7 @@ function fantasyTraits(u: UnitTypeDef): string {
       : `随机（${(u.summon.random ?? []).map((id) => FANTASY_NAMES.get(id) ?? id).join('/')}）`;
     parts.push(ref('summon', `召唤 ${what} ${u.summon.every}回合×${u.summon.max}`));
   }
-  if (u.ammo) parts.push(ref('ammo', `弹药 ${u.ammo}`));
+  if (ammoOf(u) > 0) parts.push(ref('ammo', `弹药 ${ammoOf(u)}`));
   if (hasFlag(u, 'hero')) { const uc = numUnitStat(u, 'unlockCost'); parts.push(ref('hero', `英雄${uc ? ` 解锁 ${uc}` : ''}`)); }
   if (u.summonedOnly) parts.push(ref('summoned-only'));
   if (hasFlag(u, 'decays')) parts.push(ref('decay', `自损 5/回合`));

@@ -85,6 +85,7 @@ import {
   canBeHealed,
   hasAbilityIn,
   decayAmountOf,
+  ammoOf,
   hasFlag,
   hatchSpecOf,
   hooksFor,
@@ -727,6 +728,7 @@ export const abilityApi: AbilityApi = {
   cityName,
   hashPick,
   hasAbility: (s, u, id) => hasAbilityOn(s, u, id),
+  ammoOf: (s, u) => ammoOf(utype(s, u.type)),
   canBeHealed: (s, u) => canBeHealed(utype(s, u.type), abilitiesOf(s, u)), 
   /*
    * 2026-12-04（`docs/PLAN-T3-PUTSTATUS-STATE.md` 第 1 步）：签名补上了 `s`，
@@ -2626,7 +2628,7 @@ export const AMMO_KEY = 'ammoPlus';
 /** 这个单位还剩几发弹药（没写过 = 满的；没写 ammo 的兵种 = 0） */
 export function ammoLeftOf(s: GameState, u: Unit): number {
   const def = utype(s, u.type);
-  const max = typeof def.ammo === 'number' ? def.ammo : 0;
+  const max = ammoOf(def);
   const v = (u.custom?.[AMMO_KEY] as { left?: number } | undefined)?.left;
   return typeof v === 'number' ? Math.max(0, v) : max;
 }
@@ -2634,7 +2636,7 @@ export function ammoLeftOf(s: GameState, u: Unit): number {
 /** 改弹药余量（≥ 0；没写 ammo 的兵种无操作） */
 export function setAmmoLeft(s: GameState, u: Unit, n: number): void {
   const def = utype(s, u.type);
-  if (typeof def.ammo !== 'number') return;
+  if (ammoOf(def) <= 0) return;
   const c = { ...(u.custom ?? {}) };
   c[AMMO_KEY] = { left: Math.max(0, Math.round(n)) };
   u.custom = c;
@@ -2643,7 +2645,7 @@ export function setAmmoLeft(s: GameState, u: Unit, n: number): void {
 /** 弹药打光了吗：没写 ammo 的兵种永远 false */
 export function outOfAmmo(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
-  if (typeof def.ammo !== 'number') return false;
+  if (ammoOf(def) <= 0) return false;
   return ammoLeftOf(s, u) <= 0;
 }
 
@@ -2658,7 +2660,7 @@ export function effectiveRange(s: GameState, u: Unit, expansions = activeExpansi
   // 物品（远征装备等）：`ItemDef.mods.range`
   // 和 `def.range` 一起进：弹药打光退回近战时射程本来就是 1（不叠加）。
   let range = def.range + (u.items?.length ? itemModsOf(s, u).range : 0);
-  if (typeof def.ammo === 'number' && outOfAmmo(s, u)) return 1;
+  if (ammoOf(def) > 0 && outOfAmmo(s, u)) return 1;
   // 状态改射程（2026-12-04 状态并表 第 3 步；族 6 的灵目术用它 +1）
   //
   // 放在扩展之前：和面板 `effectiveStats()` 的顺序保持一致，
@@ -3494,7 +3496,7 @@ function makeUnit(
     // 出生回合：技能那条路（activeSkillsOf / castSkill）拿它挡"刚上场就放大招"。
     // 走位和攻击靠上面两个 true 就够了，技能不查它们，所以得单独记。
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
+    ...(ammoOf(def) > 0 ? { custom: { [AMMO_KEY]: { left: ammoOf(def) } } } : {}),
     // 卵一落地就开始倒计时：写在这里而不是"第一次回合开始"，
     // 否则每颗卵都会比自己写的 `turns` 多待一个回合。
     ...(hatchSpecOf(def) ? { hatchLeft: hatchSpecOf(def)!.turns } : {}),
@@ -4430,7 +4432,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
       rangeItems.push({ label: '装备', delta: ir });
     }
   }
-  if (typeof def.ammo === 'number' && outOfAmmo(s, u)) {
+  if (ammoOf(def) > 0 && outOfAmmo(s, u)) {
     rangeItems.push({ label: '弹药耗尽', delta: 1 - rangeNow });
     rangeNow = 1;
   } else {
@@ -5667,6 +5669,7 @@ export function computeDamage(
         splash,
         utype,
         hasAbility: hasAbilityOn,
+        ammoOf: (st, un) => ammoOf(utype(st, un.type)),
         /*
          * 通用光环查询：扩展自己说要问哪个键，核心只负责"查表取最强的一条"。
          * 核心不认识那个键的含义——见 `TrueDamageAddCtx.allyAuraPct` 的说明。
@@ -8886,7 +8889,7 @@ function finishStrike(s: GameState, attacker: Unit, weapon?: WeaponProfile, modu
     if (trace) trace.weapon = moduleId ?? 'ram';
   }
   const name = def.name;
-  if (typeof def.ammo === 'number') {
+  if (ammoOf(def) > 0) {
     setAmmoLeft(s, attacker, ammoLeftOf(s, attacker) - 1);
   }
   if (attacker.freeShotNextAttack) {
@@ -10668,7 +10671,7 @@ function doRecruit(
     // 出生回合：技能那条路靠它挡"刚造出来就放大招"
     // （走位和攻击看上面两个 true，技能不查它们，所以得单独记）
     bornTurn: s.turn,
-    ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
+    ...(ammoOf(def) > 0 ? { custom: { [AMMO_KEY]: { left: ammoOf(def) } } } : {}),
   });
 
   // 新兵也可能直接落在雷上：这一格如果被人布过东西，照样触发。

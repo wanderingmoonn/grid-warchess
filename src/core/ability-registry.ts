@@ -200,6 +200,13 @@ export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string 
   return null;
 }
 
+/** 弹药（2026-12-30 · 奇想 6g）：能力 `ammo` 钩子里的数就是弹药上限；没有返回 0。 */
+export function ammoOf(def: UnitTypeDef | undefined | null): number {
+  let n = 0;
+  for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.ammo ?? 0);
+  return n;
+}
+
 /** 自损（2026-12-30 复查 · 奇想 6f）：能力 `decays` 钩子里的数就是每回合损的血；没有返回 0。 */
 export function decayAmountOf(def: UnitTypeDef | undefined | null): number {
   let n = 0;

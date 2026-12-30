@@ -191,6 +191,8 @@ export interface AbilityApi {
   hashPick(s: GameState, salt: number, n: number): number;
   /** 这个兵种有没有某条能力（少数能力之间确实有依赖，比如强再生之于再生） */
   hasAbility(s: GameState, u: Unit, id: string): boolean;
+  /** 这个单位的弹药上限（能力 `ammo` 钩子里的数；没有就是 0）。给奇想 magic.ts 用（它不能引 ability-registry）。 */
+  ammoOf(s: GameState, u: Unit): number;
   /** 能不能被治疗（机械单位不行） */
   canBeHealed(s: GameState, u: Unit): boolean;
   /**
@@ -1496,6 +1498,8 @@ export interface AbilityHooks {
   fuse?: { into: string };
   /** 阻挡（2026-12-30 能力化 · 奇想 6e）：有这条能力的单位是墙——自己人也过不去（以前 `obstacle: true`）。 */
   obstacle?: boolean;
+  /** 弹药（2026-12-30 能力化 · 奇想 6g）：这个数就是弹药上限（炼金术士 6 发），写死在能力钩子里。 */
+  ammo?: number;
   /** 自损（2026-12-30 能力化 · 奇想 6f，2026-12-30 复查挪进奇想能力表）：**
    * 这个数**就是每回合损的血**（只有土墙 1 个兵，数值写死在能力里——不再留 `def.decays` 字段）。 */
   decays?: number;

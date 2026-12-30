@@ -123,7 +123,7 @@ import {
 } from '../src/core/sandbox.ts';
 // 能力表现在是"核心 + 各扩展贡献"合并出来的，测试跟着合并后的表走：
 // 扩展兵种引用自家能力时，不该因为"本体表里没有"就报不存在。
-import { allAbilities, decayAmountOf, hasFlag, hatchSpecOf, terrainArmorOf } from '../src/core/ability-registry.ts';
+import { allAbilities, decayAmountOf, hasFlag, hatchSpecOf, terrainArmorOf, ammoOf } from '../src/core/ability-registry.ts';
 import { CORE_ABILITIES } from '../src/core/abilities.ts';
 import { auraTargets } from '../src/core/ability-hooks.ts';
 import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/seasons/climate.ts';
@@ -593,6 +593,7 @@ function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
   return magicOf(s, attacker, defender, {
     utype,
     hasAbility: (st, u, id) => abilityApi.hasAbility(st, u, id),
+    ammoOf: (st, u) => abilityApi.ammoOf(st, u),
   });
 }
 
@@ -2003,7 +2004,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
 
   delete gun.buildNeed;
   delete gun.buildDone;
-  s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
+  s.unitTypes.tower = { ...s.unitTypes.tower, abilities: [...(s.unitTypes.tower.abilities ?? []), 'ammo'], magicAtk: 20 };
   setAmmoLeft(s, gun, 1);
   // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
   gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
@@ -3285,7 +3286,7 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         magicResOfDef(u) > 0 ||
         !!elementOfDef(u) ||
         !!u.summon ||
-        !!u.ammo ||
+        ammoOf(u) > 0 ||
         hasFlag(u, 'hero') ||
         decayAmountOf(u) > 0 ||
         rawUnitStat(u, 'splitInto') !== undefined ||
@@ -25896,8 +25897,8 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(alc.maxHp, 40, '生命 30 → 40');
   assert.equal(magicAtkOfDef(alc), 23, '魔法攻击 15 → 23');
   // 弹药是它的硬上限，加数值不能顺手把它拆了
-  assert.equal(alc.ammo, 6, '还是六发');
-  assert.deepEqual(alc.abilities, ['burn-hit'], '灼击不变');
+  assert.equal(ammoOf(alc), 6, '还是六发');
+  assert.ok((alc.abilities ?? []).includes('burn-hit'), '灼击不变');
 
   // 龙骑兵：只升代，一个数值都不动（升代本身就会让时代谱把等效血压低）
   const drg = s.unitTypes['dragoon-rider']!;

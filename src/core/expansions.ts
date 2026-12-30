@@ -198,6 +198,8 @@ export interface TrueDamageAddCtx {
    */
   utype: (state: GameState, id: string) => UnitTypeDef;
   hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  /** 弹药上限（2026-12-30 · 奇想 6g）：能力 `ammo` 钩子里的数；没有就是 0。和 hasAbility 一样递进来。 */
+  ammoOf: (state: GameState, unit: Unit) => number;
   /**
    * 罩在**出手方**身上的某条友军光环值（取最强的一条，不叠乘）。
    *

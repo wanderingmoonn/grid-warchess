@@ -958,6 +958,20 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'defense',
     hooks: { decays: 5 },
   },
+  /*
+   * 弹药（2026-12-30 兵种机制能力化 · 奇想 6g）：
+   * 以前是兵种表上的 `ammo: 6` 字段——**全仓只有炼金术士 1 个兵、只有 1 个值**。
+   * 能力放奇想能力表（不占核心），数值写进钩子（`hooks.ammo: 6`）、删 `UnitTypeDef.ammo` 字段；
+   * 核心用 `ammoOf(def)` 读。
+   */
+  {
+    id: 'ammo',
+    name: '弹药',
+    summary: '弹药有限，打光之后魔法段归零、射程退到 1。',
+    group: 'attack',
+    valueLabel: () => '6 发',
+    hooks: { ammo: 6 },
+  },
   {
     id: 'split',
     aiValue: { bonus: 0.1 },
@@ -1706,8 +1720,7 @@ const KNIGHTS: Expansion = {
         'fantasy-core:element': 'fire'
       },
       splash: 1,
-      ammo: 6,
-      abilities: ['burn-hit'],
+      abilities: ['ammo', 'burn-hit'],
     },
     // ── 5 级：圣骑尖刀 ────────────────────────────────────────────────────
     // 独角兽重骑士：骑士团 5 代王牌陆地重骑——高血、高双防、5 速冲锋，且免疫所有一级 debuff

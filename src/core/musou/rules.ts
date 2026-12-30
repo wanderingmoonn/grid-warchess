@@ -22,6 +22,7 @@
  */
 
 import type { ActionResult, GameState, PlayerId, Unit } from '../types.ts';
+import { ammoOf } from '../ability-registry.ts';
 import { EVOLUTION_EDGES } from './chains.ts';
 import { defenseBranch, type EvolutionBranch } from './branches.ts';
 import { generalBranch, generalPeak } from './general.ts';
@@ -211,9 +212,10 @@ export function doEvolve(state: GameState, unitId: string, toType: string, restr
   }
   if (musouOf(state)?.evolution === 'general-v1') {
     const target = state.unitTypes[toType]!;
-    if (typeof target.ammo === 'number') {
+    const ammo = ammoOf(target);
+    if (ammo > 0) {
       /* 弹药余量在 `Unit.custom.ammoPlus.left`；这里不引 rules.ts（会成环），直接写 */
-      unit!.custom = { ...(unit!.custom ?? {}), ammoPlus: { left: target.ammo } };
+      unit!.custom = { ...(unit!.custom ?? {}), ammoPlus: { left: ammo } };
     }
     if (state.unitTypes[fromType]?.abilities?.includes('hatch')) delete unit!.hatchLeft;
   }

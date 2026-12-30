@@ -278,7 +278,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
       let score = 0;
       for (const f of foes) {
         if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility, ammoOf: c.api.ammoOf });
       }
       if (score > bestScore) {
         bestScore = score;
@@ -301,7 +301,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
   for (const f of foes) {
     if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
     const fd = c.api.utype(c.state, f.type);
-    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility, ammoOf: c.api.ammoOf });
     const dmg = Math.max(0, Math.round(elementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
