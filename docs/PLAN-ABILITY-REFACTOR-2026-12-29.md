@@ -35,7 +35,7 @@
 | **6f. 奇想 · decays** | 能力 `decays`「自损」（**复查后挪到奇想能力表**，`hooks.decays: 5` 写死数值、`decayAmountOf()` 查、删 `def.decays` 字段）；三处清单补 decays；`rules.ts` 的 `decayUnits` 改用 `decayAmountOf`；`info.ts` 删「每回合自损 N 点生命」手写句；土墙挂 `abilities: ['obstacle','decays']`；v20 迁移补 `decays → decays` 能力并删字段 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 239 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **6g. 奇想 · ammo** | 能力 `ammo`「弹药」（**奇想能力表**，`hooks.ammo: 6` 写死、`ammoOf(def)` 读）；删除 `UnitTypeDef.ammo` 字段（只有炼金术士 1 个兵、1 个值）；炼金术士挂 `abilities: ['ammo','burn-hit']`；`rules/sandbox/roguelike/musou/draft/info` 改 `ammoOf`；`AbilityApi` + `TrueDamageAddCtx` 加 `ammoOf` 给奇想 `magic.ts` 用（它不能引 ability-registry）；`info.ts` 删弹药手写句；v20 迁移补 `ammo → ammo` 能力并删字段；test-rules 3 处改守能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 240 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
+| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）**。**2026-12-30 已清点（§九·二）：按「天生飞 / 后天飞起 / 能换层 / 只掠水」分四类，待用户拍板 5 个问题** | 同第 5 步 | 未完成（已清点，待拍板） |
 | **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **9. 黑暗动乱** | 见 §六·七 清点 + 拍板（2026-12-30）：身份类已能力化——新增 4 条身份能力 `corpse-emperor`「尸骸仙帝」/ `slumber-site`「沉眠地」/ `not-devourable`「不可吞噬」/ `heir-kin`「裔系」；`isEmperor` / `inSlumber` / `isDevourBanned` / `isWard` 改查能力；顺手修 `isWard` 的 `heir-` 前缀失效（现在按能力）；AI 相关不补词条 | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **10. 收容** | 见 §六·八：① 两座门补挂身份能力 `death-gate-door`「死境之门」/ `death-gate-spawn`「生门」；② 收割者补挂 `reaper-trail`；③ 孽蜥/蜡像锁血/瘦长鬼影/稳定锚/恐怖老人/海鳗/鸡人/死境之门 按 `type` 判的全改查能力（函数签名加 `state`，调用点同步）；④ 15 条没写 infoDepth 保持不写；规则书 256 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
@@ -717,3 +717,67 @@
 
 **验收**：同上（见第 5 步）——`tsc` 绿、`test:rules` 全绿、规则书 `npm run manual` 同步、
 全仓 `grep "flight: true"` 只剩「不迁」的（如果有）；飞行行为（空中层、掠水、林丘 1 步、地面打空中 +1 格）逐字一致。
+
+---
+
+## 九·二、飞行层清点（2026-12-30，只清点不动代码）
+
+**一句话结论**：全仓**始终在空中**的兵 52 个（8 个文件），全都写的是 `flight: true` + `layer: 'air'` 双字段，**没有一个挂 `fly-over` 能力**；另有 4 处（3 个技能 + 1 个回合钩子）会把单位**临时**改到空中层或落地（`u.layer = 'air'` / 删掉），1 处动态层（海鳗）写 `u.layer = 'underwater'`，2 个装甲模块（装上就升空）靠 `hasHoverModule` 现算。`fly-over`（能力名「飞行」）在能力表里早就写好（`hooks: { crossesWater: true, airLayer: true }`），`rules.airLayer(def)` 的三条判据是 `def.layer === 'air' || def.flight === true || hasFlag(def, 'airLayer')`。
+
+### A. 天生就在空中层：52 个兵（全写 `flight: true` + `layer: 'air'`）
+
+| 文件（包） | 数量 | 兵种 |
+|---|---|---|
+| `air-packs.ts`（空军） | **18** | 全部 `af_*`（气球/侦察机/双翼/活塞/俯冲/强击/重轰/运输/舰载机/喷气/隐身/攻击机/直升机/无人机/战略轰/预警/电子战/重运）——共用 `const AIRFRAME = { layer: 'air', flight: true }`（写在每个兵上，不是直接字段） |
+| `fantasy/packs.ts`（奇想） | **14** | imp、griffin-rider、dragoon-rider、poison-bat、gargoyle、harpy、bone-dragon、air-elemental、vampire、demon、phoenix、angel、evil-dragon-king、magic-dragon |
+| `dark-turmoil-packs.ts`（黑暗动乱） | **9** | `EMPEROR_DEF` 尸骸仙帝、化影（`shade-spread` 那组）、`SHADOW_LORD_DEF` 影主、黑蝗、`UNNAMABLE_DEF` 诡异、`SHADOW_GUARD_DEF` 暗影卫、`SOUL_HOOKER_DEF` 勾魂使、子嗣、红尘仙 |
+| `space/missile.ts`（太空导弹） | **4** | 集束导弹、巡航导弹、弹道导弹、拦截弹 |
+| `armor-expansion.ts`（装甲） | **4** | armor_drone「蜂群无人机」、armor_swarm「蜂群母体」、armor_hunter「猎手」、armor_drone2「重装无人机」 |
+| `contemporary-packs.ts`（现代） | **1** | `cnt_uav`「察打无人机」 |
+| `cultivation/units.ts`（修真） | **1** | 灵体 `SPIRIT_CULTIVATOR`（注意：**4 件法器不写这两个字段，它们早已挂 `fly-over` 能力**——见 `units.ts` 的 `FLY_ABILITY`） |
+| `containment/sacrifice-pool/data.ts`（献祭池） | **1** | 收割者 `REAPER_DEF`（飞行 → 天然不被献祭池吞，注释里明写） |
+
+（`fantasy/packs.ts` 里数出来的 14 个是真兵；`air-packs.ts` 的 18 个来自 `...AIRFRAME` 展开。）
+
+### B. 后天飞起来（不写字段，靠别的机制进空中层）
+
+| 机制 | 位置 | 说明 |
+|---|---|---|
+| 技能「御空」`sky-step` | `cultivation/skills/sky-step.ts` | 修士境界 ≥ 2 可学；`c.self.layer = 'air'` 升空 / `delete c.self.layer` 落地，耗 1 点移动力、每回合一次 |
+| 技能「踏空」`air-candy-sky-step` | `containment/candy/sky-step.ts` | 甜味空气糖给单位挂上「生物力场」后自带；同样改 `u.layer`，不要求修士身份 |
+| 能力「腾空」`bone-airborne` | `dark-turmoil-packs.ts` | 尸骸/不详：本回合攻击过 → `c.self.layer = 'air'`；没攻击过且脚下没地面单位 → `c.self.layer = undefined` |
+| 黑蝗「结茧」`locust-cocoon` | `dark-turmoil-packs.ts` | 落地成茧时 `self.layer = undefined`（黑茧不再是空中单位） |
+| 「击落」`knockDown` | `cultivation/skills/blast.ts` | 把 `victim.layer = 'ground'`（按回地面，落点若有人按血量对撞） |
+| 装甲模块 `layerAir`（2 件） | `armor.ts` 的 `wingpack`（喷射飞翼背包）、`booster`（重型矢量推进背包） | 现算 `hasHoverModule(s, u)`（断电不算），不走 `u.layer`，`deviceLayer()` 里 `|| def?.flight \|\| def?.abilities?.includes('fly-over')` 判成 `'air'` |
+
+**注意「不详」（BONE_UNNAMED）**：注释里写明**故意不写** `flight: true`——它平时在地面，只有「腾空」后才进空中层（写了就永远是空中单位，地面近战够不着）。
+
+### C. 动态层（`u.layer` 被运行时改写）
+
+| 谁 | 位置 | 改成什么 | 说明 |
+|---|---|---|---|
+| 巨型海鳗 | `containment/eel/stratum.ts` | `'underwater'` / `'ground'` | 3×3 覆盖格全是水/深水 → 水下层，否则普通层；只对带「两栖」（`eel-amphibious`，hooks 含 `amphibious`）的兵种生效 |
+| 御空 / 踏空 / 腾空 / 黑蝗结茧 / 击落 | 见 B | `'air'` / 删 | 这是**实例层**（`u.layer`），`unitLayer()` 读它优先于兵种默认层 |
+
+### D. 字段保留给「不迁」（不是空中层）
+
+- `layer: 'underwater'`：4 个潜艇（`naval-packs.ts` 的 `nv_submarine` / `nv_fleet_sub` / `nv_attack_sub` / `nv_ssk`）—— 这是**水下层**不是飞行层，`defLayer` 里单独一档；`save-migrate.ts` 也在用它。**别跟着 flight 一起删**。
+- `fly`「掠空」（只掠水、仍在地面层，`hooks.crossesWater: true`，不设 `airLayer`）：蜘蛛骑士 / 女巫等老写法，**不是空中层**。`fly-over` 才是空中层；名字和 id 在 2026-11-08 对调过，别按 id 猜名字。
+- 能力「制空」「对地攻击」「对空」：**读**飞行层（`isAirborne` / `layer === 'air'`）而不是给飞行身份；迁移时改成 `airLayer(def)` 就行。
+
+### E. 读飞行层的代码（改成能力后要跟着改的地方）
+
+`rules.ts`：`airLayer()`（三判据，核心 `hasFlag(def,'airLayer')` 已在）、`defLayer()`、`unitLayer()`、`crossesWater()`（走 `airLayer`）、`terrainWalkableOn` / 移动步耗（`layer === 'air'` 硬判）、`strikeDistance` 等；
+`expansions.ts`（`isGroundUnitType` 三判据抄了一份「不要循环 import」的）、`height-terrain.ts`（`airborne()` 自己抄了一份，输入类型只有 `{layer?, flight?}`，**能力化后要能读 abilities**）、`query.ts`（L27 的 `!d.flight`）、`unit-value.ts`（L120 `d.flight` + `FLIGHT_VALUE`、L571 `d.flight || d.layer === 'air'`）、`info.ts`（L140 飞行说明句，要删、由能力 summary 出）、`ability-registry.ts`（L102 `abilityNames` 给没有能力 id 的兵补「飞行」标签）、`armor.ts`（`deviceLayer` L1577 已「能力或字段都认」）、`air-packs.ts`（L576 `findAirspace` 写的是 `(u.layer ?? def.layer) === 'air'`）、`fantasy/packs.ts`（L737「拖入深海」`targetDef.layer === 'air'`）、`carry.ts`（L108/L151 按 `pax.layer` 判；空运飞机靠 `carry.layers` 自己列）、`containment/placement.ts`（L113 `def.layer === 'air' || def.flight === true`）、`roguelike/run.ts`（`CATALOG[id]?.layer === 'air' || flight`）、`prototypes/era7-units.ts`（`def.flight || def.layer !== 'ground'`）、`ui/sfx.ts`（L724/739）、`scripts/audit-stats.ts`、`scripts/fantasy-table.ts`、`scripts/smoke-dom.ts`、`test-rules.ts` 多处。
+
+**能力化后的口径**：`airLayer(def)` 只认 `hasFlag(def,'airLayer')`；实例层 `unitLayer(s,u)` 仍优先 `u.layer`；`uf.layer` 由「御空/踏空/腾空/击落」写的**实例层**写法不动（那是运行时状态，不是兵种身份）。
+
+### F. 待用户拍板
+
+1. **字段怎么处置**：`flight` / `layer` 两个字段全删、只留能力 `fly-over`？还是 `flight` 保留当「掠水」参数、`layer` 留给 `'underwater'`？（现状：两者成对出现，`flight` 不再有单独含义——`airLayer` 判据把 `flight` 并入空中层。）
+2. **`fly`（掠空）+ `fly-over`（飞行）要不要并入一条？**：`fly` 只掠水仍在地面层，`fly-over` 才是空中层；若并入，`crossesWater` 与 `airLayer` 解耦，`fly` 当旧别名保留。
+3. **御空/踏空的「落地」用删字段 (`delete u.layer`) 还是写 `u.layer='ground'`**：现在两种都有（击落写 `'ground'`，御空/腾空删除）。建议统一成写 `ground` 或走 helper（`setLayer(u, 'ground'|'air')`）。
+4. **能力化后 `unit-value.ts` 的 `FLIGHT_VALUE`** 要不要改成读能力（`fly-over` 计入 0.18 × tempo）——现状 `d.flight` 恒真、`abilities` 里没有 `fly-over`，两份价值表可能重复计或漏计。
+5. **装甲 `layerAir` 模块（2 件）** 要不要也走 `fly-over` 能力（现在是 `hasHoverModule` 现算）——用户上次说「不需要做成能力」的是 **2×2/3×3 占地（`footprint`）**，这条没定。
+
+**验收（照旧）**：`tsc` 绿、`test:rules` 全绿、`npm run manual` 同步、行为逐字一致（空中层可同格、掠水、林丘 1 步、地面打空中 +1 格）。
