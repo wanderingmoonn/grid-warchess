@@ -167,7 +167,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'kamikaze',
     name: '自爆',
-    summary: '阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害——打不到空中的东西。',
+    summary: '阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害。',
     group: 'attack',
     hooks: {
       onDeath: (c) => {
@@ -206,7 +206,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'shield-wall',
     name: '盾墙',
-    summary: '本回合没有移动过时，受到的伤害 −2。站住才硬。',
+    summary: '本回合没有移动过时，受到的伤害 −2。',
     group: 'defense',
     hooks: {
       damage: [
@@ -240,7 +240,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     id: 'stealth',
     name: '潜行',
     summary:
-      '站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。一出手就现形，开阔地上无效。',
+      '站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。',
     group: 'move',
     hooks: {
       hidden: (c) => {
@@ -253,7 +253,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'heal',
     name: '休整',
-    summary: '上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。想回血就得让出这一拍。',
+    summary: '上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -307,15 +307,14 @@ export const CORE_ABILITIES: AbilityDef[] = [
     id: 'fly-over',
     name: '飞行',
     summary:
-      '真正飞在天上：可以和地面单位站在同一格（它在你头顶，不在你身边），' +
-      '地形一概不挡，只被敌方城市拦住——水面、深水、高山都能停。',
+      '飞在空中，只被敌方城市拦住。',
     group: 'move',
     hooks: { crossesWater: true, airLayer: true },
   },
   {
     id: 'versatile',
     name: '长短皆可',
-    summary: '射程 3，但隔着一格以上打时伤害只有六成。近身是本职，远程是技能。',
+    summary: '远程伤害只有近战的六成。',
     group: 'attack',
     hooks: {
       damage: [
@@ -333,7 +332,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'blocks-vision',
     name: '视野遮挡',
-    summary: '站在它身后的敌人看不见它后面的格子；站高处或空中看不受影响。',
+    summary: '遮挡实现，从高处或空中看不受影响。',
     group: 'defense',
     hooks: { blocksVision: true },
   },
@@ -341,7 +340,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'reaction-shot',
     name: '反应射击',
-    summary: '敌人踏进射程的那一刻立刻开火，用的是本回合的攻击次数；轮到自己回合开始时再对射程内已站着的敌人清一轮。',
+    summary: '敌人踏进射程的那一刻立刻开火。',
     group: 'attack',
     hooks: { reactionShot: true },
   },
@@ -404,14 +403,14 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'naval-surface',
     name: '水面单位',
-    summary: '只能在水上行动。',
+    summary: '在水面上行动。',
     group: 'move',
     hooks: { navalSurface: true },
   },
   {
     id: 'naval-underwater',
     name: '水下单位',
-    summary: '在水下层活动：可与水面、空中单位同格互不占格；从水下打击水面目标不受对方拦截。',
+    summary: '在水下层活动。',
     group: 'move',
     hooks: { navalUnderwater: true },
   },
