@@ -1448,9 +1448,17 @@ export function openSetupPanel(
         const subsHtml = subs.length === 0 ? '' : `
           <div class="expansion-sublist">
             ${subs.map((r) => {
+              /*
+               * 2026-12-30 修：`lock === 'on'`（关卡 require 了这个包）**不再把子条目也勾上**——
+               * 包和子条目各是各的（2026-12-24 定）：「必须开：收容」只开包本体，4 条世界规则
+               * 没勾就是没开。以前这条 `(lock === 'on')` 让它们全显示 ✓ 还标「必须开」，
+               * 看起来 4 条世界规则全开了、实际引擎里没生效（用户 2026-12-30 报的「漏洞」）。
+               * 子条目只认自己身上的 require/forbid 和是否被勾（subChecked）。
+               */
               const rRequire = lockedRequire.has(r.id);
               const rForbid = lockedForbid.has(r.id);
-              const rOn = rRequire || (lock === 'on') || subChecked(r.id);
+              const rOn = rRequire || subChecked(r.id);
+              /* 包被必须开/禁用时，子条目归包管、不能改；自己身上有 require/forbid 也锁 */
               const rLocked = lock !== '' || rRequire || rForbid;
               const rTag = rRequire
                 ? '<span class="expansion-req">这一关必须开</span>'

@@ -11,9 +11,10 @@
  *   2. 不好好利用就会输：普通兵扛不住带负面状态的奇想兵；
  *   3. 用了就能赢：守到第 N 轮。
  *
- * ── 地图（22×18）─────────────────────────────────────────────────
- *   玩家城在西南 (0,14)；奇想敌人从东北角（右上）刷出来。
- *   中间是开阔地 + 少量丘陵/森林，距离够远，刷兵不会直接刷在脸上。
+ * ── 地图（21×19，陨石坑）──────────────────────────────────────────
+ *   玩家城在西南 (0,15)；奇想敌人从东北角的**陨石坑**里刷出来——
+ *   坑心 (17,4)：坑底谷地(v) → 内壁台地(P) → 坑缘丘陵(h) → 坑外放射状沟壑(v/h 交替)；
+ *   中间是开阔地 + 零散丘陵/森林，距离够远，刷兵不会直接刷在脸上。
  *
  * ── 胜负 ─────────────────────────────────────────────────────────
  *   胜：`survive`（守到 `SURVIVE_ROUNDS` 轮，轮数不写死在关里时按 15 轮先试）。
@@ -22,7 +23,7 @@
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮（首稿） */
-export const C03_SURVIVE_ROUNDS = 15;
+export const C03_SURVIVE_ROUNDS = 18;
 
 /** 糖 / 药瓶摆的格子（城外西南角的两格，玩家开局就能捡） */
 export const C03_DROPS = {
@@ -31,28 +32,30 @@ export const C03_DROPS = {
 } as const;
 
 /**
- * 22×18。`.` 平原 `f` 森林 `h` 丘陵 `~` 水。
- * 玩家城 2×2 占 (0,14)~(1,15)。
+ * 21×19（陨石坑）。`.` 平原 `f` 森林 `h` 丘陵 `P` 台地 `v` 谷地。
+ * 陨石坑心 (17,4)：坑底 `v` → 内壁 `P` → 坑缘 `h` → 放射沟（`v`/`h` 交替）。
+ * 玩家城 2×2 占 (0,15)~(1,16)。
  */
 const ROWS = [
-  '......................', // 0
-  '......................', // 1
-  '......................', // 2
-  '.....h................', // 3
-  '......................', // 4
-  '..........f...........', // 5
-  '......................', // 6
-  '........h.............', // 7
-  '......................', // 8
-  '..............f.......', // 9
-  '......................', // 10
-  '........h.............', // 11
-  '......................', // 12
-  '............h.........', // 13
-  '......................', // 14
-  '......................', // 15
-  '......................', // 16
-  '......................', // 17
+  '..........h....hhhhh.', // 0
+  '...........vh.hhhhhhh', // 1
+  '.............hhhPPPhh', // 2
+  '.............hhPvvvPh', // 3
+  '.............hhPvvvPh', // 4
+  '........vhvhvhhPvvvPh', // 5
+  '.............hhhPPPhh', // 6
+  '..........h...hhhhhhh', // 7
+  '............v..hhhhh.', // 8
+  '...........hv...v....', // 9
+  '.........hv....h.....', // 10
+  '........h......v.....', // 11
+  '.........f...........', // 12
+  '.............h.......', // 13
+  '.......h.............', // 14
+  '............f..h.....', // 15
+  '...........f..h......', // 16
+  '.....................', // 17
+  '.....................', // 18
 ];
 
 /** 玩家开局兵（时代 4 / 本体兵） */
@@ -67,22 +70,36 @@ export const containment03AirCandy: LevelDef = {
   id: 'level:containment-03-aircandy',
   version: 1,
   name: '甜味空气糖',
-  brief: '奇想的兵打不过，但城边的两件东西不是给你看的——捡起来用。',
+  brief: '异次元的敌人正在入侵，但是近期却有报告说我们收集到了2个奇怪的物品。',
   map: {
     id: 'levelmap:containment-03-aircandy',
     name: '甜味空气糖',
     source: 'builtin',
-    w: 22,
-    h: 18,
+    w: 21,
+    h: 19,
     rows: ROWS,
-    citiesA: [{ x: 0, y: 14 }],
+    citiesA: [{ x: 0, y: 15 }],
     citiesB: [],
   },
   /* 3 席：A 玩家（有城）、B 空席（不占回合）、C 奇想敌人（无城、电脑） */
   seats: { count: 3, ai: ['B', 'C'] },
-  /* 收容包 + 奇想包（敌人用奇想兵），但玩家造不了奇想兵（banUnits） */
-  expansions: { require: ['containment', 'fantasy'] },
+  /*
+   * 收容包 + 奇想包（敌人用奇想兵），但玩家造不了奇想兵（banUnits）。
+   * 收容包的 4 条世界规则（半衰期/破晓之时/常态/死亡终结）显式禁用——
+   * 关卡「必须开」只开包本体（2026-12-24 口径：包和子条目各是各的）；
+   * 不写 forbid 的话玩家若曾勾过这几条子条目就会带进这一关，把这关变成大乱斗。
+   */
+  expansions: {
+    require: ['containment', 'fantasy'],
+    forbid: ['halving', 'dawn-time', 'normal', 'death-end'],
+  },
   setup: { startEra: 4, firstSide: 'A' },
+  /*
+   * 敌人（C 席，无城）的 AI 旋钮（2026-12-30 加）：不加的话无城席位的 AI 会「压到射程外就不动」
+   * （实测 8 轮里 44 次全是 MOVE、0 次 ATTACK）；pressure 3 = 督战推进（无城席专属）+
+   * 朝目标推进分随回合加码；riskAversion 0.2 = 愿意用伤亡换推进。cohesion 0 / appetite 3 同「黄雀」那关。
+   */
+  ai: { riskAversion: 0.2, cohesion: 0, appetite: 3, pressure: 3 },
   /* 奇想包的兵全部禁造（= FANTASY.units 的全部 84 个 id）；敌人照样由事件刷出来 */
   banUnits: [
     'swordsman', 'elite-cavalry', 'royal-cavalry', 'royal-king', 'ranger', 'priest', 'thief',
@@ -103,8 +120,11 @@ export const containment03AirCandy: LevelDef = {
     A: PLAYER_OPEN,
     B: [],
     C: [
-      { type: 'curser', x: 19, y: 2 },
-      { type: 'necromancer', x: 19, y: 3 },
+      { type: 'curser', x: 18, y: 3 },
+      { type: 'necromancer', x: 18, y: 4 },
+      { type: 'gargoyle', x: 16, y: 3 },
+      { type: 'hellhound', x: 17, y: 5 },
+      { type: 'vampire', x: 15, y: 4 },
     ],
   },
   events: [
@@ -125,22 +145,57 @@ export const containment03AirCandy: LevelDef = {
     {
       id: 'c03-wave-1',
       when: { kind: 'turn', at: 1, clock: 'round' },
-      do: [{ kind: 'spawn', owner: 'C', units: [{ type: 'skeleton', x: 20, y: 1 }, { type: 'skeleton', x: 21, y: 1 }] }],
+      do: [{
+        kind: 'spawn', owner: 'C', units: [
+          { type: 'skeleton', x: 16, y: 2 }, { type: 'skeleton', x: 17, y: 2 },
+          { type: 'skeleton', x: 18, y: 2 }, { type: 'harpy', x: 19, y: 3 },
+        ],
+      }],
     },
     {
       id: 'c03-wave-2',
-      when: { kind: 'turn', at: 4, clock: 'round' },
-      do: [{ kind: 'spawn', owner: 'C', units: [{ type: 'gargoyle', x: 20, y: 2 }, { type: 'hellhound', x: 20, y: 3 }] }],
+      when: { kind: 'turn', at: 3, clock: 'round' },
+      do: [{
+        kind: 'spawn', owner: 'C', units: [
+          { type: 'gargoyle', x: 15, y: 2 }, { type: 'gargoyle', x: 19, y: 5 },
+          { type: 'hellhound', x: 16, y: 4 }, { type: 'hellhound', x: 18, y: 6 },
+          { type: 'harpy', x: 20, y: 2 },
+        ],
+      }],
     },
     {
       id: 'c03-wave-3',
-      when: { kind: 'turn', at: 8, clock: 'round' },
-      do: [{ kind: 'spawn', owner: 'C', units: [{ type: 'vampire', x: 20, y: 4 }, { type: 'elf-archer', x: 19, y: 4 }] }],
+      when: { kind: 'turn', at: 6, clock: 'round' },
+      do: [{
+        kind: 'spawn', owner: 'C', units: [
+          { type: 'vampire', x: 17, y: 1 }, { type: 'vampire', x: 20, y: 4 },
+          { type: 'elf-archer', x: 19, y: 4 }, { type: 'elf-archer', x: 18, y: 5 },
+          { type: 'werewolf', x: 15, y: 5 }, { type: 'werewolf', x: 17, y: 6 },
+        ],
+      }],
     },
     {
       id: 'c03-wave-4',
+      when: { kind: 'turn', at: 9, clock: 'round' },
+      do: [{
+        kind: 'spawn', owner: 'C', units: [
+          { type: 'ogre', x: 16, y: 1 }, { type: 'ogre', x: 20, y: 3 },
+          { type: 'gargoyle', x: 14, y: 4 }, { type: 'gargoyle', x: 18, y: 7 },
+          { type: 'hellhound', x: 16, y: 5 }, { type: 'vampire', x: 19, y: 1 },
+        ],
+      }],
+    },
+    {
+      id: 'c03-wave-5',
       when: { kind: 'turn', at: 12, clock: 'round' },
-      do: [{ kind: 'spawn', owner: 'C', units: [{ type: 'gargoyle', x: 20, y: 5 }] }],
+      do: [{
+        kind: 'spawn', owner: 'C', units: [
+          { type: 'hydra', x: 17, y: 3 }, { type: 'werewolf', x: 16, y: 6 },
+          { type: 'werewolf', x: 20, y: 5 }, { type: 'elf-archer', x: 15, y: 3 },
+          { type: 'elf-archer', x: 19, y: 6 }, { type: 'ogre', x: 18, y: 1 },
+          { type: 'gargoyle', x: 14, y: 2 }, { type: 'hellhound', x: 17, y: 5 },
+        ],
+      }],
     },
   ],
   goals: [{ kind: 'survive', seat: 'A', untilTurn: C03_SURVIVE_ROUNDS, clock: 'round' }],
