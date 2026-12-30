@@ -5,7 +5,7 @@
 
 ## 0. 一句话现状
 
-**收容扩展包：3 只收容物（雕像 / 增殖蜡像 / 恐怖老人）+ 不灭孽蜥 已实现并测试；2 个关卡（容-1「撤离」、容-2「蜡」）已接入章节；2 个新关卡机制（`waxBelow` 目标、`aiControl` 事件动作）已加。**
+**收容扩展包：3 只收容物（雕像 / 增殖蜡像 / 恐怖老人）+ 不灭孽蜥 已实现并测试；2 个关卡（C-1「撤离」、C-2「蜡」）已接入章节；2 个新关卡机制（`waxBelow` 目标、`aiControl` 事件动作）已加。**
 CI 本地全绿：`tsc` / `lint:boards` / `test:rules 1466` / `test:ai-optimization` / `test:ui 482` / `test:rogue 38` / `manual` 同步 / `build`。
 
 ## 1. 本轮做了什么（按主题）
@@ -38,10 +38,10 @@ CI 本地全绿：`tsc` / `lint:boards` / `test:rules 1466` / `test:ai-optimizat
 ### 1.3 关卡
 | 关 | id | 设计 | 文件 |
 |---|---|---|---|
-| 容-1「撤离」 | `level:containment-01-evac` | 18×8 横条；A: 2 装甲车+步枪兵+牧民（无城 cityless）；B: 雕像@9,3（视野 9 绕不开）；`escort` 牧民进最东一列 x=17；地形 h/^/v 起伏挡视线 | `src/levels/containment-01-evac.ts` |
-| 容-2「蜡」 | `level:containment-02-wax` | 16×10 平原；A 城(1,7)+4 兵；B: 1 只蜡像@14,1（远处）；第 40 次行动 `aiControl A 15 回合`；第 70 次行动 `waxBelow <3` 判胜；`onlyGoals` | `src/levels/containment-02-wax.ts` |
+| C-1「撤离」 | `level:containment-01-evac` | 18×8 横条；A: 2 装甲车+步枪兵+牧民（无城 cityless）；B: 雕像@9,3（视野 9 绕不开）；`escort` 牧民进最东一列 x=17；地形 h/^/v 起伏挡视线 | `src/levels/containment-01-evac.ts` |
+| C-2「蜡」 | `level:containment-02-wax` | 16×10 平原；A 城(1,7)+4 兵；B: 1 只蜡像@14,1（远处）；第 40 次行动 `aiControl A 15 回合`；第 70 次行动 `waxBelow <3` 判胜；`onlyGoals` | `src/levels/containment-02-wax.ts` |
 
-章节：`src/levels/chapters.ts` 的 `containment` 扩展章（`needsExpansion: 'containment'`, order 5），节点 `容-1`、`容-2`。
+章节：`src/levels/chapters.ts` 的 `containment` 扩展章（`needsExpansion: 'containment'`, order 5），节点 `C-1`、`C-2`。
 **新机制**（通用，够别的关用）：
 - `LevelGoal` 新 kind `waxBelow`：`{ seat, afterTurn, max }`——到第 afterTurn 次行动时全场 `wax-effigy` < max → seat 赢。改动点：`level.ts`（类型/goalText/normalizeGoals）、`rules.ts`（`singleGoalWinner` + `onlyGoals` 的 goalSeats）、`ui/level-goals.ts`（编辑器选项）。
 - 事件动作 `aiControl`：`{ seat, turns }` → `s.aiControl[seat]=true` + `s.aiAutoTurns[seat]=turns`；`doEndTurn` 的 `tickAiAutoTurns` 每轮到该席 -1，到 0 收回。`GameState.aiAutoTurns` 新字段。`runEventAction`/`normalizeDo` 已接。main 的 `runAiLoop/myTurn/aiBusy` 读 `isAiSide` 自动对接。
@@ -52,7 +52,7 @@ CI 本地全绿：`tsc` / `lint:boards` / `test:rules 1466` / `test:ai-optimizat
 
 ## 2. 待办 / 下一步（按优先级）
 
-1. **实机试玩**：容-1、容-2 的数值都还没被实机验证过；容-2 的蜡像初始数 / 发展期 40 回合 / 阈值 3 是初版，等作者打完再压。
+1. **实机试玩**：C-1、C-2 的数值都还没被实机验证过；C-2 的蜡像初始数 / 发展期 40 回合 / 阈值 3 是初版，等作者打完再压。
 2. **美术**：恐怖老人 / 不灭孽蜥的美术是草案（实机看效果后调色/比例/露骨位置）。
 3. **收容物之间的联动**：雕像·粉末雨把蜡像变雕像（美术已修：查单位级美术）；要不要更多收容物互动的关卡。
 4. 第 3 只收容物「恐怖老人」的**回归地球**定位/传送落点（当前是随机可站）没做细；口袋次元的「回归」能否手动。

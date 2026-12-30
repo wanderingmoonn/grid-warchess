@@ -424,7 +424,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
   'level:containment-01-evac': {
     levelId: 'level:containment-01-evac',
     theme: 'containment',
-    code: 'Site-19 密电 · 容-1',
+    code: 'Site-19 密电 · C-1',
     commander: 'O5-简报员',
     quote: '站点发生收容失效，高危异常正在逼近。不要按常规交火硬拼——优先护送人员撤出。',
     tip: '先读清异常体的触发规则，规避致命机制，尽快护送目标抵达撤离区。',
@@ -434,7 +434,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
   'level:containment-02-wax': {
     levelId: 'level:containment-02-wax',
     theme: 'containment',
-    code: 'Site-19 密电 · 容-2',
+    code: 'Site-19 密电 · C-2',
     commander: 'O5-简报员',
     quote: '增殖蜡像会自我复制并同化破防单位，且场上仅剩 1 只时彻底锁血——挨打、毒烧都不掉血。地图东北角有一把东西，也许能破它。',
     tip: '先控数量、把局面做成只剩一只，再去拿法棍，用它补最后一刀。',
@@ -444,7 +444,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
   'level:containment-03-aircandy': {
     levelId: 'level:containment-03-aircandy',
     theme: 'containment',
-    code: 'Site-19 密电 · 容-3',
+    code: 'Site-19 密电 · C-3',
     commander: 'O5-简报员',
     quote: '城边有两样东西：一颗糖，一个瓶子。它们不是摆设——捡起来，用起来。奇想的兵正从东北方向压过来，靠普通兵硬扛扛不住。',
     tip: '把糖和药瓶拿在手里，别让它们在地上放着。',

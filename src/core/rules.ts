@@ -6356,7 +6356,7 @@ function pickByWhich(
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
-    // （2026-12-30 容-3 第 3 星「直捣黄龙」用）
+    // （2026-12-30 C-3 第 3 星「直捣黄龙」用）
     if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurvive === true)) return null;
     // 还没到点
     if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;
@@ -12585,7 +12585,7 @@ function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | 
 /**
  * 2026-12-27：**玩家捡起地上的物品** → 记一条「关键一步」（战报卡第 2 条）。
  *
- * 用户：「关键一步要能外部修改内容，比如这里（容-2）是拿到世界上最锋利的法棍」。
+ * 用户：「关键一步要能外部修改内容，比如这里（C-2）是拿到世界上最锋利的法棍」。
  * 最省事又准确的来源就是**真的捡到的这双时刻**：只在 `s.levelState.claim` 还没被
  * 关卡事件写过、且捡的是玩家自己队伍的东西时记一条「拿到 <物品名>」。
  * 关卡作者想写别的话，在事件里用 `{ kind: 'claim' }` 先占住就行（先到先得）。

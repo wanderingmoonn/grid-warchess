@@ -119,7 +119,7 @@ export interface LevelChallengeModifier {
    */
   bridgeToShallow?: boolean;
   /**
-   * 困难词条「只认击杀」（2026-12-30，容-3 第 3 星「直捣黄龙」用）：
+   * 困难词条「只认击杀」（2026-12-30，C-3 第 3 星「直捣黄龙」用）：
    * 这一局里**「守到第 N 轮」（survive）不算胜利**——只剩别的胜利条件（比如打掉某只兵/某建筑）。
    * 由 `singleGoalWinner` 的 survive 分支读：激活时 survive 恒不成立。
    * 卡片上显示的标签是「不能靠守赢」（`challengeModifierTags`）。

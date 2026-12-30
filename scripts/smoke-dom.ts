@@ -14365,7 +14365,7 @@ await checkAsync('通关记录里的回合数是「轮」（round）：两家局
   /*
    * 2026-12-29 用户：「这里显示的『回合』是错的，回合数统计的是 round 不是 turn」。
    * 通关记录 `turns` 以前写的是 `state.turn`（每次行动 +1，两家局里一轮 +2）——
-   * 卡片上容-2 的「83 回合」就是这么来的。这条守的是：通关时记的是 round。
+   * 卡片上C-2 的「83 回合」就是这么来的。这条守的是：通关时记的是 round。
    */
   const level = levelById('level:containment-02-wax')!;
   let st = createMatch({ ...DEFAULT_CONFIG, level, expansionIds: ['containment'] }, 424242);
@@ -14681,9 +14681,9 @@ check('困难详情弹层里有「重新开始」：挑战失败时不用等打�
   assert.equal(info.querySelector('[data-act="restart-challenge"]'), null, '没有困难挑战就不该有「重新开始」');
 });
 
-await checkAsync('容-2「蜡」：轮到蜡像 AI 时，不必点任何格子它也会自己把这一手走完', async () => {
+await checkAsync('C-2「蜡」：轮到蜡像 AI 时，不必点任何格子它也会自己把这一手走完', async () => {
   /*
-   * 2026-12-28 用户报：容-2 的蜡像 AI 每走一步都要玩家点一下格子才动（开 ?debug=1 反而正常）。
+   * 2026-12-28 用户报：C-2 的蜡像 AI 每走一步都要玩家点一下格子才动（开 ?debug=1 反而正常）。
    * 这条把它钉住：带历史回合的局面（蜡像已经增殖过）开机、轮到蜡像席，
    * 不做任何点击，只等时间过去，AI 必须自己走完并把回合交回给玩家。
    * 同时用 __aiLoopState 确认 AI 循环确实在跑并在合理时间内落回（没有半路消失）。
