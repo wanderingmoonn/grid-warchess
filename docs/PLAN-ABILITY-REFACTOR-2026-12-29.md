@@ -432,16 +432,16 @@
 
 | # | 机制 | 现在写在哪 | 谁在用 | 候选做法 |
 |---|---|---|---|---|
-| 1 | **「修士」身份** | `identity.ts` 的 `CULTIVATOR_IDS`（6 个 id）+ `isCultivatorUnit`（60 处引用） | 6 支修士 | 做成能力 `cultivator`「修士」？——但"身份"不是可选机制（法器 `artifact` 同理，注释说明过「是身份不是可选机制」）。**倾向不做，待定** |
-| 2 | **「法器」身份** | `artifact: true` 字段（`isArtifactDef`） | 4 件法器 | 同上，**倾向不做** |
+| 1 | **「修士」身份** | `identity.ts` 的 `CULTIVATOR_IDS`（6 个 id）+ `isCultivatorUnit`（60 处引用） | 6 支修士 | ✅ **已完成**：能力 `cultivator`「修炼者」（用户 2026-12-30 定：身份也做） |
+| 2 | **「法器」身份** | `artifact: true` 字段（`isArtifactDef`） | 4 件法器 | ✅ **已完成**：能力 `artifact`「法器」；`artifact` 字段已删 |
 | 3 | **剑修流派系数** | `isSwordCultivatorType`（`stats.ts` 的 `swordMul`、`SWORD_BASE_MUL`、`progression.ts` 打坐减半、`hooks.ts`） | 剑修 1 个兵 | 是一个"身份 → 系数"的硬编码。可改成能力数值（`swordMul` 现读 `hasAbility` + 常量）。**看用户** |
 | 4 | **体修流派系数**（攻 ×1.1 / 真元·移动·射程 ×0.5） | `isBodyCultivatorType`（`stats.ts` 5 处） | 体修 1 个兵 | 同上 |
 | 5 | **魔修**（打坐只给 1 点、击杀经验翻倍） | `isBloodCultivatorType`（`progression.ts` 2 处、`stats.ts` 1 处） | 魔修 1 个兵 | 同上 |
 | 6 | **魂修**（化灵不吃灵体削弱） | `SOUL_MASTER_IDS`（`identity.ts`）+ `isSoulMasterType` / `isSoulMasterSpirit` | 魂修 1 个兵 | 同上 |
 | 7 | **灵体削弱**（攻 ×0.1、甲 ×10、移 ×1.2） | `stats.ts` 的 `SPIRIT_*_MUL` + `isWeakenedSpirit` | 灵体 | 同上（按"是不是灵体且不是魂修"判） |
 | 8 | **神兵/灵体的寿元（天人五衰）** | 能力 `defier-of-heaven` 里（已有） | — | 已做成能力 |
-| 9 | **灵矿每相邻高山 +2 灵石** | `hooks.ts` 里 `UNIT_IDS.SPIRIT_MINE` 按 id 判 | 灵矿 1 个 | 可做成能力 `mine-mountain-bonus`；**待定** |
-| 10 | **炼器炉的产物/产地门槛**（`produceNear`） | 数据字段 `produceNear`（核心已有，和 `produce`/`placement` 同族） | 4 件法器 | 已经走核心字段 **`produceNear`**（`info.ts` 有「产地要求」句）——**可顺着 `placement` 的路做成能力**？待定 |
+| 9 | **灵矿每相邻高山 +2 灵石** | `hooks.ts` 里 `UNIT_IDS.SPIRIT_MINE` 按 id 判 | 灵矿 1 个 | ✅ **已完成**：能力 `mine-mountain-bonus`「高山灵矿」 |
+| 10 | **炼器炉的产物/产地门槛**（`produceNear`） | 数据字段 `produceNear`（核心已有，和 `produce`/`placement` 同族） | 4 件法器 | ✅ **已完成**：能力 `produce-near`「产地要求」（放修真能力表）；数值仍在 `def.produceNear` |
 | 11 | **阵法三件的机制** | `formation-*` 能力已有 | — | 已做成能力 |
 | 12 | **众妙之门 / 魂灯 / 替劫灵身 / 化身** | `custom` 里的标记（`hunDeng`、`cloneOf`）+ `hooks.ts` 的 `onUnitKilled` 走法 | 4 个召唤物 | 是"召唤物的特殊绑定"，不在兵种表；**多数是法术效果，不是兵种机制** |
 
