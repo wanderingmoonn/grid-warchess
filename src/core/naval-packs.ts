@@ -933,7 +933,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     footprint: 2,
     // 三个机位、起飞半径 2：比轻母多一个机位、多一格起飞距离。
     carry: { deck: { max: 3, launchRange: 2 } },
-    abilities: ['nv-aa-cover', 'carry-deck', 'naval-surface'],
+    abilities: ['nv-aa-cover', 'carry-deck', 'carrier-receiver', 'naval-surface'],
     /*
      * 翔鹤 / 埃塞克斯那一级：机械化真正的主角。
      *
@@ -1001,7 +1001,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     vision: 8,
     // 两个机位、起飞半径 1：船小甲板短，只能把飞机放到贴身一格。
     carry: { deck: { max: 2, launchRange: 1 } },
-    abilities: ['nv-aa-cover', 'carry-deck', 'naval-surface'],
+    abilities: ['nv-aa-cover', 'carry-deck', 'carrier-receiver', 'naval-surface'],
     // 独立级 / 护航航母：用巡洋舰船体改出来的应急航母。两个机位、
     // 视野 8、能防空，自己几乎不打人。和第六时代的舰队航母分工：
     // 轻母是"数量"，一艘航母的钱能买两艘半轻母。
@@ -1023,7 +1023,7 @@ const FLEET_UNITS: UnitTypeDef[] = [
     splash: 1,
     // 拆了后主炮换来的一个机位，只能起降一架（半径 1）。
     carry: { deck: { max: 1, launchRange: 1 } },
-    abilities: ['armor-pierce', 'nv-shore-bombard', 'carry-deck', 'naval-surface'],
+    abilities: ['armor-pierce', 'nv-shore-bombard', 'carry-deck', 'carrier-receiver', 'naval-surface'],
     // 伊势级那种"拆了后主炮换飞行甲板"的混血。它存在的意义不是强，
     // 而是**告诉你专精更划算**：炮不如战列舰（95→70）、机位只有一个、
     // 比轻母贵 220。造它是因为"我两样都想要"，而两样都想要通常两样都不够。
@@ -1089,7 +1089,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     // 甲板规格以前写在 DECK_SPECS 那张表里，现在就在这一行上——
     // 加一艘能带飞机的船，只改这里，不用再去改接口文件。
     carry: { deck: { max: 4, launchRange: 2 } },
-    abilities: ['nv-fleet-command', 'nv-aa-cover', 'carry-deck', 'naval-surface'],
+    abilities: ['nv-fleet-command', 'nv-aa-cover', 'carry-deck', 'carrier-receiver', 'naval-surface'],
     // 全图视野最好的船，自己几乎不打人。**它是 `naval-carrier.ts` 那道接口的宿主**：
     // 机位 4、起飞半径 2 就写在上面那行 `carry.deck` 里——
     // 甲板是这条船的属性，不再另存一份到接口表。
@@ -1188,7 +1188,7 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     vision: 8,
     // 两种装法并存：舱里的陆战队，甲板上的直升机。
     carry: { hold: { max: 4 }, deck: { max: 2, launchRange: 1 } },
-    abilities: ['nv-aa-cover', 'carry-hold', 'carry-deck', 'naval-surface'],
+    abilities: ['nv-aa-cover', 'carry-hold', 'carry-deck', 'carrier-receiver', 'naval-surface'],
     // 登陆作战的核心：4 个舱位 + 2 个直升机位。
   },
   {

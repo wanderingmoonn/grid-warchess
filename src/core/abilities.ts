@@ -358,16 +358,12 @@ export const CORE_ABILITIES: AbilityDef[] = [
     },
     hooks: { carryHold: true },
   },
+  /** 甲板：载具的甲板槽位（`carry.deck`）；能收纳谁的飞机由「可上舰」+「舰载机位」两条能力决定。 */
   {
     id: 'carry-deck',
     name: '甲板',
     summary: '可停放舰载机，每回合能起飞、返航、整备。',
     group: 'support',
-    valueLabel: (def) => {
-      const deck = def.carry?.deck;
-      if (!deck || deck.max <= 0) return null;
-      return `${deck.max} 个机位 · 起降半径 ${deck.launchRange} 格`;
-    },
     hooks: { carryDeck: true },
   },
   /** 地形产金：数值表仍在 `def.incomeByTerrain`（能力参数）。 */

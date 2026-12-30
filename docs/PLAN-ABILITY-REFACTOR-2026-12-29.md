@@ -34,8 +34,8 @@
 | **6e. 奇想 · obstacle** | 能力 `obstacle`「阻挡」（核心 `abilities.ts`，`hooks.obstacle: true`）；三处清单补 obstacle；`rules.ts` 2 处 + `roguelike/battle.ts` 1 处改 `hasFlag(def,'obstacle')`；12 个兵（土墙 + era-arms 10 + 空间站货舱 1）`obstacle: true` → `abilities: ['obstacle']`（货舱合并为 `['obstacle','carry-hold']`）；删 `UnitTypeDef.obstacle` 字段；测试 3 处改守能力写法；v20 迁移补 `obstacle → obstacle` 能力并删字段 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 238 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **6f. 奇想 · decays** | 能力 `decays`「自损」（**复查后挪到奇想能力表**，`hooks.decays: 5` 写死数值、`decayAmountOf()` 查、删 `def.decays` 字段）；三处清单补 decays；`rules.ts` 的 `decayUnits` 改用 `decayAmountOf`；`info.ts` 删「每回合自损 N 点生命」手写句；土墙挂 `abilities: ['obstacle','decays']`；v20 迁移补 `decays → decays` 能力并删字段 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 239 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **6g. 奇想 · ammo** | 能力 `ammo`「弹药」（**奇想能力表**，`hooks.ammo: 6` 写死、`ammoOf(def)` 读）；删除 `UnitTypeDef.ammo` 字段（只有炼金术士 1 个兵、1 个值）；炼金术士挂 `abilities: ['ammo','burn-hit']`；`rules/sandbox/roguelike/musou/draft/info` 改 `ammoOf`；`AbilityApi` + `TrueDamageAddCtx` 加 `ammoOf` 给奇想 `magic.ts` 用（它不能引 ability-registry）；`info.ts` 删弹药手写句；v20 迁移补 `ammo → ammo` 能力并删字段；test-rules 3 处改守能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 240 条能力（+1） | ✅ **完成**（2026-12-30） |
-| **7. 海军 / 空军** | 同上 | 同第 5 步 | 未完成 |
-| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）；和海军/空军那批一起做（用户 2026-12-30 定：不混进奇想） | 同第 5 步 | 未完成 |
+| **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
+| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放后面一起做**——见 §六·五 计划 | 同第 5 步 | 未完成 |
 | **8. 修真** | 同上（修真本来就已经能力化了一部分：真元/法术等走能力，要查还有哪些写死） | 同第 5 步 | 未完成 |
 | **9. 黑暗动乱** | 同上 | 同第 5 步 | 未完成 |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
@@ -400,9 +400,39 @@
 - 41 艘船 38 艘挂 `naval-surface`（潜艇两条都挂），3 个造船设施挂 `camp`+`placement` —— 这一半已经对齐。
 
 **要用户拍板的**：① ~~飞行层（7·五）~~ **已定（2026-12-30）**：牵涉面很广（其他扩展包也有飞行），
-**放后面一起做**，不跟着海军/空军这一批走；② 航母上舰白名单要不要做成能力——**待定**；
-③ ~~`footprint: 2`~~ **已定（2026-12-30）**：**是属性，不做成能力**——它就是全仓统一的 `footprint` 字段
-（收容包海鳗是 3×3，也是同一个字段），面板统一写「占地 N×N」。
+**放后面一起做**，不跟着海军/空军这一批走（计划见 §六·五）；② ~~航母上舰白名单~~ **已定并已做完（2026-12-30）**：
+做成两条能力——「可上舰」（`carrier-capable`，挂 4 架飞机）+「舰载机位」（`carrier-receiver`，挂 5 艘带甲板的船），
+`canBoard` 改查能力，`deckSpecOf` 要求 `carrier-receiver`；③ ~~`footprint: 2`~~ **已定（2026-12-30）**：
+**是属性，不做成能力**——它就是全仓统一的 `footprint` 字段（收容包海鳗是 3×3，也是同一个字段），面板统一写「占地 N×N」。
+
+### 六·五、飞行层重构计划（`flight` + `layer: 'air'`，2026-12-30 立，**未开工**）
+
+**用户 2026-12-30 定：现在不做**——牵涉面很广（其他扩展包也有飞行），等所有扩展的能力化收完再统一做。
+
+**现状（2026-12-30 清点）**：全仓 `flight: true` 52 个兵、`layer: 'air'` 56 个。
+`fly-over`（能力名「飞行」）早就在 `abilities.ts` 写好（`hooks: { crossesWater: true, airLayer: true }`），
+**全仓 52 个飞行兵挂它的 0 个**。`rules.airLayer(def)` 三条判据：`layer === 'air' || flight === true || hasFlag(def, 'airLayer')`。
+另外还有 1 条相关能力 `fly`「掠空」（只掠水、仍在地面层，`hooks: { crossesWater: true }`）——名字和
+「飞行」在 2026-11-08 对调过（id 没动），别再按 id 猜名字。
+
+**要做的事**：
+1. 把挂 `flight: true` 的兵改成挂 `fly-over` 能力（能力化），`flight` / `layer: 'air'` 字段最终删掉（或保留为能力参数）；
+2. 改所有读 `flight` / `layer === 'air'` 的地方走统一 helper（现有 ~15 处：`rules.airLayer`、`height-terrain`、
+   `expansions`、`query`、`armor`、`unit-value`、`info`、`ability-registry.abilityNames`、`sfx`、
+   `containment/placement`、`roguelike/run`、`prototypes`）；注意 `unit-value` 的 `d.flight` 和 `armor` 的 hover 模块
+   也写 `layer: 'air'`，要一并看；
+3. 说明区 `info.ts` 那句「飞行：可飞越或停在水面…」改成能力 summary 出（`fly-over` 已有 summary）；
+4. 老存档：能力不进存档，但要确认读档/建局路径不需要迁移（能力是兵种表上的，`refreshStockUnitRules` 可按需补）；
+5. 测试：按 `flight` / `layer==='air'` 写的断言改守能力写法（`test-rules`、`spiral-road`、`sacrifice-pool` 等）。
+
+**坑**：
+- `layer: 'underwater'` 也是 `layer` 字段的一档（潜艇），改 `layer: 'air'` 时别把水下层带进去；
+- `armor.ts` 的 hover 模块 `hasHoverModule(...) || def?.flight || abilities.includes('fly-over')` 返回 `'air'`——
+  这条已经是"能力或字段都认"的写法，可以照它改；
+- `unit-value.ts` 的 `FLIGHT_VALUE` 估算走 `d.flight`，改成查能力后要确认价值估算不变。
+
+**验收**：同上（见第 5 步）——`tsc` 绿、`test:rules` 全绿、规则书 `npm run manual` 同步、
+全仓 `grep "flight: true"` 只剩「不迁」的（如果有）；飞行行为（空中层、掠水、林丘 1 步、地面打空中 +1 格）逐字一致。
 
 ---
 

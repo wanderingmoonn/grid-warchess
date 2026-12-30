@@ -20828,18 +20828,34 @@ test('隐身：迷雾里贴脸才现形，打完人不挨反击', () => {
   assert.ok(hpAfterHit('af_jet') < 90, '普通喷气机对同样的目标会挨一下反击');
 });
 
-test('舰载机白名单：只有四种飞机上得了甲板', () => {
+test('可上舰：挂了「可上舰」能力的飞机才上得了甲板', () => {
   const ops = airwingOps();
   assert.ok(ops, '空军包应该在模块加载时就把甲板实现注册好');
+  const s = createMatch(
+    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL },
+    9106,
+  );
   const can = (id: string): boolean =>
-    ops!.canBoard({ state: null as never, carrier: null as never, planeTypeId: id });
+    ops!.canBoard({ state: s, carrier: null as never, planeTypeId: id });
 
   assert.equal(can('af_naval_plane'), true, '舰载机当然能上舰');
   assert.equal(can('af_jet'), true, '喷气机上舰是常识');
+  assert.equal(can('af_attack_jet'), true, '攻击机能上舰');
   assert.equal(can('af_awacs'), true, '预警机本来就是舰载的');
   assert.equal(can('af_heavy_bomber'), false, '重型轰炸机上不了舰');
   assert.equal(can('af_strategic'), false, '战略轰炸机上不了舰');
   assert.equal(can('af_transport'), false, '运输机不是舰载机');
+  const planeDef = (id: string) => (AIR.units ?? []).find((u) => u.id === id)!;
+  assert.equal(
+    hasFlag(planeDef('af_naval_plane'), 'carrierCapable'),
+    true,
+    '可上舰的飞机挂「可上舰」能力',
+  );
+  assert.equal(
+    hasFlag(planeDef('af_heavy_bomber'), 'carrierCapable'),
+    false,
+    '重型轰炸机不挂「可上舰」',
+  );
 });
 
 test('甲板起降：起飞后棋盘多一架、甲板少一架，返航反过来', () => {

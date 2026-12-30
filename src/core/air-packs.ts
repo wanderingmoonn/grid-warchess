@@ -24,6 +24,7 @@
 
 import { earthW, earthH } from './query.ts';
 import { isNaval } from './naval.ts';
+import { hasAbility } from './abilities.ts';
 import type { AbilityDef } from './abilities.ts';
 import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -146,6 +147,41 @@ const JAMMING: AbilityDef = {
   hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, maxLayers: 2, radius: 3 } },
 };
 
+/**
+ * 可上舰：这是一架能停航母甲板的飞机。
+ *
+ * 判"谁能上舰"的依据是这条能力，不再是写死的兵种 id 名单——
+ * 会不会有舰载型、要不要改名单，都只是兵种表上挂不挂这一条的事。
+ * 重型轰炸机、运输机这种工程上永远上不去的飞机就不挂。
+ */
+const CARRIER_CAPABLE: AbilityDef = {
+  id: 'carrier-capable',
+  name: '可上舰',
+  summary: '能停靠航母的甲板（每艘航母的机位有限）。',
+  group: 'move',
+  hooks: { carrierCapable: true },
+};
+
+/**
+ * 舰载机位：这条船的甲板能收纳「可上舰」的飞机。
+ *
+ * 机位的数量和起降半径写在兵种自己的 `carry.deck` 上（它是这条能力的数值参数）。
+ * 只有挂了这条能力的单位才收飞机——所以不是"有 carry.deck 就能收"，
+ * 而是"说了能收才算能收"。
+ */
+const CARRIER_RECEIVER: AbilityDef = {
+  id: 'carrier-receiver',
+  name: '舰载机位',
+  summary: '甲板能收纳「可上舰」的飞机（数量见机位数据），每回合能起飞、返航、整备。',
+  group: 'support',
+  valueLabel: (def) => {
+    const deck = def.carry?.deck;
+    if (!deck || deck.max <= 0) return null;
+    return `${deck.max} 个机位 · 起降半径 ${deck.launchRange} 格`;
+  },
+  hooks: { carrierDeck: true },
+};
+
 const AIR_ABILITIES: AbilityDef[] = [
   AIR_SUPERIORITY,
   GROUND_STRIKE,
@@ -153,6 +189,8 @@ const AIR_ABILITIES: AbilityDef[] = [
   STEALTH,
   AIR_COMMAND,
   JAMMING,
+  CARRIER_CAPABLE,
+  CARRIER_RECEIVER,
 ];
 
 /* ===========================================================================
@@ -330,8 +368,8 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 7,
     ...AIRFRAME,
-    abilities: ['af-anti-ship'],
-    // **能上舰**（见 CARRIER_CAPABLE）。它比同代战斗机便宜、比俯冲轰炸机全能，
+    abilities: ['af-anti-ship', 'carrier-capable'],
+    // **能上舰**（挂「可上舰」能力）。它比同代战斗机便宜、比俯冲轰炸机全能，
     // 但两头都不精——这正是舰载机在历史上的样子：为了能上舰，什么都得让一点。
     // V = 38+31.5+15+9+20+10.5 = 124 → 0.38
   },
@@ -352,7 +390,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 10,
     ...AIRFRAME,
-    abilities: ['af-superiority'],
+    abilities: ['af-superiority', 'carrier-capable'],
     // 移动 12：全游戏最快的单位，一圈能横穿半张 20×20 的图。
     // 制空 +12 + 射程 6，空战无敌——但它对地只有 78 的裸值，砸不动重甲。
   },
@@ -388,7 +426,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 4,
     vision: 8,
     ...AIRFRAME,
-    abilities: ['af-ground-strike'],
+    abilities: ['af-ground-strike', 'carrier-capable'],
     // A-10 那一挂：对地 +14、甲 8，专治坦克集群。
   },
   {
@@ -457,7 +495,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 0,
     vision: 14,
     ...AIRFRAME,
-    abilities: ['af-command'],
+    abilities: ['af-command', 'carrier-capable'],
     // 视野 14 + 3 格内友军攻击 +15%。自己无武器，是全场最该被护航的空中指挥核心。
   },
   {
@@ -502,17 +540,15 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
  * ======================================================================== */
 
 /**
- * 哪些飞机能上舰。
+ * 哪些飞机能上舰：看兵种表上挂没挂「可上舰」（`carrier-capable`）能力。
  *
- * 这是一份**白名单**，不是"按属性猜"：能不能上舰是工程问题（起落架、机翼折叠、
- * 弹射/拦阻），不是数值问题。重型轰炸机和运输机永远上不去。
+ * 能不能上舰是工程问题（起落架、机翼折叠、弹射/拦阻），不是数值问题；
+ * 现在是兵种自己挂能力声明，不再写死一份 id 名单。
+ * 重型轰炸机、运输机这种在工程上上不去的飞机就不挂。
  */
-const CARRIER_CAPABLE: ReadonlySet<string> = new Set([
-  'af_naval_plane',
-  'af_jet',
-  'af_attack_jet',
-  'af_awacs', // 预警机（E-2 那类）本来就是舰载的
-]);
+function canBoardPlane(state: GameState, planeTypeId: string): boolean {
+  return hasAbility(state.unitTypes[planeTypeId], 'carrier-capable');
+}
 
 /**
  * 这一局有没有空军（合并后只有一个包，见文件末尾的 AIR）。
@@ -551,7 +587,7 @@ function findAirspace(state: GameState, carrier: Unit, radius: number): { x: num
  * 空军交付给海军的那份实现。
  *
  * 职责边界（和 naval-carrier.ts 里那份契约逐条对应）：
- *   · 上舰资格：这份白名单说了算（`canBoard`）；
+ *   · 上舰资格：看飞机挂没挂「可上舰」能力（`canBoard`）；
  *   · 起飞：落点、编队、这一回合还能不能动，全归这里（`launch`）；
  *   · 回收：能不能收、收进来之后存什么（`recover`）；
  *   · 整备：每回合轮到航母时干什么（`onDeckTurnStart`）。
@@ -561,7 +597,7 @@ const AIRWING_OPS: AirwingOps = {
   id: 'air-core',
   name: '舰载航空兵',
 
-  canBoard: ({ planeTypeId }) => CARRIER_CAPABLE.has(planeTypeId),
+  canBoard: ({ state, planeTypeId }) => canBoardPlane(state, planeTypeId),
 
   launch: ({ state, carrier, plane }: LaunchCtx) => {
     if (!airEnabled(state)) return { ok: false as const, reason: '这一局没有开启空军扩展' };

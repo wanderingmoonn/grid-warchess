@@ -1473,6 +1473,10 @@ export interface AbilityHooks {
   carryHold?: boolean;
   /** 甲板（同上）：有这条能力的单位带 `carry.deck`——能停舰载机。 */
   carryDeck?: boolean;
+  /** 可上舰：有这条能力的单位（飞机）能停到航母甲板上。 */
+  carrierCapable?: boolean;
+  /** 舰载机位：有这条能力的单位（航母）的甲板能收纳「可上舰」的飞机（数量在 `def.carry.deck`）。 */
+  carrierDeck?: boolean;
   /** 地形产金：有这条能力的单位按所站地形产金（数值在 `def.incomeByTerrain`）。 */
   terrainIncome?: boolean;
   /** 军营：有这条能力的单位是产兵点（数值在 `def.produce`）。 */

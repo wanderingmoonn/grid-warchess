@@ -376,6 +376,17 @@ export function fixLegacyBoardKinds(s: GameState): void {
 const LEGACY_GEAR_MARK = '#g:';
 
 /**
+ * 老存档里「可上舰」的那 4 架飞机（能力化之前是一份写死的名单，见 air-packs.ts）。
+ * 新档这些兵已经挂了 `carrier-capable` 能力；这里只给老档补。
+ */
+const CARRIER_BOARDABLE_LEGACY: ReadonlySet<string> = new Set([
+  'af_naval_plane',
+  'af_jet',
+  'af_attack_jet',
+  'af_awacs',
+]);
+
+/**
  * 旧档里带装备的兵种 id（`militia#g:sword+leather` /
  * `militia~R1#g:sword+leather`）拆回基础兵种 + `Unit.items`。
  *
@@ -823,6 +834,23 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
   }
   const flak = original('mod_flak', 'anti-air-2');
   if (flak) patch(flak.id, { abilities: ['flak-fire'] });
+  /* 2026-12-30 能力化：老存档的航母/带甲板的船没有「舰载机位」能力、可上舰的飞机
+   * 没有「可上舰」能力——补上（`deckSpecOf` 现在要求 `carrier-receiver`，
+   * 不补的话老档的航母会突然不能收飞机）。按数据判，不按 id 名单硬塞：
+   * 有 `carry.deck` 且没有能力 → 补；由 AIRWING 白名单判定的 4 架 → 补。 */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; carry?: { deck?: { max?: number }; hold?: unknown }; abilities?: string[] } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    const ab = d.abilities ?? [];
+    if (d.carry?.deck && (d.carry.deck.max ?? 0) > 0 && !ab.includes('carrier-receiver')) {
+      patch(id, { abilities: [...ab, 'carrier-receiver'] });
+    }
+    if (d.carry?.hold || d.carry?.deck) continue; // 载具本身不是飞机
+    if (CARRIER_BOARDABLE_LEGACY.has(id) && !ab.includes('carrier-capable')) {
+      patch(id, { abilities: [...ab, 'carrier-capable'] });
+    }
+  }
   // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
   if (use === 'play') {
     for (const [pack, id] of [['armor-era7', 'armor_engineer'], ['naval', 'nv-dock']] as const) {
