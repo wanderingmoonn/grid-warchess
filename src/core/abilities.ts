@@ -471,6 +471,18 @@ export const CORE_ABILITIES: AbilityDef[] = [
     },
     hooks: { hero: true },
   },
+  /*
+   * 阻挡（2026-12-30 兵种机制能力化 · 奇想 6e）：
+   * 以前是兵种表上的 `obstacle: true` 字段（12 个兵：土墙 + era-arms 10 + 空间站货舱 1）。
+   * 「自己人也过不去」的墙改由这条能力表达——`hooks.obstacle: true`。
+   */
+  {
+    id: 'obstacle',
+    name: '阻挡',
+    summary: '自己人也无法通过这一格。',
+    group: 'support',
+    hooks: { obstacle: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

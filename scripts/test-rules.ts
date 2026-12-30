@@ -2806,7 +2806,7 @@ test('障碍类建筑谁都上不去，连自己人也不行', () => {
     maxHp: 80,
     range: 1,
     vision: 1,
-    obstacle: true,
+    abilities: ['obstacle'],
   };
   s.units.push({ id: 'wall-1', type: 'testwall', owner: 'A', x: 6, y: 5, hp: 80, kills: 0, moved: false, acted: false });
 
@@ -5686,7 +5686,7 @@ test('筑墙：土元素会在自己旁边立一道墙', () => {
   }
   const wall = st.units.find((u) => u.type === 'earth-wall');
   assert.ok(wall, '应该立起一道土墙');
-  assert.equal(s.unitTypes['earth-wall']!.obstacle, true);
+  assert.ok(hasFlag(s.unitTypes['earth-wall']!, 'obstacle'));
 });
 
 test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', () => {

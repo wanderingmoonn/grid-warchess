@@ -246,7 +246,7 @@ function makeLevel(init: BattleInit): {
   const isWallType = (type: string): boolean => {
     const def = ALL_UNITS[type];
     // 墙 = `obstacle` 或打不了人；塔/炮台/bunker 都有 atk
-    return def ? def.obstacle === true || !(def.atk > 0) : /wall|palisade|earthwork|formation/.test(type);
+    return def ? hasFlag(def, 'obstacle') || !(def.atk > 0) : /wall|palisade|earthwork|formation/.test(type);
   };
 
   const placeStructures = (

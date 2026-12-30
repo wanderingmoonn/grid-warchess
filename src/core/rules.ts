@@ -615,7 +615,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -5081,7 +5081,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         const d = utype(s, u.type);
         if (d.category !== 'building') return true;
         if (isBridgeDef(d)) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
-        if (d.obstacle) return true; // 墙：自己人也过不去
+        if (hasFlag(d, 'obstacle')) return true; // 墙：自己人也过不去
         return !sameTeam(s, u.owner, unit.owner); // 自家/友军设施能站，敌方的先打掉
       });
     });
@@ -8625,7 +8625,7 @@ function occupiedByOther(s: GameState, u: Unit, x: number, y: number, obstacleOn
       boardIdOf(o) === boardIdOf(u) &&
       coversTile(s, o, x, y) &&
       (obstacleOnly || unitLayer(s, o) === unitLayer(s, u)) &&
-      (utype(s, o.type).obstacle === true || !obstacleOnly),
+      (hasFlag(utype(s, o.type), 'obstacle') || !obstacleOnly),
   );
 }
 

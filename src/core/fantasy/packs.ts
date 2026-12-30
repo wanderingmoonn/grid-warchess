@@ -218,7 +218,7 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     summonedOnly: true,
-    obstacle: true,
+    abilities: ['obstacle'],
     decays: 5,
   },
 ];

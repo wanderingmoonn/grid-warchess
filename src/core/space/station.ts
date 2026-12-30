@@ -1419,12 +1419,11 @@ export const CARGO_POD: UnitTypeDef = {
   footprint: 1,
   summonedOnly: true,
   // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
-  obstacle: true,
   /**
    * 它自己就是一个"容器"（能装一仓货）——所以卸载按钮、`DockCargo` 那套
    * 一行都不用重写，`dockActions` 直接能用。
    */
-  abilities: ['carry-hold'],
+  abilities: ['obstacle', 'carry-hold'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 

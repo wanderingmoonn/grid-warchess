@@ -489,7 +489,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 240,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 加固地堡：底座混凝土碉堡的"上一档"——连发机关炮（burst 4）＋ 更厚的墙，射程 6 / 视野 7 与前线对齐。
