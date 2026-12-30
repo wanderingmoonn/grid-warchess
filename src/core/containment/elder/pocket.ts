@@ -135,7 +135,7 @@ export function pocketPulseOf(s: GameState): void {
   }
   // 2026-12-18 第 8 节（C10）：按**恐怖老人席位自己的回合数**（seatTurn）判，不是行动序号 s.turn
   if (elderTurnOf(s) < b.pocketNextPulseTurn) return;
-  const victims = s.units.filter((u) => u.hp > 0 && isInPocket(u) && u.type !== 'horror-elder');
+  const victims = s.units.filter((u) => u.hp > 0 && isInPocket(u) && !s.unitTypes[u.type]?.abilities?.includes('elder-phase'));
   for (const u of victims) {
     const spot = randomEarthSpot(s);
     if (!spot) continue;

@@ -160,7 +160,7 @@ export const BLACK_FIGURE_AI: UnitAiProfile = {
       const near = spawns.find((d) => manhattan(d.x, d.y, me.x, me.y) <= 1);
       if (near) {
         // 已经站在生门相邻格：直接传回地球（不等 onUnitStep）
-        const gate = s.units.find((u) => u.hp > 0 && u.type === 'death-gate-door');
+        const gate = s.units.find((u) => u.hp > 0 && s.unitTypes[u.type]?.abilities?.includes('death-gate-door'));
         if (gate) {
           teleportUnit(s, me, { board: 'earth', x: gate.x, y: gate.y }, me, 'death-gate');
           return { claim: { actions: [], reason: '黑色人影：从生门传回地球' } };

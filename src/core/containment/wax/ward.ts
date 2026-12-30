@@ -12,16 +12,16 @@
  * 所以毒/烧这类在 `onUnitDamaged` 里补回来（`restoreSoleWaxHp`，2026-12-27 改彻底锁血）。
  */
 import type { GameState, Unit } from '../../types.ts';
-import { WAX } from './data.ts';
+import { WAX, WAX_WARD } from './data.ts';
 
 /** 增殖蜡像「锁血」的信息深度——比法棍 101 浅，所以法棍能压过它。 */
 export const WAX_LOCK_DEPTH = 100;
 
-/** 全场还活着的增殖蜡像数量（不分主人）。 */
+/** 全场还活着的增殖蜡像数量（不分主人）——带「锁血」（`wax-ward`）能力的才算。 */
 export function aliveWaxCount(state: GameState): number {
   let count = 0;
   for (const u of state.units) {
-    if (u.type === WAX && u.hp > 0) count += 1;
+    if (u.hp > 0 && state.unitTypes[u.type]?.abilities?.includes(WAX_WARD)) count += 1;
   }
   return count;
 }
@@ -32,7 +32,7 @@ export function aliveWaxCount(state: GameState): number {
  */
 export function absorbSoleWaxDamage(c: { state: GameState; victim: Unit; amount: number; depth?: number }): number {
   const { state, victim, amount } = c;
-  if (victim.type !== WAX) return 0;
+  if (!state.unitTypes[victim.type]?.abilities?.includes(WAX_WARD)) return 0;
   if (victim.hp <= 0) return 0;
   if (aliveWaxCount(state) !== 1) return 0;
   return Math.max(0, Math.round(amount)); // 全吞 → 血量不变
@@ -51,6 +51,7 @@ export const WAX_LOCK_HP_KEY = 'wax:lockHp';
 
 /** 记下这只蜡像的锁定血量（出场 / 自己回合开始调，只写一次）。 */
 export function rememberWaxHp(u: Unit): void {
+  /* 没有 state 可查能力——调用方（onUnitSpawned / onTurnStart）已经按能力筛过才调它 */
   if (u.type !== WAX || u.hp <= 0) return;
   const cur = (u.custom as Record<string, unknown> | undefined)?.[WAX_LOCK_HP_KEY];
   if (typeof cur === 'number' && cur > 0) return;
@@ -62,7 +63,7 @@ export function rememberWaxHp(u: Unit): void {
  * 返回是否补了。只在「全场同类只剩 1 只」时补（锁血此刻生效）——多只时不锁。
  */
 export function restoreSoleWaxHp(s: GameState, u: Unit): boolean {
-  if (u.type !== WAX || u.hp <= 0) return false;
+  if (!s.unitTypes[u.type]?.abilities?.includes(WAX_WARD) || u.hp <= 0) return false;
   if (aliveWaxCount(s) !== 1) return false;
   const guard = (u.custom as Record<string, unknown> | undefined)?.[WAX_LOCK_HP_KEY];
   if (typeof guard !== 'number' || u.hp >= guard) return false;

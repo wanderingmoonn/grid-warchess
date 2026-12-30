@@ -306,7 +306,7 @@ export const CONTAINMENT: Expansion = {
     extraVisionBoard: ({ state, player, board }) => {
       if (board !== POCKET_BOARD) return [];
       const inside = state.units.some(
-        (u) => u.type === 'horror-elder' && u.hp > 0 && u.owner === player && (u.board ?? 'earth') === POCKET_BOARD,
+        (u) => state.unitTypes[u.type]?.abilities?.includes('elder-phase') && u.hp > 0 && u.owner === player && (u.board ?? 'earth') === POCKET_BOARD,
       );
       const pb = state.boards?.[POCKET_BOARD];
       if (!inside || !pb) return [];

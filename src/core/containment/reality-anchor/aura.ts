@@ -32,8 +32,6 @@ import {
   PERSONAL_ANCHOR_AURA_ABILITY,
   PERSONAL_ANCHOR,
   PERSONAL_ANCHOR_AURA_RADIUS,
-  REALITY_ANCHOR,
-  REALITY_ANCHOR_CART,
 } from './data.ts';
 import { anchorDepthOf, anchorItemDepthOf } from './depth.ts';
 
@@ -48,10 +46,11 @@ function abilityDepth(id: string | undefined): number {
   return typeof st === 'number' && Number.isFinite(st) ? st : 0;
 }
 
-/** 一个「稳定锚光环源」的半径（建筑 2 / 可移动 1 / 单兵物品 1） */
-function anchorRadiusOf(u: Unit): number {
-  if (u.type === REALITY_ANCHOR) return ANCHOR_AURA_RADIUS;
-  if (u.type === REALITY_ANCHOR_CART) return ANCHOR_CART_AURA_RADIUS;
+/** 一个「稳定锚光环源」的半径（建筑 2 / 可移动 1 / 单兵物品 1）——按能力判（`reality-anchor-aura` / `reality-anchor-cart-aura`） */
+function anchorRadiusOf(s: GameState, u: Unit): number {
+  const ab = s.unitTypes[u.type]?.abilities;
+  if (ab?.includes(ANCHOR_AURA_ABILITY)) return ANCHOR_AURA_RADIUS;
+  if (ab?.includes(ANCHOR_CART_AURA_ABILITY)) return ANCHOR_CART_AURA_RADIUS;
   /* 背包里带着「单兵现实稳定锚」（被动物品：进背包即生效） */
   if ((u.items ?? []).some((it) => it.id === PERSONAL_ANCHOR)) return PERSONAL_ANCHOR_AURA_RADIUS;
   return 0;
@@ -63,10 +62,11 @@ function anchorRadiusOf(u: Unit): number {
 function anchorSources(s: GameState): Array<{ u: Unit; radius: number; depth: number }> {
   const out: Array<{ u: Unit; radius: number; depth: number }> = [];
   for (const u of s.units) {
-    const r = anchorRadiusOf(u);
+    const r = anchorRadiusOf(s, u);
     if (r <= 0) continue;
     let depth: number;
-    if (u.type === REALITY_ANCHOR || u.type === REALITY_ANCHOR_CART) depth = anchorDepthOf(u);
+    const ab = s.unitTypes[u.type]?.abilities;
+    if (ab?.includes(ANCHOR_AURA_ABILITY) || ab?.includes(ANCHOR_CART_AURA_ABILITY)) depth = anchorDepthOf(u);
     else {
       const it = (u.items ?? []).find((x) => x.id === PERSONAL_ANCHOR);
       depth = anchorItemDepthOf(it ?? {});

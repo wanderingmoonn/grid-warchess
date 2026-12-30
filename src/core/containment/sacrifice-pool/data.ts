@@ -93,4 +93,6 @@ export const REAPER_DEF: UnitTypeDef = {
   aiProfile: REAPER_AI_PROFILE_ID,
   seat: {},
   traits: { 'containment:anomaly': 'sacrifice-pool' },
+  /* 「收割者的足迹」：走过的地形变献祭池（能力在 abilities.ts 定义、hooks.ts 的 onUnitStep 结算） */
+  abilities: [REAPER_TRAIL_ABILITY],
 };

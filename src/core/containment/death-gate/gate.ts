@@ -19,8 +19,11 @@ import type { AbilityApi } from '../../ability-hooks.ts';
 import { askDisplaceGate, notifyDisplaced } from '../common/displace-hook.ts';
 import { earthW, earthH, tileAtOn } from '../../query.ts';
 import {
+  ABILITY_DOOR,
   ABILITY_MAKE_DOOR,
   ABILITY_NEST_SETTLE,
+  ABILITY_SPAWN,
+  ABILITY_BLACK_FIGURE_HIDDEN,
   ABILITY_TELEPORT,
   BLACK_FIGURE,
   DEATH_GATE_DOOR,
@@ -67,20 +70,20 @@ export function isDeathGateSeat(_s: GameState, u: Unit): boolean {
 
 /** 活着的死境之门（地球上） */
 export function deathGateDoorsOf(s: GameState): Unit[] {
-  return s.units.filter((u) => u.hp > 0 && u.type === DEATH_GATE_DOOR);
+  return s.units.filter((u) => u.hp > 0 && s.unitTypes[u.type]?.abilities?.includes(ABILITY_DOOR));
 }
 
 /** 活着的生门（死境里） */
 export function spawnDoorsOf(s: GameState): Unit[] {
   return s.units.filter(
-    (u) => u.hp > 0 && u.type === DEATH_GATE_SPAWN && (u.board ?? 'earth') === DEATH_REALM_BOARD,
+    (u) => u.hp > 0 && s.unitTypes[u.type]?.abilities?.includes(ABILITY_SPAWN) && (u.board ?? 'earth') === DEATH_REALM_BOARD,
   );
 }
 
 /** 活着的黑色人影（死境里） */
 export function blackFiguresInRealm(s: GameState): Unit[] {
   return s.units.filter(
-    (u) => u.hp > 0 && u.type === BLACK_FIGURE && (u.board ?? 'earth') === DEATH_REALM_BOARD,
+    (u) => u.hp > 0 && s.unitTypes[u.type]?.abilities?.includes(ABILITY_BLACK_FIGURE_HIDDEN) && (u.board ?? 'earth') === DEATH_REALM_BOARD,
   );
 }
 
@@ -274,12 +277,12 @@ export function handleGateAction(s: GameState, u: Unit, actionId: string, api: G
  * 由 `onUnitKilled` 调。
  */
 export function settleDeathGateKilled(s: GameState, victim: Unit, api: GateApi): void {
-  if (victim.type === DEATH_GATE_DOOR) {
+  if (s.unitTypes[victim.type]?.abilities?.includes(ABILITY_DOOR)) {
     // 死境之门被摧毁 → 所有生门随之关闭
     for (const sp of spawnDoorsOf(s)) api.killUnit(s, sp, undefined, '生门随死境之门的崩毁而关闭');
     return;
   }
-  if (victim.type === DEATH_GATE_SPAWN) {
+  if (s.unitTypes[victim.type]?.abilities?.includes(ABILITY_SPAWN)) {
     // 生门被关闭/摧毁 → 若生门全没了 → 死境之门也消失
     if (spawnDoorsOf(s).length === 0) {
       for (const gate of deathGateDoorsOf(s)) {

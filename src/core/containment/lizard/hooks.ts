@@ -10,7 +10,7 @@
 import type { ExpansionHooks } from '../../expansions.ts';
 import { sameTeam } from '../../query.ts';
 import type { GameState, Unit } from '../../types.ts';
-import { LIZARD } from './data.ts';
+import { LIZARD_ADAPT } from './data.ts';
 import { addDmgTaken } from './ai.ts';
 import { onSplashCountReached } from './adapt.ts';
 import {
@@ -64,7 +64,7 @@ function effArmor(api: StatsApi | undefined, s: GameState, u: Unit): number {
  * 用当前有效射程/视野（rangeNow/visionNow，含 adapt 成长）比较，写进 visionPlus 永久生效。
  */
 function ensureVisionBeyondRange(s: GameState, u: Unit, api?: StatsApi): void {
-  if (u.type !== LIZARD) return;
+  if (!s.unitTypes[u.type]?.abilities?.includes(LIZARD_ADAPT)) return;
   const range = effRange(api, s, u);
   const vision = effVision(api, s, u);
   if (range > vision) {
@@ -76,42 +76,42 @@ function ensureVisionBeyondRange(s: GameState, u: Unit, api?: StatsApi): void {
 
 export const LIZARD_HOOKS_REAL: ExpansionHooks = {
   // ── 纯函数：改数值 ──
-  modifyArmor: ({ defender, armor }) =>
-    defender.type === LIZARD ? Math.round(armor * adaptOf(defender).armorMul) : armor,
-  modifyStatAtk: ({ unit, atk }) =>
-    unit.type === LIZARD ? Math.round(atk * adaptOf(unit).atkMul) : atk,
-  modifyMove: ({ unit, move }) =>
-    unit.type === LIZARD ? move + adaptOf(unit).movePlus : move,
-  modifyRange: ({ unit, range }) =>
-    unit.type === LIZARD ? range + adaptOf(unit).rangePlus : range,
-  modifyVision: ({ unit, base }) =>
-    unit && unit.type === LIZARD ? base + adaptOf(unit).visionPlus : base,
+  modifyArmor: ({ state, defender, armor }) =>
+    state.unitTypes[defender.type]?.abilities?.includes(LIZARD_ADAPT) ? Math.round(armor * adaptOf(defender).armorMul) : armor,
+  modifyStatAtk: ({ state, unit, atk }) =>
+    state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) ? Math.round(atk * adaptOf(unit).atkMul) : atk,
+  modifyMove: ({ state, unit, move }) =>
+    state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) ? move + adaptOf(unit).movePlus : move,
+  modifyRange: ({ state, unit, range }) =>
+    state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) ? range + adaptOf(unit).rangePlus : range,
+  modifyVision: ({ state, unit, base }) =>
+    unit && state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) ? base + adaptOf(unit).visionPlus : base,
   // 注：新增的「射程大于视野 → 视野提到射程+1」在 onTurnStart 的 ensureVisionBeyondRange 里落盘 visionPlus，
   // 不靠这里临时算：玩家在两次回合之间看到的视野 / 迷雾 / 侦察都要一致。
-  modifyAttacks: ({ unit, attacks }) =>
-    unit.type === LIZARD ? attacks + adaptOf(unit).attacksPlus : attacks,
-  modifySplash: ({ attacker, splash }) =>
-    attacker.type === LIZARD ? splash + adaptOf(attacker).splashPlus : splash,
+  modifyAttacks: ({ state, unit, attacks }) =>
+    state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) ? attacks + adaptOf(unit).attacksPlus : attacks,
+  modifySplash: ({ state, attacker, splash }) =>
+    state.unitTypes[attacker.type]?.abilities?.includes(LIZARD_ADAPT) ? splash + adaptOf(attacker).splashPlus : splash,
   /**
    * 第 9 条：对来源兵种的伤害抗性（25%×层，4 层=免疫）；
    * 以及：不灭孽蜥**自己打出的伤害**要乘 adapt.atkMul（「攻击翻倍」成长）——
    * `modifyStatAtk` 只改面板（effectiveStats），实际的 `attackPowerNow` 不调它，
    * 所以攻击翻倍要在这里（modifyDamage，扩展级）落到真伤害上。2026-12-17。
    */
-  modifyDamage: ({ attacker, defender, damage }) => {
+  modifyDamage: ({ state, attacker, defender, damage }) => {
     let dmg = damage;
-    if (attacker.type === LIZARD) dmg = Math.round(dmg * adaptOf(attacker).atkMul);
-    if (defender.type === LIZARD) dmg = Math.round(dmg * resistMulAgainst(defender, attacker.type));
+    if (state.unitTypes[attacker.type]?.abilities?.includes(LIZARD_ADAPT)) dmg = Math.round(dmg * adaptOf(attacker).atkMul);
+    if (state.unitTypes[defender.type]?.abilities?.includes(LIZARD_ADAPT)) dmg = Math.round(dmg * resistMulAgainst(defender, attacker.type));
     return dmg;
   },
   /* 「xx单位抗性」这条减伤的信息深度：按攻击者兵种报 */
-  damageReduceDepth: ({ attacker, defender }) => {
-    if (defender.type !== LIZARD) return 0;
+  damageReduceDepth: ({ state, attacker, defender }) => {
+    if (!state.unitTypes[defender.type]?.abilities?.includes(LIZARD_ADAPT)) return 0;
     return counterDepthOf(defender, lizardResistCounterId(attacker.type));
   },
   /* 这条抗性被「攻击不能减小伤害」无效化了（法棍压过它）→ 无限适应把它的信息深度翻倍 */
-  damageReduceDenied: ({ attacker, defender }) => {
-    if (defender.type !== LIZARD) return;
+  damageReduceDenied: ({ state, attacker, defender }) => {
+    if (!state.unitTypes[defender.type]?.abilities?.includes(LIZARD_ADAPT)) return;
     const id = lizardResistCounterId(attacker.type);
     if (counterDepthOf(defender, id) > 0) bumpCounter(defender, id);
   },
@@ -124,13 +124,13 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
    */
   onTurnStart: ({ state, player, api }) => {
     for (const u of state.units) {
-      if (u.type !== LIZARD || u.hp <= 0 || u.owner !== player) continue;
+      if (!state.unitTypes[u.type]?.abilities?.includes(LIZARD_ADAPT) || u.hp <= 0 || u.owner !== player) continue;
       /*
        * 第 7 条「没杀死 → 下回合攻击次数 +1」（2026-12-17 作者再次确认）：上一回合记的
        * 待生效次数在这一刻转到 `attacksPlus`。放在这里而不是出刀当时直接加：
        * 立即加会让本回合连砍时次数当场翻倍、越砍越多（成长速度失控）。
        */
-      flushNextTurnAttacks(u, state.seatTurn?.[player] ?? 0);
+      flushNextTurnAttacks(state, u, state.seatTurn?.[player] ?? 0);
       // 2026-12-18 用户新增：每回合初，射程大于视野时把视野提到射程 + 1
       ensureVisionBeyondRange(state, u, api);
       const vision = effVision(api, state, u);
@@ -142,17 +142,17 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
           Math.abs(f.x - u.x) + Math.abs(f.y - u.y) <= vision &&
           state.unitTypes[f.type]?.category !== 'building',
       ).length;
-      onSplashCountReached(u, inVision);
+      onSplashCountReached(state, u, inVision);
     }
   },
   onUnitDamaged: ({ state, unit, amount, source, api }) => {
-    if (unit.type !== LIZARD || amount <= 0) return;
+    if (!state.unitTypes[unit.type]?.abilities?.includes(LIZARD_ADAPT) || amount <= 0) return;
     // AI 的累计伤害账（打伤害最多的单位）
     if (source) addDmgTaken(unit, source.id, amount);
     // 第 9 条：被攻击导致掉血 → 对来源兵种抗性 +1；首次获得这条抗性能力（深度 1）
     if (source) {
       const had = (adaptOf(unit).resist[source.type] ?? 0) > 0;
-      onDamagedBySourceType(unit, source.type);
+      onDamagedBySourceType(state, unit, source.type);
       if (!had) grantCounter(unit, lizardResistCounterId(source.type));
       else if (counterDepthOf(unit, lizardResistCounterId(source.type)) === 0) grantCounter(unit, lizardResistCounterId(source.type));
     }
@@ -160,7 +160,7 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
     // 2026-12-19：用 effectiveStats（含地形/光环/状态/自己 armorMul）取「当前护甲」，
     // 以前是 round(基础 armor × armorMul)——没算地形光环，和面板显示的护甲对不上。
     const curArmor = effArmor(api, state, unit);
-    onDamagedLoseOverArmor(unit, amount, curArmor);
+    onDamagedLoseOverArmor(state, unit, amount, curArmor);
     if (source) {
       // 第 4 条：来源当前移动力 ≥ 自己当前移动力 → 移动 +1
       if (effMove(api, state, source) >= effMove(api, state, unit)) {

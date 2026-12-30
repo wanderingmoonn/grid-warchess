@@ -29,7 +29,7 @@ import { boardOf, boardStateOf } from '../../board.ts';
 import { reachableTilesOf, distBetweenUnits } from '../../query.ts';
 import { seatsOf } from '../../types.ts';
 import { nextRandomValue } from '../../rng.ts';
-import { EEL, EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_FEAR_AURA_DEPTH, EEL_MEMORY_AURA } from './data.ts';
+import { EEL_AURA_RADIUS, EEL_FEAR_AURA, EEL_FEAR_AURA_DEPTH, EEL_MEMORY_AURA } from './data.ts';
 import { isContainmentSeat } from '../../ai-meta.ts';
 import { applyMindActionFor } from '../common/mind-action-hook.ts';
 import { mindPullAllowedFor } from '../common/mind-pull.ts';
@@ -253,7 +253,7 @@ export function settleEelAuras(c: {
   let changed = 0;
   // 清理上一轮之后空掉的新阵营（记忆修改光环新建的那批）
   pruneMemorySeats(state, (s, id) => api.removeSeat(s, id));
-  const eels = state.units.filter((u) => u.type === EEL && u.hp > 0 && u.owner === player);
+  const eels = state.units.filter((u) => state.unitTypes[u.type]?.abilities?.includes(EEL_FEAR_AURA) && u.hp > 0 && u.owner === player);
   for (const eel of eels) {
     changed += settleMemoryAura(state, eel, api);
   }
@@ -272,7 +272,7 @@ export function settleEelAuras(c: {
  */
 /** 恐惧光环这一拍想抢的单位（供心智竞争裁决用）：当前行动方、距某只海鳗 ≤ 半径的单位 */
 export function fearAuraTargetsOf(state: GameState, player: PlayerId): Array<{ unitId: string; depth: number }> {
-  const eels = state.units.filter((u) => u.type === EEL && u.hp > 0);
+  const eels = state.units.filter((u) => state.unitTypes[u.type]?.abilities?.includes(EEL_FEAR_AURA) && u.hp > 0);
   if (eels.length === 0) return [];
   const out: Array<{ unitId: string; depth: number }> = [];
   for (const u of state.units) {
@@ -288,7 +288,7 @@ export function fearAuraTargetsOf(state: GameState, player: PlayerId): Array<{ u
 }
 
 export function settleEelFearOnTurnStart(state: GameState, player: PlayerId): number {
-  const eels = state.units.filter((u) => u.type === EEL && u.hp > 0);
+  const eels = state.units.filter((u) => state.unitTypes[u.type]?.abilities?.includes(EEL_FEAR_AURA) && u.hp > 0);
   if (eels.length === 0) return 0;
   let fled = 0;
   for (const u of [...state.units]) {
