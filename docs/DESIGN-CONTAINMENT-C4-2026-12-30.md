@@ -171,3 +171,23 @@
 - N（守几轮）与「池子上限」这两个数，是照草稿（12 轮 / +80%）还是另定？
 - 同不同意加一个小 `terrainMax` 判据（或者坚持「不动核心」改用别的绕法）？
 - 难度星里除「池子别长太大」之外另两颗考什么？
+
+---
+
+## 九、定稿：按作者口径已实现（2026-12-30）
+
+> 作者原话：「加一个新判据，就是看这个地形的。守 30 轮，另外 2 个星一个是开局就有一个收割者出现，另一个是崎岖难行，通往献祭池的路有更多丘陵、沼泽、浅流、森林。」
+
+- **关卡**：`src/levels/containment-04-pool.ts`，id `level:containment-04-pool`，名「血池」，章节节点 `containment-4`（C-4）。
+- **地图**：20×14；献祭池是 x=9~11 × y=4~9 的竖带（18 格）+ (13,7) 一格 = **开局 19 格**；A 城西南 (0,12)，时代 4、4 兵（火枪兵×2/戟兵/弩手）；B 从东北来（4 兵 + 第 6/12/18/24 轮各补 3~4 兵）。
+- **胜利**：`survive` 30 轮（`C04_SURVIVE_ROUNDS = 30`），`onlyGoals`；没有别的胜利条件。
+- **困难三星**（作者定）：
+  1. **血池别长太大**（`c04-pool`）：新判据 `terrainMax` —— `{ kind: 'terrainMax', terrain: 'sacrifice-pool', max: 40 }`，看**整局历史峰值**（`levelState.historic.terrainPeak`，规则层每手记）不超过 40 格；超了立刻判失星。
+  2. **开局收割者**（`c04-reaper`）：`modifier.extraEnemyUnits` 在池子 (10,6) 多放一只 `reaper`（带它的单兵 AI `sacrifice-pool-reaper`）。
+  3. **崎岖难行**（`c04-rough`）：`modifier.terrainBoost: [{ from: 'plain', to: 'hill' }]` —— 开局把整张图的平原改成丘陵（「通往献祭池的路有更多丘陵」）。
+- **为它加的核心口子**（都在 `level-challenges.ts`，`terrainMax` 的峰值记录在 `rules.ts` 的 `applyActionRaw` 收尾）：
+  - `LevelChallengeCheck` 新 kind `terrainMax`（数地球那张图上某种地形格数，看峰值）；
+  - `LevelChallengeModifier.terrainBoost`（开局改地形，走和「涉水而过」同一时段）；
+  - `levelState.historic.terrainPeak`（只在有 `terrainMax` 挑战的局记，普通局零开销）。
+- **数值（AI 模拟 3 种子，待实机）**：无挑战 30 轮池子 22~46 格、A 都守住；带「池子星」24~32；带「收割者星」27~41；带「崎岖星」31~52；三星齐上 37~61（所以 40 是「普通能过、乱放不管就不过」的档）。
+- **未做**：C-4 通关后规则书解锁表（献祭池的「献祭 / 扩散 / 收割者 / 异常场」仍 `<!-- unlock: -->` 全锁）；数值实机调；「崎岖难行」目前只用了「平原→丘陵」，没把森林/沼泽/浅流也混进去（作者原话列了四种，可后续按实机手感决定要不要再加）。

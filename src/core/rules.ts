@@ -8392,6 +8392,38 @@ export function applyUnitAiAction(s: GameState, action: Action, trace?: ActionTr
 }
 
 /** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
+/**
+ * 记下「某种地形的历史最高格数」（2026-12-30，C-4 的 `terrainMax` 判据用）。
+ *
+ * 只在勾了带 `terrainMax` 判据的挑战时记（没有挑战的局一行都不跑，零开销）。
+ * 数的是**地球**那张图（`s.tiles`）——关卡事件和献祭池扩散都只作用地球。
+ */
+function recordTerrainPeaks(s: GameState): void {
+  const checks = (s.config.levelChallenges ?? []).length > 0
+    ? (s.config.level?.challenges ?? []).filter((c) => c.check?.kind === 'terrainMax')
+    : [];
+  if (checks.length === 0) return;
+  const want = new Set<string>();
+  for (const c of checks) {
+    const k = c.check as { kind: 'terrainMax'; terrain: string };
+    if (s.config.levelChallenges!.includes(c.id)) want.add(k.terrain);
+  }
+  if (want.size === 0) return;
+  const counts: Record<string, number> = {};
+  for (const t of boardOf(s, EARTH).tiles) {
+    if (t && want.has(t.terrain)) counts[t.terrain] = (counts[t.terrain] ?? 0) + 1;
+  }
+  const ls = s.levelState ?? (s.levelState = { fired: [] });
+  const prev = ls.historic?.terrainPeak ?? {};
+  const next = { ...prev };
+  for (const [terr, n] of Object.entries(counts)) {
+    if (n > (next[terr] ?? 0)) next[terr] = n;
+  }
+  if (Object.keys(next).length > 0 && JSON.stringify(next) !== JSON.stringify(prev)) {
+    s.levelState = { ...ls, historic: { ...ls.historic, terrainPeak: next } };
+  }
+}
+
 function applyActionRaw(
   s: GameState,
   action: Action,
@@ -8631,6 +8663,7 @@ function applyActionRaw(
      * 放在最后：runLevelEvents 里刷出来的兵也要被通知到（它们同样有美术/席位要初始化）。
      */
     fireUnitSpawnedForNew(result.state);
+    recordTerrainPeaks(result.state);
   }
 
   if (trace) actionTraces.delete(next);

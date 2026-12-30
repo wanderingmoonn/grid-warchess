@@ -3598,6 +3598,11 @@ export interface GameState {
       waxAtHandover?: number;
       /** 仅同回合挑战记录指定事件的首次触发。未触发时不存在。 */
       challengeEvents?: Record<string, { turn: number; seat: PlayerId }>;
+      /**
+       * 某种地形在**整局里的历史最高格数**（2026-12-30，C-4 的 `terrainMax` 判据用）。
+       * 每手动作结算完由规则层记一次（地球那张图）；地形只可变多也可变少，所以看峰值而不是只看结算那一刻。
+       */
+      terrainPeak?: Record<string, number>;
     };
     /**
      * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。

@@ -412,6 +412,7 @@ const containment: Chapter = {
     { id: 'containment-1', levelId: 'level:containment-01-evac', num: 'C-1' },
     { id: 'containment-2', levelId: 'level:containment-02-wax', num: 'C-2' },
     { id: 'containment-3', levelId: 'level:containment-03-aircandy', num: 'C-3' },
+    { id: 'containment-4', levelId: 'level:containment-04-pool', num: 'C-4' },
   ],
 };
 

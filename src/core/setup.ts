@@ -1448,6 +1448,32 @@ export function createMatch(
         system: true,
       });
     }
+    /*
+     * 困难词条「崎岖难行」（2026-12-30，C-4 用）：开局把整张图（地球）上某种地形改成另一种
+     * （例如 平原 → 丘陵）。和「涉水而过」同一时段（建局最后、摆完兵之后）；
+     * 只改 `terrain` 字段，城/桥不动；改完刷新视野记忆。
+     */
+    for (const c of activeChallenges) {
+      for (const tb of c.modifier?.terrainBoost ?? []) {
+        const earth = earthTiles(state);
+        let changed = 0;
+        for (let i = 0; i < earth.length; i += 1) {
+          const tile = earth[i];
+          if (!tile || tile.terrain !== tb.from) continue;
+          earth[i] = { ...tile, terrain: tb.to as Tile['terrain'] };
+          changed += 1;
+        }
+        if (changed > 0) {
+          state.log.push({
+            turn: 1,
+            player: firstSeat,
+            text: `困难要求：${changed} 格${tb.from}变成了${tb.to}`,
+            open: true,
+            system: true,
+          });
+        }
+      }
+    }
     if (state.config.level && activeChallenges.some(c => c.check?.kind === 'holdHalfWall')) {
       const owner = primaryPlayerSeatOfLevel(state.config.level);
       const city = state.cities.find(c => c.owner === owner && !c.ruined);

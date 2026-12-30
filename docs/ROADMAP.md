@@ -52,7 +52,8 @@
       │    · 核心改动：Board.wrap 字段 + searchMovement/visibleTilesOn/terrainBlocksSight/canStrike 绕圈
       │    · 下一步：实机验收无限空间（周期边界的射程/溅射/AI 已接全，103dc6a7）
       │  → 2026-12-27：收容扩展**关卡设计**开始（先 10~15 关，方案 → `docs/PLAN-CONTAINMENT-LEVELS-2026-12-27.md`）；第一只多收容物情景 = 改 C-2「蜡」（去掉 waxBelow/aiControl，改杀蜡像 + 法棍破锁血教学）；下一步从改 C-2 开工
-      │  → 收容关卡 3 关全部定稿（2026-12-30）：C-1「撤离」、C-2「蜡」（2026-12-28 改完）、C-3「异次元入侵」（`level:containment-03-aircandy`，原甜味空气糖：糖+药瓶守 30 轮或打碑；困难三星含「直捣黄龙」；石碑守卫）；**下一步 = C-4 地形关（献祭池）**（方案 §五，做到那一关再定细节）
+      │  → 收容关卡 3 关全部定稿（2026-12-30）：C-1「撤离」、C-2「蜡」（2026-12-28 改完）、C-3「异次元入侵」（`level:containment-03-aircandy`，原甜味空气糖：糖+药瓶守 30 轮或打碑；困难三星含「直捣黄龙」；石碑守卫）
+      │  → C-4「血池」地形关已做（2026-12-30，`level:containment-04-pool`）：守 30 轮活着；困难三星 = 血池别长太大（新判据 `terrainMax`，看整局峰值 ≤ 40 格）/ 开局收割者（`extraEnemyUnits`）/ 崎岖难行（`terrainBoost` 平原→丘陵）；数值待实机调；**下一步 = 讨论 C-5 世界规则关**（`PLAN-CONTAINMENT-LEVELS-2026-12-27.md` §五）
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │

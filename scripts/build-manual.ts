@@ -3466,7 +3466,7 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
     return `<tr data-item="${esc(d.id)}">
       <td class="name">${esc(d.name)}</td>
       <td>${esc(MANUAL_SLOT_NAMES[d.slot] ?? d.slot)}</td>
-      <td>${d.activate === 'active' ? '点一下生效' : '被动生效'}</td>
+      <td>${d.activate === 'active' ? '主动生效' : '被动生效'}</td>
       <td class="traits">${esc([mods, d.summary].filter(Boolean).join(' · '))}${note ? `（${esc(note)}）` : ''}</td>
     </tr>`;
   };

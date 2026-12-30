@@ -16,6 +16,8 @@
 
 import { CHAPTERS } from '../levels/chapters.ts';
 import type { LevelDef } from './level.ts';
+import { terrainNameOf } from './terrain-defs.ts';
+import { boardOf, EARTH } from './board.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
 
 /** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
@@ -119,6 +121,16 @@ export interface LevelChallengeModifier {
    */
   bridgeToShallow?: boolean;
   /**
+   * 困难词条「崎岖难行」（2026-12-30，C-4 用）：**开局把整张图（地球）上某种地形改成另一种**。
+   *
+   * 例：`terrainBoost: [{ from: 'plain', to: 'hill' }]` —— 把所有平原变成丘陵（路更难走）。
+   * 走和关卡地形事件（`applyTerrainEvent`）同一条路：只改 `terrain` 字段、保留城/桥不动，
+   * 不经过异常场裁决（这是关卡自己的开局修饰，不是「别的机制」在改地形）；
+   * 和「涉水而过」同一个时段（建局最后、摆完兵之后）统一改，改完刷新视野记忆。
+   * 只认地球（关卡事件的 `terrain` 动作也只作用地球）。
+   */
+  terrainBoost?: Array<{ from: string; to: string }>;
+  /**
    * 困难词条「只认击杀」（2026-12-30，C-3 第 3 星「直捣黄龙」用）：
    * 这一局里**「守到第 N 轮」（survive）不算胜利**——只剩别的胜利条件（比如打掉某只兵/某建筑）。
    * 由 `singleGoalWinner` 的 survive 分支读：激活时 survive 恒不成立。
@@ -177,6 +189,13 @@ export type LevelChallengeCheck =
   | { kind: 'sameTurnEvents'; first: string; last: string }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
+  /**
+   * 地图上某种地形的格数**不超过 `max`**（2026-12-30，C-4「池子别扩太大」用）。
+   *
+   * 只数地球那张图（`state.tiles`，关卡事件与献祭池扩散都只作用地球）。
+   * 对局中显示当前格数；一旦超过就算失败（不必等到结算），赢了才算拿到星。
+   */
+  | { kind: 'terrainMax'; terrain: string; max: number }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -665,6 +684,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.bridgeToShallow) tags.push('桥变浅流');
   if (m.loseOnCityLost) tags.push('丢城即败');
   if (m.forbidSurvive) tags.push('不能靠守赢');
+  if (m.terrainBoost?.length) tags.push('路更难走');
   return tags;
 }
 
@@ -775,6 +795,23 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       return {
         id: c.id, title: c.title, desc: c.desc, status, progressText,
         meter: { label, value: round, goal: roundLimit },
+      };
+    }
+
+    if (check.kind === 'terrainMax') {
+      /* 地球那张图上这种地形有多少格——献祭池扩散 / 关卡地形事件都只作用地球 */
+      let count = 0;
+      for (const t of boardOf(state, EARTH).tiles) if (t && t.terrain === check.terrain) count += 1;
+      /* 看**历史峰值**（`levelState.historic.terrainPeak`，由规则层每手记）：中途长到上限以上又缩回去（比如
+       * 收割者被清、池子被覆盖）也算失败——守到最后池子没长回来也不能算数。 */
+      const peak = Math.max(state.levelState?.historic?.terrainPeak?.[check.terrain] ?? 0, count);
+      const ok = peak <= check.max;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      const name = terrainNameOf(check.terrain) ?? check.terrain;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${name} ${count}/${check.max} 格（最高 ${peak}）`,
+        meter: { label: `${name}格数`, value: count, goal: check.max, met: ok },
       };
     }
 
@@ -949,6 +986,17 @@ export function validateLevelChallenges(
         ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
+        ...(Array.isArray(m.terrainBoost)
+          ? {
+              terrainBoost: (m.terrainBoost as unknown[])
+                .filter((r): r is { from: string; to: string } => {
+                  const o = r as { from?: unknown; to?: unknown } | null;
+                  return !!o && typeof o.from === 'string' && o.from.length > 0
+                    && typeof o.to === 'string' && o.to.length > 0;
+                })
+                .map((r) => ({ from: r.from, to: r.to })),
+            }
+          : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

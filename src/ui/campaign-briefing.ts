@@ -451,6 +451,16 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '守住了。站点收容状态恢复稳定。',
     defeatLine: '收容物摆在你手边，不用它，就只能硬扛奇想兵。',
   },
+  'level:containment-04-pool': {
+    levelId: 'level:containment-04-pool',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-4',
+    commander: 'O5-简报员',
+    quote: '城东多了一片血红色的池子。它在自己往外长——别让你的兵在池子上过夜，也看着它别长到城下来。',
+    tip: '站在池子上的地面单位，回合结束会死；走过再走出来就没事。池子没人喂就会变多。',
+    victoryLine: '守住了。血池没有吞掉这座城。',
+    defeatLine: '池子会自己长，没人喂它就一圈一圈往外扩。别把自己的兵留在池子上过夜。',
+  },
 };
 
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {

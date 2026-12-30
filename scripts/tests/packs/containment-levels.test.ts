@@ -5,6 +5,9 @@ import { refreshMemory, applyAction } from '../../../src/core/rules.ts';
 import { levelById, validateLevel } from '../../../src/core/level.ts';
 import { isAiSide } from '../../../src/core/ai-meta.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
+import { BASE } from '../support.ts';
+import { createMatch } from '../../../src/core/setup.ts';
+import { evaluateChallenges } from '../../../src/core/level-challenges.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -97,6 +100,27 @@ function run() {
     assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette' && d.x === 20 && d.y === 1), '法棍在东北角 (20,1)');
   });
 
+  test('C-4「血池」：validateLevel 通过 + 在收容章里 + 三个挑战都是规则判据', () => {
+    const lv = levelById('level:containment-04-pool');
+    assert.ok(lv, '关卡存在');
+    const v = validateLevel(lv);
+    assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+    const ch = CHAPTERS.find((c) => c.id === 'containment');
+    assert.ok(ch.nodes.some((n) => n.levelId === 'level:containment-04-pool' && n.num === 'C-4'), '收容章含 C-4');
+    const chals = lv.challenges ?? [];
+    assert.equal(chals.length, 3, '三颗星');
+    assert.ok(chals.some((c) => c.check?.kind === 'terrainMax' && c.check.terrain === 'sacrifice-pool'), '一颗星看献祭池格数（terrainMax）');
+    assert.ok(chals.some((c) => (c.modifier?.extraEnemyUnits ?? []).some((u) => u.type === 'reaper')), '一颗星开局多一只收割者');
+    assert.ok(chals.some((c) => (c.modifier?.terrainBoost ?? []).length > 0), '一颗星把平原改得更难走（terrainBoost）');
+  });
+
+  test('C-4「血池」：开局地图上有献祭池、普通模式守到轮数才赢', () => {
+    const lv = levelById('level:containment-04-pool');
+    const s = fresh({ level: lv, expansionIds: ['containment'] });
+    assert.ok(s.tiles.some((t) => t.terrain === 'sacrifice-pool'), '开局地图上有献祭池');
+    assert.equal(s.units.some((u) => u.type === 'reaper'), false, '普通模式开局没有收割者');
+  });
+
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
     const lv = levelById('level:containment-02-wax');
     const s = fresh({ level: lv, expansionIds: ['containment'] });
@@ -106,6 +130,35 @@ function run() {
     assert.ok(s.units.some((u) => u.type === 'wax-effigy'), '场上有蜡像');
   });
 }
+
+test('新判据 terrainMax：献祭池格数超过上限即失星；没超过则等结算', () => {
+  const lv = levelById('level:containment-04-pool');
+  const s = fresh({ level: lv, expansionIds: ['containment'], levelChallenges: ['c04-pool'] });
+  // 开局池子不超过上限 → pending（还没打完）
+  const before = evaluateChallenges(s, 'A').find((e) => e.id === 'c04-pool');
+  assert.equal(before?.status, 'pending', '开局没超上限 → 还没定星');
+  // 把一堆格子改成献祭池直到超过上限 → fail（不用等结算）
+  let n = s.tiles.filter((t) => t.terrain === 'sacrifice-pool').length;
+  const limit = lv.challenges.find((c) => c.id === 'c04-pool').check.max;
+  for (const t of s.tiles) {
+    if (n > limit) break;
+    if (t.terrain !== 'city' && t.terrain !== 'sacrifice-pool') { t.terrain = 'sacrifice-pool'; n += 1; }
+  }
+  refreshMemory(s);
+  const after = evaluateChallenges(s, 'A').find((e) => e.id === 'c04-pool');
+  assert.equal(after?.status, 'fail', '超过上限 → 失星');
+});
+
+test('新修饰 terrainBoost：开局把平原改成指定的地形（通往血池的路更难走）', () => {
+  const lv = levelById('level:containment-04-pool');
+  /* 用 createMatch 建局（fresh 会 pinCities 之类地动地图，这里要的是原样开局） */
+  const base = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
+  const plain = base.tiles.filter((t) => t.terrain === 'plain').length;
+  const boosted = createMatch({ ...BASE, level: lv, expansionIds: ['containment'], levelChallenges: ['c04-rough'] }, 12345);
+  assert.equal(boosted.tiles.filter((t) => t.terrain === 'plain').length, 0, '平原都变成了别的');
+  assert.equal(boosted.tiles.filter((t) => t.terrain === 'hill').length, base.tiles.filter((t) => t.terrain === 'hill').length + plain, '多出来的丘陵数 = 原来的平原数');
+  assert.ok(plain > 0, '普通局平原还在');
+});
 
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

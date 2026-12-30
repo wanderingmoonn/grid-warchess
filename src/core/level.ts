@@ -37,6 +37,7 @@ import { STORY_RAW } from '../levels/story/index.ts';
 import { containment01Evac } from '../levels/containment-01-evac.ts';
 import { containment02Wax } from '../levels/containment-02-wax.ts';
 import { containment03AirCandy } from '../levels/containment-03-aircandy.ts';
+import { containment04Pool } from '../levels/containment-04-pool.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -2870,6 +2871,7 @@ export const LEVELS: LevelDef[] = [
   containment01Evac,
   containment02Wax,
   containment03AirCandy,
+  containment04Pool,
 ];
 
 /**
