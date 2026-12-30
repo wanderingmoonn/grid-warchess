@@ -35,8 +35,8 @@
 | **6f. 奇想 · decays** | 能力 `decays`「自损」（**复查后挪到奇想能力表**，`hooks.decays: 5` 写死数值、`decayAmountOf()` 查、删 `def.decays` 字段）；三处清单补 decays；`rules.ts` 的 `decayUnits` 改用 `decayAmountOf`；`info.ts` 删「每回合自损 N 点生命」手写句；土墙挂 `abilities: ['obstacle','decays']`；v20 迁移补 `decays → decays` 能力并删字段 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 239 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **6g. 奇想 · ammo** | 能力 `ammo`「弹药」（**奇想能力表**，`hooks.ammo: 6` 写死、`ammoOf(def)` 读）；删除 `UnitTypeDef.ammo` 字段（只有炼金术士 1 个兵、1 个值）；炼金术士挂 `abilities: ['ammo','burn-hit']`；`rules/sandbox/roguelike/musou/draft/info` 改 `ammoOf`；`AbilityApi` + `TrueDamageAddCtx` 加 `ammoOf` 给奇想 `magic.ts` 用（它不能引 ability-registry）；`info.ts` 删弹药手写句；v20 迁移补 `ammo → ammo` 能力并删字段；test-rules 3 处改守能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 240 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放后面一起做**——见 §六·五 计划 | 同第 5 步 | 未完成 |
-| **8. 修真** | 同上（修真本来就已经能力化了一部分：真元/法术等走能力，要查还有哪些写死） | 同第 5 步 | 未完成 |
+| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
+| **8. 修真** | 见 §六·六 清点（2026-12-30）：35 兵、**19 条能力已在**；剩余候选 = 身份判定（修士/法器，倾向不做）、流派系数（剑修/体修/魔修/魂修，倾向做能力）、灵矿高山加成、`produceNear`；另有一个 bug（体修误挂 `camp`/`placement`） | 同第 5 步 | 清点完成、**未开工** |
 | **9. 黑暗动乱** | 同上 | 同第 5 步 | 未完成 |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
@@ -255,8 +255,8 @@
 | 批次 | 范围 | 状态 |
 |---|---|---|
 | 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
-| 海军 / 空军 | 见 §六·四 清点（2026-12-30）：兵种群已基本能力化，剩飞行层 / 上舰白名单 / footprint | 清点完成、**未开工** |
-| 修真 | 真元/法术/丹药（部分已能力化，待查剩余） | 未开始 |
+| 海军 / 空军 | 见 §六·四 清点（2026-12-30）：已完成——能力已基本能力化，上舰白名单改能力（carrier-capable / carrier-receiver）；飞行层挪到 §九（收容包之后）；footprint 是属性不迁 | ✅ 完成（2026-12-30） |
+| 修真 | 见 §六·六 清点（2026-12-30）：35 兵、19 条能力已在；剩身份/流派系数/灵矿加成/produceNear 待拍板；体修误挂 camp/placement | 清点完成、**未开工** |
 | 黑暗动乱 | 待清点 | 未开始 |
 | 收容 | 已按能力化写完，查漏 | 未开始 |
 
@@ -302,7 +302,7 @@
 但现在**一个兵都没挂**（全仓 52 个 `flight` 兵里 0 个有 `fly-over` 能力）。
 所以 A/B 两案：迁成能力 = 把 `flight: true` 换成 `abilities: [..., 'fly-over']`、
 `layer: 'air'` 也可能一并删掉（`airLayer` 就是答案）——**但面很大**（52 个兵 + `layer` 有其它语义，
-不能一刀切），建议放「飞行层」单独一步、放到海军/空军那一批一起做。
+不能一刀切），已挪到 §九 单独一步（收容包之后做）。
 
 #### D. 不是机制（不需要迁）
 
@@ -400,39 +400,75 @@
 - 41 艘船 38 艘挂 `naval-surface`（潜艇两条都挂），3 个造船设施挂 `camp`+`placement` —— 这一半已经对齐。
 
 **要用户拍板的**：① ~~飞行层（7·五）~~ **已定（2026-12-30）**：牵涉面很广（其他扩展包也有飞行），
-**放后面一起做**，不跟着海军/空军这一批走（计划见 §六·五）；② ~~航母上舰白名单~~ **已定并已做完（2026-12-30）**：
+**放后面一起做**，不跟着海军/空军这一批走，放到收容包之后（计划见 §九）；② ~~航母上舰白名单~~ **已定并已做完（2026-12-30）**：
 做成两条能力——「可上舰」（`carrier-capable`，挂 4 架飞机）+「舰载机位」（`carrier-receiver`，挂 5 艘带甲板的船），
 `canBoard` 改查能力，`deckSpecOf` 要求 `carrier-receiver`；③ ~~`footprint: 2`~~ **已定（2026-12-30）**：
 **是属性，不做成能力**——它就是全仓统一的 `footprint` 字段（收容包海鳗是 3×3，也是同一个字段），面板统一写「占地 N×N」。
 
-### 六·五、飞行层重构计划（`flight` + `layer: 'air'`，2026-12-30 立，**未开工**）
+### 六·六、修真清点（2026-12-30，**先看方案、未开工**）
 
-**用户 2026-12-30 定：现在不做**——牵涉面很广（其他扩展包也有飞行），等所有扩展的能力化收完再统一做。
+修真包 **35 个兵**（`src/core/cultivation/units.ts`，6 支修士 + 3 个建造工 + 1 个阵师×3阶 + 14 个建筑 + 4 件法器 + 4 个召唤物）。
+另有 **19 条能力**（`cultivation/abilities/index.ts` 的 `CULTIVATION_ABILITIES`：16 个具名 + 3 个丹药）、**71 门法术**（`skills/` 里 `defineSpellSkill` 的调用数）、
+**~50 条技能**（`SkillDef`，在 `skills/` 下自注册）。
 
-**现状（2026-12-30 清点）**：全仓 `flight: true` 52 个兵、`layer: 'air'` 56 个。
-`fly-over`（能力名「飞行」）早就在 `abilities.ts` 写好（`hooks: { crossesWater: true, airLayer: true }`），
-**全仓 52 个飞行兵挂它的 0 个**。`rules.airLayer(def)` 三条判据：`layer === 'air' || flight === true || hasFlag(def, 'airLayer')`。
-另外还有 1 条相关能力 `fly`「掠空」（只掠水、仍在地面层，`hooks: { crossesWater: true }`）——名字和
-「飞行」在 2026-11-08 对调过（id 没动），别再按 id 猜名字。
+**结论：修真包不是"一团散沙"——它自己就有一套能力体系。但要先分清它的三层。**
+和前面几批最大的不同：修真的很多机制**不在兵种表字段上**，而在
+① 能力（`abilities/`，19 条）② 技能（`skills/`，约 50 条 `SkillDef`）③ 法术（`spells.ts` 注册表，71 门）
+④ 身份判定（`identity.ts`，按兵种 id 判修士/剑修/体修/魔修/魂修/法器）。
 
-**要做的事**：
-1. 把挂 `flight: true` 的兵改成挂 `fly-over` 能力（能力化），`flight` / `layer: 'air'` 字段最终删掉（或保留为能力参数）；
-2. 改所有读 `flight` / `layer === 'air'` 的地方走统一 helper（现有 ~15 处：`rules.airLayer`、`height-terrain`、
-   `expansions`、`query`、`armor`、`unit-value`、`info`、`ability-registry.abilityNames`、`sfx`、
-   `containment/placement`、`roguelike/run`、`prototypes`）；注意 `unit-value` 的 `d.flight` 和 `armor` 的 hover 模块
-   也写 `layer: 'air'`，要一并看；
-3. 说明区 `info.ts` 那句「飞行：可飞越或停在水面…」改成能力 summary 出（`fly-over` 已有 summary）；
-4. 老存档：能力不进存档，但要确认读档/建局路径不需要迁移（能力是兵种表上的，`refreshStockUnitRules` 可按需补）；
-5. 测试：按 `flight` / `layer==='air'` 写的断言改守能力写法（`test-rules`、`spiral-road`、`sacrifice-pool` 等）。
+#### A. 已经做成能力的（19 条，本来就对）
 
-**坑**：
-- `layer: 'underwater'` 也是 `layer` 字段的一档（潜艇），改 `layer: 'air'` 时别把水下层带进去；
-- `armor.ts` 的 hover 模块 `hasHoverModule(...) || def?.flight || abilities.includes('fly-over')` 返回 `'air'`——
-  这条已经是"能力或字段都认"的写法，可以照它改；
-- `unit-value.ts` 的 `FLIGHT_VALUE` 估算走 `d.flight`，改成查能力后要确认价值估算不变。
+`spirit-aura` 灵田灵气滋养 · `body-ward` 金刚不坏 · `spirit-ascension` 灵体道果 ·
+`defier-of-heaven` 逆天者 + `wan-xie-bu-qin` 万邪不侵（境界解锁）· `anomaly`（旧「异象」能力，老档兼容）·
+`formation-kill` 杀伐阵 / `formation-seal` 封印阵 / `formation-guardian` 守御阵 ·
+法器 7 条：`artifact-spirit` 器灵 / `warm-nourish` 温养 / `artifact-sword-qi` 剑气环 / `artifact-stone-ward` 石印护 /
+`artifact-fire-qi` 火气环 / `artifact-chill` 寒水镜减速 / `artifact-sunder` 赤炎珠熔甲 ·
+丹药 3 条：`pill-healing-pill` / `pill-spirit-pill` / `pill-ward-pill`。
 
-**验收**：同上（见第 5 步）——`tsc` 绿、`test:rules` 全绿、规则书 `npm run manual` 同步、
-全仓 `grep "flight: true"` 只剩「不迁」的（如果有）；飞行行为（空中层、掠水、林丘 1 步、地面打空中 +1 格）逐字一致。
+**这些能力挂在兵种表 `abilities` 上**（法器 4 件、灵田、体修、散灵台、三个阵、三个炉子、宗门、藏经阁、
+静心阁…）；**境界解锁的能力走 `extraAbilities`**（逆天者 / 灵体道果 / 万邪不侵）。
+
+#### B. 还没做成能力、但明显是「兵种机制」的（候选）
+
+| # | 机制 | 现在写在哪 | 谁在用 | 候选做法 |
+|---|---|---|---|---|
+| 1 | **「修士」身份** | `identity.ts` 的 `CULTIVATOR_IDS`（6 个 id）+ `isCultivatorUnit`（60 处引用） | 6 支修士 | 做成能力 `cultivator`「修士」？——但"身份"不是可选机制（法器 `artifact` 同理，注释说明过「是身份不是可选机制」）。**倾向不做，待定** |
+| 2 | **「法器」身份** | `artifact: true` 字段（`isArtifactDef`） | 4 件法器 | 同上，**倾向不做** |
+| 3 | **剑修流派系数** | `isSwordCultivatorType`（`stats.ts` 的 `swordMul`、`SWORD_BASE_MUL`、`progression.ts` 打坐减半、`hooks.ts`） | 剑修 1 个兵 | 是一个"身份 → 系数"的硬编码。可改成能力数值（`swordMul` 现读 `hasAbility` + 常量）。**看用户** |
+| 4 | **体修流派系数**（攻 ×1.1 / 真元·移动·射程 ×0.5） | `isBodyCultivatorType`（`stats.ts` 5 处） | 体修 1 个兵 | 同上 |
+| 5 | **魔修**（打坐只给 1 点、击杀经验翻倍） | `isBloodCultivatorType`（`progression.ts` 2 处、`stats.ts` 1 处） | 魔修 1 个兵 | 同上 |
+| 6 | **魂修**（化灵不吃灵体削弱） | `SOUL_MASTER_IDS`（`identity.ts`）+ `isSoulMasterType` / `isSoulMasterSpirit` | 魂修 1 个兵 | 同上 |
+| 7 | **灵体削弱**（攻 ×0.1、甲 ×10、移 ×1.2） | `stats.ts` 的 `SPIRIT_*_MUL` + `isWeakenedSpirit` | 灵体 | 同上（按"是不是灵体且不是魂修"判） |
+| 8 | **神兵/灵体的寿元（天人五衰）** | 能力 `defier-of-heaven` 里（已有） | — | 已做成能力 |
+| 9 | **灵矿每相邻高山 +2 灵石** | `hooks.ts` 里 `UNIT_IDS.SPIRIT_MINE` 按 id 判 | 灵矿 1 个 | 可做成能力 `mine-mountain-bonus`；**待定** |
+| 10 | **炼器炉的产物/产地门槛**（`produceNear`） | 数据字段 `produceNear`（核心已有，和 `produce`/`placement` 同族） | 4 件法器 | 已经走核心字段 **`produceNear`**（`info.ts` 有「产地要求」句）——**可顺着 `placement` 的路做成能力**？待定 |
+| 11 | **阵法三件的机制** | `formation-*` 能力已有 | — | 已做成能力 |
+| 12 | **众妙之门 / 魂灯 / 替劫灵身 / 化身** | `custom` 里的标记（`hunDeng`、`cloneOf`）+ `hooks.ts` 的 `onUnitKilled` 走法 | 4 个召唤物 | 是"召唤物的特殊绑定"，不在兵种表；**多数是法术效果，不是兵种机制** |
+
+#### C. 不是兵种机制、不走能力化的
+
+- **法术**（71 门 `SkillDef`，`skills/*.ts` 走 `spell-kernel.ts` 数据行）——它们是"技能"，不是能力（用户 2026-12-30 早定：`skills` 不动，见 §六·三 第 5 条）。
+- **技能**（50 条 `SkillDef`：剑气纵横、血祭、御空、泉涌、散灵台释放灵气、传送…）——同上，**技能不是能力**。
+- **境界加成**（`stats.ts` 的 `realmAtkFor` 等）——是"属性计算"，不是"机制开关"。
+- **灵力**（`mana.ts`）、**灵气场**（`qi-field.ts`）、**寿元/修炼经验**（`progression.ts`）——系统规则，不是某个兵种的开关。
+- **丹药/藏书/法器物品**（`pills.ts`、`spells.ts` 的 `BOOK_ITEMS`、`artifacts.ts`）——物品层，已能力化/已并表。
+- **宗门招募、藏经阁/静心阁/炼丹炉的选址**——已经是 `camp` / `placement` 能力（`sect.ts` 走 `produceBlocked` 钩子，是规则不是机制）。
+- **阴影乱流地形**（`terrainDefs`，`owner: 'cultivation'`）——R1 地形重构已归扩展，不是兵种机制。
+
+#### D. 一个 bug 顺手记下来（不是能力化，但清点时看到）
+
+`body-cultivator`（体修）的 `abilities` 在 v20 迁移里**多挂了 `camp` 和 `placement`**（`5afb0b5f` 那次批量加能力时误加），
+但它没有 `produce` / `adjacent` / `buildOn` 数据——这两个能力对它不生效（`isProducer` 查 `produce`，`adjacentRequirementOf` 查 `adjacent`），
+只在面板上多出两个不相关的词条。**待用户定：清掉（改回 `abilities: ['body-ward']`）还是留**。这是全仓唯一一个"能力与数据不匹配"的修真兵种。
+
+#### E. 要用户拍板的
+
+① **「身份」类**（修士 / 法器）做不做成能力——修真的注释明确说「是身份不是可选机制」（`artifacts.ts` 顶部），我倾向**不做**；
+② **流派系数**（剑修 ×0.8、体修 ×1.1、魔修打坐 1 点、魂修不吃灵体削弱）——现在按 `isXxxCultivatorType(type)` 硬判，
+要不要做成能力数值？我倾向**做成能力**（一条 `sword-cultivator` / `body-cultivator` 能力带系数，读 `hasAbility`）；
+③ **灵矿高山加成**（按 id 判 `UNIT_IDS.SPIRIT_MINE`）要不要做能力；
+④ **`produceNear`**（法器产地门槛，核心字段）要不要顺手改能力（和 `placement` 同一条路）；
+⑤ 体修多挂的 `camp`/`placement` 清不清。
 
 ---
 
@@ -461,3 +497,34 @@
   不需要存档迁移。
 - 规则书 `scripts/build-manual.ts` 的 `traitsOf` 已经按能力词条出「能力名 + 数值」，
   迁过去刚好接上；说明区删句后规则书不会少信息。
+
+---
+
+## 九、飞行层重构计划（`flight` + `layer: 'air'`，2026-12-30 立，**未开工；放在收容包之后**）
+
+**用户 2026-12-30 定：现在不做**——牵涉面很广（其他扩展包也有飞行），**放到收容包之后**（2026-12-30 再定：顺序排到收容包后面）统一做。
+
+**现状（2026-12-30 清点）**：全仓 `flight: true` 52 个兵、`layer: 'air'` 56 个。
+`fly-over`（能力名「飞行」）早就在 `abilities.ts` 写好（`hooks: { crossesWater: true, airLayer: true }`），
+**全仓 52 个飞行兵挂它的 0 个**。`rules.airLayer(def)` 三条判据：`layer === 'air' || flight === true || hasFlag(def, 'airLayer')`。
+另外还有 1 条相关能力 `fly`「掠空」（只掠水、仍在地面层，`hooks: { crossesWater: true }`）——名字和
+「飞行」在 2026-11-08 对调过（id 没动），别再按 id 猜名字。
+
+**要做的事**：
+1. 把挂 `flight: true` 的兵改成挂 `fly-over` 能力（能力化），`flight` / `layer: 'air'` 字段最终删掉（或保留为能力参数）；
+2. 改所有读 `flight` / `layer === 'air'` 的地方走统一 helper（现有 ~15 处：`rules.airLayer`、`height-terrain`、
+   `expansions`、`query`、`armor`、`unit-value`、`info`、`ability-registry.abilityNames`、`sfx`、
+   `containment/placement`、`roguelike/run`、`prototypes`）；注意 `unit-value` 的 `d.flight` 和 `armor` 的 hover 模块
+   也写 `layer: 'air'`，要一并看；
+3. 说明区 `info.ts` 那句「飞行：可飞越或停在水面…」改成能力 summary 出（`fly-over` 已有 summary）；
+4. 老存档：能力不进存档，但要确认读档/建局路径不需要迁移（能力是兵种表上的，`refreshStockUnitRules` 可按需补）；
+5. 测试：按 `flight` / `layer==='air'` 写的断言改守能力写法（`test-rules`、`spiral-road`、`sacrifice-pool` 等）。
+
+**坑**：
+- `layer: 'underwater'` 也是 `layer` 字段的一档（潜艇），改 `layer: 'air'` 时别把水下层带进去；
+- `armor.ts` 的 hover 模块 `hasHoverModule(...) || def?.flight || abilities.includes('fly-over')` 返回 `'air'`——
+  这条已经是"能力或字段都认"的写法，可以照它改；
+- `unit-value.ts` 的 `FLIGHT_VALUE` 估算走 `d.flight`，改成查能力后要确认价值估算不变。
+
+**验收**：同上（见第 5 步）——`tsc` 绿、`test:rules` 全绿、规则书 `npm run manual` 同步、
+全仓 `grep "flight: true"` 只剩「不迁」的（如果有）；飞行行为（空中层、掠水、林丘 1 步、地面打空中 +1 格）逐字一致。
