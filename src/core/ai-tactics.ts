@@ -5,11 +5,13 @@ import {
   underConstruction, unitIncome, unitLayer, utype,
 } from './rules.ts';
 import { CONFIG } from './config.ts';
+import { numUnitStat } from './unit-stats.ts';
 import { aiActionKey } from './ai-meta.ts';
 import { bridgeAt } from './bridges.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
 import { idxOn, inBoundsOn, sameTeam, tileAtOn, xyOn } from './query.ts';
+import { hasFlag } from './ability-registry.ts';
 import type { PlayerView } from './fog.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
@@ -197,7 +199,7 @@ export function economicYield(def: UnitTypeDef): number {
 
 export function unitValue(s: GameState, unit: Unit): number {
   const def = utype(s, unit.type);
-  return Math.max(20, def.cost + (def.hero ? (def.unlockCost ?? 0) * 0.4 : 0) + economicYield(def) * 5);
+  return Math.max(20, def.cost + (hasFlag(def, 'hero') ? numUnitStat(def, 'unlockCost') * 0.4 : 0) + economicYield(def) * 5);
 }
 
 export interface Exposure { damage: number; count: number; lethal: boolean; lethalBy?: string[] }
@@ -362,7 +364,7 @@ export function tacticalMap(s: GameState, owner: PlayerId, front: readonly City[
         const e = origins.stationary ?? origins.stacked ?? origins.nearest;
         if (!e) continue;
         // 只有"会自己开火"的建筑收这笔：普通兵是主动过来打的，那是 exposure 的账
-        if (!utype(s, e.type).autoAttack) continue;
+        if (!hasFlag(utype(s, e.type), 'reactionShot')) continue;
         dmg += computeDamage(s, e, { ...unit, x, y });
       }
       return dmg;

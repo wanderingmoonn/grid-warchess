@@ -38,6 +38,7 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 900,
     rollupOptions: {
+      input: ['index.html', 'progress.html'],
       output: {
         // 按无环领域拆分为可长期 immutable 缓存的并行分片：
         // 1) 重型扩展画笔（修真/黑暗动乱/收容）与整套斜俯视兵种美术（art-units）随画布/扩展按需异步加载；

@@ -11,6 +11,7 @@
  */
 
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { numUnitStat, rawUnitStat } from '../src/core/unit-stats.ts';
 import { terrainNameOf } from '../src/core/terrain-defs.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ import type { ItemDef } from '../src/core/types.ts';
 import '../src/core/roguelike/items.ts';
 import { ITEMS } from '../src/core/roguelike/items.ts';
 // 能力表是"核心 + 各扩展贡献"合并出来的：规则书要印全，不能只印本体的那几条。
-import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
+import { abilityById, allAbilities, ammoOf, hasFlag } from '../src/core/ability-registry.ts';
 import { buildListOf } from '../src/core/build-list.ts';
 import { deckCarryOf, holdOf } from '../src/core/carry.ts';
 import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
@@ -993,7 +994,7 @@ function traitsOf(u: UnitTypeDef): string {
     if ((prod.pop ?? 0) > 0) extra.push(`占 ${prod.pop} 编制`);
     parts.push(ref('produce', extra.length > 0 ? `产兵（${extra.join(' · ')}）` : '产兵'));
   }
-  if (u.autoAttack) parts.push(ref('auto'));
+  if (hasFlag(u, 'reactionShot')) parts.push(ref('auto'));
   // 移动力 0 不单列「不可移动」词条（2026-12-20 作者：那不是能力也不是特性）：
   // 建筑本来就是移动力 0（表里「移」那格显示 —），这格只给「建筑」挂一条通用解释。
   if (u.category === 'building') parts.push(ref('building', '建筑'));
@@ -1147,11 +1148,12 @@ function fantasyTraits(u: UnitTypeDef): string {
       : `随机（${(u.summon.random ?? []).map((id) => FANTASY_NAMES.get(id) ?? id).join('/')}）`;
     parts.push(ref('summon', `召唤 ${what} ${u.summon.every}回合×${u.summon.max}`));
   }
-  if (u.ammo) parts.push(ref('ammo', `弹药 ${u.ammo}`));
-  if (u.hero) parts.push(ref('hero', `英雄${u.unlockCost ? ` 解锁 ${u.unlockCost}` : ''}`));
+  if (ammoOf(u) > 0) parts.push(ref('ammo', `弹药 ${ammoOf(u)}`));
+  if (hasFlag(u, 'hero')) { const uc = numUnitStat(u, 'unlockCost'); parts.push(ref('hero', `英雄${uc ? ` 解锁 ${uc}` : ''}`)); }
   if (u.summonedOnly) parts.push(ref('summoned-only'));
-  if (u.decays) parts.push(ref('decay', `自损 ${u.decays}/回合`));
-  if (u.splitInto) parts.push(ref('split', `死后分裂 ${FANTASY_NAMES.get(u.splitInto) ?? u.splitInto}`));
+  if (hasFlag(u, 'decays')) parts.push(ref('decay', `自损 5/回合`));
+  const sp = rawUnitStat(u, 'splitInto') as string | undefined;
+  if (sp) parts.push(ref('split', `死后分裂 ${FANTASY_NAMES.get(sp) ?? sp}`));
   return parts.length > 0 ? parts.join(' · ') : '—';
 }
 
@@ -4413,9 +4415,11 @@ const BOOK_GROUPS: BookGroup[] = [
       <p><b>航母甲板是两包之间的那座桥。</b>海军扩展交出甲板（机位数量、起飞半径、
         收放容器），空军扩展交出实现（谁能上舰、起飞落在哪、怎么返航、每回合怎么整备）。
         两边只认 <code>src/core/naval-carrier.ts</code> 里那几个类型，谁也不改谁的数值。
-        能上舰的是<b>四种</b>：舰载机、喷气战斗机、攻击机、预警机——这是一份白名单，
-        因为能不能上舰是工程问题（起落架、机翼折叠、弹射与拦阻），不是数值问题；
-        重型轰炸机、战略轰炸机、运输机永远上不去。</p>
+        能上舰看飞机有没有挂<b>「可上舰」</b>能力（舰载机、喷气战斗机、攻击机、预警机四
+        种挂了这个能力）；能收飞机的船挂<b>「舰载机位」</b>能力，机位数量与起降半径写
+        在它自己的甲板数据里。能不能上舰是工程问题（起落架、机翼折叠、弹射与拦阻），
+        不是数值问题——所以是兵种自己挂能力声明，不是写死一份名单；
+        重型轰炸机、战略轰炸机、运输机没有这个能力，永远上不去。</p>
       <p>甲板上的飞机<b>不占棋盘格</b>（否则一艘航母四个机位，周边八格全被堵死）。
         收和放都<b>由玩家决定</b>：飞机贴到母舰两格内点「回收」进甲板，甲板上的飞机
         每回合回复<b>一半血量</b>——残血机停两回合就能满血再战；想让它出战再点「放飞」，

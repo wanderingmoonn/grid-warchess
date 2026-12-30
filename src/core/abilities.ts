@@ -167,7 +167,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'kamikaze',
     name: '自爆',
-    summary: '阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害——打不到空中的东西。',
+    summary: '阵亡时对四周相邻的地面单位各造成自身攻击一半的伤害。',
     group: 'attack',
     hooks: {
       onDeath: (c) => {
@@ -206,7 +206,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'shield-wall',
     name: '盾墙',
-    summary: '本回合没有移动过时，受到的伤害 −2。站住才硬。',
+    summary: '本回合没有移动过时，受到的伤害 −2。',
     group: 'defense',
     hooks: {
       damage: [
@@ -240,7 +240,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     id: 'stealth',
     name: '潜行',
     summary:
-      '站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。一出手就现形，开阔地上无效。',
+      '站在森林或丘陵上、且这回合还没出过手时，敌人要贴到相邻格才发现它。',
     group: 'move',
     hooks: {
       hidden: (c) => {
@@ -253,7 +253,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'heal',
     name: '休整',
-    summary: '上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。想回血就得让出这一拍。',
+    summary: '上回合没有移动也没有攻击时，回合开始恢复 15% 生命上限。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -307,15 +307,14 @@ export const CORE_ABILITIES: AbilityDef[] = [
     id: 'fly-over',
     name: '飞行',
     summary:
-      '真正飞在天上：可以和地面单位站在同一格（它在你头顶，不在你身边），' +
-      '地形一概不挡，只被敌方城市拦住——水面、深水、高山都能停。',
+      '飞在空中，只被敌方城市拦住。',
     group: 'move',
     hooks: { crossesWater: true, airLayer: true },
   },
   {
     id: 'versatile',
     name: '长短皆可',
-    summary: '射程 3，但隔着一格以上打时伤害只有六成。近身是本职，远程是技能。',
+    summary: '远程伤害只有近战的六成。',
     group: 'attack',
     hooks: {
       damage: [
@@ -328,6 +327,114 @@ export const CORE_ABILITIES: AbilityDef[] = [
         },
       ],
     },
+  },
+  /** 视野遮挡：站在它身后的敌人看不见它后面的格子（规则见 sight.ts）。 */
+  {
+    id: 'blocks-vision',
+    name: '视野遮挡',
+    summary: '遮挡实现，从高处或空中看不受影响。',
+    group: 'defense',
+    hooks: { blocksVision: true },
+  },
+  /** 反应射击：敌人踏进射程立刻开火，轮到自己回合开始时再清一轮。 */
+  {
+    id: 'reaction-shot',
+    name: '反应射击',
+    summary: '敌人踏进射程的那一刻立刻开火。',
+    group: 'attack',
+    hooks: { reactionShot: true },
+  },
+  /** 货舱 / 甲板：数值参数（容量、准入、起降半径）在兵种表的 `carry` 数据里，入口在 carry.ts。 */
+  {
+    id: 'carry-hold',
+    name: '货舱',
+    summary: '能装载相邻的友军；登船消耗该单位本回合行动。舱内单位不占格、不受伤且无法作战，载具被毁时一并损失。',
+    group: 'support',
+    valueLabel: (def) => {
+      const hold = def.carry?.hold;
+      if (!hold || hold.max <= 0) return null;
+      return `上限 ${hold.max}`;
+    },
+    hooks: { carryHold: true },
+  },
+  /** 甲板：载具的甲板槽位（`carry.deck`）；能收纳谁的飞机由「可上舰」+「舰载机位」两条能力决定。 */
+  {
+    id: 'carry-deck',
+    name: '甲板',
+    summary: '可停放舰载机，每回合能起飞、返航、整备。',
+    group: 'support',
+    hooks: { carryDeck: true },
+  },
+  /** 地形产金：数值表仍在 `def.incomeByTerrain`（能力参数）。 */
+  {
+    id: 'terrain-income',
+    name: '地形产金',
+    summary: '按所站地形产出金币；站在相邻水域时额外加金（战役2.0 临水翻倍）。',
+    group: 'support',
+    hooks: { terrainIncome: true },
+  },
+  /**
+   * 建造：有这条能力的单位是建造单位（2026-12-30 建筑系统重构——借光环机制）。
+   *
+   * 三个数字挂在 `hooks.buildPower` 上：每回合每座 +N 点、每回合能新建几座、光环半径。
+   * 会盖哪些仍由兵种表的 `builds` 白名单决定。
+   */
+  {
+    id: 'builder',
+    name: '建造',
+    summary: '能建造建筑；自己回合末给建造光环范围内的工地加进度。',
+    group: 'support',
+    /* 数字是占位（每个工人在兵种表里各自覆写）：`hooks.buildPower = { power, sitesPerTurn, radius }` */
+    hooks: { buildPower: { power: 8, sitesPerTurn: 1, radius: 2 } },
+  },
+  /** 军营 / 选址要求：数值与清单仍留在 `def.produce` / `def.adjacent` / `def.buildOn`（能力参数）。 */
+  {
+    id: 'camp',
+    name: '军营',
+    summary: '每回合从营门四邻的空地出兵，按自己的时代等级出兵。',
+    group: 'support',
+    hooks: { camp: true },
+  },
+  {
+    id: 'placement',
+    name: '选址要求',
+    summary: '只能建在指定地形上，或必须紧邻指定地形/单位（见该建筑的建造说明）。',
+    group: 'support',
+    hooks: { placement: true },
+  },
+  /** 架桥：桥面地形清单仍留在 `def.buildOn`。 */
+  {
+    id: 'bridge',
+    name: '架桥',
+    summary: '架在水域或沼泽上：敌我均可通行与停留，可从桥下通过；被毁后复原为水域或沼泽。',
+    group: 'support',
+    hooks: { bridge: true },
+  },
+  /**
+   * 水面单位 / 水下单位：水军拆两条能力——`naval-surface` = 水域行动（能走水面/浅滩/深水/桥面），
+   * `naval-underwater` = 占格在水下层。潜艇两条都挂。
+   */
+  {
+    id: 'naval-surface',
+    name: '水面单位',
+    summary: '在水面上行动。',
+    group: 'move',
+    hooks: { navalSurface: true },
+  },
+  {
+    id: 'naval-underwater',
+    name: '水下单位',
+    summary: '在水下层活动。',
+    group: 'move',
+    hooks: { navalUnderwater: true },
+  },
+  /** 阻挡：自己人也过不去的墙。 */
+  {
+    id: 'obstacle',
+    name: '阻挡',
+    summary: '自己人也无法通过这一格。',
+    group: 'support',
+    hooks: { obstacle: true },
   },
 ];
 

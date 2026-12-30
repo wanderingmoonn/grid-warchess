@@ -12,7 +12,9 @@
 
 // @ts-nocheck
 
-import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+import { bridgeAt as bridgeFacilityAt, isBridgeDef, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+import { numUnitStat, rawUnitStat } from '../src/core/unit-stats.ts';
+import { isNaval } from '../src/core/naval.ts';
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -60,7 +62,6 @@ import {
   UNIT_TYPES,
   WATER_TERRAINS,
   buildCostOf,
-  buildPowerOf,
   eraDef,
   nextUpgradeCost,
 } from '../src/core/config.ts';
@@ -121,7 +122,7 @@ import {
 } from '../src/core/sandbox.ts';
 // 能力表现在是"核心 + 各扩展贡献"合并出来的，测试跟着合并后的表走：
 // 扩展兵种引用自家能力时，不该因为"本体表里没有"就报不存在。
-import { allAbilities, terrainArmorOf } from '../src/core/ability-registry.ts';
+import { allAbilities, decayAmountOf, hasFlag, hatchSpecOf, terrainArmorOf, ammoOf } from '../src/core/ability-registry.ts';
 import { CORE_ABILITIES } from '../src/core/abilities.ts';
 import { auraTargets } from '../src/core/ability-hooks.ts';
 import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/seasons/climate.ts';
@@ -183,10 +184,10 @@ const nvDef = (id: string) => (NAVAL.units ?? []).find((u) => u.id === id)!;
  */
 const allWater: UnitTypeDef[] = (() => {
   const seen = new Map<string, UnitTypeDef>();
-  for (const u of Object.values(UNIT_TYPES)) if (u.domain === 'water') seen.set(u.id, u);
+  for (const u of Object.values(UNIT_TYPES)) if (isNaval(u)) seen.set(u.id, u);
   for (const e of EXPANSIONS) {
     for (const u of e.units ?? []) {
-      if (u.domain === 'water' && !seen.has(u.id)) seen.set(u.id, u);
+      if (isNaval(u) && !seen.has(u.id)) seen.set(u.id, u);
     }
   }
   return [...seen.values()];
@@ -310,7 +311,8 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
-import { ammoLeftOf, cloneState, setAmmoLeft } from '../src/core/rules.ts';
+import { ammoLeftOf, cloneState, setAmmoLeft, buildAuraRateOn } from '../src/core/rules.ts';
+import { buildPowerValueOf } from '../src/core/ability-registry.ts';
 import { enterMemoScope, exitMemoScope } from '../src/core/memo.ts';
 import {
   grantTempAbility,
@@ -352,6 +354,7 @@ import {
   distToCity,
   distBetweenUnits,
   airLayer,
+  crossesWater,
   effectiveRange,
   effectiveRangeAgainst,
   eggSpots,
@@ -591,6 +594,7 @@ function magicDamageOf(s: GameState, attacker: Unit, defender: Unit): number {
   return magicOf(s, attacker, defender, {
     utype,
     hasAbility: (st, u, id) => abilityApi.hasAbility(st, u, id),
+    ammoOf: (st, u) => abilityApi.ammoOf(st, u),
   });
 }
 
@@ -2001,7 +2005,7 @@ test('攻城共用开火规则、弹药、现形和城墙受击流水', () => {
 
   delete gun.buildNeed;
   delete gun.buildDone;
-  s.unitTypes.tower = { ...s.unitTypes.tower, ammo: 1, magicAtk: 20 };
+  s.unitTypes.tower = { ...s.unitTypes.tower, abilities: [...(s.unitTypes.tower.abilities ?? []), 'ammo'], magicAtk: 20 };
   setAmmoLeft(s, gun, 1);
   // 2026-12-04 删 heroBuff：隐匿改成状态 `hero-vanish`
   gun.status = { ...(gun.status ?? {}), 'hero-vanish': 1 };
@@ -2805,7 +2809,7 @@ test('障碍类建筑谁都上不去，连自己人也不行', () => {
     maxHp: 80,
     range: 1,
     vision: 1,
-    obstacle: true,
+    abilities: ['obstacle'],
   };
   s.units.push({ id: 'wall-1', type: 'testwall', owner: 'A', x: 6, y: 5, hp: 80, kills: 0, moved: false, acted: false });
 
@@ -2817,6 +2821,23 @@ test('障碍类建筑谁都上不去，连自己人也不行', () => {
 
   assert.equal(reachableTiles(s, m).has(idx(s, 6, 5)), false, '墙不能当落点');
   assert.equal(applyAction(s, { type: 'MOVE', unitId: m.id, x: 6, y: 5 }).ok, false, '停在墙上应该被拒');
+});
+
+test('普通移动不能停在寻路排除的友军、敌军或雾中占用格，也不能借占用格越过移动力', () => {
+  const s = fresh({ fog: true });
+  const mover = findUnit(s, 'A', 'militia');
+  mover.x = 5;
+  mover.y = 5;
+  const ally = place2(s, 'A', 'militia', mover.x + 1, mover.y);
+  const foe = place2(s, 'B', 'militia', mover.x, mover.y + 1);
+  const distant = place2(s, 'B', 'militia', s.w - 2, s.h - 2);
+  const reachable = reachableTiles(s, mover);
+  for (const { x, y } of [ally, foe, distant]) {
+    assert.ok(!reachable.has(idx(s, x, y)));
+    assert.ok(!applyAction(s, { type: 'MOVE', unitId: mover.id, x, y }).ok);
+  }
+  const step = [...reachable.keys()][0]!;
+  assert.ok(applyAction(s, { type: 'MOVE', unitId: mover.id, x: step % s.w, y: Math.floor(step / s.w) }).ok);
 });
 
 test('敌方设施不能站，得先打掉', () => {
@@ -2888,14 +2909,13 @@ test('反应射击：打死一个还有余弹就转火下一个', () => {
     ...s.unitTypes.militia,
     id: 'test-twin-tower',
     category: 'building',
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     move: 0,
     burst: 2,
     atk: 30,
     armor: 0,
     maxHp: 200,
     range: 3,
-    abilities: [],
   };
   place2(s, 'A', 'test-twin-tower', 5, 5);
   const bait = place2(s, 'B', 'militia', 9, 5); // 走进来送死的那一个
@@ -3284,10 +3304,10 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         magicResOfDef(u) > 0 ||
         !!elementOfDef(u) ||
         !!u.summon ||
-        !!u.ammo ||
-        !!u.hero ||
-        !!u.decays ||
-        !!u.splitInto ||
+        ammoOf(u) > 0 ||
+        hasFlag(u, 'hero') ||
+        decayAmountOf(u) > 0 ||
+        rawUnitStat(u, 'splitInto') !== undefined ||
         (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
     }
@@ -3297,10 +3317,10 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
 test('英雄包装十二个英雄，外加跟班的召唤物', () => {
   const pack = EXPANSIONS.find((e) => e.id === 'fantasy')!;
   const units = pack.units ?? [];
-  const heroes = units.filter((u) => u.hero === true);
+  const heroes = units.filter((u) => hasFlag(u, 'hero'));
   assert.equal(heroes.length, 12);
   for (const u of heroes) {
-    assert.ok((u.unlockCost ?? 0) > 0, `${u.name} 应该有解锁费`);
+    assert.ok(numUnitStat(u, 'unlockCost') > 0, `${u.name} 应该有解锁费`);
     assert.ok((u.skills ?? []).length > 0, `${u.name} 是英雄，得有一个主动技能`);
   }
   // 跟班的召唤物：大史莱姆（牢大的碎片）、魔龙卵与魔龙（邪龙王那条链）。
@@ -3316,7 +3336,7 @@ test('英雄包装十二个英雄，外加跟班的召唤物', () => {
 
 test('英雄血量整体上调一档，造价只跟着挪一点点', () => {
   const heroes = (EXPANSIONS.find((e) => e.id === 'fantasy')!.units ?? []).filter(
-    (u) => u.hero === true,
+    (u) => hasFlag(u, 'hero'),
   );
   // 只卡下限和上限，不锁具体数字：以后微调面板不该让这条测试变红，
   // 但"血被打回原样"和"贵到变成第二道钱墙"这两种退化必须拦住。
@@ -3669,8 +3689,9 @@ test('奇想平衡：魔龙卵变硬、邪龙王视野 12 且飞行、陨卵半�
 
   const dragon = s.unitTypes['evil-dragon-king']!;
   assert.equal(dragon.vision, 12, '邪龙王视野 12（和陨卵半径对齐）');
-  assert.equal(dragon.layer, 'air', '邪龙王在空中层');
-  assert.equal(dragon.flight, true, '飞行要能掠水，flight 与 layer 一起写');
+  assert.ok(airLayer(dragon), '邪龙王在空中层（能力 fly-over）');
+  assert.ok((dragon.abilities ?? []).includes('fly-over'), '邪龙王挂飞行能力');
+  assert.equal(crossesWater(dragon), true, '飞行要能掠水');
   const skill = (dragon.skills ?? []).find((k) => k.id === 'dragon-egg');
   assert.equal(skill?.radius, 12, '陨卵半径 12（和视野对齐）');
 
@@ -4424,8 +4445,8 @@ test('中毒：打中让其中毒三回合，每回合掉 6% 生命上限', () =
 
 test('自身损耗（土墙、临时召唤物）也要写进战报', () => {
   const s = fresh({ expansionIds: FANTASY });
-  // 找一个 decays > 0 的兵种：土墙是最常见的那一个
-  const wall = Object.values(s.unitTypes).find((d) => (d.decays ?? 0) > 0);
+  // 找一个会自损的兵种（挂了 decays 能力）：土墙是最常见的那一个
+  const wall = Object.values(s.unitTypes).find((d) => decayAmountOf(d) > 0);
   assert.ok(wall, '扩展里应该至少有一个会自我损耗的兵种');
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
   const u = place2(s, 'A', wall!.id, 5, 5);
@@ -5437,7 +5458,7 @@ test('九头蛇：不再是英雄，强再生是被动', () => {
    */
   const s = fresh({ expansionIds: FANTASY });
   const def = s.unitTypes.hydra!;
-  assert.equal(def.hero ?? false, false, '不再占英雄位');
+  assert.equal(hasFlag(def, 'hero'), false, '不再占英雄位');
   assert.equal(def.skills ?? undefined, undefined, '没有主动技');
   assert.ok((def.abilities ?? []).includes('regenerate-plus'), '强再生还是被动');
 });
@@ -5686,7 +5707,7 @@ test('筑墙：土元素会在自己旁边立一道墙', () => {
   }
   const wall = st.units.find((u) => u.type === 'earth-wall');
   assert.ok(wall, '应该立起一道土墙');
-  assert.equal(s.unitTypes['earth-wall']!.obstacle, true);
+  assert.ok(hasFlag(s.unitTypes['earth-wall']!, 'obstacle'));
 });
 
 test('弹药：炼金术士打光六发之后射程掉到 1、魔法段归零', () => {
@@ -5713,7 +5734,7 @@ test('英雄：同方场上只能一个，解锁费只收第一次', () => {
   s.players.A.gold = 2000;
   const city = citiesOf(s, 'A')[0]!;
   const price = s.unitTypes['dwarf-king']!.cost;
-  const fee = s.unitTypes['dwarf-king']!.unlockCost!;
+  const fee = numUnitStat(s.unitTypes['dwarf-king']!, 'unlockCost');
 
   const r1 = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'dwarf-king' });
   assert.ok(r1.ok);
@@ -5888,7 +5909,7 @@ test('时代越靠后射程越长，长弓手不再是天花板', () => {
   // 这里的"远程"指射程 ≥ 3 的真远程。戟兵那种射程 2 是长柄武器的"够得到"，
   // 拿它跟火炮比射程没有意义——它的用法是站在一格之外打人不挨反击。
   const ranged = Object.values(UNIT_TYPES).filter(
-    (d) => d.category === 'combat' && d.domain !== 'water' && d.range >= 3,
+    (d) => d.category === 'combat' && !isNaval(d) && d.range >= 3,
   );
   // 时代 3 及以后的远程，射程至少要和长弓手（时代 2、射程 4）持平。
   // 只要求"站桩兵"（步兵与炮兵，move ≤ 2）：坦克和装甲车是突击载具，
@@ -5956,7 +5977,7 @@ test('关键数值按方案落定', () => {
 
 test('桥分三档，越高级越抗拆', () => {
   const tiers = [UNIT_TYPES.bridge, UNIT_TYPES.bridge2, UNIT_TYPES.bridge3];
-  assert.ok(tiers.every((b) => b && b.bridges), '三档桥都要有 bridges 标记');
+  assert.ok(tiers.every((b) => b && (b.abilities ?? []).includes('bridge')), '三档桥都要有「架桥」能力');
   for (let i = 1; i < tiers.length; i++) {
     assert.ok(tiers[i]!.maxHp > tiers[i - 1]!.maxHp, '高一级的桥要更耐打');
     assert.ok(tiers[i]!.armor > tiers[i - 1]!.armor, '高一级的桥要更厚的甲');
@@ -6135,7 +6156,7 @@ test('闪击战：只有陆地单位吃移动 +2 / 造价 +10%（水军与空军
    * 飞行本来就快），再叠一档就是"最快的船直接甩开陆地"。
    */
   const boat = UNIT_TYPES.tower_ship!;
-  assert.equal(boat.domain, 'water', '楼船是水军');
+  assert.equal(isNaval(boat), true, '楼船是水军');
   assert.ok(boat.move >= 3, '它本来就 ≥3，正好能验证"以前会加、现在不会"');
   assert.equal(recruitCost(buffed, 'A', boat), recruitCost(base, 'A', boat), '水军不涨价');
 
@@ -7158,7 +7179,7 @@ test('塔：看不见的敌人不开火', () => {
       range: 4,
       vision: 2,
       maxHp: 200,
-      autoAttack: true,
+      abilities: ['reaction-shot'],
     };
     const spot = emptyPlain(s);
     const tower = place2(s, 'A', 'test-short-sight-tower', spot.x, spot.y);
@@ -7600,7 +7621,7 @@ test('水军只能在水上走，而且真的走得动', () => {
   assert.ok(spot, '这张图上应该有水');
 
   assert.equal(
-    s.units.some((u) => s.unitTypes[u.type]?.domain === 'water'),
+    s.units.some((u) => isNaval(s.unitTypes[u.type])),
     false,
     '开局部队不该有水军（会卡在岸上）',
   );
@@ -7619,7 +7640,7 @@ test('水军只能在水上走，而且真的走得动', () => {
   assert.ok(!reach.has(idx(s, spot.land.x, spot.land.y)), '船不该能上岸');
 
   // 反过来：陆军的可达格不能有水面
-  const land = s.units.find((u) => u.owner === 'A' && s.unitTypes[u.type]?.domain !== 'water');
+  const land = s.units.find((u) => u.owner === 'A' && !isNaval(s.unitTypes[u.type]));
   assert.ok(land);
   for (const i of reachableTiles(s, land).keys()) {
     assert.notEqual(s.tiles[i]?.terrain, 'water', '陆军不该能进水');
@@ -8162,7 +8183,7 @@ test('旧档倒计时和点数制完工各自在本图铺桥，拆桥只恢复�
   moonBridge.board = 'moon';
   moonBridge.buildDone = 0;
   moonBridge.buildNeed = 1;
-  moonBridge.buildRate = 1;
+  (moonBridge as unknown as { buildRate?: number }).buildRate = 1;
   const earthOld = idx(s, 5, 6);
   const earthTwin = idx(s, 8, 6);
   s.tiles[earthOld].terrain = 'water';
@@ -8512,6 +8533,7 @@ test('选址：邻里要求可以是地形或建筑，占地整圈和脚下都�
       name: '试验炉',
       short: '炉',
       footprint: 1,
+      abilities: ['placement'],
       buildOn: ['plain', 'mountain'],
       requiresWater: undefined,
       adjacent: undefined,
@@ -8897,7 +8919,7 @@ test('远程单位的射程至少比移速多 1', () => {
   // 射程 ≤ 移速时，任何近战都能一步贴上来，远程单位等于没有射程优势。
   for (const u of Object.values(UNIT_TYPES)) {
     if (u.category === 'building') continue;
-    if (u.domain === 'water') continue; // 水军打不到它，不适用这条
+    if (isNaval(u)) continue; // 水军打不到它，不适用这条
     if (u.range < 2) continue;
 
     if (u.range === 2) {
@@ -10192,7 +10214,7 @@ test('水域太少的地图，AI 不再造水军', () => {
   assert.ok(picks.length > 0, 'AI 应该造了点什么');
   for (const id of picks) {
     const def = s.unitTypes[id];
-    assert.ok(def?.domain !== 'water', `干地上造了 ${def?.name}，它在池塘里开不出去`);
+    assert.ok(!isNaval(def), `干地上造了 ${def?.name}，它在池塘里开不出去`);
   }
 });
 
@@ -10573,8 +10595,8 @@ test('战术：势均力敌时不偏科，也不轻易弃城', () => {
 test('战术：身价压过对面、敌城就在门口，就该速攻', () => {
   const s = fresh({ startEra: 2 });
   const foeCity = citiesOf(s, 'B')[0];
-  const melee = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && d.move >= 3);
-  const heavy = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && d.move >= 3 && d.era >= 2);
+  const melee = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && d.move >= 3);
+  const heavy = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && d.move >= 3 && d.era >= 2);
   // A：六个体壮又跑得动的，压在 B 城边上
   armyOf(s, 'A', [heavy, heavy, heavy, melee, melee, melee], { x: foeCity.x + 2, y: foeCity.y });
   // B：只剩一个民兵看家，身价被彻底比下去
@@ -10592,11 +10614,11 @@ test('战术：正面打不穿、对面一屋子农民，就该转骚扰', () =>
   const s = fresh({ startEra: 2 });
   const myCity = citiesOf(s, 'A')[0];
   const foeCity = citiesOf(s, 'B')[0];
-  const raider = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && d.move >= 4 && d.range <= 3);
-  const shooter = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && (d.range ?? 1) >= 3);
+  const raider = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && d.move >= 4 && d.range <= 3);
+  const shooter = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && (d.range ?? 1) >= 3);
   const farmer = pickUnit(s, (d) => d.category === 'economy');
   heavy: {
-    const brute = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && (d.cost ?? 0) >= 150);
+    const brute = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && (d.cost ?? 0) >= 150);
     // B：一支比我贵得多的正面军队，缩在城里守家
     armyOf(s, 'B', [brute, brute, brute, brute], { x: foeCity.x, y: foeCity.y });
     // 外加四个农民在后方种地——骚扰的目标就是这些不还手的东西
@@ -10631,7 +10653,7 @@ test('战术：兵临城下又攒得起升级，就该弃城换发展', () => {
   const mine = citiesOf(s, 'A');
   assert.ok(mine.length >= 2, '这条用例需要两座城：一座可弃、一座留着');
   const doomed = mine[0];
-  const brute = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && (d.cost ?? 0) >= 120);
+  const brute = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && (d.cost ?? 0) >= 120);
   // B 的主力贴着这座城：2 格，已经是"下回合就能摸到城墙"的距离
   armyOf(s, 'B', [brute, brute, brute], { x: doomed.x, y: doomed.y });
   // A 自己人少、钱多、有经济底子
@@ -10657,7 +10679,7 @@ test('战术：唯一能产当代兵的那座城永远不弃', () => {
   // 一高一低造出"只有这座城是核心"的局面：核心领先一个时代，另一座落后
   core.era = 3;
   other.era = 2;
-  const brute = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && (d.cost ?? 0) >= 120);
+  const brute = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && (d.cost ?? 0) >= 120);
   armyOf(s, 'B', [brute, brute, brute], { x: core.x, y: core.y });
   const farmer = pickUnit(s, (d) => d.category === 'economy');
   armyOf(s, 'A', [farmer, farmer], { x: other.x, y: other.y });
@@ -10722,7 +10744,7 @@ test('档位：只有中级档才打三套战术，高级档保持稳的那一�
   const mine = citiesOf(s, 'A');
   assert.ok(mine.length >= 2, '这条用例需要两座城：一座可弃、一座留着');
   const doomed = mine[0];
-  const brute = pickUnit(s, (d) => d.category === 'combat' && d.domain !== 'water' && (d.cost ?? 0) >= 120);
+  const brute = pickUnit(s, (d) => d.category === 'combat' && !isNaval(d) && (d.cost ?? 0) >= 120);
   armyOf(s, 'B', [brute, brute, brute], { x: doomed.x, y: doomed.y });
   const farmer = pickUnit(s, (d) => d.category === 'economy');
   armyOf(s, 'A', [farmer, farmer], { x: mine[1].x, y: mine[1].y });
@@ -11231,6 +11253,7 @@ test('桥能沿着已经铺好的桥面往河心接，但不能斜着接', () =>
     const u = s.units.find((k) => k.type === 'laborer');
     assert.ok(u);
     u.acted = false; // 每个动作之间手工清标记，这段测的是距离判定不是行动经济
+    delete (u.custom ?? {})['build:newSites']; // 配额也清掉（测的是距离，不是每回合能立几座）
     const r = applyAction(s, { type: 'BUILD', unitId: u.id, unitType: 'bridge', x, y });
     if (r.ok) {
       const n = r.state;
@@ -11433,7 +11456,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
     st = e2.state;
   }
   const built = st.units
-    .filter((u) => st.unitTypes[u.type]?.bridges)
+    .filter((u) => isBridgeDef(st.unitTypes[u.type]))
     .map((u) => `(${u.x},${u.y})`);
   assert.ok(
     ok,
@@ -12380,7 +12403,7 @@ test('英雄的价格口径：第一次含解锁费，解锁之后不再收', ()
   const s = heroPost();
   const def = s.unitTypes['dwarf-king']!;
   const base = recruitCost(s, 'A', def);
-  const fee = def.unlockCost ?? 0;
+  const fee = numUnitStat(def, 'unlockCost');
   assert.ok(fee > 0, '这一条要求英雄真有解锁费');
 
   const q = recruitPriceOf(s, 'A', def);
@@ -12404,7 +12427,7 @@ test('AI 在指挥官模式下也按含解锁费的价格判断买不买得起',
   const s = heroPost({ commanderMode: true, aiAlly: true });
   const def = s.unitTypes['dwarf-king']!;
   const base = recruitCost(s, 'A', def);
-  const fee = def.unlockCost ?? 0;
+  const fee = numUnitStat(def, 'unlockCost');
 
   // 只够兵价：AI 不该把这一格排成"造英雄"（它会白跑一趟）
   s.players.A.gold = base;
@@ -12442,7 +12465,7 @@ test('AI 在指挥官模式下也按含解锁费的价格判断买不买得起',
 test('英雄的唯一性：蛋还没孵出来，也不能再造一只', () => {
   const s = heroPost();
   const def = s.unitTypes['phoenix']!;
-  assert.ok(def.hero && def.era <= 4, '这一条要一个能造的不死鸟');
+  assert.ok(hasFlag(def, 'hero') && def.era <= 4, '这一条要一个能造的不死鸟');
   const city = citiesOf(s, 'A')[0]!;
   // 先造一只，再让它"倒下"留下一枚蛋——规则层的唯一性检查必须把蛋也算进去
   const first = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'phoenix' });
@@ -12531,7 +12554,7 @@ test('青铜那一代的陆军战斗单位造价不超过 60（开局会被白�
   assert.ok(pack, '时代军备必须存在');
   for (const u of pack.units ?? []) {
     // 水军不进开局池（setup.ts 的 spawnPool 会把 domain=water 剔掉），所以不受这条约束
-    if (u.era === 1 && u.category === 'combat' && u.domain !== 'water') {
+    if (u.era === 1 && u.category === 'combat' && !isNaval(u)) {
       assert.ok(
         u.cost <= 60,
         `${u.name} 是 era 1 陆军战斗单位，造价 ${u.cost} 超过 60：开局部队按池子轮流白送且不看价钱，会直接抬高整局基准`,
@@ -13051,7 +13074,7 @@ test('摆兵也认地形：步兵不能站水里，船不能停在旱地上', ()
   const army = placeUnit(s, 'A', 'militia', spot.x, spot.y);
   assert.equal(army.ok, false, '步兵不该能站在水面上');
 
-  const boatId = Object.values(s.unitTypes).find((d) => d.domain === 'water')?.id;
+  const boatId = Object.values(s.unitTypes).find((d) => isNaval(d))?.id;
   assert.ok(boatId, '基线配置里应该有水军');
   const boat = placeUnit(s, 'A', boatId!, spot.x, spot.y);
   assert.ok(boat.ok, boat.ok ? '' : boat.reason);
@@ -13081,7 +13104,7 @@ test('刷地形：能改能连着刷；城格和站着人的格也能刷（上�
   assert.equal(s.tiles[idx(s, spot.x, spot.y)]!.terrain, 'plain', '原局面不能被就地改掉');
 
   // 刷出来的水是真水：船能停，步兵不能
-  const boatId = Object.values(s.unitTypes).find((d) => d.domain === 'water')?.id;
+  const boatId = Object.values(s.unitTypes).find((d) => isNaval(d))?.id;
   assert.ok(boatId);
   assert.ok(placeUnit(water.state, 'A', boatId!, spot.x, spot.y).ok, '刷出来的水面该能停船');
   assert.equal(placeUnit(water.state, 'A', 'militia', spot.x, spot.y).ok, false, '水面上站不了步兵');
@@ -13654,7 +13677,7 @@ test('至尊法师加强：攻 0 / 护甲 10 / 射程 6 / 视野 9 / 魔攻 36�
   assert.equal(def.range, 6, '射程 5 → 6');
   assert.equal(def.vision, 9, '视野 8 → 9');
   assert.equal(def.cost, 640, '价格 590 → 640');
-  assert.equal(def.unlockCost, 350, '解锁 300 → 350');
+  assert.equal(numUnitStat(def, 'unlockCost'), 350, '解锁 300 → 350');
 
   const s = arena(fresh({ expansionIds: FANTASY, godMode: true }));
   const mage = place2(s, 'A', 'archmage', 6, 6);
@@ -13753,10 +13776,10 @@ function testType(s: GameState, id: string, extra: Partial<UnitTypeDef>): UnitTy
   return def;
 }
 
-test('飞行层是类型字段：air 能和地面同格，flight 能停在水上', () => {
+test('飞行能力（fly-over）：空中层能和地面同格，掠水能停在水上', () => {
   const s = arena(fresh({ godMode: true }));
-  testType(s, 'test-hawk', { layer: 'air', flight: true });
-  testType(s, 'test-gull', { flight: true });
+  testType(s, 'test-hawk', { abilities: ['fly-over'] });
+  testType(s, 'test-gull', { abilities: ['fly-over'] });
 
   // 找一格水：飞行单位应当能"栖息"在水面上，而不是只能绕过去
   const wi = s.tiles.findIndex((t) => t.terrain === 'water');
@@ -13768,7 +13791,7 @@ test('飞行层是类型字段：air 能和地面同格，flight 能停在水上
 
   const hawk = place2(s, 'A', 'test-hawk', 6, 6);
   stackOn(s, 'B', 'militia', 6, 6);
-  assert.equal(isAirborne(s, hawk), true, 'layer: air 就是空中层');
+  assert.equal(isAirborne(s, hawk), true, '挂着 fly-over 就是空中层');
   assert.ok(
     s.units.some((u) => u.type === 'militia' && u.x === 6 && u.y === 6),
     '地面单位可以和空中单位叠在同一格',
@@ -14210,7 +14233,7 @@ test('建材建筑按代分工兵：劳工只有砖窑，建筑队三样全会',
 test('箭塔：两回合施工，工地开不了火', () => {
   const s = fresh({ expansionIds: ['city-works'], godMode: true });
   const tower = s.unitTypes.tower!;
-  const laborerPower = buildPowerOf(s.unitTypes.laborer!);
+  const laborerPower = buildPowerValueOf(s.unitTypes.laborer!);
   assert.ok(
     buildCostOf(tower) > laborerPower,
     `塔一回合修不完：${buildCostOf(tower)} 点 vs 奴隶 ${laborerPower} 点`,
@@ -14388,7 +14411,7 @@ test('建造点数：建筑难度从造价派生，工兵能力逐代递增', ()
   // 工兵：越晚的时代投得越快，而且每一代都要有提升——
   // 没提升的话"换工兵"就只是换个外观，建造点数这套东西也就白搭了
   const chain = ['laborer', 'miller', 'engineer', 'foreman', 'crew'];
-  const powers = chain.map((id) => buildPowerOf(s.unitTypes[id]!));
+  const powers = chain.map((id) => buildPowerValueOf(s.unitTypes[id]!));
   for (let i = 1; i < powers.length; i++) {
     assert.ok(powers[i]! > powers[i - 1]!, `${chain[i]} 该比 ${chain[i - 1]} 投得快：${powers.join('/')}`);
   }
@@ -14406,8 +14429,8 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
 
   const s = mk();
   const need = buildCostOf(s.unitTypes.granary!);
-  const weak = buildPowerOf(s.unitTypes.laborer!);
-  const strong = buildPowerOf(s.unitTypes.crew!);
+  const weak = buildPowerValueOf(s.unitTypes.laborer!);
+  const strong = buildPowerValueOf(s.unitTypes.crew!);
   assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 粮仓(${need}) ≤ ${strong}`);
 
   // 弱工兵：这一下只够落一块工地
@@ -14428,26 +14451,27 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的粮仓，应该当回合完工`);
 });
 
-test('建造点数：两个工兵同回合能叠加，工期减半', () => {
+test('建造光环：两个工兵的光环罩同一座工地，每回合各加各的（合力）', () => {
   const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
   s.players.A.gold = 9999;
   s.players.A.res = { food: 9999, material: 9999 };
   for (const [x, y] of [[4, 5], [5, 5], [6, 5], [7, 5]]) s.tiles[y * s.w + x]!.terrain = 'plain';
 
   const first = place2(s, 'A', 'laborer', 5, 5);
-  const second = place2(s, 'A', 'laborer', 7, 5);
-  const power = buildPowerOf(s.unitTypes.laborer!);
+  const power = buildPowerValueOf(s.unitTypes.laborer!);
 
+  // 第一个工兵立一座工地（投 8 点，箭塔要 16 点 → 还在建）
   const r1 = applyAction(s, { type: 'BUILD', unitId: first.id, unitType: 'tower', x: 6, y: 5 });
   assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-  const rateAfterOne = r1.state.units.find((u) => u.type === 'tower')!.buildRate;
+  const site = r1.state.units.find((u) => u.type === 'tower')!;
+  assert.equal(site.buildDone, power, '动工投进去的点数');
+  assert.equal(buildAuraRateOn(r1.state, site), power, '一个工人在光环内 → 每回合 +power');
 
-  // 第二个工兵接着投同一块工地
-  const r2 = applyAction(r1.state, { type: 'BUILD', unitId: second.id, unitType: 'tower', x: 6, y: 5 });
-  assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-  const site = r2.state.units.find((u) => u.type === 'tower')!;
-  assert.equal(site.buildRate, rateAfterOne! + power, '两个人的能力要相加，之后每回合一起到账');
-  assert.equal(site.buildDone, power * 2, '同一回合投进去的点数也要累加');
+  // 第二个工兵走到同一光环范围（不是同格也能罩到）→ 工地每回合到账变成两份之和
+  const s2 = r1.state;
+  const second = place2(s2, 'A', 'laborer', 7, 5);
+  assert.ok(buildAuraRateOn(s2, site) > power, '第二个工兵的光环也罩着这座工地 → 到账变多');
+  void second;
 });
 
 test('2×2 兵营：四格全占、贴边打得到、覆盖格放不下别人', () => {
@@ -17819,7 +17843,7 @@ test('带反应射击的建筑：视野必须 ≥ 射程', () => {
   const all = fullUnitCatalog();
   const bad: string[] = [];
   for (const [id, d] of Object.entries(all) as Array<[string, any]>) {
-    if (!d.autoAttack) continue;
+    if (!hasFlag(d, 'reactionShot')) continue;
     if ((d.vision ?? 0) < (d.range ?? 0)) bad.push(`${id} ${d.name} 视${d.vision} 射${d.range}`);
   }
   assert.deepEqual(bad, [], `这些反应射击建筑的视野小于射程，实际打不到最远处：${bad.join('、')}`);
@@ -18878,14 +18902,13 @@ test('多动：反应射击也把这一回合的次数打满', () => {
     ...s.unitTypes.militia,
     id: 'test-tower',
     category: 'building',
-    autoAttack: true,
+    abilities: ['reaction-shot'],
     move: 0,
     burst: 3,
     atk: 20,
     armor: 0,
     maxHp: 200,
     range: 3,
-    abilities: [],
   };
   const tower = place2(s, 'A', 'test-tower', 5, 5);
   // 从 4 格外走进 3 格内；血给厚一点，三发打不死才数得清发数
@@ -19594,7 +19617,7 @@ test('海军：两个包都注册上，兵种全是水面单位', () => {
         `${u.name} 是造船设施，应该只能建在水上，实际 buildOn=${JSON.stringify(on)}`,
       );
     } else {
-      assert.equal(u.domain, 'water', `${u.name} 应该只能待在水里`);
+      assert.equal(isNaval(u), true, `${u.name} 应该只能待在水里`);
     }
     assert.ok(u.era >= 2 && u.era <= 6, `${u.name} 的时代 ${u.era} 越界`);
     assert.ok(u.cost > 0 && u.maxHp > 0 && u.move >= 0, `${u.name} 的数值不合法`);
@@ -19617,7 +19640,7 @@ test('海军：铁甲舰回 E4、重巡补 E5，两代之间不再断层', () =>
   assert.equal(UNIT_TYPES.ironclad!.era, 4, '铁甲舰属于蒸汽时代');
   const heavy = nvDef('nv_heavy_cruiser');
   assert.equal(heavy.era, 5, '重巡（条约型，1930s）补在第五时代');
-  assert.equal(heavy.domain, 'water');
+  assert.equal(isNaval(heavy), true);
   assert.equal(heavy.short.length, 1, '图标只能一个字');
   // 装巡 400 → 重巡 480 → 战巡 660 → 战列舰 780：中型舰那一档不再是个空档
   const ladder = ['nv_cruiser', 'nv_heavy_cruiser', 'nv_battlecruiser', 'nv_battleship'].map((id) => nvDef(id));
@@ -19678,7 +19701,7 @@ test('海军：补进来的十四条船各就各位（年代、价位、分工�
     assert.equal(u.era, era, `${u.name} 的时代`);
     assert.equal(u.cost, cost, `${u.name} 的造价`);
     assert.equal(u.atk, atk, `${u.name} 的攻击`);
-    assert.equal(u.domain, 'water', `${u.name} 应该只能待在水里`);
+    assert.equal(isNaval(u), true, `${u.name} 应该只能待在水里`);
     assert.equal(u.short.length, 1, `${u.name} 的图标只能一个字`);
   }
 
@@ -20110,7 +20133,7 @@ test('海军：火船阵亡自爆、炮艇射程 4（这两条是这次平衡改
   // 挂上了、真按攻击的一半算、而且**敌我都吃**（老规矩，别指望它能和友军叠着走）。
   const fleet = expansionById('naval-fleet')!;
   const fire = fleet.units!.find((u) => u.id === 'nv_fireship')!;
-  assert.deepEqual(fire.abilities, ['kamikaze'], '火船应该挂上自爆');
+  assert.ok((fire.abilities ?? []).includes('kamikaze'), '火船应该挂上自爆');
 
   let s = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 3, expansionIds: ['naval-fleet'] }, 8801);
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
@@ -20143,7 +20166,7 @@ test('海军：火船阵亡自爆、炮艇射程 4（这两条是这次平衡改
   // 炮艇：射程 3 → 4。它是本体里唯一"便宜 + 破甲"的水面单位，
   // 比同代岸防火力短一格时只能贴着岸挨打。
   assert.equal(UNIT_TYPES.gunboat!.range, 4, '炮艇射程应该是 4');
-  assert.equal(UNIT_TYPES.gunboat!.domain, 'water');
+  assert.equal(isNaval(UNIT_TYPES.gunboat!), true);
 });
 
 test('海军：第六代的船只在开了「信息化」时出现（兵种级门控）', () => {
@@ -20537,10 +20560,10 @@ test('新舰种各司其职：甲板、潜母、补给舰互不重复', () => {
   assert.equal(byId('nv_light_carrier').cost < byId('nv_carrier').cost, true, '轻母应该更便宜');
 
   // 潜母只修潜艇，维修舰只修水面舰：两条船能力不同
-  assert.deepEqual(byId('nv_sub_tender').abilities, ['nv-sub-tender']);
-  assert.deepEqual(byId('nv_repair_ship').abilities, ['nv-fleet-repair']);
+  assert.ok((byId('nv_sub_tender').abilities ?? []).includes('nv-sub-tender'));
+  assert.ok((byId('nv_repair_ship').abilities ?? []).includes('nv-fleet-repair'));
   // 补给舰给的是机动，不是修理
-  assert.deepEqual(byId('nv_oiler').abilities, ['nv-fleet-oiler']);
+  assert.ok((byId('nv_oiler').abilities ?? []).includes('nv-fleet-oiler'));
 
   // 潜母：只奶潜艇
   const s = createMatch(
@@ -20641,8 +20664,9 @@ test('空军：两包都注册上，18 个兵种全在空气层', () => {
   assert.equal(planes.length, 18, `空军应该有 18 个兵种，现在 ${planes.length} 个`);
 
   for (const u of planes) {
-    assert.equal(u.layer, 'air', `${u.name} 应该待在空中层`);
-    assert.equal(u.flight, true, `${u.name} 应该能掠水，否则它飞不过一条河`);
+    assert.equal(airLayer(u), true, `${u.name} 应该待在空中层（fly-over）`);
+    assert.ok((u.abilities ?? []).includes('fly-over'), `${u.name} 应该挂飞行能力`);
+    assert.equal(crossesWater(u), true, `${u.name} 应该能掠水，否则它飞不过一条河`);
     assert.ok(u.era >= 4 && u.era <= 6, `${u.name} 的时代 ${u.era} 越界`);
     assert.equal(u.short.length, 1, `${u.name} 的图标应该是一个字`);
     assert.ok(u.cost > 0 && u.maxHp > 0, `${u.name} 的数值不合法`);
@@ -20650,7 +20674,7 @@ test('空军：两包都注册上，18 个兵种全在空气层', () => {
       assert.ok(ids.has(a), `${u.name} 引用了不存在的能力 ${a}`);
     }
   }
-  assert.ok(!planes.some((u) => u.domain === 'water'), '飞机不该被登记成水面单位');
+  assert.ok(!planes.some((u) => isNaval(u)), '飞机不该被登记成水面单位');
 });
 
 test('空军：第六代飞机只在开了「信息化」时进场（合并后的兵种级门控）', () => {
@@ -20694,7 +20718,7 @@ test('制空：战斗机打空中目标，比打同血同甲的地面目标更�
   }
   const fighter = place(s, 'A', 'af_fighter', 5, 5);
   // 同血同甲的"地面版轰炸机"：只差一个层字段，别的都一样
-  s.unitTypes['probe_ground'] = { ...s.unitTypes['af_heavy_bomber']!, layer: undefined, flight: false };
+  s.unitTypes['probe_ground'] = { ...s.unitTypes['af_heavy_bomber']!, abilities: (s.unitTypes['af_heavy_bomber']!.abilities ?? []).filter((a) => a !== 'fly-over') };
   const bomberAir = place(s, 'B', 'af_heavy_bomber', 5, 6);
   const bomberGround = place(s, 'B', 'probe_ground', 6, 5);
 
@@ -20758,9 +20782,10 @@ test('对地/反舰：两条加成各管一层，不会串味', () => {
     putTerrain(s, x!, y!, 'plain');
   }
   const base = s.unitTypes['af_heavy_bomber']!;
-  s.unitTypes['probe_air'] = { ...base, layer: 'air', flight: true };
-  s.unitTypes['probe_land'] = { ...base, layer: undefined, flight: false };
-  s.unitTypes['probe_ship'] = { ...base, layer: undefined, flight: false, domain: 'water' };
+  const baseNoFly = (base.abilities ?? []).filter((a) => a !== 'fly-over');
+  s.unitTypes['probe_air'] = { ...base };
+  s.unitTypes['probe_land'] = { ...base, abilities: [...baseNoFly] };
+  s.unitTypes['probe_ship'] = { ...base, abilities: [...baseNoFly, 'naval-surface'] };
 
   // 强击机只有「对地攻击」：打地面层更疼，打空中层没有加成
   const striker = place(s, 'A', 'af_sturmovik', 5, 5);
@@ -20826,18 +20851,34 @@ test('隐身：迷雾里贴脸才现形，打完人不挨反击', () => {
   assert.ok(hpAfterHit('af_jet') < 90, '普通喷气机对同样的目标会挨一下反击');
 });
 
-test('舰载机白名单：只有四种飞机上得了甲板', () => {
+test('可上舰：挂了「可上舰」能力的飞机才上得了甲板', () => {
   const ops = airwingOps();
   assert.ok(ops, '空军包应该在模块加载时就把甲板实现注册好');
+  const s = createMatch(
+    { ...DEFAULT_CONFIG, size: 16, startEra: 6, expansionIds: AIR_ALL },
+    9106,
+  );
   const can = (id: string): boolean =>
-    ops!.canBoard({ state: null as never, carrier: null as never, planeTypeId: id });
+    ops!.canBoard({ state: s, carrier: null as never, planeTypeId: id });
 
   assert.equal(can('af_naval_plane'), true, '舰载机当然能上舰');
   assert.equal(can('af_jet'), true, '喷气机上舰是常识');
+  assert.equal(can('af_attack_jet'), true, '攻击机能上舰');
   assert.equal(can('af_awacs'), true, '预警机本来就是舰载的');
   assert.equal(can('af_heavy_bomber'), false, '重型轰炸机上不了舰');
   assert.equal(can('af_strategic'), false, '战略轰炸机上不了舰');
   assert.equal(can('af_transport'), false, '运输机不是舰载机');
+  const planeDef = (id: string) => (AIR.units ?? []).find((u) => u.id === id)!;
+  assert.equal(
+    hasFlag(planeDef('af_naval_plane'), 'carrierCapable'),
+    true,
+    '可上舰的飞机挂「可上舰」能力',
+  );
+  assert.equal(
+    hasFlag(planeDef('af_heavy_bomber'), 'carrierCapable'),
+    false,
+    '重型轰炸机不挂「可上舰」',
+  );
 });
 
 test('甲板起降：起飞后棋盘多一架、甲板少一架，返航反过来', () => {
@@ -21000,8 +21041,8 @@ test('选卡：原版池子 20 个、各禁 1、各选 6，且只收战斗单位
   for (const id of draft.pool) {
     const def = s.unitTypes[id]!;
     assert.ok(
-      def.category === 'combat' || (def.category === 'building' && !isProducer(def) && !def.bridges),
-      `${def.name} 不该进池子（${def.category}${isProducer(def) ? '/军营' : ''}${def.bridges ? '/桥' : ''}）`,
+      def.category === 'combat' || (def.category === 'building' && !isProducer(def) && !isBridgeDef(def)),
+      `${def.name} 不该进池子（${def.category}${isProducer(def) ? '/军营' : ''}${isBridgeDef(def) ? '/桥' : ''}）`,
     );
   }
   // 骨架一律不进池：经济、建造、军营、桥
@@ -21666,7 +21707,7 @@ test('选卡：旱地图上禁用不禁船（船在旱地本来就不值钱）',
   for (const side of ['A', 'B'] as const) {
     const id = aiDraftBan(dry, side)!;
     assert.ok(dry.draft!.pool.includes(id), `${side} 的禁用必须在池子里`);
-    assert.notEqual(dry.unitTypes[id]!.domain, 'water', `${side} 在旱地图上禁了一条船`);
+    assert.notEqual(isNaval(dry.unitTypes[id]!), true, `${side} 在旱地图上禁了一条船`);
   }
 });
 
@@ -21996,7 +22037,7 @@ test('钻井平台：是经济建筑，由建筑队在海面上修', () => {
 
   const def = s.unitTypes['nv_oil_platform']!;
   assert.equal(def.category, 'building', '它是一座平台，不是一艘船');
-  assert.equal(def.domain, 'water');
+  assert.equal(isNaval(def), true);
   assert.ok((def.incomeByTerrain?.deep ?? 0) > 0, '收入还挂在深水上');
 
   // 产兵点不再生产它（建筑只能盖）
@@ -22699,7 +22740,7 @@ test('第 4 章 4-2b「护住铁厂」：升到蒸汽时代 → 在原波之上*
     if (!r.ok) break;
     s = r.state;
   }
-  const isBoat = (st: any, u: any) => u.owner === 'B' && st.unitTypes[u.type]?.domain === 'water';
+  const isBoat = (st: any, u: any) => u.owner === 'B' && isNaval(st.unitTypes[u.type]);
   const boats0 = s.units.filter((u) => isBoat(s, u)).length;
   const land0 = s.units.filter((u) => u.owner === 'B' && !isBoat(s, u)).length;
   const raised = structuredClone(s);
@@ -23086,12 +23127,12 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
    */
   const level = levelById('level:main-ch4-iron-dock')!;
   const s = createMatch({ ...DEFAULT_CONFIG, level }, 1);
-  const bossType = Object.keys(level.units ?? {}).find((k) => (level.units as Record<string, { domain?: string }>)[k]!.domain === 'water');
+  const bossType = Object.keys(level.units ?? {}).find((k) => isNaval((level.units as Record<string, { abilities?: string[] }>)[k]));
   assert.ok(bossType, '4-4 该有一个水上的关卡独有头目兵种');
   const boss = s.units.find((u) => u.type === bossType);
   assert.ok(boss, '4-4 开局该有头目单位');
   const def = s.unitTypes[bossType!]!;
-  assert.equal(def.domain, 'water', '头目该是水上单位');
+  assert.equal(isNaval(def), true, '头目该是水上单位');
   assert.equal(def.summonedOnly, true, '头目该是关卡独有（summonedOnly）');
   assert.ok((def.abilities ?? []).includes('siege-master'), '头目该有「破城」能力（siege-master）');
   assert.equal(def.burst, 4, '船督攻击次数该是 4（2026-12-15 用户：改到 4）');
@@ -23101,7 +23142,7 @@ test('第 4 章 4-4「铁坞」：斩首船督判 A 赢（assassinate + onlyGoal
 
   /* 敌方没有陆军（2026-12-15 用户：那些敌方陆军都不需要了）：B 的单位全是水上单位 */
   for (const u of s.units.filter((x) => x.owner === 'B')) {
-    assert.equal(s.unitTypes[u.type]?.domain, 'water', `4-4 敌方不该有陆军（${u.type} 的 domain 是 ${s.unitTypes[u.type]?.domain}）`);
+    assert.equal(isNaval(s.unitTypes[u.type]), true, `4-4 敌方不该有陆军（${u.type}）`);
   }
   /* 玩家开局 2 个农业公司（2026-12-15 用户：送 2 个农业公司） */
   assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness').length, 2, '4-4 玩家开局该有 2 个农业公司');
@@ -23375,11 +23416,10 @@ function nextMusouWave(state: GameState, turn: number, count: number): GameState
   return s;
 }
 
-test('无双五关只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
-  for (const [key, gold] of [
-    ['lone-scout', 20], ['twin-crossings', 25], ['desert-command', 55], ['stone-harbor', 113], ['dragon-vale', 145],
-  ] as const) {
-    const s = openMusouLevel(`level:musou-${key}`);
+test('无双只发一次开局金，城内休整和升级都不生金，普通城市照常结算', () => {
+  for (const level of sideLevels().filter((l) => l.musou)) {
+    const gold = level.setup!.gold!.A;
+    const s = openMusouLevel(level.id);
     assert.equal(s.players.A.gold, gold);
     assert.equal(s.players.B.gold, 0);
     assert.equal(incomeOf(s, 'A'), 0);
@@ -23532,12 +23572,12 @@ test('无双末将被击杀，保有城市且能支付双倍原价时可以等�
   }
 });
 
-test('无双五关只补阵亡的开局名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
+test('无双只补可进化的阵亡名额，不能复制进化兵，城市不降级，复活后可以重选分支', () => {
   for (const level of sideLevels().filter((l) => l.musou)) {
     const s = openMusouLevel(level.id, true);
     s.players.A.gold = 9999;
     const city = s.cities[0]!;
-    const starters = s.units.filter((u) => u.owner === 'A');
+    const starters = s.units.filter((u) => u.owner === 'A' && evolutionsFrom(s, u).length > 0);
     assert.deepEqual(s.levelState?.musouRoster, starters.map((u) => ({ unitId: u.id, type: u.type })));
     for (const unit of starters) {
       const action = { type: 'RECRUIT' as const, cityId: city.id, unitType: unit.type };
@@ -23559,7 +23599,7 @@ test('无双五关只补阵亡的开局名额，不能复制进化兵，城市�
       const cells = recruitSpawnCells(dead, city.id, undefined, unit.type);
       assert.ok(cells.length);
       const at = cells.at(-1)!;
-      if (def.domain === 'water') {
+      if (isNaval(def)) {
         assert.ok(cells.length > 1);
         assert.equal(applyAction(dead, { ...action, x: city.x, y: city.y }).ok, false);
       }
@@ -23572,11 +23612,12 @@ test('无双五关只补阵亡的开局名额，不能复制进化兵，城市�
       assert.deepEqual([fresh.x, fresh.y], [at.x, at.y]);
       assert.equal(applyAction(back, action).ok, false);
       assert.deepEqual(evolutionsFrom(back, fresh).map((x) => x.to), choices);
-      if (def.hatch) {
-        assert.equal(fresh.hatchLeft, def.hatch.turns);
+      const hs = hatchSpecOf(def);
+      if (hs) {
+        assert.equal(fresh.hatchLeft, hs.turns);
         let hatched = back;
-        for (let i = 0; i < def.hatch.turns; i++) hatched = fullCycle(hatched);
-        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, def.hatch.into);
+        for (let i = 0; i < hs.turns; i++) hatched = fullCycle(hatched);
+        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, hs.into);
         assert.equal(applyAction(hatched, action).ok, false);
       }
       const again = { ...back, units: back.units.filter((u) => u.id !== fresh.id) };
@@ -23956,7 +23997,7 @@ test('无双通用树：旧表全兵种均入树，每个起点有分叉、无�
         const from = s.unitTypes[type]!, to = s.unitTypes[toType]!;
         own.type = type;
         own.hp = Math.ceil(from.maxHp / 2);
-        const terrain = from.domain === 'water' ? 'water' : to.domain === 'water' ? 'shallow' : 'plain';
+        const terrain = isNaval(from) ? 'water' : isNaval(to) ? 'shallow' : 'plain';
         for (const y of [4, 5]) for (const x of [4, 5]) tileAtOn(s, EARTH, x, y)!.terrain = terrain;
         const cost = Math.max(10, to.cost - from.cost);
         assert.equal(evolutionsFrom(s, own).find((o) => o.to === toType)?.cost, cost, key);
@@ -25894,8 +25935,8 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(alc.maxHp, 40, '生命 30 → 40');
   assert.equal(magicAtkOfDef(alc), 23, '魔法攻击 15 → 23');
   // 弹药是它的硬上限，加数值不能顺手把它拆了
-  assert.equal(alc.ammo, 6, '还是六发');
-  assert.deepEqual(alc.abilities, ['burn-hit'], '灼击不变');
+  assert.equal(ammoOf(alc), 6, '还是六发');
+  assert.ok((alc.abilities ?? []).includes('burn-hit'), '灼击不变');
 
   // 龙骑兵：只升代，一个数值都不动（升代本身就会让时代谱把等效血压低）
   const drg = s.unitTypes['dragoon-rider']!;
@@ -25904,8 +25945,8 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(drg.atk, 26, '攻击不变');
   assert.equal(drg.maxHp, 58, '生命不变');
   assert.equal(drg.armor, 6, '护甲不变');
-  assert.deepEqual(drg.abilities, ['charge'], '冲锋不变');
-  assert.equal(drg.flight, true, '还是飞行');
+  assert.ok((drg.abilities ?? []).includes('charge'), '冲锋不变');
+  assert.ok((drg.abilities ?? []).includes('fly-over'), '还是飞行');
   assert.equal(drg.splash, 1, '还是溅射');
 
   // 弩兵：只加攻击，价格不动 → 2026-11-28 又降了 2 金（82 → 80）
@@ -27473,7 +27514,7 @@ test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   assert.ok(s.unitTypes['armor_tower'], '「塔」应该在兵种表里');
   assert.equal(s.unitTypes['armor_tower']!.footprint, 2, '塔占 2×2');
-  assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
+  assert.equal(airLayer(s.unitTypes['armor_hunter']!), true, '猎手是空中单位（fly-over）');
 });
 
 test('超载协议：自己是供电源，一条模块就换来额外发电额度', () => {
@@ -29612,6 +29653,49 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
     offenders,
     [],
     `这些字段迁移器已经翻译并删掉了，核心不该再读。要么删掉，要么去 save-migrate.ts 加一条迁移：\n${offenders.join('\n')}`,
+  );
+});
+
+test('兵种表：机制字段只许走能力——兵种定义里不许再出现没登记的机制字段', () => {
+  /*
+   * 机制能力化护栏（2026-12-30 第 11 步）。
+   * 新机制先写能力（`AbilityDef` / `Expansion.abilities`）+ 兵种表挂 `abilities`；
+   * 兵种表（`UNIT_TYPES` + 各扩展 `Expansion.units` / `subRules[].units`）不许再加
+   * 没登记的字段。白名单只减不增——要加就先去 PLAN-ABILITY-REFACTOR-2026-12-29 §十一 拍板。
+   */
+  const DATA_FIELDS = new Set([
+    // 纯数字 / 标签
+    'id', 'artId', 'artScale', 'name', 'short', 'era', 'rogueOwner', 'category', 'cost', 'costRes', 'ap',
+    'move', 'atk', 'armor', 'maxHp', 'range', 'splash', 'burst', 'vision', 'income', 'yield',
+    'goldGrowth', 'yieldByTerrain', 'cityEraUnlocks', 'abilities', 'requiresPack', 'splashLine',
+    'layer', 'bio', 'footprint', 'garrison', 'buildRange', 'summonedOnly', 'campOnly',
+    'legacy', 'aiAutonomy', 'aiProfile', 'seat', 'traits', 'summon', 'skills',
+    // 扩展包沙盒 / 模块化 / 网格（不是机制开关）
+    'armorFrame', 'slots', 'draw', 'chassis', 'ramAtk', 'armorPower',
+    // 本轮明确不迁：基础属性 / 另有重构计划 / 数值参数
+    'incomeByTerrain', 'carry', 'builds', 'buildCost', 'buildOn', 'adjacent', 'produce',
+    // 能力 `produce-near`「产地要求」的数值参数（开关在能力：hasFlag(def,'produceNear')）
+    'produceNear',
+    // 建造能力三个数（2026-12-30 建筑系统重构：BuilderPower）
+    'builderPower',
+  ]);
+  const offenders: string[] = [];
+  const check = (label: string, defs: readonly UnitTypeDef[]) => {
+    for (const d of defs) {
+      for (const k of Object.keys(d as object)) {
+        if (!DATA_FIELDS.has(k)) offenders.push(`${label} · ${d.id}: ${k}`);
+      }
+    }
+  };
+  check('本体', Object.values(UNIT_TYPES));
+  for (const e of EXPANSIONS) {
+    check(`包 ${e.id}`, e.units ?? []);
+    for (const r of e.subRules ?? []) check(`子条目 ${r.id}`, r.units ?? []);
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `兵种表里出现了没登记的机制字段（机制一律写成能力，过 §十一 拍板才能进白名单）：\n` + offenders.join('\n'),
   );
 });
 

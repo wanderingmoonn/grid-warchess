@@ -1,5 +1,6 @@
 /** 把「能下水」与「有任务的航线」分开。每次决策只看已知的海岸、目标和占位。 */
 import { EARTH, boardIdOf, boardOf, idxOn, xyOn } from './board.ts';
+import { isNaval } from './naval.ts';
 import { canHold } from './carry.ts';
 import { hasFlag } from './ability-registry.ts';
 import { distance, distBetweenUnits, inVisionRange, isSurfaceShip } from './query.ts';
@@ -77,8 +78,8 @@ function crossing(ctx: FieldContext, ship: Unit, path: Point[], buying: boolean)
     const d = s.unitTypes[u.type];
     return !busy.has(u.id) && !duties.has(u.id) && !u.acted && !u.stranded && !u.cargo?.length &&
       (u.ferryBoostTurn === undefined || u.ferryBoostTurn < recent) &&
-      d.category === 'combat' && d.atk > 0 && !d.hero && d.move > 0 && !crossesWater(d) &&
-      d.domain !== 'water' && unitLayer(s, u) === 'ground' && !hasFlag(d, 'amphibious') &&
+      d.category === 'combat' && d.atk > 0 && !hasFlag(d, 'hero') && d.move > 0 && !crossesWater(d) &&
+      !isNaval(d) && unitLayer(s, u) === 'ground' && !hasFlag(d, 'amphibious') &&
       !hasFlag(d, 'terrainPhase') && distance(u, ship) <= d.move + 1 &&
       canHold(def, d).ok;
   }).sort((a, b) => distance(a, ship) - distance(b, ship));

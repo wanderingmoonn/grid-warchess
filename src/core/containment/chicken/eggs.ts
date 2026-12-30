@@ -15,7 +15,7 @@
 import type { GameState, Unit } from '../../types.ts';
 import type { TurnStartCtx } from '../../expansions.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
-import { CHICKEN, CHICKEN_EGG } from './data.ts';
+import { CHICKEN, CHICKEN_EGG, CHICKEN_LAY, CHICKEN_HATCH } from './data.ts';
 
 /** 鸡人产卵间隔（自己方回合） */
 export const CHICKEN_LAY_TURNS = 3;
@@ -86,14 +86,19 @@ function nearestFreeSpot(
  */
 export function settleChickenEggs(c: TurnStartCtx): void {
   const { state, player, api } = c;
-  if (!state.units.some((u) => (u.type === CHICKEN || u.type === CHICKEN_EGG) && u.hp > 0 && u.owner === player)) {
+  /* 带「产卵」或「孵化」能力的才是鸡人/卵（按能力判，不认兵种 id） */
+  const isChickenKind = (t: string): boolean => {
+    const ab = state.unitTypes[t]?.abilities;
+    return Boolean(ab?.includes(CHICKEN_LAY) || ab?.includes(CHICKEN_HATCH));
+  };
+  if (!state.units.some((u) => isChickenKind(u.type) && u.hp > 0 && u.owner === player)) {
     return;
   }
-  const mine = state.units.filter((u) => u.hp > 0 && u.owner === player && (u.type === CHICKEN || u.type === CHICKEN_EGG));
+  const mine = state.units.filter((u) => u.hp > 0 && u.owner === player && isChickenKind(u.type));
 
   // 1) 鸡人：回血 + 产卵
   for (const u of mine) {
-    if (u.type !== CHICKEN) continue;
+    if (!state.unitTypes[u.type]?.abilities?.includes(CHICKEN_LAY)) continue;
     // 回血（2026-12-19 晚：本体也吃「卵壳回血」）
     const hpCap = api.maxHpOf(state, u);
     if (u.hp > 0 && u.hp < hpCap) u.hp = Math.min(hpCap, u.hp + EGG_REGEN_PER_TURN);
@@ -111,7 +116,7 @@ export function settleChickenEggs(c: TurnStartCtx): void {
 
   // 2) 卵：回血 + 孵化
   for (const u of mine) {
-    if (u.type !== CHICKEN_EGG) continue;
+    if (!state.unitTypes[u.type]?.abilities?.includes(CHICKEN_HATCH)) continue;
     // 回血
     const cap = api.maxHpOf(state, u);
     if (u.hp > 0 && u.hp < cap) u.hp = Math.min(cap, u.hp + EGG_REGEN_PER_TURN);

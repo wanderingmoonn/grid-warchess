@@ -123,7 +123,7 @@ export function openLevelGoals(opts: LevelGoalsOptions): void {
           <select class="level-mini-select" data-seat="${i}">${seatOpts(g.seat)}</select>
           守到第
           <input type="number" class="level-mini-num" min="1" max="999" data-until="${i}" value="${g.untilTurn}">
-          次行动<span class="field-hint">（${seatCount} 家局 ≈ 第 ${Math.ceil(g.untilTurn / Math.max(1, seatCount))} 轮）</span>
+          ${g.clock === 'round' ? '轮' : `次行动<span class="field-hint">（${seatCount} 家局 ≈ 第 ${Math.ceil(g.untilTurn / Math.max(1, seatCount))} 轮）</span>`}
         </span>`;
     } else if (g.kind === 'escort') {
       body = `<span class="level-when-arg">

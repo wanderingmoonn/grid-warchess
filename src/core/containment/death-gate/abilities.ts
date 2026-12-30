@@ -21,6 +21,8 @@ import { STRIKE_STAGE } from '../../ability-hooks.ts';
 import { addItem } from '../../items.ts';
 import {
   ABILITY_BLACK_FIGURE_HIDDEN,
+  ABILITY_DOOR,
+  ABILITY_SPAWN,
   ABILITY_HEART_MISSING,
   ABILITY_MAKE_DOOR,
   ABILITY_NEST_SETTLE,
@@ -144,7 +146,27 @@ export const HEART_USE_ABILITY_DEF: AbilityDef = {
   },
 };
 
+/** 「死境之门」：地球上那扇门（建筑）。站着相邻格的非本席位单位被传进死境；被摧毁时所有生门关闭。 */
+export const DOOR_ABILITY_DEF: AbilityDef = {
+  id: ABILITY_DOOR,
+  name: '死境之门',
+  summary: '走到它相邻格的非「死境之门」席位单位会被传进「死境」；它被摧毁时，所有生门都会关闭。',
+  group: 'support',
+  infoDepth: DEATH_GATE_DEPTH,
+};
+
+/** 「生门」：死境里的门（建筑）。本席位单位走到旁边会传回地球；其他单位可以「传送」或「关闭生门」。 */
+export const SPAWN_ABILITY_DEF: AbilityDef = {
+  id: ABILITY_SPAWN,
+  name: '生门',
+  summary: '「死境之门」席位单位走到它旁边会传回地球的死境之门旁；其他单位站在旁边可以选择「传送」或「关闭生门」。所有生门都关闭时，死境之门也随之消失。',
+  group: 'support',
+  infoDepth: DEATH_GATE_DEPTH,
+};
+
 export const DEATH_GATE_ABILITY_DEFS: AbilityDef[] = [
+  DOOR_ABILITY_DEF,
+  SPAWN_ABILITY_DEF,
   TAKE_HEART_ABILITY_DEF,
   HEART_MISSING_ABILITY_DEF,
   BLACK_FIGURE_HIDDEN_ABILITY_DEF,

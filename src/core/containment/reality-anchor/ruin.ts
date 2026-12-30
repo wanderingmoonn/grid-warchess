@@ -32,20 +32,22 @@ import {
   ANCHOR_RUINED_KEY,
   ANCHOR_DEPTH_STEP,
   ANCHOR_AURA_DEPTH,
+  ANCHOR_AURA_ABILITY,
+  ANCHOR_CART_AURA_ABILITY,
   REALITY_ANCHOR,
   REALITY_ANCHOR_CART,
 } from './data.ts';
 import { anchorDepthOf, anchorUpgradeCost, upgradeAnchorDepth as anchorUpgrade } from './depth.ts';
 import { craftPersonalAnchor } from './craft.ts';
 
-/** 这个单位是不是「现实稳定锚」建筑 */
-export function isAnchorBuilding(u: { type: string }): boolean {
-  return u.type === REALITY_ANCHOR;
+/** 这个单位是不是「现实稳定锚」建筑（挂了 `reality-anchor-aura` 能力） */
+export function isAnchorBuilding(s: GameState, u: { type: string }): boolean {
+  return s.unitTypes[u.type]?.abilities?.includes(ANCHOR_AURA_ABILITY) === true;
 }
 
-/** 这个单位是不是「可移动现实稳定锚」 */
-export function isAnchorCart(u: { type: string }): boolean {
-  return u.type === REALITY_ANCHOR_CART;
+/** 这个单位是不是「可移动现实稳定锚」（挂了 `reality-anchor-cart-aura` 能力） */
+export function isAnchorCart(s: GameState, u: { type: string }): boolean {
+  return s.unitTypes[u.type]?.abilities?.includes(ANCHOR_CART_AURA_ABILITY) === true;
 }
 
 /** 这个单位现在是废墟吗（`hp <= 0` 且带废墟标记） */
@@ -88,7 +90,7 @@ export function turnIntoRuin(_s: GameState, u: Unit): void {
  */
 export function absorbDeadlyAnchorDamage(c: { state: GameState; victim: Unit; amount: number }): number {
   const u = c.victim;
-  if (!isAnchorBuilding(u) && !isAnchorCart(u)) return 0;
+  if (!isAnchorBuilding(c.state, u) && !isAnchorCart(c.state, u)) return 0;
   if (u.hp <= 0) return 0;
   if (isAnchorRuined(u)) return 0;
   const dmg = Math.max(0, Math.round(c.amount));
@@ -112,7 +114,7 @@ export const ANCHOR_ABSORB_DEPTH = ANCHOR_AURA_DEPTH;
 export function tryRebuildAnchorAt(s: GameState, mover: Unit, toX: number, toY: number): boolean {
   if (mover.hp <= 0) return false;
   if (!mover.owner) return false;
-  const u = s.units.find((x) => x.id !== mover.id && isAnchorBuilding(x) && isAnchorRuined(x)
+  const u = s.units.find((x) => x.id !== mover.id && isAnchorBuilding(s, x) && isAnchorRuined(x)
     && x.x === toX && x.y === toY && (x.board ?? 'earth') === (mover.board ?? 'earth'));
   if (!u) return false;
   u.hp = Math.max(1, Math.ceil((s.unitTypes[REALITY_ANCHOR]?.maxHp ?? 120)));
@@ -127,7 +129,7 @@ export function tryRebuildAnchorAt(s: GameState, mover: Unit, toX: number, toY: 
 
 /** 装车：建筑 → 可移动形态（`transformUnitType`；原地、按血量比例换算） */
 export function packAnchor(s: GameState, u: Unit): boolean {
-  if (!isAnchorBuilding(u) || u.hp <= 0) return false;
+  if (!isAnchorBuilding(s, u) || u.hp <= 0) return false;
   const deps = forcedWalkDeps() as unknown as { transform?: (s: GameState, u: Unit, to: string) => boolean } | null;
   if (deps?.transform) return deps.transform(s, u, REALITY_ANCHOR_CART);
   return false;
@@ -135,7 +137,7 @@ export function packAnchor(s: GameState, u: Unit): boolean {
 
 /** 变回建筑：可移动形态 → 建筑 */
 export function unpackAnchor(s: GameState, u: Unit): boolean {
-  if (!isAnchorCart(u) || u.hp <= 0) return false;
+  if (!isAnchorCart(s, u) || u.hp <= 0) return false;
   const deps = forcedWalkDeps() as unknown as { transform?: (s: GameState, u: Unit, to: string) => boolean } | null;
   if (deps?.transform) return deps.transform(s, u, REALITY_ANCHOR);
   return false;
@@ -158,7 +160,7 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
     note: gold >= cost ? `${cost} 金` : `金币不足（需 ${cost} 金）`,
     disabled: gold < cost,
   };
-  if (isAnchorBuilding(u)) {
+  if (isAnchorBuilding(c.state, u)) {
     return [
       { id: ANCHOR_ACT_PACK, label: '装车', detail: '原地变成可移动现实稳定锚（移动力 3、光环半径 1）', group: '现实稳定锚' },
       {
@@ -172,7 +174,7 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
       upgrade,
     ];
   }
-  if (isAnchorCart(u)) {
+  if (isAnchorCart(c.state, u)) {
     return [
       { id: ANCHOR_ACT_UNPACK, label: '变成建筑', detail: '原地变回现实稳定锚建筑（光环半径 2）', group: '现实稳定锚' },
       upgrade,
@@ -214,8 +216,8 @@ export const ANCHOR_AI: UnitAiProfile = {
 
 /** `absorbDamageDepth` 用的「按 victim 报深度」：锚的单位返回它自己当前的信息深度
  *  （可提升；没提升 = ANCHOR_ABSORB_DEPTH = 初始深度），别的 0。 */
-export function absorbDeadlyAnchorDamageDepth(c: { victim: Unit }): number {
-  if (!isAnchorBuilding(c.victim) && !isAnchorCart(c.victim)) return 0;
+export function absorbDeadlyAnchorDamageDepth(c: { state: GameState; victim: Unit }): number {
+  if (!isAnchorBuilding(c.state, c.victim) && !isAnchorCart(c.state, c.victim)) return 0;
   const d = anchorDepthOf(c.victim);
   return d > 0 ? d : ANCHOR_ABSORB_DEPTH;
 }

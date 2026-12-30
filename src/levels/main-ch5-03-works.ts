@@ -1,7 +1,8 @@
 /** 5-3　中路长桥适合压城，南北两条厂道先拿军费。两侧厂房相隔九格，单次溅射不可兼得。 */
 import { eraDef } from '../core/config.ts';
 import type { LevelDef } from '../core/level.ts';
-import { at, built, place } from './main-ch5-common.ts';
+import { WORKS_OBJECTIVE } from '../core/level-objective.ts';
+import { at, built, guard, place } from './main-ch5-common.ts';
 
 const startEra = 5;
 
@@ -9,7 +10,7 @@ export const mainCh5Works: LevelDef = {
   id: 'level:main-ch5-works',
   version: 1,
   name: '停产令',
-  brief: '攻破东城。双方都不能补造火箭炮。北、南两座配电房各有 180 金，拆掉就能拿来补兵。',
+  brief: WORKS_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-works',
     name: '停产令',
@@ -54,26 +55,29 @@ export const mainCh5Works: LevelDef = {
     ],
     B: [
       built('switch_room', 'Q4'), built('switch_room', 'Q13'),
-      place('mg', 'O4', 'sentry'), place('rifleman', 'O13', 'sentry'),
-      place('tank', 'Q8', 'chaser'), place('mg', 'S9', 'sentry'),
-      place('artillery', 'V8', 'sentry'), place('halberdier', 'S5', 'chaser'),
+      guard('mg', 'O4', 2, { patrolTo: 'M4', post: 'Q4', counterTo: 'L4' }),
+      guard('rifleman', 'O13', 2, { patrolTo: 'M13', post: 'Q13', counterTo: 'L13' }),
+      place('tank', 'Q8', 'siege-chaser'),
+      guard('mg', 'S9', 2, { patrolTo: 'P8', post: 'Q13', counterTo: 'N8' }),
+      guard('artillery', 'V8', 2, { patrolTo: 'S8' }),
+      guard('halberdier', 'S5', 3, { patrolTo: 'Q5', post: 'Q4', counterTo: 'N4' }),
     ],
   },
   goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'all', label: '东城' }],
   challenges: [
     {
       id: 'no-tank', title: '坦克封存',
-      desc: '开局坦克被封存，我方也不能造坦克。敌军的装甲线照常运转。', hint: '我方无坦克',
+      desc: '我方撤走开局坦克，并停造坦克。', hint: '我方无坦克',
       modifier: { removePlayerUnits: [{ type: 'tank' }], banUnits: ['tank'] },
     },
     {
       id: 'cut-power', title: '拉闸再攻',
-      desc: '东城首次受损前，先摧毁 Q4 和 Q13 两座配电房。', hint: '两房断电前别伤城',
+      desc: '东城受损前摧毁 Q4、Q13 两座配电房。', hint: '断电前勿伤东城',
       check: { kind: 'avoidEvent', eventId: 'live-wall', progress: ['顺序正常', '城墙先受损'] },
     },
     {
       id: 'vanguard', title: '突击队领功',
-      desc: '突击队至少取得一次击杀，按兵种统计的击杀数位列我方第一，允许并列。', hint: '突击队击杀居首',
+      desc: '突击队至少击杀 1 个目标，击杀数居我方各兵种首位（可并列）。', hint: '突击队击杀居首',
       check: { kind: 'topKillerType', type: 'commando' },
     },
   ],
@@ -82,7 +86,7 @@ export const mainCh5Works: LevelDef = {
       id: 'salvage', repeat: true, when: { kind: 'unitDied', owner: 'B', type: 'switch_room' },
       do: [
         { kind: 'gold', seat: 'A', amount: 180 },
-        { kind: 'log', text: '取回配电房的军费，获得 180 金。' },
+        { kind: 'log', text: '配电房军费 +180 金。' },
       ],
     },
     {
@@ -96,7 +100,7 @@ export const mainCh5Works: LevelDef = {
     },
     {
       id: 'unplugged', when: { kind: 'noUnits', owner: 'B', type: 'switch_room' },
-      do: [{ kind: 'log', text: '两座配电房已停机，现在可以集中攻城。' }],
+      do: [{ kind: 'log', text: '两座配电房已停机。' }],
     },
   ],
 };

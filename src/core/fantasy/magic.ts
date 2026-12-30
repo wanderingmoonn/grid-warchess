@@ -70,7 +70,7 @@ export interface MagicCalcCtx {
   warder?: Unit | null;
   /** 这一下是不是反击（会影响调用方怎么用结果，本函数不改它） */
   isCounter: boolean;
-  api: Pick<AbilityApi, 'utype'>;
+  api: Pick<AbilityApi, 'utype' | 'ammoOf'>;
 }
 
 /**
@@ -97,9 +97,9 @@ export function magicResOfUnit(s: GameState, u: Unit, utype: (s: GameState, id: 
  * 见本文件末尾 `TODO B-2`。
  */
 export function magicSegmentOf(c: MagicCalcCtx): number {
-  const def = c.api.utype(c.state, c.attacker.type);
   // 弹药打光就没有魔法了（和核心 `magicSegment` 第一条一致）
-  if (typeof def.ammo === 'number' && ammoLeftIn(c.attacker, def.ammo) <= 0) return 0;
+  const maxAmmo = c.api.ammoOf(c.state, c.attacker);
+  if (maxAmmo > 0 && ammoLeftIn(c.attacker, maxAmmo) <= 0) return 0;
 
   const magic = magicAtkOfUnit(c.state, c.attacker, c.api.utype);
   if (magic <= 0) return 0;
@@ -299,7 +299,7 @@ export function fantasyExtraTrueDamage(c: TrueDamageAddCtx): number {
     damage: 0,
     isCounter: c.isCounter,
     /* 魔法段内部只用 `api.utype`，这里给一个只有 utype 的最小对象 */
-    api: { utype: c.utype },
+    api: { utype: c.utype, ammoOf: c.ammoOf },
   });
 
   /* 属性精研·暗的放大：**和 `modifyExtraSegment` 共用同一个函数**，只有一份实现 */
@@ -354,6 +354,7 @@ export function magicOf(
   api: {
     utype: (s: GameState, id: string) => UnitTypeDef;
     hasAbility: (s: GameState, u: Unit, id: string) => boolean;
+    ammoOf: (s: GameState, u: Unit) => number;
   },
 ): number {
   /*
@@ -373,8 +374,8 @@ export function magicOf(
   }
 
   /* 弹药打光就没有魔法了 */
-  const atkDef = api.utype(s, attacker.type);
-  if (typeof atkDef.ammo === 'number' && ammoLeftIn(attacker, atkDef.ammo) <= 0) return 0;
+  const maxAmmo2 = api.ammoOf(s, attacker);
+  if (maxAmmo2 > 0 && ammoLeftIn(attacker, maxAmmo2) <= 0) return 0;
 
   const magicAtk = magicAtkOfUnit(s, attacker, api.utype);
   if (magicAtk <= 0) return 0;

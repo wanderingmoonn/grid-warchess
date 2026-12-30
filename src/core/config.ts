@@ -349,10 +349,6 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     short: '城',          // 兵种缩写，随便填
     era: 'none' as any,   // 所属时代，如果你的 era 有严格枚举，这里直接 as any 绕过
     armor: 0,             // 真实护甲会在计算时动态替换
-    weak: undefined,
-    resist: undefined,
-    bridges: false,
-    abilities: [],
     category: 'building',
     cost: 0,
     move: 0,
@@ -360,7 +356,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 1,
     range: 0,
     vision: 0,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   } as UnitTypeDef, 
   // ================= 时代 1 · 青铜 =================
   militia: {
@@ -435,6 +431,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
      *   · **沙丘**：干沙 → 全场最低，只比"不能站"好一点。
      * 值与同单位相邻档保持比例（谷地≈平原×1.15、台地≈丘陵×0.8、沼泽≈平原×0.25、沙丘≈平原×0.1）。
      */
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 7, forest: 3, hill: 4, city: 0, plateau: 3, valley: 9, marsh: 2, dune: 1 },
   },
   herder: {
@@ -450,6 +447,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 18,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 8, plain: 4, forest: 2, city: 0, plateau: 10, valley: 6, marsh: 3, dune: 2 },
   },
   laborer: {
@@ -466,7 +464,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower'],
-    buildPower: 8,
+    abilities: ['builder'],
+    builderPower: { power: 8, sitesPerTurn: 1, radius: 2 },
   },
   tower: {
     id: 'tower',
@@ -482,8 +481,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 30,
     range: 3,
     vision: 4,
-    autoAttack: true,
-    blocksVision: true,
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   mill: {
     id: 'mill',
@@ -499,6 +497,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 24,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 8, hill: 5, forest: 4, city: 0, plateau: 4, valley: 9, marsh: 2, dune: 1 },
   },
 
@@ -593,7 +592,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
      * 进森林还要付整步——"在自家林地挪一格等于走两格"，这个手感是错的。
      * 穿上林之后森林不再减速，它就真的成了"林子里的搬运工"。
      */
-    abilities: ['forest-walk'],
+    abilities: ['forest-walk', 'terrain-income'],
     incomeByTerrain: { forest: 12, hill: 5, plain: 3, city: 0, plateau: 2, valley: 4, marsh: 2, dune: 1 },
   },
   miller: {
@@ -610,7 +609,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon'],
-    buildPower: 12,
+    abilities: ['builder'],
+    builderPower: { power: 12, sitesPerTurn: 1, radius: 2 },
   },
   keep: {
     id: 'keep',
@@ -629,8 +629,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 加一格之后它终于能在自己被打之前先还手，其余数值一个没动。
     range: 3,
     vision: 4,
-    autoAttack: true,
-    blocksVision: true,
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   watermill: {
     id: 'watermill',
@@ -646,6 +645,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 28,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 13, forest: 8, hill: 6, city: 4, plateau: 3, valley: 14, marsh: 6, dune: 1 },
   },
 
@@ -697,7 +697,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 85,
     range: 2,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
   // ================= 时代 3 · 火器 =================
   musketeer: {
@@ -783,6 +783,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 24,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 20, forest: 12, hill: 8, city: 6, plateau: 9, valley: 24, marsh: 4, dune: 2 },
   },
   engineer: {
@@ -799,7 +800,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork'],
-    buildPower: 18,
+    abilities: ['builder'],
+    builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
   },
   battery: {
     id: 'battery',
@@ -816,8 +818,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 4,
     splash: 1,
     vision: 5,
-    autoAttack: true,
-    blocksVision: true,
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   factory: {
     id: 'factory',
@@ -835,6 +836,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     vision: 3,
     // 城市 20 → 30（2026-11-01）：火器档唯一"城里赚钱"的建筑。
     // 180 局里它几乎没被造过——20/回合撑不起 180 金造价 + 36 点工期。
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 30, plain: 10, hill: 6, forest: 6, plateau: 7, valley: 8, marsh: 3, dune: 2 },
   },
 
@@ -922,7 +924,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork', 'fortress', 'arsenal', 'camp4', 'ind_wire', 'ind_concrete', 'ind_pillbox', 'ind_steelworks'],
-    buildPower: 24,
+    abilities: ['builder'],
+    builderPower: { power: 24, sitesPerTurn: 1, radius: 2 },
   },
   fortress: {
     id: 'fortress',
@@ -938,8 +941,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 66,
     range: 4,
     vision: 5,
-    autoAttack: true,
-    blocksVision: true,
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   arsenal: {
     id: 'arsenal',
@@ -956,6 +958,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 3,
     // 城市 30 → 40（2026-11-01）：和工厂同一条理由，4 代这一档更依赖它回本
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 40, plain: 14, hill: 9, forest: 9, plateau: 10, valley: 11, marsh: 4, dune: 3 },
   },
 
@@ -1040,6 +1043,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 30,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 48, city: 32, forest: 19, hill: 16, plateau: 20, valley: 56, marsh: 8, dune: 4 },
   },
   crew: {
@@ -1056,7 +1060,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork', 'fortress', 'arsenal', 'camp4', 'ind_wire', 'ind_concrete', 'ind_pillbox', 'ind_steelworks', 'bunker', 'industrialpark', 'bridge3', 'camp5', 'mod_concretewall', 'mod_dragonsteeth', 'mod_mgbunker'],
-    buildPower: 32,
+    abilities: ['builder'],
+    builderPower: { power: 32, sitesPerTurn: 1, radius: 2 },
   },
   bunker: {
     id: 'bunker',
@@ -1074,8 +1079,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 视野必须 ≥ 射程：2026-11-09 起"看不见就不能开火"，反应射击也吃这条。
     // 留着原来的 3 等于把这座塔的射程悄悄砍成 3，而造价和攻击都是按 4 定的。
     vision: 5,
-    autoAttack: true,
-    blocksVision: true,
+    abilities: ['blocks-vision', 'reaction-shot'],
   },
   industrialpark: {
     id: 'industrialpark',
@@ -1091,6 +1095,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 60,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 34, city: 22, forest: 14, hill: 14, plateau: 15, valley: 26, marsh: 6, dune: 5 },
   },
 
@@ -1110,7 +1115,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 34,
     range: 1,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
   ferry: {
     id: 'ferry',
@@ -1126,8 +1131,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 26,
     range: 0,
     vision: 3,
-    domain: 'water',
     // 只有货舱、没有甲板：渡船运的是人和马，不是飞机。
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 2 } },
   },
   bridge: {
@@ -1144,7 +1149,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 40,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   bridge2: {
@@ -1161,7 +1166,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 60,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   bridge3: {
@@ -1178,7 +1183,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 120,
     range: 0,
     vision: 1,
-    bridges: true,
+    abilities: ['bridge', 'placement'],
     buildOn: ['water', 'marsh'],
   },
   camp: {
@@ -1196,7 +1201,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 4,
     // 营里有哨兵，贴着营门的敌人每回合都会被敲一下
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 产兵能力：这座营能造什么、多快、多贵，全在这一行。
     // 空对象 = 不设白名单、当回合成型、原价——也就是 0.3.7 之前的行为。
     produce: {},
@@ -1220,7 +1225,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 42,
     range: 1,
     vision: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1239,7 +1244,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 52,
     range: 1,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1258,7 +1263,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 64,
     range: 1,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     produce: {},
     buildOn: ['plain', 'hill'],
     adjacent: { terrain: WATER_TERRAINS },
@@ -1277,7 +1282,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 78,
     range: 1,
     vision: 6,
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 整条营线里唯一做了"产能差异"的一档：它把兵工厂和补给站搬到了前线，
     // 在它这儿产兵便宜一成（0.3.7 之前五档营完全一样，差异只在攻/甲/血上）。
     // 想给某一档加白名单或冷却，也只需要改这一行——规则层不用动。
@@ -1300,8 +1305,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     // 射程比同代的岸防火力短一格时，它只能贴着岸挨打（浅水重炮舰 E4 是 3）。
     range: 4,
     vision: 4,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
   ironclad: {
     id: 'ironclad',
@@ -1328,8 +1332,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 82,
     range: 5,
     vision: 5,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
 };
 
@@ -1381,8 +1384,14 @@ export function buildCostOf(def: UnitTypeDef): number {
   return Math.max(6, Math.round((def.cost ?? 0) / 6));
 }
 
-/** 这个建造单位每回合能投多少点（缺省 8：能让大多数派生难度的建筑两回合成型） */
+/**
+ * 这个建造单位每回合能投多少点（缺省 8：能让大多数派生难度的建筑两回合成型）。
+ *
+ * 2026-12-30 建筑系统重构：数字在 `def.builderPower`（`{ power, sitesPerTurn, radius }`）；
+ * 这里读它的 `power`。规则层/面板/说明用 `buildPowerSpecOf`（ability-registry）取整组。
+ */
 export function buildPowerOf(def: UnitTypeDef): number {
-  if (typeof def.buildPower === 'number') return Math.max(1, Math.round(def.buildPower));
+  const bp = def.builderPower;
+  if (bp && typeof bp.power === 'number') return Math.max(1, Math.round(bp.power));
   return 8;
 }

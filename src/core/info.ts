@@ -6,19 +6,19 @@
  */
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
-import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
-import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
+import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
+import { CONFIG, UNIT_TYPES, buildCostOf, eraDef } from './config.ts';
+import { hasFlag, buildPowerSpecOf } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
-import { deckCarryOf, describeAllow, holdOf } from './carry.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
 import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
-import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { cycleOfDef, magicAtkOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -137,32 +137,7 @@ export function describeUnit(
     if (description) lines.push(description);
   }
 
-  if (def.domain === 'water') {
-    lines.push('水军：仅在水上行动，只能由临水城市出产；可与岸上单位互攻。');
-  }
-  // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
-  if (def.layer === 'underwater') {
-    lines.push('水下层：可从舰船下方穿行或停留，与水面、空中单位互不占格。');
-  }
-  if (def.layer === 'air' || def.flight === true) {
-    lines.push(
-      '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');
-  }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
-  const mAtk = magicAtkOfDef(def);
-  const mRes = magicResOfDef(def);
-  const el = elementOfDef(def);
-  if (mAtk) {
-    lines.push(
-      `魔法攻击 ${mAtk}：独立于物理的第二段伤害，无视护甲与地形，仅受目标魔抗减免。`,
-    );
-  }
-  if (mRes) lines.push(`魔法抗性 ${mRes}：直接抵减魔法伤害，对物理伤害无效。`);
-  if (el) {
-    lines.push(
-      `攻击属性：${ELEMENT_NAME[el]}（命中克制弱点时触发倍率加成）。`,
-    );
-  }
   const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
   if (weakEntries.length > 0) {
     lines.push(
@@ -179,15 +154,6 @@ export function describeUnit(
   if (resistEntries.length > 0) {
     lines.push(
       `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
-    );
-  }
-  if (def.ammo) lines.push(`弹药 ${def.ammo} 发：耗尽后魔法段归零、射程降为 1。`);
-  if (def.summon) {
-    const what = def.summon.random
-      ? '随机一种元素'
-      : (def.summon.type ? '随从' : '随从');
-    lines.push(
-      `召唤：每 ${def.summon.every} 个己方回合在相邻空格召唤 1 个${what}，上限 ${def.summon.max} 个。`,
     );
   }
   if (cycleOfDef(def).length > 0) {
@@ -208,46 +174,12 @@ export function describeUnit(
    * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
    * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
    */
-  if (def.hero) {
-    lines.push(
-      `英雄：同方场上限 1 个；首次招募需支付 ${def.unlockCost ?? 0} 金解锁，此后永久开放。`,
-    );
-  }
   if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
-  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命。`);
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
-  // 载具：说清"装什么、几个、装进去之后怎么存"，全部来自兵种数据的 carry。
-  const hold = holdOf(def);
-  if (hold) {
-    lines.push(
-      `货舱：可装载相邻的${describeAllow(hold.allow, nameOf)}（上限 ${hold.max}），登船消耗该单位本回合行动。`,
-    );
-    lines.push('舱内单位不占格、不受伤且无法作战；载具被毁时一并损失。');
-  }
-  const deck = deckCarryOf(def);
-  if (deck) {
-    lines.push(
-      `甲板：可停放 ${deck.max} 架舰载机，起降半径 ${deck.launchRange} 格（需开启空军扩展）。`,
-    );
-  }
-  if (def.bridges) {
-    /*
-     * 文案从 `buildOn` 生成，不写死"水面"：桥现在也能架在沼泽上。
-     * 顺带改掉一句**错话**——这里以前写着"不能停留"，可桥面明明能站人
-     * （`rules.ts` 的 `if (d.bridges) return false` 就是给"谁都能站"放的行，
-     * 用例「架桥：水面变桥面，友军能过，也能停在桥上」也一直守着这条）。
-     * 属性卡上写反了，玩家会以为守桥、堵桥都做不到。
-     */
-    const on = (def.buildOn ?? ['water']).map((t) => TERRAIN_INFO[t].name).join('或');
-    lines.push(
-      `架于${on}：敌我均可通行与停留，舰船可从桥下通过；被毁后复原为${on}。`,
-    );
-  }
   if (isProducer(def)) {
     const spec = produceOf(def) ?? {};
-    lines.push('军营类：兵从营门四邻的空地出来，按自己的时代等级出兵。');
     if (spec.units?.length) {
       lines.push(`产能：只造 ${spec.units.map(nameOf).join('、')}。`);
     }
@@ -262,7 +194,7 @@ export function describeUnit(
     const on = (def.buildOn ?? []).map((t) => TERRAIN_INFO[t].name).join('或');
     if (on) lines.push(`只能扎在${on}上`);
   }
-  if (def.produceNear) {
+  if (def.produceNear && hasFlag(def, 'produceNear')) {
     // 和选址要求同构：产兵点的每一格连同四邻都算。
     // 多条 spec 之间是**或**（青木剑：相邻森林 或 2 块灵田），
     // 文案由 rules.nearSpecText 出，和规则层的拒绝理由一字不差。
@@ -283,8 +215,14 @@ export function describeUnit(
     lines.push(`建造点数 ${cost}`);
   }
   if ((def.builds ?? []).length > 0) {
+    const bp = buildPowerSpecOf(def);
+    const power = bp?.power ?? 8;
+    const radius = bp?.radius ?? 2;
+    const sites = bp?.sitesPerTurn ?? 1;
     lines.push(
-      `施工能力 ${buildPowerOf(def)}：每回合投入工地的建造点数。`,
+      `施工能力 ${power}：自己回合末，${radius < 0 ? '全图' : `${radius} 格内`}每座工地 +${power} 点建造点数` +
+        (sites < 0 ? '；不占回合、可连续立工地' : sites > 1 ? `；每回合能新建 ${sites} 座工地` : '') +
+        '。',
     );
   }
   if ((def.footprint ?? 1) > 1) {
@@ -321,10 +259,11 @@ export function describeUnit(
         .join(' ');
       if (items) lines.push(`基础产出（未计扩展加成）：${items}`);
     }
-    if (def.incomeByTerrain) {
-      const parts = (Object.keys(def.incomeByTerrain) as Terrain[])
+    const terrainIncome = terrainIncomeOf(def);
+    if (terrainIncome) {
+      const parts = (Object.keys(terrainIncome) as Terrain[])
         .map((t) => {
-          const v = campaignEconomyGold(s.config, def, def.incomeByTerrain?.[t] ?? 0);
+          const v = campaignEconomyGold(s.config, def, terrainIncome[t] ?? 0);
           return `${TERRAIN_INFO[t].name} +${v}`;
         })
         .join(' · ');
@@ -365,10 +304,9 @@ export function describeUnit(
     lines.push('本身不产金，依靠所建建筑创收或防守。');
   }
 
-  if (def.autoAttack) {
-    lines.push(
-      `反应射击与手动攻击共用目标规则和次数。基础射程 ${def.range} 格，对空多算 1 格，正上方按 1 格算。`,
-    );
+  // 反应射击只在这里补「基础射程」这个数（兵种表里的数字，能力 summary 不写具体数）。
+  if (hasFlag(def, 'reactionShot')) {
+    lines.push(`基础射程 ${def.range} 格。`);
   }
 
   lines.push(`来自「${eraDef(def.era).name}」，造价 ${def.cost}`);
@@ -409,7 +347,7 @@ export function describeTerrain(t: Terrain, s?: GameState): string[] {
 export function currentIncomeText(s: GameState, typeId: string): string {
   const def = s.unitTypes[typeId];
   if (!def) return '';
-  const table = def.incomeByTerrain;
+  const table = terrainIncomeOf(def);
   if (!table) return '';
   const best = (Object.keys(table) as Terrain[]).sort(
     (a, b) => (table[b] ?? 0) - (table[a] ?? 0),
@@ -420,7 +358,7 @@ export function currentIncomeText(s: GameState, typeId: string): string {
 
 /** 单位是不是"经济型"，UI 用来决定显不显示产出说明 */
 export function isEarner(def: UnitTypeDef): boolean {
-  return !!def.incomeByTerrain || typeof def.income === 'number';
+  return hasTerrainIncome(def) || typeof def.income === 'number';
 }
 
 /* ------------------------------------------------------------------ */

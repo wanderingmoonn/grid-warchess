@@ -1,5 +1,5 @@
 /**
- * WSA1 进度码包括章节记录和远征档案（含进行中的出勤）。
+ * WSA1 进度码包括章节记录和远征档案（含进行中的出勤），可选附带房间号。
  * 普通对局、教学断点、房间凭据和设置分开保存，不进入进度码。
  */
 import {
@@ -13,7 +13,10 @@ import {
   type StarGrade,
 } from './chapter-progress.ts';
 import { ROGUE_PROGRESS_KEY, checkedRogueProgress, rogueForTransfer, type RogueProgress } from './rogue.ts';
+import { PROFILE_KEY } from '../core/roguelike/profile.ts';
+import { RUN_KEY } from '../core/roguelike/run-state.ts';
 import { writeImport } from './import-transaction.ts';
+import { addNumberWrites, checkedRoomNumbers, type RoomNumbers } from './room-memory.ts';
 
 /** 整档导出码的前缀与版本（改格式要换这个前缀） */
 export const WHOLE_SAVE_PREFIX = 'WSA1:';
@@ -29,6 +32,8 @@ export interface WholeSaveData {
   progress: ChapterProgress;
   /** 远征搜掠进度，没有就不带 */
   rogue?: WholeSaveRogue;
+  /** 主动勾选后才写入。不得使用 RoomSeat 等带凭据的对象。 */
+  roomNumbers?: RoomNumbers;
 }
 
 /* ── crc32 / base64url（和 storage/rogue.ts 同一套实现，保证两边算法可比）── */
@@ -57,18 +62,64 @@ function base64url(bytes: Uint8Array): string {
 
 /* ── 导出 ───────────────────────────────────────────────────────── */
 
-/** 从 localStorage 读当前整份存档（章节进度 + 远征搜掠）；读不到的部分当空。 */
+/** 只取进度键，绝不遍历整个站点。新远征档存在时旧键已经过期。 */
+function progressSource(storage: Storage) {
+  const values = new Map<string, string>();
+  function capture(key: string) {
+    const value = storage.getItem(key);
+    if (value !== null) values.set(key, value);
+  }
+  capture(PROGRESS_KEY);
+  capture(ROGUE_PROGRESS_KEY);
+  if (!values.has(ROGUE_PROGRESS_KEY)) {
+    capture(PROFILE_KEY);
+    capture(RUN_KEY);
+  }
+  return values;
+}
+
+/** 导出可以单独救出校验通过的部分。导入和恢复仍要求本机原件完整可读。 */
+export function inspectProgressExport(storage: Storage, now = Date.now()) {
+  const source = progressSource(storage);
+  const warnings: string[] = [];
+  const data: WholeSaveData = { v: 1, exportedAt: now, progress: {} };
+  const raw = source.get(PROGRESS_KEY);
+  if (raw !== undefined) {
+    try {
+      const records = JSON.parse(raw);
+      if (!records || typeof records !== 'object' || Array.isArray(records)) throw new Error();
+      let skipped = 0;
+      for (const [id, rec] of Object.entries(records)) {
+        const valid = checkedChapterProgress({ [id]: rec });
+        if (valid) Object.assign(data.progress, valid);
+        else skipped++;
+      }
+      if (skipped) warnings.push(`有 ${skipped} 关记录未通过校验，未计入进度码。`);
+    } catch {
+      warnings.push('章节记录无法读取，未计入进度码。');
+    }
+  }
+  try {
+    const rogue = rogueForTransfer({ getItem: key => source.get(key) ?? null });
+    if (rogue) data.rogue = rogue;
+  } catch {
+    warnings.push('远征档案未通过校验，未计入进度码。');
+  }
+  const original = warnings.length ? JSON.stringify(Object.fromEntries(source)) : undefined;
+  return { data, warnings, original };
+}
+
 export function readWholeSave(storage: Storage, now = Date.now()): WholeSaveData {
-  const raw = storage.getItem(PROGRESS_KEY);
-  const progress = raw === null ? {} : checkedChapterProgress(JSON.parse(raw));
-  if (!progress) throw new Error('本机章节进度无法完整读取');
-  const rogue = rogueForTransfer(storage);
-  return rogue ? { v: 1, exportedAt: now, progress, rogue } : { v: 1, exportedAt: now, progress };
+  const { data, warnings } = inspectProgressExport(storage, now);
+  if (warnings.length) throw new Error('本机进度无法完整读取，已保留原档');
+  return data;
 }
 
 /** 导出成存档码：`WSA1:<base64url>：<crc32>`（中间是英文冒号） */
 export function exportWholeSaveCode(data: WholeSaveData): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const { v, exportedAt, progress, rogue } = data;
+  const roomNumbers = checkedRoomNumbers(data.roomNumbers);
+  const bytes = new TextEncoder().encode(JSON.stringify({ v, exportedAt, progress, rogue, roomNumbers }));
   return `${WHOLE_SAVE_PREFIX}${base64url(bytes)}:${crc32(bytes)}`;
 }
 
@@ -77,7 +128,8 @@ export function parseWholeSaveCode(
   text: string,
 ): { ok: true; data: WholeSaveData } | { ok: false; reason: string } {
   try {
-    const trimmed = text.trim();
+    // 邮件、聊天和手工复制可能给长码加换行。数据本身依然需要通过完整校验。
+    const trimmed = text.replace(/\s+/g, '');
     if (!trimmed.startsWith(WHOLE_SAVE_PREFIX)) {
       return { ok: false, reason: '这不是整份存档码（应以 WSA1: 开头）' };
     }
@@ -107,8 +159,10 @@ function checkedProgressBundle(raw: Partial<WholeSaveData> | null): WholeSaveDat
   if (!progress) return null;
   const rogue = raw.rogue === undefined ? undefined : checkedRogueProgress(JSON.stringify(raw.rogue));
   if (rogue === null) return null;
+  const roomNumbers = checkedRoomNumbers(raw.roomNumbers);
+  if (raw.roomNumbers !== undefined && !roomNumbers) return null;
   return { v: 1, exportedAt: typeof raw.exportedAt === 'number' ? raw.exportedAt : 0, progress,
-    ...(rogue ? { rogue } : {}) };
+    ...(rogue ? { rogue } : {}), ...(roomNumbers ? { roomNumbers } : {}) };
 }
 
 export function mergeNodeRecords(local: NodeRecord | undefined, incoming: NodeRecord | undefined): NodeRecord {
@@ -237,15 +291,17 @@ export function mergeWholeSaveIntoStorage(
     const validated = checkedProgressBundle(incoming);
     if (!validated) return { ok: false, data: local, reason: '导入内容损坏或版本不支持' };
     const data = restore ? validated : mergeWholeSave(local, validated);
-    const writes = new Map<string, string | null>([
-      [WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local)],
-      [PROGRESS_KEY, JSON.stringify(data.progress)],
-    ]);
+    const writes = new Map<string, string | null>();
+    if (restore || validated.rogue || Object.keys(validated.progress).length) {
+      writes.set(WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local));
+      writes.set(PROGRESS_KEY, JSON.stringify(data.progress));
+    }
     if (restore || validated.rogue) {
       if (data.rogue && !checkedRogueProgress(JSON.stringify(data.rogue)))
         return { ok: false, data: local, reason: '两份远征档案存在冲突，已保留原档' };
       writes.set(ROGUE_PROGRESS_KEY, data.rogue ? JSON.stringify(data.rogue) : null);
     }
+    if (!restore && validated.roomNumbers) addNumberWrites(storage, validated.roomNumbers, writes);
     if (!writeImport(storage, writes)) return { ok: false, data: local, reason: '无法保存，请检查本机存储空间' };
     return { ok: true, data };
   } catch {

@@ -155,7 +155,7 @@ function duel(left: string, right: string, gap: number, setup?: (s: GameState) =
 
 {
   const sample = arena(packs);
-  const buildings = Object.values(sample.unitTypes).filter(d => d.autoAttack && d.id !== '__city__');
+  const buildings = Object.values(sample.unitTypes).filter(d => (d.abilities ?? []).includes('reaction-shot') && d.id !== '__city__');
   let deaths = 0, hit = 0;
   for (const def of buildings) {
     const s = arena(packs);

@@ -11,10 +11,12 @@
  */
 
 import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { numUnitStat } from '../core/unit-stats.ts';
+import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
 import { draftMsOf, draftPhaseLabel, draftSecondsLeft, draftView } from '../core/draft.ts';
-import { abilityById } from '../core/ability-registry.ts';
+import { abilityById, ammoOf, hasFlag } from '../core/ability-registry.ts';
 import { airLayer, underwaterLayer } from '../core/rules.ts';
 import { EXPANSIONS, unitSourceIdOf, unitSourceOf } from '../core/expansions.ts';
 import { resourceName } from '../core/resources.ts';
@@ -88,7 +90,7 @@ function costLine(def: UnitTypeDef): string {
  */
 function unitTip(def: UnitTypeDef, blocked: boolean, reason: string): string {
   const meta = [eraDef(def.era).name, CATEGORY_LABEL[def.category] ?? def.category];
-  if (def.domain && DOMAIN_LABEL[def.domain]) meta.push(DOMAIN_LABEL[def.domain]);
+  if (isNaval(def) && DOMAIN_LABEL['water']) meta.push(DOMAIN_LABEL['water']);
   const abil = (def.abilities ?? [])
     .map((id) => abilityById(id)?.name ?? id)
     .filter(Boolean);
@@ -349,8 +351,8 @@ function pickedCard(def: UnitTypeDef, index: number): string {
     `<span class="dp-tag">${eraDef(def.era).name}</span>`,
     `<span class="dp-tag">${CATEGORY_LABEL[def.category] ?? def.category}</span>`,
   ];
-  if (def.hero) tags.push('<span class="dp-tag is-hero">英雄</span>');
-  if (def.domain && DOMAIN_LABEL[def.domain]) tags.push(`<span class="dp-tag">${DOMAIN_LABEL[def.domain]}</span>`);
+  if (hasFlag(def, 'hero')) tags.push('<span class="dp-tag is-hero">英雄</span>');
+  if (isNaval(def) && DOMAIN_LABEL['water']) tags.push(`<span class="dp-tag">${DOMAIN_LABEL['water']}</span>`);
   /*
    * 空中层只有一种标签。
    *
@@ -376,7 +378,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   if (mRes) stats.push(statCell('魔抗', mRes));
   if (def.splash) stats.push(statCell('溅射', `${def.splash}${def.splashLine ? '（直线）' : ''}`));
   if (def.burst && def.burst > 1) stats.push(statCell('连击', def.burst));
-  if (def.ammo) stats.push(statCell('弹药', def.ammo));
+  if (ammoOf(def) > 0) stats.push(statCell('弹药', ammoOf(def)));
   if (def.income) stats.push(statCell('产出', `${def.income} 金/回合`));
 
   const src = unitSourceOf(def.id);
@@ -384,7 +386,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   for (const [id, n] of Object.entries(def.costRes ?? {})) {
     if (typeof n === 'number' && n > 0) costBits.push(`${n} ${resourceName(id as ResourceId)}`);
   }
-  if (def.hero && def.unlockCost) costBits.push(`解锁 ${def.unlockCost} 金`);
+  if (hasFlag(def, 'hero') && numUnitStat(def, 'unlockCost') > 0) costBits.push(`解锁 ${numUnitStat(def, 'unlockCost')} 金`);
 
   return `<article class="draft-pick">
     <header class="dp-head">

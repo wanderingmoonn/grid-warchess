@@ -1,9 +1,11 @@
 import { aiNoise } from './rng.ts';
+import { numUnitStat } from './unit-stats.ts';
+import { isNaval } from './naval.ts';
 import { fieldOrders, needsFieldMission, type FieldOrders } from './ai-field.ts';
 import { combinedAction, type Offer } from './ai-combined-arms.ts';
 import { autonomousCampaign, campaignOrder, formations, marchScore, rankSpending, spending, type CampaignSpend, type March } from './ai-campaign.ts';
 import { bridgeCount, ineffectiveBridgeShot, seenEnemyBridges, shouldCutCrossing, yieldBridgeApproach } from './ai-crossings.ts';
-import { bridgeAt, bridgePositions, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, bridgePositions, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { terrainDefOf, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { cycleOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
@@ -117,7 +119,7 @@ import {
   builderStandbyScore, chooseEggAction, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
   noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
-import { terrainArmorOf } from './ability-registry.ts';
+import { hasFlag, terrainArmorOf, fuseSpecOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
 import type { Action, AiFocus, AiIntent, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
@@ -642,14 +644,14 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     eraCosts.length > 0
       ? clamp01((gold + inc * 5) / Math.max(1, Math.min(...eraCosts)))
       : 0;
-  const heroOwned = my.some((u) => def(u).hero);
+  const heroOwned = my.some((u) => hasFlag(def(u), 'hero'));
   const heroCost = heroOwned
     ? null
     : (Object.values(s.unitTypes)
-        .filter((d) => d.hero && d.category === 'combat' && d.era <= era)
+        .filter((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= era)
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0] ?? null);
   const heroReach = heroCost
-    ? clamp01((gold + inc * 6) / Math.max(1, (heroCost.cost ?? 0) + (heroCost.unlockCost ?? 0)))
+    ? clamp01((gold + inc * 6) / Math.max(1, (heroCost.cost ?? 0) + numUnitStat(heroCost, 'unlockCost')))
     : 0;
   const payoff = Math.max(eraReach, heroReach);
 
@@ -827,9 +829,9 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
   const canCashIn = !!fallback && (
     fallbackCost !== null && canFund({ gold: fallbackCost }) ||
     !heroOwned && Object.values(s.unitTypes).some(d => {
-      if (!d.hero || d.category !== 'combat' || d.era > fallback.era || d.era < fallback.era-1) return false;
+      if (!hasFlag(d, 'hero') || d.category !== 'combat' || d.era > fallback.era || d.era < fallback.era-1) return false;
       const price = recruitResCost(s,me,d);
-      const unlock = (s.unlocked?.[me] ?? []).includes(d.id) ? 0 : (d.unlockCost ?? 0);
+      const unlock = (s.unlocked?.[me] ?? []).includes(d.id) ? 0 : numUnitStat(d, 'unlockCost');
       return canFund({ ...price, gold: (price.gold ?? 0) + unlock });
     })
   );
@@ -1019,7 +1021,7 @@ function escapeRoutes(
 ): number {
   if (move <= 0) return 1;
   const def = typeId ? utype(s, typeId) : null;
-  const waterUnit = def?.domain === 'water';
+  const waterUnit = isNaval(def);
   const walker = def ? crossesWater(def) : false;
   let open = 0;
   for (const [dx, dy] of DIRS) {
@@ -1168,7 +1170,7 @@ function scoreAttack(s: GameState, attacker: Unit, target: Unit, all: Fields): n
 
   // 桥走自己那本账：它既不算击杀，也不吃"击杀 = 120"那一套（见 scoreBridgeAttack）
   if (ineffectiveBasicHit(s, selfDef, attacker, preview)) return -999;
-  if (targetDef.bridges) return scoreBridgeAttack(s, attacker, target, all);
+  if (isBridgeDef(targetDef)) return scoreBridgeAttack(s, attacker, target, all);
 
   const kill = preview.toDefender >= target.hp;
   let score = kill ? 120 + targetDef.cost * 0.12 : (preview.toDefender / targetDef.maxHp) * 60;
@@ -1256,7 +1258,7 @@ function scoreAttack(s: GameState, attacker: Unit, target: Unit, all: Fields): n
     const support = unitsOf(s, attacker.owner).filter(
       (f) => f.id !== attacker.id
         && utype(s, f.type).category === 'combat'
-        && utype(s, f.type).domain !== 'water'
+        && !isNaval(utype(s, f.type))
         && distance({ x: target.x, y: target.y }, f) <= 2,
     ).length;
     score += Math.min(3, support) * 7 * w.rush;
@@ -1527,7 +1529,7 @@ function frontLineRef(
   const ds: number[] = [];
   for (const u of unitsOf(s, owner)) {
     const def = utype(s, u.type);
-    if (def.category !== 'combat' || def.domain === 'water') continue;
+    if (def.category !== 'combat' || isNaval(def)) continue;
     const d = advanceDistance(s, owner, u.x, u.y, fields, focusCityId);
     if (Number.isFinite(d)) ds.push(d);
   }
@@ -1765,7 +1767,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
   }
   for (const u of unitsOf(s, owner)) {
     const def = utype(s, u.type);
-    if (boardIdOf(u) !== EARTH || def.category === 'building' || def.domain === 'water' ||
+    if (boardIdOf(u) !== EARTH || def.category === 'building' || isNaval(def) ||
         unitLayer(s, u) !== 'ground' || crossesWater(def)) continue;
     const i = u.y * boardOf(s, EARTH).w + u.x;
     if (seen.has(i)) continue;
@@ -1807,7 +1809,7 @@ function canReachEnemyByLand(s: GameState, owner: PlayerId): boolean {
  * 离自己人越近越优先（工程队不想跑半个地图）。
  */
 function bestBridgeSite(s: GameState, owner: PlayerId, wade: Map<string, number[]>): { x: number; y: number } | null {
-  const mine = unitsOf(s, owner).filter((u) => utype(s, u.type).domain !== 'water');
+  const mine = unitsOf(s, owner).filter((u) => !isNaval(utype(s, u.type)));
 
   let best: { x: number; y: number } | null = null;
   let bestScore = -Infinity;
@@ -2107,7 +2109,7 @@ function tileDefenseValue(def: UnitTypeDef, terrain: Terrain): number {
  */
 function holdScore(s: GameState, unit: Unit, all: Fields, traits: AiTraits): number {
   const def = utype(s, unit.type);
-  if (def.category !== 'combat' || def.domain === 'water') return -Infinity;
+  if (def.category !== 'combat' || isNaval(def)) return -Infinity;
   if (all.commit) return -Infinity;
   const tile = tileAtOn(s, EARTH, unit.x, unit.y);
   if (!tile) return -Infinity;
@@ -2173,7 +2175,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
       - futureThreat.damage * 1.5 - (futureThreat.lethal ? 100 : 0);
   }
   const w = all.mood.drive;
-  const fields = airLayer(def) ? all.air : def.domain === 'water' ? all.water : all.land;
+  const fields = airLayer(def) ? all.air : isNaval(def) ? all.water : all.land;
   /*
    * 这一路该朝哪座城走：主攻方向，还是自己那一翼的佯攻方向。
    *
@@ -2209,13 +2211,13 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   const aheadOfLine =
     !all.commit &&
     def.category === 'combat' &&
-    def.domain !== 'water' &&
+    !isNaval(def) &&
     // 空中的距离是"每格一步"，和地面的战线长度不是一个量纲：
     // 拿它去比 lineRef，飞机几乎永远算"在战线前面"，推进分反而被砍到 15%。
     !airLayer(def) &&
     // 英雄和攻城器不吃这条：它们本来就是"单点突破"的工具，跟着队形走反而不会打仗。
     // 实测英雄档从 15 胜 1 负掉到 11 胜 5 负，就是被这条拦住的原因。
-    def.hero !== true &&
+    !hasFlag(def, 'hero') &&
     !(def.abilities ?? []).includes('siege-master') &&
     Number.isFinite(all.lineRef) &&
     before < all.lineRef;
@@ -2364,7 +2366,7 @@ function tacticalMoveScore(s: GameState, unit: Unit, x: number, y: number, all: 
   // 焦点城常常在内陆，水路距离算不出来（Infinity），于是船的 progress 恒为 0——
   // 实测 4 局里 9 条船只走了 33 步，基本在自家港口附近晃。换成"临水敌城"之后
   // 船才有方向感，封港也才可能发生（之前 34,854 次走位评估里只有 15 次能封到）。
-  if (def.domain === 'water' && def.category === 'combat') {
+  if (isNaval(def) && def.category === 'combat') {
     const portNow = nearestEnemyPort(s, unit, unit.owner);
     const portNext = nearestEnemyPort(s, moved, unit.owner);
     if (Number.isFinite(portNow) && Number.isFinite(portNext)) {
@@ -2433,7 +2435,7 @@ function scoreMoveInner(
 
   // 水军要按"水路的距离"算，否则它的起点在图上是无穷远，永远算不出方向
   // 飞机按空中的图算（地形不存在），水军按水路，其余按旱路
-  const fields = airLayer(def) ? all.air : def.domain === 'water' ? all.water : all.land;
+  const fields = airLayer(def) ? all.air : isNaval(def) ? all.water : all.land;
 
   // 经济单位：哪儿赚得多去哪儿
   if (def.incomeByTerrain || typeof def.income === 'number') {
@@ -2454,7 +2456,7 @@ function scoreMoveInner(
 
   if (def.category === 'builder') {
     // 周围有合适的水面不等于需要过河。陆路畅通时仍可就地施工，不跨图追逐备选渡口。
-    const site = def.builds?.some((id) => s.unitTypes[id]?.bridges) ? all.bridgeSite : null;
+    const site = def.builds?.some((id) => isBridgeDef(s.unitTypes[id])) ? all.bridgeSite : null;
     let score: number;
     if (site) {
       // 没有靠近渡口的走法就等友军让位，不因回城分数离开桥头。
@@ -2653,7 +2655,7 @@ function scoreMoveInner(
   // 两条坡度：往最近的敌方经济/工程单位靠（那是它整局的现金流），
   // 以及打完能站到对方够不着的地方——换血不划算，白打才划算。
   // 只给"方向"，不给"必须打"：能不能打由 scoreAttack 那一条决定。
-  if (all.mood.driveRaw.harass > 0.12 && def.category === 'combat' && def.domain !== 'water') {
+  if (all.mood.driveRaw.harass > 0.12 && def.category === 'combat' && !isNaval(def)) {
     let prey: Unit | null = null;
     let pd = Infinity;
     for (const e of enemyUnitsOf(s, unit.owner)) {
@@ -2679,7 +2681,7 @@ function scoreMoveInner(
   //
   // 放弃的那座不往里填人（守城的加分在下面也把它排除了），已经在附近的人
   // 往回走——兵可以丢，但不能丢在一个已经决定不要的地方。
-  if (all.mood.driveRaw.boom > 0.12 && def.category === 'combat' && def.domain !== 'water') {
+  if (all.mood.driveRaw.boom > 0.12 && def.category === 'combat' && !isNaval(def)) {
     const keep = citiesOf(s, unit.owner).filter(
       (c) => !c.ruined && c.id !== all.mood.abandonedCityId,
     );
@@ -2707,7 +2709,7 @@ function scoreMoveInner(
   // 城里有驻军且周边一圈没有敌人时才能修复。城墙护甲独立计算。
   // 只守"正在出事"的那一座（见 pickGuardCity），而且守军有上限：城里蹲四个人
   // 等于把野战兵力锁死，攻方换到别处去打就赢了。城墙掉过血守两个，满血只守一个。
-  if (all.guardCityId && def.category === 'combat' && def.domain !== 'water' && unitLayer(s, unit) === 'ground') {
+  if (all.guardCityId && def.category === 'combat' && !isNaval(def) && unitLayer(s, unit) === 'ground') {
     const gc = cityById(s, all.guardCityId);
     if (gc) {
       const mates = cityGarrison(s, gc).filter(a => a.id !== unit.id).length;
@@ -2728,7 +2730,7 @@ function scoreMoveInner(
  * 不需要"绕后"这套逻辑。
  */
 function isRaider(def: UnitTypeDef): boolean {
-  return def.category === 'combat' && def.domain !== 'water' && def.move >= 4 && def.range <= 3;
+  return def.category === 'combat' && !isNaval(def) && def.move >= 4 && def.range <= 3;
 }
 
 /* ---------------- 编队模板 ---------------- */
@@ -2788,7 +2790,7 @@ export function rosterRoleOf(def: UnitTypeDef): RosterRole {
   const ab = def.abilities ?? [];
   // 英雄不算攻城器：九头蛇带 siege-master 是因为它砸墙也疼，
   // 但它进编制是去当主力的，编制里不给它记"攻城"这一档。
-  if (!def.hero && ab.includes('siege-master')) return 'siege';
+  if (!hasFlag(def, 'hero') && ab.includes('siege-master')) return 'siege';
   // 能打的支援兵（天使 42 攻、矮人王 34 攻）算前排：它们本职是站在线上，
   // 光环只是顺带。自己打不动的（牧师、巫医、召唤师）才算支援。
   const brawler = (def.atk ?? 0) >= 20 || (magicAtkOfDef(def)) >= 16;
@@ -2815,7 +2817,7 @@ export function rosterOf(s: GameState, owner: PlayerId): RosterShare {
   let total = 0;
   for (const u of unitsOf(s, owner)) {
     const def = s.unitTypes[u.type];
-    if (!def || def.category !== 'combat' || def.domain === 'water') continue;
+    if (!def || def.category !== 'combat' || isNaval(def)) continue;
     if (def.summonedOnly) continue;
     counts[rosterRoleOf(def)] += 1;
     total += 1;
@@ -2889,7 +2891,7 @@ function buildSpots(
   if (!def) return out;
   // 桥要多往外找两格：工程队站在岸上够不到三格宽的河心，
   // 只能顺着已经铺好的桥面把下一段递出去（规则里的 bridgeChainOk 允许 +2）。
-  const reach = def.bridges ? CONFIG.buildRange + 2 : CONFIG.buildRange;
+  const reach = isBridgeDef(def) ? CONFIG.buildRange + 2 : CONFIG.buildRange;
   for (let dy = -reach; dy <= reach; dy++) {
     for (let dx = -reach; dx <= reach; dx++) {
       if (dx === 0 && dy === 0) continue;
@@ -3411,7 +3413,7 @@ function rawBuildScore(
    * 31 座建筑的局（id=54），产能全在盖房子，前线一个兵没有。
    * 这一层是**总闸**，不是替代上面那些细分上限。
    */
-  if (!def.bridges) {
+  if (!isBridgeDef(def)) {
     const cities = Math.max(1, citiesOf(s, unit.owner).length);
     const built = unitsOf(s, unit.owner).filter(
       (u) => utype(s, u.type).category === 'building',
@@ -3426,7 +3428,7 @@ function rawBuildScore(
   /*
    * 装甲基建（电站 / 装配坞）**必须在这里就分出去**。
    *
-   * 它们不 autoAttack、不产兵、不产钱、不是桥，于是会掉进下面"工事/塔"那条线，
+   * 它们不反应射击、不产兵、不产钱、不是桥，于是会掉进下面"工事/塔"那条线，
    * 而那条线要求"离敌人 7 格内"——老家后院的电站永远拿不到分，直接 -999。
    * 结果是：AI 一台素体都造不出来的死结（没电 → 素体全断电 → 采购被挡 →
    * 更不会盖电站）。这一条是打这个死结的唯一位置：早于所有 -999。
@@ -3440,7 +3442,7 @@ function rawBuildScore(
   }
 
   // 桥：跨得过去、对岸通向敌方城市才值得架
-  if (def.bridges) {
+  if (isBridgeDef(def)) {
     const gap = bridgeGap(s, spot.x, spot.y, land);
     if (!gap) return -999;
 
@@ -3454,7 +3456,7 @@ function rawBuildScore(
     // 保证这三格是一条线铺过去的，不是沿河一排戳出来的。
     let near = bridgePositions(s, boardIdOf(unit)).filter((p) => p.bridge.source !== 'unit' && distance(p, spot) <= 7).length;
     for (const b of unitsOf(s, unit.owner)) {
-      if (!utype(s, b.type).bridges) continue;
+      if (!isBridgeDef(utype(s, b.type))) continue;
       if (distance(b, spot) > 7) continue;
       near += 1;
     }
@@ -3573,13 +3575,13 @@ function rawBuildScore(
   /*
    * 载具建筑（火箭发射井）：AI 不会装人、不会加注、也不会发射。
    *
-   * 它没有 autoAttack、不产兵、不生钱，落到下面"纯防御工事"那条线会被当成
+   * 它没有反应射击、不产兵、不生钱，落到下面"纯防御工事"那条线会被当成
    * 一堵墙——敌人压过来时花 420 金买一块永远飞不起来的场地。这是**护栏**，
    * 不是 AI 玩法：等 AI 那条线（别人负责）真的会登月了再放开。
    */
-  if (def.carry?.hold && !def.autoAttack && !isProducer(def)) return -999;
+  if (hasHold(def) && !hasFlag(def, 'reactionShot') && !isProducer(def)) return -999;
 
-  if (def.autoAttack) {
+  if (hasFlag(def, 'reactionShot')) {
     // 军事建筑：离敌人越近越有用，但不能贴在敌方主力脸上
     //
     // 数量要设上限：塔是钉在地上的防御，AI 很容易把钱全拿去砌塔，
@@ -3603,10 +3605,10 @@ function rawBuildScore(
   // 以前这类单位落到最后的 return 10，等于"永远排最后"：五个时代的城墙
   // 招募数全是 0，加了跟没加一样。现在的规则是"挨打才砌墙"，而且总量有上限，
   // 免得两边对着垒墙、把对局拖回那个谁也推不动的拉锯。
-  if (!def.autoAttack && !isProducer(def) && !def.incomeByTerrain && !def.bridges) {
+  if (!hasFlag(def, 'reactionShot') && !isProducer(def) && !def.incomeByTerrain && !isBridgeDef(def)) {
     const mine = unitsOf(s, unit.owner).filter((u) => {
       const ud = utype(s, u.type);
-      return ud.category === 'building' && !ud.autoAttack && !isProducer(ud) && !ud.incomeByTerrain;
+      return ud.category === 'building' && !hasFlag(ud, 'reactionShot') && !isProducer(ud) && !ud.incomeByTerrain;
     }).length;
     if (mine >= Math.max(2, citiesOf(s, unit.owner).length * 2)) return -999;
     if (risky) return -999;
@@ -3640,7 +3642,7 @@ function scoreBuild(
   spot: { x: number; y: number; terrain: Terrain },
   all: Fields,
 ): number {
-  if (s.unitTypes[buildId]?.bridges &&
+  if (isBridgeDef(s.unitTypes[buildId]) &&
       shouldCutCrossing(s, unit.owner, boardIdOf(unit), spot, all.needBridge ? all.bridgeSite : null)) return -999;
   const raw = rawBuildScore(
     s, unit, buildId, spot, all.land, all.mood, all.sea, all.era,
@@ -3657,9 +3659,9 @@ function scoreBuild(
   // 移动那边有个 42 分的常量（needBridge 时给），而桥的原始分只有三十几，
   // 于是工程队走到桥头就开始原地打转：每回合都能挪一格"离桥头一样近"的地方，
   // 分数比真的把桥架上去高。实测里两只工程队在河岸上转了八十回合，一座桥没架。
-  if (all.needBridge && s.unitTypes[buildId]?.bridges) return raw + 24;
+  if (all.needBridge && isBridgeDef(s.unitTypes[buildId])) return raw + 24;
 
-  if (all.needBridge && canBridge && !s.unitTypes[buildId]?.bridges) {
+  if (all.needBridge && canBridge && !isBridgeDef(s.unitTypes[buildId])) {
     /*
      * 过河阶段压别的建造，但不能一刀切：军营是"过了河立刻用得上"的东西，
      * 压满 45 分等于整条河岸一个产兵点都没有，兵只能从老家一趟趟往前线跑。
@@ -3939,7 +3941,7 @@ function unitCandidates(
 
   // ── 海军：装卸 ──
   // 只对运输船生成；别的船走上面的开火/走位就够了
-  if (def.domain === 'water' && hasHold(def) && !tasks?.handlesCarrier(def.id)) {
+  if (isNaval(def) && hasHold(def) && !tasks?.handlesCarrier(def.id)) {
     out.push(...navalTransferCandidates(s, unit, all));
   }
 
@@ -4024,7 +4026,7 @@ function navalTransferCandidates(s: GameState, unit: Unit, all: Fields): Candida
     for (const u of unitsOf(s, me)) {
       if (u.id === unit.id || u.acted) continue;
       const d = utype(s, u.type);
-      if (d.domain === 'water' || d.category === 'building') continue;
+      if (isNaval(d) || d.category === 'building') continue;
       if (distance(unit, u) !== 1) continue;
       if (enemySideScore(s, me, u.x, u.y) > 0) continue;
       const landAdv = advanceDistance(s, me, u.x, u.y, all.land, all.focusCityId, true);
@@ -4265,7 +4267,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
             !r.revived &&
             !!view.unitTypes[r.type] &&
             // 英雄不能被招魂：别让 AI 反复点一个注定被规则拒掉的技能
-            view.unitTypes[r.type]!.hero !== true,
+            !hasFlag(view.unitTypes[r.type], 'hero'),
         );
         if (mine.length === 0) break;
         let best = 0;
@@ -4325,7 +4327,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
         if (!foes.some((f) => distance(f, u) <= 8)) break;
         const kin = unitsOf(view, u.owner).filter((a) => a.type === u.type && a.hp > 0);
         if (kin.length < 2) break;
-        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (def.mergeInto ?? ''));
+        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (fuseSpecOf(def)?.into ?? ''));
         if (bossAlive) break;
         score = hpRatio < 0.5 ? 38 : 24 + kin.length * 3;
         break;
@@ -4778,17 +4780,17 @@ function buildPlan(
 
   // 没有英雄时，把"最便宜的那个能用的英雄"当成攒钱目标。
   // 注意 unlockCost 要一起算进去——只算造价会让 AI 到店门口发现差一笔解锁费。
-  const heroOwned = my.some((u) => utype(s, u.type).hero);
+  const heroOwned = my.some((u) => hasFlag(utype(s, u.type), 'hero'));
   const maxEra = myCities.reduce((m, c) => Math.max(m, c.era), 1);
   const heroDef = heroOwned
     ? null
     : Object.values(s.unitTypes)
-        .filter((d) => d.hero && d.category === 'combat' && d.era <= maxEra && myCities.some(c =>
+        .filter((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= maxEra && myCities.some(c =>
           !c.ruined && c.id!==mood.abandonedCityId && c.era>=d.era && c.era<=d.era+1))
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
   const heroCost = heroDef
     ? recruitCost(s, me, heroDef) +
-      ((s.unlocked?.[me] ?? []).includes(heroDef.id) ? 0 : (heroDef.unlockCost ?? 0))
+      ((s.unlocked?.[me] ?? []).includes(heroDef.id) ? 0 : numUnitStat(heroDef, 'unlockCost'))
     : 0;
 
   const eraCosts = myCities
@@ -5542,7 +5544,7 @@ function recruitCandidate(
   // 但也不能全远程——远程没有肉盾顶着，被贴脸一样崩。所以两头都留阈值：
   // 远程不到七成就优先补远程，超过七成就反过来补近战。
   const landCombat = myUnits.filter(
-    (u) => utype(s, u.type).category === 'combat' && utype(s, u.type).domain !== 'water',
+    (u) => utype(s, u.type).category === 'combat' && !isNaval(utype(s, u.type)),
   );
   // 这里数的是"真远程"：射程 3 以上。射程 2 是长兵器（戟兵、长枪兵那一档），
   // 它能隔一格戳人，但顶不住远程对射——上一版按 range>=2 算，戟兵改了射程之后
@@ -5610,7 +5612,7 @@ function recruitCandidate(
       deny('无合适的前线任务', d.id);
       continue;
     }
-    if (!bid && d.domain === 'water' && wet < WATER_MIN_SHARE) {
+    if (!bid && isNaval(d) && wet < WATER_MIN_SHARE) {
       deny('水域太少', d.id);
       continue;
     }
@@ -5628,7 +5630,7 @@ function recruitCandidate(
     if (plan.savingFor && !plan.urgent && !order && !(ordered && plan.savingFor === 'era')) {
       // 目标本身就是它（攒英雄）：到店就买，别被自己的冻结额度挡住
       const isTarget =
-        (plan.savingFor === 'hero' && d.hero) ||
+        (plan.savingFor === 'hero' && hasFlag(d, 'hero')) ||
         (plan.savingFor === 'unit' && plan.targetUnitId === d.id);
       // 回本 ≤8 回合的经济单位不冻结：它是"以后每回合多几金"，停了等于
       // 把攒钱速度砍掉一半。工匠（现在一个都没有时）同理，第一座磨坊/粮仓
@@ -5683,7 +5685,7 @@ function recruitCandidate(
         );
         if (plan.urgent) score += 15;
       }
-      if (d.domain === 'water') {
+      if (isNaval(d)) {
         /*
          * 减分按"这片水有多需要海军"缩放，不再是一刀切的 -8 / -18。
          *
@@ -5734,7 +5736,7 @@ function recruitCandidate(
       }
 
       // 高级：兵种搭配（见上面 rangedShare 的说明）
-      if (aiLevelOf(s) !== 'basic' && d.domain !== 'water') {
+      if (aiLevelOf(s) !== 'basic' && !isNaval(d)) {
         // 以前这里是"远程 / 长兵器 / 近战"三档手调（远程不到七成 +9，
         // 长兵器 +1~3，近战 -4~7）。它解决过一个问题——射程改 2 之后戟兵
         // 既拿远程奖励又把远程占比撑虚，火枪兵采用率掉到 6.8%——但阈值是
@@ -5775,7 +5777,7 @@ function recruitCandidate(
       // 英雄：军中有一定规模、且买完还剩点余钱时才买。
       // 原来是"钱够就 +14"，等于第一座城一升级就把钱砸在英雄上，
       // 后面没钱出兵，英雄一个人守空城。英雄是"带兵打"的，不是"替兵打"的。
-      if (d.hero) {
+      if (hasFlag(d, 'hero')) {
         if (plan.savingFor === 'hero' && gold >= price + unlockFee) {
           // 计划已经为它攒了好几回合，到店就买。120 分足以压过任何兵种，
           // 但不至于让它在"钱还不够"的时候被选中（上面已经 continue 掉了）。
@@ -5982,7 +5984,7 @@ export function flankSplit(
     .filter((u) => {
       const d = utype(s, u.type);
       // 水军和空军有自己那套目标（临水港 / 直线过海），别混进陆军的翼
-      return d.domain !== 'water' && !airLayer(d);
+      return !isNaval(d) && !airLayer(d);
     })
     .map((u) => {
       const i = u.y * boardOf(s, EARTH).w + u.x;
@@ -6074,7 +6076,7 @@ function swapOutCandidate(
     if (rejected.has(aiActionKey({ type: 'DISBAND', unitId: u.id }))) return false;
     const d = utype(s, u.type);
     if (d.category !== 'combat') return false;
-    if (d.hero === true) return false;
+    if (hasFlag(d, 'hero')) return false;
     if (u.summoned) return false;
     if (hasHold(d)) return false;
     if ((u.cargo?.length ?? 0) > 0) return false;
@@ -6324,7 +6326,7 @@ export function planOrders(s: GameState, player: PlayerId = s.current): string[]
     // 只扣兵价的话，投影里的余额会比真局面多出那笔解锁费，
     // 后面几格排进去的兵到执行时其实买不起。
     payRes(proj.players[player], recruitPriceOf(proj, player, def).total);
-    if (def.hero === true) {
+    if (hasFlag(def, 'hero')) {
       const paid = (proj.unlocked ??= {});
       const mine = (paid[player] ??= []);
       if (!mine.includes(def.id)) mine.push(def.id);

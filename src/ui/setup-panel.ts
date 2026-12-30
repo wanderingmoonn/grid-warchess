@@ -831,7 +831,6 @@ export function openSetupPanel(
     const checkSelection = (cleared: ReadonlySet<string>): boolean => {
       const hit = nodeOfLevel(CHAPTERS, config.level?.id);
       if (!hit) return true;
-      if (!cleared.has(hit.node.id)) config.levelChallenges = undefined;
       if (nodeState(hit.chapter, hit.node, cleared) !== 'locked') return true;
       selectLevel(null);
       lastNodeClick = { id: '', at: 0 };
@@ -1366,8 +1365,8 @@ export function openSetupPanel(
         cultivation: { label: '大型主题', tone: 'theme' },
         'space-age': { label: '大型主题', tone: 'theme' },
         'city-works': { label: '测试内容', tone: 'hard' },
-        'armor-era7': { label: '测试内容', tone: 'hard' },
-        'armor-era8': { label: '测试内容', tone: 'hard' },
+        'armor-era7': { label: '进阶时代', tone: 'theme' },
+        'armor-era8': { label: '进阶时代', tone: 'theme' },
         'night-raid': { label: '进阶挑战', tone: 'hard' },
         blackout: { label: '进阶挑战', tone: 'hard' },
         'dark-turmoil': { label: '进阶异变', tone: 'hard' },
@@ -2761,20 +2760,7 @@ export function openSetupPanel(
         const lvChallenges = resolveLevelChallenges(lv);
         if (lvChallenges.length === 0) return '';
         const lvKey = progressKeyOfLevel(lv.id);
-        const lvCleared = Boolean(progress[lvKey]?.cleared);
-        if (!lvCleared) {
-          return `
-            <section class="field level-hard-box is-locked" data-hard-mode="locked">
-              <div class="level-hard-head">
-                <div class="level-hard-title">
-                  <span class="level-hard-stars" aria-hidden="true">☆☆☆</span>
-                  <b>困难模式</b>
-                  <span class="level-hard-pill">通关本关后解锁</span>
-                </div>
-              </div>
-              <div class="field-hint">首次通关后再次进入，可自由勾选 3 项困难通关要求；每达成 1 项点亮 1 颗星（共 ${lvChallenges.length} ★）。</div>
-            </section>`;
-        }
+        /* 困难模式不再要求先通关普通模式：没通关也能直接勾选挑战开打 */
         const earned = earnedStarsOf(progress, lvKey, lv.musou ? lvChallenges : undefined);
         const gradeOfEarned = new Map(
           starGradesOf(progress, lvKey, lv.musou ? lvChallenges : undefined).map((g, i) => [i, g] as const),
@@ -2876,7 +2862,7 @@ export function openSetupPanel(
                 ? `<section class="field">
               <div class="field-label">无双 · 常规进攻共 ${defense.total} 波${defense.bonus ? ' · 满级加一波' : ''}</div>
               <div class="level-goal-lines">
-                <div class="is-mine"><b>胜利</b>守住${esc(defense.city)}，在末波${esc(defense.objective)}。</div>
+                <div class="is-mine"><b>胜利</b>${esc(defense.victory)}。</div>
                 <div><b>失败</b>${defense.defeat}。</div>
                 ${!preview && config.level?.musou?.evolution !== 'legacy' ? '<div><b>进化</b>选中守军可查看进化树。进化不占行动，每次分叉只能选一条路线。</div>' : ''}
                 ${defense.bonus ? `<div><b>加波</b>首名守军进化到满级，立刻追加 ${defense.bonus} 名新募民兵，每局一次。主动点杀新募民兵可继续攻击。</div>` : ''}
@@ -3598,21 +3584,17 @@ export function openSetupPanel(
         return;
       }
 
-      // 困难模式：勾选/取消单项挑战（仅已通关关卡生效）
+      // 困难模式：勾选/取消单项挑战（不要求先通关普通模式）
       const chalBtn = target.closest<HTMLElement>('[data-challenge-id]');
       if (chalBtn?.dataset.challengeId && config.level) {
-        const lvKey = progressKeyOfLevel(config.level.id);
-        const curProg = readProgress(localStorage);
-        if (curProg[lvKey]?.cleared) {
-          const all = resolveLevelChallenges(config.level);
-          const id = chalBtn.dataset.challengeId;
-          const set = new Set(config.levelChallenges ?? []);
-          if (set.has(id)) set.delete(id);
-          else set.add(id);
-          const next = all.map((c) => c.id).filter((cid) => set.has(cid));
-          config.levelChallenges = next.length > 0 ? next : undefined;
-          paint();
-        }
+        const all = resolveLevelChallenges(config.level);
+        const id = chalBtn.dataset.challengeId;
+        const set = new Set(config.levelChallenges ?? []);
+        if (set.has(id)) set.delete(id);
+        else set.add(id);
+        const next = all.map((c) => c.id).filter((cid) => set.has(cid));
+        config.levelChallenges = next.length > 0 ? next : undefined;
+        paint();
         return;
       }
 

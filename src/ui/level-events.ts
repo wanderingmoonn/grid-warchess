@@ -336,11 +336,11 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
    * 分成两个下拉的话，"把一个条件换成组"就没有入口了——而这正是写组合条件
    * 的第一步（先换成「全部满足」，再往里加条件）。
    */
-  const whenKindSelect = (key: string, current: string): string =>
+  const whenKindSelect = (key: string, current: string, rounds = false): string =>
     `<select class="level-mini-select" data-when-kind="${key}">
        <optgroup label="单个条件">${Object.entries(WHEN_KIND_NAME)
          .filter(([k]) => (k !== 'musouPeak' || level.musou || k === current) && (k !== 'challenge' || k === current))
-         .map(([k, n]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${esc(n)}</option>`)
+         .map(([k, n]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${rounds && k === 'turn' ? '第 N 轮' : esc(n)}</option>`)
          .join('')}</optgroup>
        <optgroup label="改成组合">${Object.entries(WHEN_GROUP_NAME)
          .map(([k, n]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${esc(n)}</option>`)
@@ -349,7 +349,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
 
   /** 叶子条件的那一行。`key` 是 `事件序号:路径` */
   function whenLeafRow(node: LevelWhenLeaf, key: string, depth: number, canDelete: boolean): string {
-    const kindSel = whenKindSelect(key, node.kind);
+    const kindSel = whenKindSelect(key, node.kind, node.kind === 'turn' && node.clock === 'round');
     const del = `<button class="btn btn-sm when-del" data-when-del="${key}" ${
       canDelete ? '' : 'disabled title="条件至少要有一条"'
     }>×</button>`;
@@ -369,7 +369,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
         .join('')}</select>`;
       return `<div class="when-row" style="--d:${depth}"><span class="when-row-arg">${kindSel} ${opSel}
           <input type="number" min="1" max="999" class="level-mini-num" data-when-at="${key}" value="${node.at}">
-          <span class="field-hint">（${seatCount} 家局 ≈ 第 ${rounds} 轮）</span></span>${del}</div>`;
+          <span class="field-hint">${node.clock === 'round' ? '轮' : `（${seatCount} 家局 ≈ 第 ${rounds} 轮）`}</span></span>${del}</div>`;
     }
     if (node.kind === 'unitDied') {
       return `<div class="when-row" style="--d:${depth}"><span class="when-row-arg">${kindSel}
@@ -749,7 +749,9 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
           withAt.length > 0
             ? withAt
                 .map((x) =>
-                  row(x, `第 ${x.at ?? 0} 次`, `约第 ${Math.ceil((x.at ?? 0) / Math.max(1, seatCount))} 轮`),
+                  'kind' in x.ev.when && x.ev.when.kind === 'turn' && x.ev.when.clock === 'round'
+                    ? row(x, `第 ${x.at} 轮`, '按轮计时')
+                    : row(x, `第 ${x.at ?? 0} 次`, `约第 ${Math.ceil((x.at ?? 0) / Math.max(1, seatCount))} 轮`),
                 )
                 .join('')
             : '<div class="editor-empty">还没有按时机触发的事件。</div>'

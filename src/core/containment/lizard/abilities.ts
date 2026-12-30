@@ -4,7 +4,7 @@
 import type { AbilityDef } from '../../abilities.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';
 import { isDebuffStatus } from '../../statuses.ts';
-import { LIZARD_ADAPT, LIZARD } from './data.ts';
+import { LIZARD_ADAPT } from './data.ts';
 import { adaptOf, ADAPT_KEY, onOwnAttackNoKill } from './adapt.ts';
 import {
   LIZARD_COUNTER_DEBUFF,
@@ -41,7 +41,7 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
         {
           stage: STRIKE_STAGE.afterDamage,
           apply: (c) => {
-            if (!c.self || c.self.type !== LIZARD) return;
+            if (!c.self || !c.state.unitTypes[c.self.type]?.abilities?.includes(LIZARD_ADAPT)) return;
             let armor = 0;
             try {
               armor = c.api.effectiveStats(c.state, c.target).armor ?? 0;
@@ -53,7 +53,7 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
               c.self.custom = { ...(c.self.custom ?? {}), [ADAPT_KEY]: a };
             }
             if (c.target && c.target.hp > 0) {
-              onOwnAttackNoKill(c.self, c.target.hp, c.state?.seatTurn?.[c.self.owner] ?? 0);
+              onOwnAttackNoKill(c.state, c.self, c.target.hp, c.state?.seatTurn?.[c.self.owner] ?? 0);
             }
           },
         },
@@ -63,20 +63,20 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
        * 没长出来就长出「负面状态抗性」（深度 1），长出来了就深度翻倍（封顶 10000）。
        */
       onStatusApplied: (c) => {
-        if (c.target.type !== LIZARD) return;
+        if (!c.state.unitTypes[c.target.type]?.abilities?.includes(LIZARD_ADAPT)) return;
         if (!isDebuffStatus(c.status)) return;
         if (counterDepthOf(c.target, LIZARD_COUNTER_DEBUFF) > 0) bumpCounter(c.target, LIZARD_COUNTER_DEBUFF);
         else grantCounter(c.target, LIZARD_COUNTER_DEBUFF);
       },
       /* 强制位移真的发生了 → 没长出来就长出「空间抗性」，长出来了就翻倍 */
       onDisplaced: (c) => {
-        if (c.target.type !== LIZARD) return;
+        if (!c.state.unitTypes[c.target.type]?.abilities?.includes(LIZARD_ADAPT)) return;
         if (counterDepthOf(c.target, LIZARD_COUNTER_DISPLACE) > 0) bumpCounter(c.target, LIZARD_COUNTER_DISPLACE);
         else grantCounter(c.target, LIZARD_COUNTER_DISPLACE);
       },
       /* 心智扭曲真的生效了（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营）→ 没长出来就长出「心灵坚壁」，长出来了就翻倍 */
       onMindApplied: (c) => {
-        if (c.target.type !== LIZARD) return;
+        if (!c.state.unitTypes[c.target.type]?.abilities?.includes(LIZARD_ADAPT)) return;
         if (counterDepthOf(c.target, LIZARD_COUNTER_MIND) > 0) bumpCounter(c.target, LIZARD_COUNTER_MIND);
         else grantCounter(c.target, LIZARD_COUNTER_MIND);
       },

@@ -22,6 +22,7 @@
  */
 
 import { AI_MAX_STEPS, aiDebugPlan, aiNextAction as newAi } from '../src/core/ai.ts';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { applyAction, citiesOf, recruitCost } from '../src/core/rules.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId, UnitTypeDef } from '../src/core/types.ts';
@@ -139,7 +140,7 @@ for (let g = 0; g < GAMES; g++) {
       if (a.type === 'RECRUIT') {
         budget.recruited += 1;
         rec += 1;
-        if ((s.unitTypes[a.unitType] as UnitTypeDef | undefined)?.hero === true) st.hero += 1;
+        if (hasFlag(s.unitTypes[a.unitType], 'hero')) st.hero += 1;
       }
       if (a.type === 'BUILD') built += 1;
       if (a.type === 'UPGRADE') {

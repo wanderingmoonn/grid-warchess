@@ -15,6 +15,7 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { isNaval } from './naval.ts';
 import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { isExpansionHidden } from './channel.ts';
 import { increaseCityMaxHp } from './city.ts';
@@ -197,6 +198,8 @@ export interface TrueDamageAddCtx {
    */
   utype: (state: GameState, id: string) => UnitTypeDef;
   hasAbility: (state: GameState, unit: Unit, id: string) => boolean;
+  /** 弹药上限：能力 `ammo` 钩子里的数；没有就是 0。和 hasAbility 一样递进来。 */
+  ammoOf: (state: GameState, unit: Unit) => number;
   /**
    * 罩在**出手方**身上的某条友军光环值（取最强的一条，不叠乘）。
    *
@@ -2247,7 +2250,7 @@ export const VETERAN_CITY_HEAL = 0.08;
 /**
  * 这一族兵算不算**陆地单位**。
  *
- * 「闪电战」（`blitz`）从 2026-11-10 起只对陆地生效：水军（`domain: 'water'`）
+ * 「闪电战」（`blitz`）从 2026-11-10 起只对陆地生效：水军（`isNaval`）
  * 与空军（空中层）各自有"跑得快"的表达方式，再叠 +2 会让最快的船/飞机
  * 直接甩开陆地——两条扩展各给一份速度，最后谁也不认账。
  *
@@ -2258,9 +2261,9 @@ export const VETERAN_CITY_HEAL = 0.08;
  */
 export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
-  if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
+  if (def.layer && def.layer !== 'ground') return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
-  return def.domain !== 'water';
+  return !isNaval(def);
 }
 
 const WAR_ECONOMY: Expansion = {

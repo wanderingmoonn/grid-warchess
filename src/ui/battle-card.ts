@@ -204,7 +204,8 @@ export interface BattleCardCampaignMeta {
   newlyCleared?: boolean;
   /** 本关累计星数（0~3）；教学或无星级关卡可为 null */
   stars: number | null;
-  commander: string;
+  /** 不指定发言人时，结语按旁白显示。 */
+  commander?: string;
   portraitSvg: string;
   epilogue: string;
 }
@@ -297,7 +298,9 @@ export function openBattleCard(
                   : ''
             }
           </div>
-          <p class="bc-epilogue"><b>${esc(celeb.commander)}：</b>“${esc(celeb.epilogue)}”</p>
+          <p class="bc-epilogue">${celeb.commander
+            ? `<b>${esc(celeb.commander)}：</b>“${esc(celeb.epilogue)}”`
+            : esc(celeb.epilogue)}</p>
         </div>
       </div>`
     : '';

@@ -23,7 +23,7 @@ import type { MoveCostCtx } from '../../ability-hooks.ts';
 import { STRIKE_STAGE } from '../../ability-hooks.ts';
 import { killGate } from '../common/info-depth.ts';
 import { recordStrikeOnSlender } from './targets.ts';
-import { SLENDER } from './data.ts';
+
 
 /** 步影随形：所有地形步耗一律 1（山/河/丘陵/海洋 的 99 也压成 1） */
 export function slenderStrideMoveCost(_c: MoveCostCtx): number | undefined {
@@ -79,7 +79,7 @@ export const SLENDER_ABILITIES: AbilityDef[] = [
         {
           stage: STRIKE_STAGE.afterDamage,
           apply: (c) => {
-            if (c.self.type !== SLENDER) return;
+            if (!c.state.unitTypes[c.self.type]?.abilities?.includes(SLENDER_ESCALATE)) return;
             if (!c.target || !c.target.id) return;
             // 只算“打中单位”（城市/建筑不算目标；打建筑是拆挡路，不叠倍率）
             recordStrikeOnSlender(c.self, c.target.id, c.damage);

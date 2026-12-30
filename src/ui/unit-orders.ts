@@ -5,11 +5,11 @@ import { gridLabel } from '../core/grid-label.ts';
 import { enterMemoScope, exitMemoScope } from '../core/memo.ts';
 import { xyOn } from '../core/query.ts';
 import {
-  attackableTargets, canAttack, canMove, canStrike, cityCaptureProblem, cityTiles,
-  distBetweenUnits, distToCity, isArmed, movePower, previewAttack, reachableTiles, rebuildProblem, sameTeam,
-  siegeTargets, unitInSightOf, visionOf,
+  canAimAtUnit, canAttack, canMove, canStrike, cityCaptureProblem, cityTiles,
+  distBetweenUnits, distToCity, isArmed, isAttackTarget, movePower, previewAttack, reachableTiles, rebuildProblem, sameTeam,
+  siegeTargets, visionOf,
 } from '../core/rules.ts';
-import type { BoardId, City, GameState, PlayerId, Unit } from '../core/types.ts';
+import type { BoardId, City, PlayerId, Unit } from '../core/types.ts';
 import { readyUnits } from './board-tactics.ts';
 
 export const groups = { all: '待命', targets: '有目标', relief: '可救城', held: '留守' } as const;
@@ -50,14 +50,15 @@ function contacts(view: PlayerView, u: Unit, byBoard = new Map<BoardId, Set<numb
   return found;
 }
 
-function targetsNow(s: GameState, me: PlayerId, all: Unit[]): Unit[] {
-  // 有兵器并不代表有目标。先排除距离过远的整组，最终仍走红框用的判定。
+function targetsNow(view: PlayerView, me: PlayerId, all: Unit[]): Unit[] {
+  const s = view.state, sight = view.confirmedTargets ?? 'cell';
+  // 轮巡只关心有无合法目标。先筛掉远处敌军，首个能亮红框的目标即可结束查询。
   const foes = s.units.filter(e => boardIdOf(e) === EARTH && e.hp > 0 && !sameTeam(s, me, e.owner));
   return all.filter(u => {
     if (boardIdOf(u) !== EARTH || !canAttack(u) || !isArmed(s, u)) return false;
-    if (siegeTargets(s, u).length) return true;
+    if (siegeTargets(s, u, sight).length) return true;
     const reach = approachRange(s, u, 0);
-    return foes.some(e => distBetweenUnits(s, u, e) <= reach) && attackableTargets(s, u).length > 0;
+    return foes.some(e => distBetweenUnits(s, u, e) <= reach && isAttackTarget(s, u, e, sight));
   });
 }
 
@@ -104,14 +105,14 @@ function possibleRelief(view: PlayerView, me: PlayerId, units: Unit[]): Relief[]
       };
       if (city.ruined && !rebuildProblem(s, u, city)) consider(5);
       if (armed && guns.length) {
-        const direct = guns.find(e => effective(u, e) && unitInSightOf(s, me, e));
+        const direct = guns.find(e => effective(u, e) && canAimAtUnit(s, me, e, view.confirmedTargets));
         if (direct) consider(4, undefined, direct);
         else if (speed > 0 && guns.some(e => distBetweenUnits(s, u, e) <= radius)) {
           for (const [i, cost] of moves()) {
             const cell = xyOn(s, EARTH, i);
             const moved = { ...u, ...cell, moved: true, moveSpent: (u.moveSpent ?? 0) + cost };
             const target = guns.find(e => effective(moved, e) &&
-              (!s.fog || unitInSightOf({ ...s, units: s.units.map(v => v.id === u.id ? moved : v) }, me, e)));
+              canAimAtUnit({ ...s, units: s.units.map(v => v.id === u.id ? moved : v) }, me, e));
             if (target) { consider(3, cell, target); break; }
           }
         }
@@ -151,7 +152,7 @@ function snapshot(view: PlayerView, me: PlayerId, ready: Unit[], marked: Readonl
     list(group: UnitGroup): Unit[] {
       if (group === 'all') return all;
       if (group === 'held') return held;
-      if (group === 'targets') return targets ??= memo(() => targetsNow(view.state, me, all));
+      if (group === 'targets') return targets ??= memo(() => targetsNow(view, me, all));
       return rescue ??= routes().map(r => r.unit);
     },
     detail(u: Unit) {

@@ -1204,7 +1204,7 @@ export function paintMortalImmortal(ctx: CanvasRenderingContext2D, opts: AngledU
   /*
    * ⚠️ **红尘仙也要云**（2026-12-14 作者：「红尘仙脚底下的黑云也没画」）。
    *
-   * 它是 `flight: false`（属性表对 8 级修士），但**作者要它有云**——
+   * 它**不飞行**（属性表对 8 级修士），但**作者要它有云**——
    * 因为"读过碑的修士"已经和仙帝是同一条路上的东西，
    * **它也该悬空**，只是不飞那么高。
    *

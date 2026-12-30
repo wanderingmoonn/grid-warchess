@@ -15,6 +15,7 @@
  */
 
 import { PLAYER_ORDER } from './types.ts';
+import { isNaval } from './naval.ts';
 import type { PlayerId, ResourceId, UnitTypeDef } from './types.ts';
 
 /** 主资源的 id。写死成常量，避免各处手打字符串。 */
@@ -173,7 +174,7 @@ export function missingLabel(p: PlayerResources, cost: ResourceCost): string {
 export function isBioUnit(def: UnitTypeDef): boolean {
   if (typeof def.bio === 'boolean') return def.bio;
   if (def.category === 'building') return false;
-  if (def.domain === 'water') return false;
+  if (isNaval(def)) return false;
   if (def.abilities?.includes('machine')) return false;
   return true;
 }

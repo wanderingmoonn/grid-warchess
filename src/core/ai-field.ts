@@ -1,5 +1,6 @@
 /** 战役的专门任务。只拿行动方视图，逐步重算，不写存档，也不替代出兵和移动的合法性检查。 */
 import type { Choice } from './ai-recovery.ts';
+import { isNaval } from './naval.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import type { PlayerView } from './fog.ts';
 import type { ActiveCity, ProduceSource, Unit, UnitTypeDef } from './types.ts';
@@ -60,7 +61,7 @@ function ramBid(ctx: FieldContext, d: UnitTypeDef, slots: Cell[]): Bid | undefin
   const ram = probe(s, d, slots[0]);
   const horizon = RAM_MARCH * movePower(s, ram) + 1;
   const guards = own.filter(u => !u.stranded && u.type !== d.id && s.unitTypes[u.type]?.atk > 0 &&
-    s.unitTypes[u.type]?.category === 'combat' && s.unitTypes[u.type]?.domain !== 'water' &&
+    s.unitTypes[u.type]?.category === 'combat' && !isNaval(s.unitTypes[u.type]) &&
     unitLayer(s, u) === 'ground');
   if (!guards.length) return;
   const home = s.cities.filter(c => c.owner === s.current && isActiveCity(c) && boardIdOf(c) === EARTH);

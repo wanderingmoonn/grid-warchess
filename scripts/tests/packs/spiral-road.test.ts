@@ -12,7 +12,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/spiral-road.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, unitHeightOf, isAirborne, visionOf, fireExternalEnter, terrainChangeVeto, changeTerrain } from '../../../src/core/rules.ts';
+import { applyAction, unitHeightOf, isAirborne, visionOf, fireExternalEnter, terrainChangeVeto, changeTerrain, airLayer } from '../../../src/core/rules.ts';
 import { turnDirection, minSquareCenter, connectedSpiralRoad } from '../../../src/core/containment/spiral-road/geometry.ts';
 import {
   SPIRAL_ROAD,
@@ -204,7 +204,7 @@ export function run() {
     const s = flat();
     for (let y = 0; y < 16; y++) { road(s, 4, y); road(s, 5, y); road(s, 6, y); road(s, 7, y); }
     // 找一个飞行兵种（放一个「飞」到 s.unitTypes 里）；没有就跳过——用陆军加飞行标记不现实
-    const flyerId = Object.keys(s.unitTypes).find((id) => (s.unitTypes[id].layer === 'air' || s.unitTypes[id].flight === true));
+    const flyerId = Object.keys(s.unitTypes).find((id) => airLayer(s.unitTypes[id]));
     if (!flyerId) return;
     const f = place2(s, 'A', flyerId, 6, 5);
     assert.equal(isAirborne(s, f), true, '确认它是飞行单位');

@@ -76,17 +76,21 @@ export function createRoomSession(deps: {
       // 2026-12-21 存档槽：当前槽挂着的房间（清单 warchess:slots:v1 的 current → room）优先；
       // 旧键 warchess:room-current 作为「同一标签页刷新」的老语义仍然认
       let code = '';
+      let watching = false;
       try {
         const meta = JSON.parse(localStorage.getItem('warchess:slots:v1') ?? 'null') as
-          { current?: number; room?: Record<string, { code?: string }> } | null;
+          { current?: number; room?: Record<string, { code?: string; spectator?: boolean }> } | null;
         const cur = typeof meta?.current === 'number' ? meta.current : 0;
-        code = meta?.room?.[String(cur)]?.code ?? '';
+        const active = meta?.room?.[String(cur)];
+        code = active?.code ?? '';
+        watching = active?.spectator === true;
       } catch {
         code = '';
       }
       if (!code) code = localStorage.getItem(ROOM_KEY) ?? '';
       if (!code) return false;
-      const seat = loadSeat(code);
+      const saved = loadSeat(code);
+      const seat = watching && !saved?.spectator ? { code, seat: 'A', token: '', spectator: true } : saved;
       if (!seat) return false;
       setRoom(seat);
       roomRequests.invalidate();

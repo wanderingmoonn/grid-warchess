@@ -25,6 +25,7 @@
  * 产出：docs/FANTASY-OVERLAP.md
  */
 import { writeFileSync } from 'node:fs';
+import { numUnitStat } from '../src/core/unit-stats.ts';
 
 import { abilityById } from '../src/core/ability-registry.ts';
 import { availableExpansions } from '../src/core/expansions.ts';
@@ -310,7 +311,8 @@ for (const g of GROUPS) {
   push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const r of sorted) {
     const d = r.d;
-    const unlock = d.unlockCost ? ` +解锁${d.unlockCost}` : '';
+    const uc = numUnitStat(d, 'unlockCost');
+    const unlock = uc ? ` +解锁${uc}` : '';
     push(
       `| ${d.name} | ${r.pack} | ${d.era} | ${d.cost}${unlock} | ${d.atk}/${magicAtkOfDef(d)} | ${d.maxHp} | ` +
         `${d.armor}/${magicResOfDef(d)} | ${d.move}/${d.range}/${d.vision} | ${d.burst ?? 1} | ${abText(d)} | ` +

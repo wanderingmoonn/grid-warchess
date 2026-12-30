@@ -71,7 +71,7 @@ import { LEGACY_MAGIC_FIELDS, LEGACY_UNIT_FIELDS, migrateMagicUnitTypes, rewrite
  * 2026-12-04 从死值 `4` 改成可增长的版本链：以前是
  * `if (state.version !== 4) 丢掉重开`，等于"发一次版老档全废"。
  */
-export const CURRENT_VERSION = 19;
+export const CURRENT_VERSION = 20;
 
 /**
  * 还认得的最低版本。比它老的直接拒绝（走"修不好"那条路：报错 + 备份原档）。
@@ -267,7 +267,106 @@ export const MIGRATIONS: readonly Migration[] = [
       return s;
     },
   },
+  {
+    from: 19,
+    what: '兵种机制能力化（2026-12-29~30）：老存档兵种表的 blocksVision / autoAttack / bridges / domain / hero 字段 → abilities 挂能力；carry 数据补 carry-hold / carry-deck；incomeByTerrain 补 terrain-income；produce 补 camp；adjacent/buildOn 补 placement；domain:water 补 naval-surface（水下另补 naval-underwater）；hero 补 hero；hatch 数据补 hatch；mergeInto 数据补 fuse；obstacle:true 补 obstacle；decays 数据补 decays；ammo 数据补 ammo',
+    run: (s) => {
+      migrateLegacyUnitMechanics(s);
+      return s;
+    },
+  },
 ];
+
+/**
+ * v20（2026-12-29 兵种机制能力化）：
+ *
+ * 老存档的 `unitTypes` 里存的是**当时那份兵种表**，那时候「挡视野」是
+ * `blocksVision: true` 字段、「反应射击」是 `autoAttack: true` 字段、
+ * 「货舱/甲板」是 `carry: {...}` 数据。现在规则层改成查**能力**
+ * （`blocks-vision` / `reaction-shot` / `carry-hold` / `carry-deck`），
+ * 不迁移的话旧存档的塔会变成"既不挡视野也不反应射击"、渡船变成没货舱。
+ *
+ * 这里把旧字段翻译成能力（幂等：已挂能力的不重复挂；旧字段删掉不留双份）。
+ * `carry` 数据保留（它是能力的数值参数，不是开关）。
+ */
+export function migrateLegacyUnitMechanics(s: GameState): void {
+  const types = s.unitTypes;
+  if (!types) return;
+  for (const def of Object.values(types)) {
+    if (!def) continue;
+    /* 2026-12-30（奇想对核心的污染清理）：unlockCost / splitInto 两个奇想字段搬进 traits（走 unitStats 沙盒）。
+     * 放在 continue 之前——只带 splitInto 的兵（slime-boss）不会被上面的「有机制 flag」筛掉。 */
+    {
+      const l2 = def as unknown as { unlockCost?: number; splitInto?: string; traits?: Record<string, unknown> };
+      if (l2.unlockCost !== undefined || l2.splitInto !== undefined) {
+        const traits = { ...(l2.traits ?? {}) };
+        if (l2.unlockCost !== undefined) traits['fantasy-core:unlockCost'] = l2.unlockCost;
+        if (l2.splitInto !== undefined) traits['fantasy-core:splitInto'] = l2.splitInto;
+        (def as unknown as { traits?: Record<string, unknown> }).traits = traits;
+        delete l2.unlockCost;
+        delete l2.splitInto;
+      }
+    }
+    const legacy = def as unknown as { flight?: boolean; layer?: string; blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string; hero?: boolean; hatch?: unknown; mergeInto?: unknown; obstacle?: boolean; decays?: unknown; ammo?: unknown };
+    /* 2026-12-30 飞行层能力化：`flight: true` / `layer: 'air'` → 能力 fly-over；删 flight 字段。
+     * `layer: 'underwater'`（潜艇）保留不动。 `layer: 'air'` 在 airLayer() 里仍兼容，但老档改成能力口径。 */
+    const hasFlight = legacy.flight === true || legacy.layer === 'air';
+    if (hasFlight) {
+      const abf = new Set(def.abilities ?? []);
+      abf.add('fly-over');
+      def.abilities = [...abf];
+      delete (def as unknown as { flight?: boolean }).flight;
+    }
+    if (legacy.layer === 'air') delete (def as unknown as { layer?: string }).layer;
+    const hasBlocks = legacy.blocksVision === true;
+    const hasAuto = legacy.autoAttack === true;
+    const hasCarryHold = !!legacy.carry?.hold;
+    const hasCarryDeck = !!legacy.carry?.deck;
+    const hasTerrainIncome = !!legacy.incomeByTerrain;
+    const hasProduce = legacy.produce !== undefined;
+    const hasPlacement = !!(legacy.adjacent || legacy.buildOn);
+    const hasBridge = legacy.bridges === true;
+    const hasWaterDomain = legacy.domain === 'water';
+    const hasHero = legacy.hero === true;
+    const hasHatch = !!legacy.hatch;
+    const hasFuse = !!legacy.mergeInto;
+    const hasObstacle = legacy.obstacle === true;
+    const hasDecays = !!legacy.decays;
+    const hasAmmo = typeof legacy.ammo === 'number';
+    if (!hasBlocks && !hasAuto && !hasCarryHold && !hasCarryDeck && !hasTerrainIncome && !hasProduce && !hasPlacement && !hasBridge && !hasWaterDomain && !hasHero && !hasHatch && !hasFuse && !hasObstacle && !hasDecays && !hasAmmo) continue;
+    const ab = new Set(def.abilities ?? []);
+    if (hasBlocks) ab.add('blocks-vision');
+    if (hasAuto) ab.add('reaction-shot');
+    if (hasCarryHold) ab.add('carry-hold');
+    if (hasCarryDeck) ab.add('carry-deck');
+    if (hasTerrainIncome) ab.add('terrain-income');
+    if (hasProduce) ab.add('camp');
+    if (hasPlacement) ab.add('placement');
+    if (hasBridge) ab.add('bridge');
+    if (hasHero) ab.add('hero');
+    if (hasHatch) ab.add('hatch');
+    if (hasFuse) ab.add('fuse');
+    if (hasObstacle) ab.add('obstacle');
+    if (hasDecays) ab.add('decays');
+    if (hasAmmo) ab.add('ammo');
+    /* 2026-12-29 能力化：原 `domain: 'water'` → naval-surface；带 layer:'underwater' 的（潜艇）加 naval-underwater */
+    if (hasWaterDomain) {
+      ab.add('naval-surface');
+      if (def.layer === 'underwater') ab.add('naval-underwater');
+    }
+    def.abilities = [...ab];
+    delete (def as unknown as { blocksVision?: boolean }).blocksVision;
+    delete (def as unknown as { autoAttack?: boolean }).autoAttack;
+    delete (def as unknown as { bridges?: boolean }).bridges;
+    delete (def as unknown as { domain?: string }).domain;
+    delete (def as unknown as { hero?: boolean }).hero;
+    delete (def as unknown as { obstacle?: boolean }).obstacle;
+    delete (def as unknown as { decays?: number }).decays;
+    delete (def as unknown as { hatch?: unknown }).hatch;
+    delete (def as unknown as { mergeInto?: unknown }).mergeInto;
+    delete (def as unknown as { ammo?: unknown }).ammo;
+  }
+}
 
 /**
  * 老存档里 `Board.kind` 写的旧名字 `'shadow'` → 新名字 `'space'`（2026-12-25，v19）。
@@ -285,6 +384,34 @@ export function fixLegacyBoardKinds(s: GameState): void {
 
 /** `militia#g:sword+leather` 的分隔符 */
 const LEGACY_GEAR_MARK = '#g:';
+
+/**
+ * 老存档里「可上舰」的那 4 架飞机（能力化之前是一份写死的名单，见 air-packs.ts）。
+ * 新档这些兵已经挂了 `carrier-capable` 能力；这里只给老档补。
+ */
+const CARRIER_BOARDABLE_LEGACY: ReadonlySet<string> = new Set([
+  'af_naval_plane',
+  'af_jet',
+  'af_attack_jet',
+  'af_awacs',
+]);
+
+/** 老存档里的修士（能力化之前的 id 名单；读档时补 `cultivator` 能力用）。 */
+const CULTIVATOR_LEGACY_IDS: ReadonlySet<string> = new Set([
+  'qi-cultivator',
+  'sword-cultivator',
+  'cultivator-spirit',
+  'body-cultivator',
+  'blood-cultivator',
+  'soul-cultivator',
+]);
+/** 老存档里的流派 id → 流派能力 id（读档时补上用）。 */
+const CULTIVATOR_STYLE_LEGACY: ReadonlyMap<string, string> = new Map([
+  ['sword-cultivator', 'cultivator-sword'],
+  ['body-cultivator', 'cultivator-body'],
+  ['blood-cultivator', 'cultivator-blood'],
+  ['soul-cultivator', 'cultivator-soul'],
+]);
 
 /**
  * 旧档里带装备的兵种 id（`militia#g:sword+leather` /
@@ -652,6 +779,13 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'extraHpBonus',
   'overheatTurn',
   'ammoLeft',
+  /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这些字段 */
+  'flight',
+  'blocksVision',
+  'autoAttack',
+  'bridges',
+  'domain',
+  'hero',
 ];
 
 /** 迁移过程的需要告诉玩家/开发者的事。读档时收集，最后一次性打出来。 */
@@ -717,17 +851,64 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
     if (!def?.abilities?.includes('nv-submerge')) continue;
     if (def.layer != null && def.layer !== 'underwater') continue;
     if (original(id, 'nv-submerge')) {
-      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike'] });
+      patch(id, { layer: 'underwater', abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'] });
     } else if (def.layer == null) {
       patch(id, { layer: 'underwater' });
     }
   }
   const cruiser = original('nv_light_cruiser', 'armor-pierce');
   if (cruiser?.vision === 6) {
-    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw'] });
+    patch(cruiser.id, { vision: 8, abilities: ['armor-pierce', 'nv-asw', 'naval-surface'] });
   }
   const flak = original('mod_flak', 'anti-air-2');
   if (flak) patch(flak.id, { abilities: ['flak-fire'] });
+  /* 2026-12-30 能力化：老存档的航母/带甲板的船没有「舰载机位」能力、可上舰的飞机
+   * 没有「可上舰」能力——补上（`deckSpecOf` 现在要求 `carrier-receiver`，
+   * 不补的话老档的航母会突然不能收飞机）。按数据判，不按 id 名单硬塞：
+   * 有 `carry.deck` 且没有能力 → 补；由 AIRWING 白名单判定的 4 架 → 补。 */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; carry?: { deck?: { max?: number }; hold?: unknown }; abilities?: string[] } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    const ab = d.abilities ?? [];
+    if (d.carry?.deck && (d.carry.deck.max ?? 0) > 0 && !ab.includes('carrier-receiver')) {
+      patch(id, { abilities: [...ab, 'carrier-receiver'] });
+    }
+    if (d.carry?.hold || d.carry?.deck) continue; // 载具本身不是飞机
+    if (CARRIER_BOARDABLE_LEGACY.has(id) && !ab.includes('carrier-capable')) {
+      patch(id, { abilities: [...ab, 'carrier-capable'] });
+    }
+  }
+  /* 2026-12-30 飞行层能力化：老存档里写着 `flight: true`/`layer: 'air'`（或内置的飞行兵种）
+   * 没有 `fly-over` 能力——补上（`airLayer()` 虽然兼容 layer:'air'，但新口径一律按能力）。
+   * 判据：def 带 flight 或 layer:'air' 或 abilities 里已有能力者不动。 */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; abilities?: string[]; flight?: boolean; layer?: string } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    if (d.flight !== true && d.layer !== 'air') continue;
+    const ab = d.abilities ?? [];
+    if (ab.includes('fly-over')) continue;
+    patch(id, { abilities: [...ab, 'fly-over'] });
+  }
+  /* 2026-12-30 修真身份/流派能力化：老存档的修士没挂 `cultivator`、流派没挂流派能力、
+   * 法器没挂 `artifact` / `produce-near`、灵矿没挂 `mine-mountain-bonus`——按旧名单/旧字段补。
+   * （判定表是旧数据，只用于迁移读档；新档这些能力已经写在兵种表里。） */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; abilities?: string[]; artifact?: boolean; produceNear?: unknown } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    const ab = new Set(d.abilities ?? []);
+    let changed = false;
+    const add = (a: string) => { if (!ab.has(a)) { ab.add(a); changed = true; } };
+    if (CULTIVATOR_LEGACY_IDS.has(id)) add('cultivator');
+    const style = CULTIVATOR_STYLE_LEGACY.get(id);
+    if (style) add(style);
+    if (d.artifact === true) { add('artifact'); add('produce-near'); }
+    if (d.produceNear) add('produce-near');
+    if (id === 'cultivation-spirit-mine') add('mine-mountain-bonus');
+    if (changed) patch(id, { abilities: [...ab] });
+  }
   // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
   if (use === 'play') {
     for (const [pack, id] of [['armor-era7', 'armor_engineer'], ['naval', 'nv-dock']] as const) {

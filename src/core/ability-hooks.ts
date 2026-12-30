@@ -191,6 +191,8 @@ export interface AbilityApi {
   hashPick(s: GameState, salt: number, n: number): number;
   /** 这个兵种有没有某条能力（少数能力之间确实有依赖，比如强再生之于再生） */
   hasAbility(s: GameState, u: Unit, id: string): boolean;
+  /** 这个单位的弹药上限（能力 `ammo` 钩子里的数；没有就是 0）。给奇想 magic.ts 用（它不能引 ability-registry）。 */
+  ammoOf(s: GameState, u: Unit): number;
   /** 能不能被治疗（机械单位不行） */
   canBeHealed(s: GameState, u: Unit): boolean;
   /**
@@ -1286,6 +1288,21 @@ export interface BaseStatModifier {
 }
 
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
+/**
+ * 「建造」能力（`builder`）的三个数字（2026-12-30 建筑系统重构——借光环机制）。
+ *
+ *   · `power`        每回合给自己的建造光环范围内的**每座**工地加多少建造点数；
+ *   · `sitesPerTurn` 每回合最多能**新建**几座工地（`-1` = 不占回合、可连立，原 `buildsFree`）；
+ *   · `radius`       建造光环半径（格）；`-1` = 全图。
+ *
+ * 数字写在钩子里（每个工人可以不同），`builds` 白名单仍留在兵种表上当「会盖哪些」。
+ */
+export interface BuildPowerHooks {
+  power: number;
+  sitesPerTurn: number;
+  radius: number;
+}
+
 export interface AbilityHooks {
   /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
   baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
@@ -1454,6 +1471,67 @@ export interface AbilityHooks {
   seeHidden?: (c: SeeHiddenCtx) => boolean;
   /** 免疫溅射 */
   immuneSplash?: boolean;
+  /**
+   * 挡视线：有这个能力的单位会挡住身后一格——它自己看得见，
+   * 它后面的格子看不见；但「从高处看低处、空中看」永远不被遮挡（按脚下高度 + 1 比）。
+   */
+  blocksVision?: boolean;
+  /**
+   * 反应射击：有这条能力的单位会立刻开火——敌人踏进射程立刻打（扣本回合攻击次数），
+   * 回合开始再清一轮。
+   */
+  reactionShot?: boolean;
+  /**
+   * 货舱：有这条能力的单位带 `carry.hold`——能装载相邻的友军。
+   * 数值（容量 / 准入）在兵种表的 `carry` 数据里。
+   */
+  carryHold?: boolean;
+  /** 甲板（同上）：有这条能力的单位带 `carry.deck`——能停舰载机。 */
+  carryDeck?: boolean;
+  /** 可上舰：有这条能力的单位（飞机）能停到航母甲板上。 */
+  carrierCapable?: boolean;
+  /** 舰载机位：有这条能力的单位（航母）的甲板能收纳「可上舰」的飞机（数量在 `def.carry.deck`）。 */
+  carrierDeck?: boolean;
+  /** 地形产金：有这条能力的单位按所站地形产金（数值在 `def.incomeByTerrain`）。 */
+  terrainIncome?: boolean;
+  /** 军营：有这条能力的单位是产兵点（数值在 `def.produce`）。 */
+  camp?: boolean;
+  /** 选址要求：有这条能力的单位有 `adjacent` / `buildOn` 约束。 */
+  placement?: boolean;
+  /** 架桥：有这条能力的单位能架桥（桥面地形清单在 `def.buildOn`）。 */
+  bridge?: boolean;
+  /** 水面单位：有这条能力的单位按「水域行动」判定通行。 */
+  navalSurface?: boolean;
+  /** 水下单位：有这条能力的单位在水下层占格。 */
+  navalUnderwater?: boolean;
+  /** 英雄：有这条能力的单位是英雄（同方场上限 1 个 + 首次招募解锁金，数值在 `def.traits['fantasy-core:unlockCost']`）。 */
+  hero?: boolean;
+  /** 孵化：倒计时 `turns` 个自己的回合后变成 `into`（血量按比例带过去）。 */
+  hatch?: { into: string; turns: number };
+  /** 聚合：合体成 `into` 那个兵种。 */
+  fuse?: { into: string };
+  /** 阻挡：有这条能力的单位是墙——自己人也过不去。 */
+  obstacle?: boolean;
+  /** 弹药：这个数就是弹药上限（炼金术士 6 发）。 */
+  ammo?: number;
+  /** 自损：这个数**就是每回合损的血**（只有土墙 1 个兵）。 */
+  decays?: number;
+  /** 剑修（修真流派）：打坐经验减半、击杀转化翻倍、普攻 ×0.8（剑气纵横期间 ×1.2）。 */
+  swordCultivator?: boolean;
+  /** 体修（修真流派）：境界加成偏攻击（×1.1），真元/移动/射程 ×0.5。 */
+  bodyCultivator?: boolean;
+  /** 魔修（修真流派）：打坐只给 1 点修为；击杀转化减半。 */
+  bloodCultivator?: boolean;
+  /** 魂修（修真流派）：化灵之后不吃灵体削弱。 */
+  soulCultivator?: boolean;
+  /** 高山灵矿：灵矿每相邻一座高山，额外产出 2 灵石（四方向）。 */
+  mineMountainBonus?: boolean;
+  /** 产地要求：有这条能力的单位造在产兵点边上时，要满足 `def.produceNear` 的邻里条件（数值仍在 `def.produceNear`）。 */
+  produceNear?: boolean;
+  /** 建造：有这条能力的单位是建造单位（三个数字在 `BuildPowerHooks`，兵种表里各自覆写）。 */
+  buildPower?: BuildPowerHooks;
+  /** 建造标志（布尔，给 `hasFlag(def,'builder')` 三处清单用）。 */
+  builder?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

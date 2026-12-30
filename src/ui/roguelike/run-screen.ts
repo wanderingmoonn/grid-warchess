@@ -6,6 +6,7 @@
  */
 
 import { dismissGuide, expeditionBaseGuideHtml, openModeGuide } from '../mode-guide.ts';
+import { hasFlag } from '../../core/ability-registry.ts';
 import { openEvacPractice } from './evac-practice.ts';
 import { STARTER_SQUAD } from '../../core/roguelike/stash.ts';
 import { syncBgmScene } from '../bgm.ts';
@@ -356,7 +357,7 @@ export function openBase(base: BaseControls): (() => void) | void {
         const missing = missingPacksForUnit(type, p.expansions);
         const actionBtn = missing.length
           ? button('unlock', `需启用【${esc(missing.map(packName).join('、'))}】`, `data-id="${id}"`, true)
-          : def.hero
+          : hasFlag(def, 'hero')
             ? button('unlock', `消耗许可招募英雄 · ${price} 金`, `data-id="${id}"`, p.gold < price)
             : p.unlockedUnits.includes(type)
               ? '型号已解锁'

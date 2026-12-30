@@ -25,6 +25,7 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { terrainCostOf } from '../../../src/core/terrain-defs.ts';
+import { hasFlag } from '../../../src/core/ability-registry.ts';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import {
   abilityApi,
@@ -665,6 +666,7 @@ test('装卸按图：月球上装得上，跨图装不上', () => {
     id: 'test-lander',
     name: '登陆艇',
     move: 2,
+    abilities: ['carry-hold'],
     carry: { hold: { max: 2 } },
   };
   // 地球同一坐标上先放一个自己人：`place2` 按 (x,y) 去重，后摆会把月球那个人删掉
@@ -2364,7 +2366,7 @@ test('货箱：空投到没接驳站的星球表面 → 一个建筑，点它能
   assert.equal(def.category, 'building', '按建筑处理');
   assert.ok(def.maxHp > 0 && def.armor > 0, '有血有甲');
   assert.ok(box.hp > 0, '落地就有血');
-  assert.equal(def.obstacle, true, '占格挡路（建筑本来就挡路）');
+  assert.ok(hasFlag(def, 'obstacle'), '占格挡路（建筑本来就挡路）');
   assert.equal(box.x, cx, '落在正中横坐标');
   assert.equal(box.y, cy, '落在正中纵坐标（山也不管）');
 

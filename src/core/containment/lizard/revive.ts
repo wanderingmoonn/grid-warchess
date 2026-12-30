@@ -5,13 +5,14 @@
  * 一只新的不灭孽蜥：**成长（adapt）抄过去** + **hp = maxHp × adapt.hpMul**（血量翻倍）。
  */
 import type { KillCtx } from '../../expansions.ts';
-import { LIZARD } from './data.ts';
+import { LIZARD, LIZARD_ADAPT } from './data.ts';
 import { adaptOf } from './adapt.ts';
 import { ADAPT_KEY } from './adapt.ts';
 
 export function reviveLizard(c: Pick<KillCtx, 'state' | 'victim' | 'api'>): boolean {
   const { state, victim, api } = c;
-  if (victim.type !== LIZARD) return false;
+  /* 挂了「无限适应」能力的才会复活（按能力判） */
+  if (!state.unitTypes[victim.type]?.abilities?.includes(LIZARD_ADAPT)) return false;
   const a = adaptOf(victim);
   a.hpMul *= 2;
   // 找原地（被占则四邻空格）

@@ -11,13 +11,15 @@
  */
 
 import {UNIT_TYPES} from './config.ts';
+import { isNaval } from './naval.ts';
 import { terrainNameOf as terrainName, terrainPassable, terrainNavigable } from './terrain-defs.ts';
 import { EXPANSIONS, expansionUnitsFor, normalizeExpansionIds } from './expansions.ts';
 import { airLayer } from './rules.ts';
-import { canLayBridgeDeck } from './bridges.ts';
+import { canLayBridgeDeck, isBridgeDef } from './bridges.ts';
 import { cityLookup } from './fixed-maps.ts';
 import { levelCityPoints, levelSeats } from './level-deployment.ts';
 import { loadCustomUnits } from './customUnits.ts';
+import { addGeneralSpecialists } from './musou/general.ts';
 import { terrainFromChar } from './mapgen.ts';
 import { LEVEL_TERRAINS, flattenDo, type DeployUnit, type LevelDef, type LevelDo, type LevelWhen } from './level.ts';
 import type { PlayerId, Terrain, UnitTypeDef } from './types.ts';
@@ -32,7 +34,9 @@ export interface LevelIssue {
 /** 建局前能确定的兵种。自选扩展还未确定，关卡必开的扩展已经可以用于摆兵、刷兵与检查。 */
 export function knownUnits(level: LevelDef): Record<string, UnitTypeDef> {
   const required = expansionUnitsFor(normalizeExpansionIds(level.expansions?.require ?? []));
-  return { ...UNIT_TYPES, ...loadCustomUnits(), ...required, ...(level.units ?? {}) };
+  const units = { ...UNIT_TYPES, ...loadCustomUnits(), ...required, ...(level.units ?? {}) };
+  if (level.musou?.evolution === 'general-v1') addGeneralSpecialists(units);
+  return units;
 }
 
 function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
@@ -54,9 +58,9 @@ function terrainAt(level: LevelDef, x: number, y: number): Terrain | null {
  */
 export function standState(def: UnitTypeDef | undefined, t: Terrain, built = false): 'ok' | 'warn' | 'bad' {
   if (!def) return 'ok'; // 未知兵种另有一条警告，别在这儿重复说
-  if (built && def.bridges) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
+  if (built && isBridgeDef(def)) return canLayBridgeDeck(def, { terrain: t }) ? 'ok' : 'bad';
   if (airLayer(def)) return 'ok';
-  if (def.domain === 'water') return terrainNavigable(t) ? 'ok' : 'bad';
+  if (isNaval(def)) return terrainNavigable(t) ? 'ok' : 'bad';
   if (!terrainPassable(t)) return t === 'mountain' ? 'bad' : 'warn';
   return 'ok';
 }

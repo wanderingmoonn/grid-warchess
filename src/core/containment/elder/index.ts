@@ -26,13 +26,13 @@ export const ELDER_HOOKS: ExpansionHooks = {
     settleElderCooldowns(c.state);
     // 当前行动方的恐怖老人：冷却好 + 半径内有效达标猎物 → 捕猎（把猎物拖进口袋次元）
     for (const u of c.state.units) {
-      if (u.type !== 'horror-elder' || u.hp <= 0 || u.owner !== c.player) continue;
+      if (!c.state.unitTypes[u.type]?.abilities?.includes('elder-hunt') || u.hp <= 0 || u.owner !== c.player) continue;
       if (huntCooldownOf(u) > 0) continue;
       tryHunt(c.state, u, c.api);
     }
     // 回归：在口袋次元里、且口袋里没有敌人 → 回地球任意一个陆地格子（跨图直接搬）
     for (const u of c.state.units) {
-      if (u.type !== 'horror-elder' || u.hp <= 0 || u.owner !== c.player) continue;
+      if (!c.state.unitTypes[u.type]?.abilities?.includes('elder-hunt') || u.hp <= 0 || u.owner !== c.player) continue;
       if (!canReturnToEarth(c.state, u)) continue;
       const spot = returnToEarth(c.state, u, (st, x, y, type) => c.api.canStandAt(st, 'earth', x, y, type), c.api.hashPick);
       if (!spot) continue;
@@ -47,7 +47,7 @@ export const ELDER_HOOKS: ExpansionHooks = {
   },
   /* 复苏：恐怖老人被杀死 → 在口袋次元满血复活 */
   onUnitKilled: (c) => {
-    if (c.victim.type !== 'horror-elder') return;
+    if (!c.state.unitTypes[c.victim.type]?.abilities?.includes('elder-revive')) return;
     reviveInPocket(c);
   },
 };

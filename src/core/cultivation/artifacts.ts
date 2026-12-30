@@ -35,6 +35,8 @@ import type { AbilityHooks } from '../ability-hooks.ts';
 import { TURN_START } from '../ability-hooks.ts';
 import { distBetweenUnits } from '../query.ts';
 import { isCultivatorUnit } from './identity.ts';
+import { hasAbility } from '../abilities.ts';
+import { ARTIFACT_ABILITY_ID } from './abilities/identity-abilities.ts';
 import { getRank } from './progression.ts';
 
 export const ARTIFACT_SPIRIT_ID = 'artifact-spirit';
@@ -53,9 +55,9 @@ export const WARM_NOURISH_BASE = 1;
 /** 每级境界多回多少（向上取整前的系数） */
 export const WARM_NOURISH_RANK_MUL = 0.5;
 
-/** 从兵种定义查。给"手里只有 def"的场合用。 */
+/** 从兵种定义查（挂了 `artifact`「法器」能力）。给"手里只有 def"的场合用。 */
 export function isArtifactDef(def: UnitTypeDef | undefined | null): boolean {
-  return !!def && def.artifact === true;
+  return hasAbility(def ?? undefined, ARTIFACT_ABILITY_ID);
 }
 
 export function isArtifact(s: GameState, u: Unit): boolean {

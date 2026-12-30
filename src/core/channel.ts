@@ -4,7 +4,7 @@
  * 设计目标：
  *   1. 单代码库双环境构建：通过 Vite 编译期常量 `__APP_CHANNEL__` 或 Node 环境变量
  *      `WARCHESS_CHANNEL` 区分正式服与测试服，避免长期维护分叉分支导致合并漂移；
- *   2. 正式服对一般玩家隐藏未完工/实验性内容（城郭与物料、装甲时代、聚变时代、肉鸽 2.0），
+ *   2. 正式服对一般玩家隐藏未完工/实验性内容（城郭与物料、肉鸽 2.0），
  *      但仍保留规则引擎注册，确保历史存档、回放与单元测试兼容；
  *   3. 测试服全量解禁上述内容，并通过 `__APP_API_PREFIX__` 将全部 `/api/*` 请求路由至
  *      独立测试后端（独立端口与数据目录），防止测试数据污染正式服。
@@ -13,11 +13,7 @@
 export type AppChannel = 'prod' | 'beta';
 
 /** 仅在测试服向玩家开放的扩展 ID（正式服隐藏，旧存档/回放引擎仍可读取） */
-export const BETA_ONLY_EXPANSION_IDS = [
-  'city-works',
-  'armor-era7',
-  'armor-era8',
-] as const;
+export const BETA_ONLY_EXPANSION_IDS = ['city-works'] as const;
 
 const BETA_ONLY_EXP_SET = new Set<string>(BETA_ONLY_EXPANSION_IDS);
 

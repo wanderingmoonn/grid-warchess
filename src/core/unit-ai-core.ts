@@ -473,6 +473,16 @@ function stepsToCityField(
       }
     }
   }
+  fillWalkSteps(c, out, queue);
+  cache?.set(key, out);
+  return out;
+}
+
+/** 从可站立的目标格反向扩展，供攻城和据点增援共用。 */
+function fillWalkSteps(c: UnitAiCtx, out: Map<number, number>, queue: Array<[number, number, number]>): void {
+  const { state: s, def } = c;
+  const width = earthW(s);
+  const footprint = footprintOf(s, c.unit);
   /*
    * 4 邻 BFS。**每格代价都按 1 算**（不看地形减速）——
    * 这里只回答"走得过去吗"，不是精确步数。地形减速由 `reachableTiles`
@@ -486,18 +496,15 @@ function stepsToCityField(
       if (out.has(k)) continue;
       const tile = tileAtOn(s, EARTH, nx, ny);
       if (!tile) continue;
-      if (!terrainWalkableOn(def, tile, footprintOf(s, c.unit))) continue;
+      if (!terrainWalkableOn(def, tile, footprint)) continue;
       out.set(k, d + 1);
       queue.push([nx, ny, d + 1]);
     }
   }
-  /* 没算到的格子（被水/山隔死）留空——查的时候当 Infinity */
-  cache?.set(key, out);
-  return out;
 }
 
-/** 查某格"走几步到这座城"；查不到（走不过去）返回 Infinity */
-function stepsToCityAt(
+/** 查某格到目标的步数，走不过去时返回 Infinity。 */
+function walkStepsAt(
   c: UnitAiCtx,
   field: Map<number, number>,
   x: number,
@@ -607,7 +614,7 @@ export function marcher(c: UnitAiCtx): UnitAiResult {
     const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
     const bestSteps = (x: number, y: number): number => {
       let best = Infinity;
-      for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+      for (const { field } of fields) best = Math.min(best, walkStepsAt(c, field, x, y));
       return best;
     };
     const here = bestSteps(c.unit.x, c.unit.y);
@@ -804,7 +811,7 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
   }));
   const bestSteps = (x: number, y: number): number => {
     let best = Infinity;
-    for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+    for (const { field } of fields) best = Math.min(best, walkStepsAt(c, field, x, y));
     return best;
   };
   const here = bestSteps(c.unit.x, c.unit.y);
@@ -889,7 +896,7 @@ export function siegeChaser(c: UnitAiCtx): UnitAiResult {
       const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
       const bestSteps = (x: number, y: number): number => {
         let best = Infinity;
-        for (const { field } of fields) best = Math.min(best, stepsToCityAt(c, field, x, y));
+        for (const { field } of fields) best = Math.min(best, walkStepsAt(c, field, x, y));
         return best;
       };
       const here = bestSteps(c.unit.x, c.unit.y);
@@ -1357,6 +1364,19 @@ function guardRoute(c: UnitAiCtx, patrol: boolean): UnitAiResult {
     const span = 1 + Math.ceil(separation(home, end) / Math.max(1, def.move));
     if (Math.floor(Math.max(0, (s.seatTurn?.[u.owner] ?? 1) - 1) / span) % 2 === 0) goal = end;
   }
+  // 只读己方固定目标的状态。受损时回援，失守后按预设路线反扑。
+  // 同格步兵不会冒充被毁的设施。是否能开火仍由当前视野和射程决定。
+  let response: string | undefined;
+  if (u.custom?.aiPost) {
+    const post = anchorOf(u.custom.aiPost, home, s);
+    const asset = c.allies.find(a => a.owner === u.owner && a.hp > 0 &&
+      a.x === post.x && a.y === post.y && s.unitTypes[a.type]?.move === 0);
+    if (!asset || asset.hp < s.unitTypes[asset.type]!.maxHp) {
+      goal = asset ? post : anchorOf(u.custom.aiCounterTo, post, s);
+      response = asset ? '回援据点' : '反扑缺口';
+      anchors.push(goal, { x: Math.floor((home.x + goal.x) / 2), y: Math.floor((home.y + goal.y) / 2) });
+    }
+  }
   const distance = (p: Anchor) => Math.min(...anchors.map(a => separation(a, p)));
   const alarm = leash + effectiveRange(s, u) + (patrol ? 2 : 1);
   const nearby = c.foes.filter(f => distance(f) <= alarm);
@@ -1373,11 +1393,21 @@ function guardRoute(c: UnitAiCtx, patrol: boolean): UnitAiResult {
       return { claim: { actions, reason: '警戒射击' } };
     }
   }
+  // 回援时可能要绕河，直线距离会让兵停在对岸。实际落点仍须可达且在警戒区内。
+  let steps: Map<number, number> | undefined;
+  if (response && !nearby.length && spots.length && separation(u, goal) > 1) {
+    const tile = tileAtOn(s, EARTH, goal.x, goal.y);
+    if (tile && terrainWalkableOn(def, tile, footprintOf(s, u))) {
+      steps = new Map([[goal.y * earthW(s) + goal.x, 0]]);
+      fillWalkSteps(c, steps, [[goal.x, goal.y, 0]]);
+    }
+  }
   const score = (p: Anchor) => nearby.length
-    ? Math.min(...nearby.map(f => separation(p, f))) : separation(p, goal);
+    ? Math.min(...nearby.map(f => separation(p, f)))
+    : steps ? walkStepsAt(c, steps, p.x, p.y) : separation(p, goal);
   const best = spots.sort((a, b) => score(a) - score(b))[0];
   if (best && score(best) < score(u)) {
-    return { claim: { actions: [move(best)], reason: nearby.length ? '拦截' : patrol ? '巡逻' : '归位' } };
+    return { claim: { actions: [move(best)], reason: nearby.length ? '拦截' : response ?? (patrol ? '巡逻' : '归位') } };
   }
   return { claim: { actions: [], reason: '原地警戒' } };
 }

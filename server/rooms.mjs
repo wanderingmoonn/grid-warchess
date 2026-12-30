@@ -10,7 +10,6 @@ import { draftInProgress, aiDraftBan, aiDraftPick, draftView } from '../src/core
 import { applyAction, cityTiles, footprintOf, visibleTilesOn } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { decodeGameState, encodeGameState } from '../src/core/state-file.ts';
-import { refundArmorInRoomState } from '../src/core/armor-refund.ts';
 import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
@@ -60,8 +59,6 @@ function checkedRoom(room) {
   return room;
 }
 
-const IS_BETA_SERVER = process.env.WARCHESS_CHANNEL === 'beta';
-
 function decodeRoom(record, needUndo = true) {
   const room = checkedRoom(record);
   const state = decodeGameState(room.state);
@@ -69,21 +66,7 @@ function decodeRoom(record, needUndo = true) {
   // 老房间可能带着数万条上一回合的接管查询，同回合记录仍由 AI 使用。
   const table = state.aiUnitClaims;
   if (table && (table.turn !== state.turn || table.current !== state.current)) delete state.aiUnitClaims;
-  const migrated = migrateBridges(state);
-  if (!IS_BETA_SERVER) {
-    const refunded = refundArmorInRoomState(migrated);
-    if (refunded.changed) {
-      room.state = refunded.state;
-      room.undo = undefined;
-      room.revision = (Number.isSafeInteger(room.revision) ? room.revision : 0) + 1;
-      room.turnStart = room.revision;
-      room.updated_at = new Date().toISOString();
-      persistRoom(room);
-      console.log('[room-armor-refund]', room.code, JSON.stringify(refunded.byPlayer));
-      return room;
-    }
-  }
-  room.state = migrated;
+  room.state = migrateBridges(state);
   const undo = needUndo ? decodeGameState(room.undo) : null;
   room.undo = undo ? migrateBridges(undo) : undefined;
   return room;
@@ -91,23 +74,6 @@ function decodeRoom(record, needUndo = true) {
 
 function fromDisk(code) {
   return decodeRoom(readRow(TABLE, code));
-}
-
-// 启动时一次性巡检磁盘上的旧房间：将其中残留的装甲/聚变单位、建筑与插槽统一按全额金币返还。
-function sweepLegacyArmorRooms() {
-  let count = 0;
-  for (const code of allKeys(TABLE)) {
-    const raw = readRow(TABLE, code);
-    if (!raw || raw.protocol !== 2) continue;
-    try {
-      const prevRev = raw.revision;
-      const room = decodeRoom(raw);
-      if (room.revision !== prevRev) count += 1;
-    } catch (err) {
-      console.warn('[room-armor-refund] 跳过房间', code, err?.message ?? err);
-    }
-  }
-  if (count > 0) console.log(`[room-armor-refund] 启动巡检完成，共迁移 ${count} 个旧房间`);
 }
 
 function info(room) {
@@ -169,11 +135,8 @@ function initialState(body) {
       !seatsOf(state).every((seat) => object(state.players[seat]) && Array.isArray(state.memory[seat]?.known))) {
     fail(400, '当前棋局无法用于联机建房');
   }
-  const base = migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
-  return IS_BETA_SERVER ? base : refundArmorInRoomState(base).state;
+  return migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
 }
-
-if (!IS_BETA_SERVER) sweepLegacyArmorRooms();
 
 function newRoom(body) {
   const state = initialState(body);

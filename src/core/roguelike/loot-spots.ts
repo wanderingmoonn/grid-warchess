@@ -8,7 +8,8 @@
  * 也不放在城边两格内：开局城门口就摆三个箱子，等于白送。
  */
 
-import { earthW, earthH, earthTiles } from '../query.ts';
+import { EARTH } from '../board.ts';
+import { earthW, earthH, earthTiles, tilesOfUnit, unitsOnBoard } from '../query.ts';
 import type { Chest, GameState } from '../types.ts';
 
 /** 档位权重：散落 6 / 上锁 3 / 守卫 1 */
@@ -22,6 +23,16 @@ function lcg(seed: number): () => number {
   };
 }
 
+/** 宝箱、守卫和增援共用占地，不能落在大型机体的非锚点格。 */
+export function occupiedUnitCells(state: GameState): Set<number> {
+  const cells = new Set<number>();
+  const width = earthW(state);
+  for (const u of unitsOnBoard(state, EARTH)) {
+    for (const p of tilesOfUnit(state, u)) cells.add(p.y * width + p.x);
+  }
+  return cells;
+}
+
 /**
  * 在图上撒 `count` 个箱子。
  *
@@ -29,8 +40,7 @@ function lcg(seed: number): () => number {
  */
 export function placeChests(state: GameState, count: number, seed: number, nearCities = 2): Chest[] {
   const rnd = lcg(seed ^ 0x51ed270b);
-  const blocked = new Set<number>();
-  for (const u of state.units) blocked.add(u.y * earthW(state) + u.x);
+  const blocked = occupiedUnitCells(state);
   for (const c of state.cities) {
     for (let dy = -nearCities; dy <= nearCities; dy += 1) {
       for (let dx = -nearCities; dx <= nearCities; dx += 1) {
@@ -92,8 +102,7 @@ export function placeGuards(
   era: number,
 ): { type: string; x: number; y: number }[] {
   const type = guardTowerFor(era);
-  const taken = new Set<number>();
-  for (const u of state.units) taken.add(u.y * earthW(state) + u.x);
+  const taken = occupiedUnitCells(state);
   for (const c of state.chests ?? []) taken.add(c.y * earthW(state) + c.x);
   for (const c of chests) taken.add(c.y * earthW(state) + c.x);
 

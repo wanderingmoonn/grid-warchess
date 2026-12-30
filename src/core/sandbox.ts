@@ -14,9 +14,11 @@
  */
 
 import { earthW, earthH, earthTiles } from './query.ts';
+import { ammoOf } from './ability-registry.ts';
+import { isNaval } from './naval.ts';
 import { TERRAIN_DEFS, terrainNameOf } from './terrain-defs.ts';
 import { boardIdOf, boardOf, EARTH } from './board.ts';
-import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges } from './bridges.ts';
+import { bridgeAt, layUnitBridge, removeUnitBridge, settleCompletedBridges, isBridgeDef } from './bridges.ts';
 
 import { placeCityUnit } from './city.ts';
 import { activeExpansions, eraCeilingOf } from './expansions.ts';
@@ -89,7 +91,7 @@ export function placeUnit(
       return { ok: false, reason: '这一格已经站着东西了' };
     }
   } else if (!canStandAt(s, x, y, type, {}, board)) {
-    const why = def.domain === 'water' ? '船只能停在水上、桥面或浅滩上' : '这一格站不住（水、山，或者已经有人了）';
+    const why = isNaval(def) ? '船只能停在水上、桥面或浅滩上' : '这一格站不住（水、山，或者已经有人了）';
     return { ok: false, reason: `${def.name}：${why}` };
   }
 
@@ -107,7 +109,7 @@ export function placeUnit(
     // 玩家摆完点「交给 AI」就是要立刻看到它参战。
     moved: false,
     acted: false,
-    ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
+    ...(ammoOf(def) > 0 ? { custom: { ammoPlus: { left: ammoOf(def) } } } : {}),
   };
   next.units.push(unit);
   layUnitBridge(next, unit);
@@ -471,7 +473,7 @@ export function fillUnitsInRect(
         moved: true,
         acted: true,
         bornTurn: next.turn,
-        ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
+        ...(ammoOf(def) > 0 ? { custom: { ammoPlus: { left: ammoOf(def) } } } : {}),
       });
       placed += 1;
     }
@@ -524,7 +526,7 @@ export function translateUnitsInRect(
     // 地形/层级合法性交给 canStandAt；它看的是"这一格能不能站这个兵"
     const def = next.unitTypes[u.type];
     const tile = next.tiles[ny * next.w + nx];
-    const suitable = def?.bridges
+    const suitable = isBridgeDef(def)
       ? !!tile && !bridgeAt(tile) && def.buildOn?.includes(tile.terrain)
       : canStandAt(next, nx, ny, u.type, { moving: u });
     if (!suitable) {

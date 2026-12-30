@@ -154,7 +154,7 @@ const BUILDING_SPECS: Readonly<Record<string, Spec>> = {
    * **灵体**（`cultivator-spirit`）：高级修士死后逃出来的一团魂光。
    *
    * 注意 id 没有 `cultivation-` 前缀（它在 id 表里就叫这个）。
-   * 它是 `layer: 'air'` + `flight: true` 的**空中单位**：
+   * 它是能力 `fly-over`「飞行」的**空中单位**：
    *   · 环投在**下方地面**（画笔里自己画的，`ringY` 对齐核心的 10.2）
    *   · 主体飘在 -21 高度，所以 `hitTop` 要给到 27，血条也要抬高
    */

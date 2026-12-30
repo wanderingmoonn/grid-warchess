@@ -1,5 +1,6 @@
 /** 只比较本方视图里已经能买的兵和已经有射界的普攻，不保存目标清单。 */
 import type { Choice } from './ai-recovery.ts';
+import { hasFlag } from './ability-registry.ts';
 import { aiActionKey } from './ai-meta.ts';
 import { boardIdOf, EARTH } from './board.ts';
 import {
@@ -72,7 +73,7 @@ export function counterRecruit(s: GameState, original: Buy, offers: Offer[], rej
   const city = s.cities.find(c => c.id === original.cityId && c.owner === s.current && !c.ruined);
   if (!city || boardIdOf(city) !== EARTH || city.capturedTurn === s.turn) return original;
   const choices = offers.flatMap(({ def, gold, spawn }) => {
-    if (def.armorFrame || def.hero || def.summonedOnly || def.legacy) return [];
+    if (def.armorFrame || hasFlag(def, 'hero') || def.summonedOnly || def.legacy) return [];
     const buy: Buy = def.id === original.unitType ? original : { ...original, unitType: def.id };
     if (rejected.has(aiActionKey(buy)) || !produceAt(s, { kind: 'city', city }, def).ok) return [];
     const unit: Unit = {

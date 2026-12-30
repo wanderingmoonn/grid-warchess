@@ -20,6 +20,7 @@
  *   npm run probe:econ-race -- --every 1        # 每回合都采（默认 2）
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction, incomeOf, unitsOf, utype } from '../src/core/rules.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
 import { aiNextAction as v3 } from '../src/core/ai-v3.ts';
@@ -74,7 +75,7 @@ const econCount = (s: GameState, p: PlayerId): number =>
 const combatUnits = (s: GameState, p: PlayerId) =>
   unitsOf(s, p).filter((u) => {
     const d = utype(s, u.type);
-    return d.category === 'combat' && d.domain !== 'water';
+    return d.category === 'combat' && !isNaval(d);
   });
 const armyCount = (s: GameState, p: PlayerId): number => combatUnits(s, p).length;
 

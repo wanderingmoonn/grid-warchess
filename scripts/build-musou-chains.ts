@@ -3,6 +3,8 @@
  * 默认写 docs/MUSOU-ROUTES.md，--check 只比对，--json 输出结构化数据。
  */
 import assert from 'node:assert/strict';
+import { hasFlag, hatchSpecOf } from '../src/core/ability-registry.ts';
+import { isNaval } from '../src/core/naval.ts';
 import fs from 'node:fs';
 import { EXPANSIONS, expansionById } from '../src/core/expansions.ts';
 import { sideLevels, type LevelDef } from '../src/core/level.ts';
@@ -68,8 +70,8 @@ function describe(state: GameState, node: EvolutionBranch) {
     type, name, role: node.role, era: d.era, cost: d.cost, hp: d.maxHp, atk: d.atk,
     magic: magicAtkOfDef(d), burst: d.burst ?? 1, armor: d.armor, move: d.move, range: d.range,
     splash: d.splash ?? 0, footprint: d.footprint ?? 1, hold: d.carry?.hold?.max ?? 0,
-    deck: d.carry?.deck?.max ?? 0, domain: airLayer(d) ? '空中' : d.domain === 'water' ? '水面' : '地面',
-    specialty: type.startsWith('musou_'), hero: !!d.hero, frame: !!d.armorFrame,
+    deck: d.carry?.deck?.max ?? 0, domain: airLayer(d) ? '空中' : isNaval(d) ? '水面' : '地面',
+    specialty: type.startsWith('musou_'), hero: hasFlag(d, 'hero'), frame: !!d.armorFrame,
   };
 }
 
@@ -117,12 +119,12 @@ function record(state: GameState, path: EvolutionBranch[], ids: string[], extens
 
 for (const level of sideLevels().filter((l) => l.musou && l.chapter === '无双')) {
   const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: [], level }, 1);
-  const starts = s.units.filter((u) => u.owner === 'A').map((u) => u.type);
+  const starts = s.units.filter((u) => u.owner === 'A' && evolutionRoutes(s, u.type).some(path => path.length > 1)).map((u) => u.type);
   const info: LevelInfo = { name: level.name, gold: s.players.A.gold, starts };
   levels.push(info);
   for (const type of starts) {
     const paths = evolutionRoutes(s, type);
-    const hatch = s.unitTypes[type]!.hatch;
+    const hatch = hatchSpecOf(s.unitTypes[type]);
     if (hatch && paths.some((path) => path[1]?.type === hatch.into)) {
       info.hatch = { from: type, to: hatch.into, turns: hatch.turns, cost: evolveCost(s, type, hatch.into) };
     }
@@ -170,7 +172,7 @@ function markdown(): string {
   for (const scope of [...levels.map((l) => l.name), generic.name]) {
     lines.push('', '## ' + scope, '');
     const level = levels.find((l) => l.name === scope);
-    if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '两名守军共用金币，分别选择自己的路线。' : ''}`, '');
+    if (level) lines.push(`普通难度开局 ${level.gold} 金。${level.starts.length > 1 ? '守军共用金币，分别选择自己的路线。' : ''}`, '');
     if (level?.hatch) {
       const { from, turns, cost } = level.hatch;
       const unit = units.get(scope + ':' + from)!;

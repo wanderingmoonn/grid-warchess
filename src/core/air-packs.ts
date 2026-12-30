@@ -8,7 +8,7 @@
  *   src/core/naval-carrier.ts  ← 海军那边的契约（DECK_SPECS / AirwingOps / 收放容器）
  *   src/core/expansions.ts     ← 只加两行注册
  *
- * 引擎一行不改：空中层（`layer: 'air'`）、掠水（`flight: true`）、
+ * 引擎一行不改：空中层（能力「飞行」`fly-over`）、掠水、 
  * "地面打空中 +1 格"（`strikeDistance`）都是既有规则，空军只是**用**它们。
  *
  * ── 三条设计原则 ───────────────────────────────────────────────────────
@@ -23,6 +23,8 @@
  */
 
 import { earthW, earthH } from './query.ts';
+import { isNaval } from './naval.ts';
+import { hasAbility } from './abilities.ts';
 import type { AbilityDef } from './abilities.ts';
 import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
@@ -92,7 +94,7 @@ const ANTI_SHIP: AbilityDef = {
   summary: '对水面单位造成 +12 伤害。',
   group: 'attack',
   hooks: {
-    damage: [attackBonusAgainst(12, (c, target) => c.api.utype(c.state, target.type).domain === 'water')],
+    damage: [attackBonusAgainst(12, (c, target) => isNaval(c.api.utype(c.state, target.type)))],
   },
 };
 
@@ -145,6 +147,41 @@ const JAMMING: AbilityDef = {
   hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, maxLayers: 2, radius: 3 } },
 };
 
+/**
+ * 可上舰：这是一架能停航母甲板的飞机。
+ *
+ * 判"谁能上舰"的依据是这条能力，不再是写死的兵种 id 名单——
+ * 会不会有舰载型、要不要改名单，都只是兵种表上挂不挂这一条的事。
+ * 重型轰炸机、运输机这种工程上永远上不去的飞机就不挂。
+ */
+const CARRIER_CAPABLE: AbilityDef = {
+  id: 'carrier-capable',
+  name: '可上舰',
+  summary: '能停靠航母的甲板（每艘航母的机位有限）。',
+  group: 'move',
+  hooks: { carrierCapable: true },
+};
+
+/**
+ * 舰载机位：这条船的甲板能收纳「可上舰」的飞机。
+ *
+ * 机位的数量和起降半径写在兵种自己的 `carry.deck` 上（它是这条能力的数值参数）。
+ * 只有挂了这条能力的单位才收飞机——所以不是"有 carry.deck 就能收"，
+ * 而是"说了能收才算能收"。
+ */
+const CARRIER_RECEIVER: AbilityDef = {
+  id: 'carrier-receiver',
+  name: '舰载机位',
+  summary: '甲板能收纳「可上舰」的飞机（数量见机位数据），每回合能起飞、返航、整备。',
+  group: 'support',
+  valueLabel: (def) => {
+    const deck = def.carry?.deck;
+    if (!deck || deck.max <= 0) return null;
+    return `${deck.max} 个机位 · 起降半径 ${deck.launchRange} 格`;
+  },
+  hooks: { carrierDeck: true },
+};
+
 const AIR_ABILITIES: AbilityDef[] = [
   AIR_SUPERIORITY,
   GROUND_STRIKE,
@@ -152,6 +189,8 @@ const AIR_ABILITIES: AbilityDef[] = [
   STEALTH,
   AIR_COMMAND,
   JAMMING,
+  CARRIER_CAPABLE,
+  CARRIER_RECEIVER,
 ];
 
 /* ===========================================================================
@@ -162,8 +201,11 @@ const AIR_ABILITIES: AbilityDef[] = [
  * 同代陆军的 V/价比飞机高得多，这是对的：一架飞机的价值在"它够得着哪儿"。
  * ======================================================================== */
 
-/** 所有飞机共有的字段：空中层 + 掠水（能停在海上，包括深水） */
-const AIRFRAME = { layer: 'air', flight: true } as const;
+/**
+ * 所有飞机共有的能力：`fly-over`「飞行」——空中层（`hooks.airLayer`）+ 掠水（能停在海上，包括深水）。
+ * 2026-12-30 能力化：以前是 `{ layer: 'air', flight: true }` 两个字段，现在统一挂能力。
+ */
+const AIRFRAME = { abilities: ['fly-over'] as string[] };
 
 const AIR_CORPS_UNITS: UnitTypeDef[] = [
   {
@@ -232,7 +274,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 7,
     ...AIRFRAME,
-    abilities: ['af-superiority'],
+    abilities: [...AIRFRAME.abilities, 'af-superiority'],
     // 机械化制空主力：射程 3 + 制空 +12，空战里稳吃轰炸机和强击机。
     // V = 44+36+20+9+22.5+10.5 = 142 → 0.42
   },
@@ -250,7 +292,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     range: 2,
     vision: 6,
     ...AIRFRAME,
-    abilities: ['af-anti-ship'],
+    abilities: [...AIRFRAME.abilities, 'af-anti-ship'],
     // 斯图卡那条线：反舰 +12，是舰队的噩梦。但射程只有 2，
     // 贴着防空巡洋舰（区域防空 +12）就是互相换命。
     // V = 62+38.25+15+6+20+9 = 150 → 0.40
@@ -269,7 +311,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     range: 2,
     vision: 5,
     ...AIRFRAME,
-    abilities: ['af-ground-strike'],
+    abilities: [...AIRFRAME.abilities, 'af-ground-strike'],
     // 伊尔-2：装甲 7 是所有飞机里最厚的，对地 +14。
     // 它是"空中坦克歼击车"，不是战斗机——遇到制空机只能挨打。
     // V = 66+49.5+35+6+15+7.5 = 179 → 0.43
@@ -289,7 +331,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     vision: 6,
     ...AIRFRAME,
     splash: 1,
-    abilities: ['siege-master'],
+    abilities: [...AIRFRAME.abilities, 'siege-master'],
     // B-17：射程 4、溅射 1、破城。它的目标从来不是兵，是城和堆。
     // 打野战部队性价比极低（52 攻打不动重甲），所以它必须有人护航。
     // V = 52+72+20+12+12.5+9+4 = 181 → 0.29
@@ -309,6 +351,7 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     vision: 6,
     ...AIRFRAME,
     // 空运的舱位写在身上：改这一行就等于改了运力，不用再动规则。
+    abilities: [...AIRFRAME.abilities, 'carry-hold'],
     carry: { hold: { max: 2 } },
     // 空运：两个舱位，能把兵丢到任何一块相邻的陆地上（越过海峡也算）。
     // 卸载的落点判定和运输船是同一条（`blockedFor`），所以不会把坦克丢进海里。
@@ -328,8 +371,8 @@ const AIR_CORPS_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 7,
     ...AIRFRAME,
-    abilities: ['af-anti-ship'],
-    // **能上舰**（见 CARRIER_CAPABLE）。它比同代战斗机便宜、比俯冲轰炸机全能，
+    abilities: [...AIRFRAME.abilities, 'af-anti-ship', 'carrier-capable'],
+    // **能上舰**（挂「可上舰」能力）。它比同代战斗机便宜、比俯冲轰炸机全能，
     // 但两头都不精——这正是舰载机在历史上的样子：为了能上舰，什么都得让一点。
     // V = 38+31.5+15+9+20+10.5 = 124 → 0.38
   },
@@ -350,7 +393,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 10,
     ...AIRFRAME,
-    abilities: ['af-superiority'],
+    abilities: [...AIRFRAME.abilities, 'af-superiority', 'carrier-capable'],
     // 移动 12：全游戏最快的单位，一圈能横穿半张 20×20 的图。
     // 制空 +12 + 射程 6，空战无敌——但它对地只有 78 的裸值，砸不动重甲。
   },
@@ -368,7 +411,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 10,
     ...AIRFRAME,
-    abilities: ['af-superiority', 'af-stealth'],
+    abilities: [...AIRFRAME.abilities, 'af-superiority', 'af-stealth'],
     // 隐身 + 先手：迷雾局里摸到脸上才被发现，而且打你不挨反击。
     // 代价是甲 4、血 85——被护航机咬住就没了。
   },
@@ -386,7 +429,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 4,
     vision: 8,
     ...AIRFRAME,
-    abilities: ['af-ground-strike'],
+    abilities: [...AIRFRAME.abilities, 'af-ground-strike', 'carrier-capable'],
     // A-10 那一挂：对地 +14、甲 8，专治坦克集群。
   },
   {
@@ -403,7 +446,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 5,
     vision: 9,
     ...AIRFRAME,
-    abilities: ['af-ground-strike'],
+    abilities: [...AIRFRAME.abilities, 'af-ground-strike'],
     // 第六时代唯一武装直升机：比攻击机便宜、射程更稳，反装甲的性价比之选。
   },
   {
@@ -420,7 +463,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 5,
     vision: 12,
     ...AIRFRAME,
-    abilities: ['af-ground-strike'],
+    abilities: [...AIRFRAME.abilities, 'af-ground-strike'],
     // 消耗品：280 金、高视野、对地 +14，40 血。
   },
   {
@@ -438,7 +481,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     vision: 9,
     ...AIRFRAME,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: [...AIRFRAME.abilities, 'siege-master'],
     // 溅射 2 + 破城：一座城在它面前是"一片"而不是"一个点"。
   },
   {
@@ -455,7 +498,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 0,
     vision: 14,
     ...AIRFRAME,
-    abilities: ['af-command'],
+    abilities: [...AIRFRAME.abilities, 'af-command', 'carrier-capable'],
     // 视野 14 + 3 格内友军攻击 +15%。自己无武器，是全场最该被护航的空中指挥核心。
   },
   {
@@ -472,7 +515,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 5,
     vision: 11,
     ...AIRFRAME,
-    abilities: ['af-jam'],
+    abilities: [...AIRFRAME.abilities, 'af-jam'],
     // 3 格内敌军攻击 −18%、护甲 −3：压制整片敌军火控与防线。
   },
   {
@@ -489,6 +532,7 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 9,
     ...AIRFRAME,
+    abilities: [...AIRFRAME.abilities, 'carry-hold'],
     carry: { hold: { max: 4 } },
     // 四个舱位、移动 10：一次能把半个小队丢到地图另一头。
   },
@@ -499,17 +543,15 @@ const MODERN_AIR_UNITS: UnitTypeDef[] = [
  * ======================================================================== */
 
 /**
- * 哪些飞机能上舰。
+ * 哪些飞机能上舰：看兵种表上挂没挂「可上舰」（`carrier-capable`）能力。
  *
- * 这是一份**白名单**，不是"按属性猜"：能不能上舰是工程问题（起落架、机翼折叠、
- * 弹射/拦阻），不是数值问题。重型轰炸机和运输机永远上不去。
+ * 能不能上舰是工程问题（起落架、机翼折叠、弹射/拦阻），不是数值问题；
+ * 现在是兵种自己挂能力声明，不再写死一份 id 名单。
+ * 重型轰炸机、运输机这种在工程上上不去的飞机就不挂。
  */
-const CARRIER_CAPABLE: ReadonlySet<string> = new Set([
-  'af_naval_plane',
-  'af_jet',
-  'af_attack_jet',
-  'af_awacs', // 预警机（E-2 那类）本来就是舰载的
-]);
+function canBoardPlane(state: GameState, planeTypeId: string): boolean {
+  return hasAbility(state.unitTypes[planeTypeId], 'carrier-capable');
+}
 
 /**
  * 这一局有没有空军（合并后只有一个包，见文件末尾的 AIR）。
@@ -548,7 +590,7 @@ function findAirspace(state: GameState, carrier: Unit, radius: number): { x: num
  * 空军交付给海军的那份实现。
  *
  * 职责边界（和 naval-carrier.ts 里那份契约逐条对应）：
- *   · 上舰资格：这份白名单说了算（`canBoard`）；
+ *   · 上舰资格：看飞机挂没挂「可上舰」能力（`canBoard`）；
  *   · 起飞：落点、编队、这一回合还能不能动，全归这里（`launch`）；
  *   · 回收：能不能收、收进来之后存什么（`recover`）；
  *   · 整备：每回合轮到航母时干什么（`onDeckTurnStart`）。
@@ -558,7 +600,7 @@ const AIRWING_OPS: AirwingOps = {
   id: 'air-core',
   name: '舰载航空兵',
 
-  canBoard: ({ planeTypeId }) => CARRIER_CAPABLE.has(planeTypeId),
+  canBoard: ({ state, planeTypeId }) => canBoardPlane(state, planeTypeId),
 
   launch: ({ state, carrier, plane }: LaunchCtx) => {
     if (!airEnabled(state)) return { ok: false as const, reason: '这一局没有开启空军扩展' };

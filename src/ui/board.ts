@@ -10,6 +10,7 @@ import type { CombatMotion } from './combat-motion.ts';
 import type { VolleyMotion } from './combat-volley.ts';
 import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
+import type { ObjectiveZone } from './level-zones.ts';
 
 export interface BoardUi {
   /** 适应窗口时为 1，未提供的独立渲染沿用完整画布。 */
@@ -34,6 +35,8 @@ export interface BoardUi {
    * 下一帧就没了；而且第一次渲染在 rAF 里，贴的那一下可能贴在还没建出来的节点上。
    */
   tutorialTiles?: number[];
+  /** 不参与命中检测，不改变可达格。 */
+  objectiveZones?: readonly ObjectiveZone[];
   tutorialCityId?: string | null;
   /** 教程要指出的自家城（琥珀色框）：升级/造兵那两步靠它告诉玩家点哪 */
   tutorialOwnCityId?: string | null;

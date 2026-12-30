@@ -1,5 +1,6 @@
 import { terrainPassable } from './terrain-defs.ts';
-import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
+import { isNaval } from './naval.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 /**
  * 开局：把一份对局配置变成一局具体的游戏。
@@ -426,11 +427,11 @@ export function createMatch(
   // `summonedOnly`）。以前没过滤：开「收容」包建一局普通对局，A/B 开局各白送一只雕像。
   const startingPool = pool.filter((id) => {
     const d = catalog[id];
-    return d?.era === 1 && d.category === 'combat' && d.domain !== 'water' && d?.summonedOnly !== true;
+    return d?.era === 1 && d.category === 'combat' && !isNaval(d) && d?.summonedOnly !== true;
   });
   // 出生点只能用陆军：把水军从候选里剔掉，否则船会被摆在陆地上
   const spawnPool = (startingPool.length > 0 ? startingPool : pool).filter(
-    (id) => catalog[id]?.domain !== 'water',
+    (id) => !isNaval(catalog[id]),
   );
   /*
    * 地图：要么是玩家选定的固定地图，要么按种子生成。
@@ -702,7 +703,7 @@ export function createMatch(
     const def = unitTypes[type] ?? Object.values(unitTypes)[0];
     if (!def) throw new Error('没有可用兵种');
     // 兜底：万一候选池里只剩水军（玩家把陆军全禁了），也不能把船摆上岸
-    if (def.domain === 'water') return;
+    if (isNaval(def)) return;
     units.push(makeDeployedUnit(initialUnitIds, owner, def, { x, y }));
   };
 
@@ -1108,7 +1109,7 @@ export function createMatch(
       }
       const unit = makeDeployedUnit(state, p, def, d);
       state.units.push(unit);
-      if (d.built && def.bridges) deployedBridges.push(unit);
+      if (d.built && isBridgeDef(def)) deployedBridges.push(unit);
     }
   }
 
@@ -1435,9 +1436,9 @@ export function createMatch(
         delete next.bridge;
         earth[i] = next;
       }
-      // 开局摆的桥是"桥单位 + 脚下桥面"（`def.bridges` 的兵）。桥面已经改浅流，
+      // 开局摆的桥是"桥单位 + 脚下桥面"（挂了 `bridge` 能力的兵）。桥面已经改浅流，
       // 桥单位跟着撤掉——不然场上还飘着一个"桥"对着浅流。
-      const bridges = state.units.filter((u) => state.unitTypes[u.type]?.bridges && u.hp > 0);
+      const bridges = state.units.filter((u) => isBridgeDef(state.unitTypes[u.type]) && u.hp > 0);
       if (bridges.length > 0) state.units = state.units.filter((u) => !bridges.includes(u));
       state.log.push({
         turn: 1,

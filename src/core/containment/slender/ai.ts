@@ -14,7 +14,7 @@ import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
 import { reachableTilesOf, sameTeam } from '../../query.ts';
-import { SLENDER } from './data.ts';
+
 import { firstAliveTarget, firstWantedTarget, targetsOf, syncRageWithTarget, resetRage, pickLiveState } from './targets.ts';
 import { firstBlockerOnLine, lineBetween, type LineBlocker } from './line.ts';
 
@@ -216,7 +216,7 @@ export const SLENDER_AI: UnitAiProfile = {
   id: 'slender-stalk',
   handler: (c: UnitAiCtx): UnitAiResult => {
     const me = c.unit;
-    if (me.type !== SLENDER) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
+    if (!c.state.unitTypes[me.type]?.abilities?.includes('slender-gaze')) return { claim: { actions: [], reason: '瘦长鬼影：不是瘦长鬼影' } };
 
     // 跳过「无视」名单里还活着但不再追的目标
     const target = firstWantedTarget(c.state, me);

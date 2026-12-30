@@ -3,7 +3,7 @@
  *
  * ── 设计原则 ──────────────────────────────────────────────────────
  *
- * 1. **通关后解锁**：支持困难模式的关卡首次通关后，再进简报可勾选 0~3 项困难要求；
+ * 1. **随时可挑战**：支持困难模式的关卡，进简报即可勾选 0~3 项困难要求（不要求先通关普通模式）；
  *    每达成 1 项要求获得 1 颗星（最多 3 星），跨多次挑战累计取并集，永不回退。
  * 2. **显式接口 + 自动兜底**：
  *    - 关卡作者可在 `LevelDef.challenges` 上声明最多 3 项定制挑战（修饰规则 + 通关判据）；
@@ -199,7 +199,7 @@ export interface ChallengeEvalResult {
   /** 对局中或结算时的简短状态读数（如 "剩 6 步" / "已损 0/1"） */
   progressText?: string;
   /** 顶栏和详情共用判定时的原始数值。达标后仍要赢下对局才能得星。 */
-  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean; floor?: number };
+  meter?: { label: string; value: number; goal: number; met?: boolean; best?: number; remaining?: boolean; clock?: 'round'; floor?: number };
 }
 
 export type CustomChallengeEvaluator = (
@@ -738,11 +738,14 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       // 指定回合才检查的事件（如咒塔召援）在触发前给出倒计时。
       const when = state.config.level?.events?.find((event) => event.id === check.eventId)?.when;
       const deadline = when && 'all' in when ? when.all.find((w) => 'kind' in w && w.kind === 'turn' && !w.op) : undefined;
-      const at = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline.at : undefined;
+      const timer = deadline && 'kind' in deadline && deadline.kind === 'turn' ? deadline : undefined;
+      const time = timer?.clock === 'round' ? state.round ?? 1 : state.turn;
+      const safe = !!timer && time >= timer.at && !breached;
       return {
         id: c.id, title: c.title, desc: c.desc, status: lost || breached ? 'fail' : won ? 'pass' : 'pending',
-        ...(at && state.turn < at ? { meter: { label: '剩', value: at - state.turn, goal: at - 1, remaining: true } } : {}),
-        progressText: breached ? check.progress?.[1] ?? '已越线' : check.progress?.[0] ?? '未越线',
+        ...(timer && time < timer.at ? { meter: { label: '剩', value: timer.at - time, goal: timer.at - 1, remaining: true, clock: timer.clock } } : {}),
+        progressText: breached ? check.progress?.[1] ?? '已越线' : safe && timer.clock === 'round'
+          ? '已按时完成' : check.progress?.[0] ?? '未越线',
       };
     }
 
@@ -759,10 +762,11 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const round = roundOf(state);
       const ok = round <= roundLimit;
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
-      const progressText = ok ? `总回合 ${round}/${roundLimit}` : `已超时 ${round}/${roundLimit}`;
+      const label = state.config.level?.goals?.some(g => g.kind === 'survive' && g.clock === 'round') ? '轮次' : '总回合';
+      const progressText = ok ? `${label} ${round}/${roundLimit}` : `已超时 ${round}/${roundLimit}`;
       return {
         id: c.id, title: c.title, desc: c.desc, status, progressText,
-        meter: { label: '总回合', value: round, goal: roundLimit },
+        meter: { label, value: round, goal: roundLimit },
       };
     }
 

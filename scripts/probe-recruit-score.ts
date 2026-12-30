@@ -9,6 +9,9 @@
  *   npm run probe:score
  */
 import { createMatch } from '../src/core/setup.ts';
+import { numUnitStat } from '../src/core/unit-stats.ts';
+import { hasFlag } from '../src/core/ability-registry.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { aiNextAction, aiNoise, aiTraits } from '../src/core/ai.ts';
 import { recruitCost, unitsOf } from '../src/core/rules.ts';
@@ -32,7 +35,7 @@ for (let i = 0; i < 10; i += 1) {
 const me = 'A';
 const myUnits = unitsOf(s, me);
 const combat = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat');
-const land = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat' && s.unitTypes[u.type].domain !== 'water');
+const land = myUnits.filter((u: any) => s.unitTypes[u.type].category === 'combat' && !isNaval(s.unitTypes[u.type]));
 const rangedShare = land.length ? land.filter((u: any) => s.unitTypes[u.type].range >= 3).length / land.length : 0.5;
 const srcEra = 3;
 const traits = aiTraits(s);
@@ -55,7 +58,7 @@ for (const d of Object.values(s.unitTypes) as any[]) {
   if (raider) score += 7;
   const support = (d.abilities ?? []).some((a: string) => ['aura-command','aura-armor','fear'].includes(a));
   if (support) score += 5;
-  if (d.hero && gold >= price + (d.unlockCost ?? 0) + 120) score += 14;
+  if (hasFlag(d, 'hero') && gold >= price + numUnitStat(d, 'unlockCost') + 120) score += 14;
   if (land.length < 4 && price <= 80) score += 8;
   score -= Math.min(38, combat.length * 1.6);
   score -= (srcEra - d.era) * 11;

@@ -17,6 +17,7 @@
  */
 
 import fs from 'node:fs';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import path from 'node:path';
 
 import { EXPANSIONS } from '../src/core/expansions.ts';
@@ -29,7 +30,7 @@ const PACK = new Map<string, { name: string; hero: boolean; era: number }>();
 for (const e of EXPANSIONS) {
   if (e.id !== 'fantasy') continue;
   for (const u of e.units ?? []) {
-    PACK.set(u.id, { name: u.name, hero: u.hero === true, era: u.era });
+    PACK.set(u.id, { name: u.name, hero: hasFlag(u, 'hero'), era: u.era });
   }
 }
 

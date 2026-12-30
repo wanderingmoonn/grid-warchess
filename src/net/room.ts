@@ -3,6 +3,8 @@ import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 import { restoreView, viewParts, type ViewChanges, type ViewParts } from './room-delta.ts';
 import { PLAYER_ORDER } from '../core/types.ts';
 import { apiPath } from '../core/channel.ts';
+import { seatStorageKey } from '../storage/room-memory.ts';
+export { seatStorageKey };
 import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
 import { CLOUD_CONFIG } from './cloud-config.ts';
@@ -207,16 +209,17 @@ export async function connectRoom(code: string, watchOnly = false, saved?: RoomS
   }
   if (!watchOnly) {
     const remembered = saved && !saved.spectator ? saved : null;
+    // 回原席只核实旧凭据。不抢空位，也不在凭据失效时悄悄降为观战。
     const token = remembered?.token ?? newToken();
-    const all: Seat[] = PLAYER_ORDER.map((seat) => seat as Seat);
-    const available = all.slice(0, room.playerCount).filter((seat) => !room.aiSeats.includes(seat));
-    const order = remembered && available.includes(remembered.seat)
-      ? [remembered.seat, ...available.filter((seat) => seat !== remembered.seat)] : available;
-    for (const id of order) {
-      if (room.seats[id] && id !== remembered?.seat) continue;
+    const available = remembered ? [remembered.seat] : PLAYER_ORDER.slice(0, room.playerCount);
+    for (const id of available) {
+      if (remembered) {
+        if (remembered.code !== code || !token || !room.seats[id]) continue;
+      } else if (room.seats[id] || room.aiSeats.includes(id)) continue;
       const result = await roomApi<{ result: 'ok' | 'taken'; snapshot?: RoomSnapshot }>(code, 'claim', { seat: id, token });
       if (result.result === 'ok' && result.snapshot) return { seat: { code, seat: id, token }, snapshot: result.snapshot };
     }
+    if (remembered) throw new Error('无法确认原席位，已保留本机记录。请核对原浏览器，或选择「只看」。');
   }
   const snapshot = await fetchRoom(code);
   return snapshot ? { seat: { code, seat: 'A', token: rememberedWatchToken(saved), spectator: true }, snapshot } : null;
@@ -353,15 +356,7 @@ export function adoptDecision(
 }
 
 /* ---------- 本机的席位记忆 ---------- */
-/**
- * 我在这局坐哪一桌，存在本机。
- * 换设备时没有这条记录，就只能凭"哪个席位是空的"入座——
- * 所以邀请链接要一直留着，它比房间码多带了你的身份。
- */
-export function seatStorageKey(code: string): string {
-  return `warchess:seat:${code}`;
-}
-
+/** 邀请链接和房间号都不能证明身份，原席凭据只在本机保存。 */
 export function loadSeat(code: string): RoomSeat | null {
   try {
     const raw = localStorage.getItem(seatStorageKey(code));
@@ -375,6 +370,10 @@ export function loadSeat(code: string): RoomSeat | null {
 
 export function saveSeat(seat: RoomSeat): void {
   try {
+    if (seat.spectator) {
+      const previous = loadSeat(seat.code);
+      if (previous && !previous.spectator && previous.token) return;
+    }
     localStorage.setItem(seatStorageKey(seat.code), JSON.stringify(seat));
   } catch {
     // 隐私模式下写不进去，不影响这局本身

@@ -8,7 +8,7 @@ import type { ExpansionHooks, UnitAiProfile } from '../../expansions.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import type { MarkKindDef } from '../../marks.ts';
 import type { UnitTypeDef } from '../../types.ts';
-import { WAX_DEF, WAX } from './data.ts';
+import { WAX_DEF } from './data.ts';
 import { WAX_ABILITIES } from './abilities.ts';
 import { settleWaxProliferate } from './proliferate.ts';
 import { absorbSoleWaxDamage, WAX_LOCK_DEPTH, rememberWaxHp, restoreSoleWaxHp } from './ward.ts';
@@ -30,12 +30,12 @@ export const WAX_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => {
     settleWaxProliferate(c);
     /* 记下每只蜡像的锁定血量（出场时没记到的在这里补；只写一次） */
-    for (const u of c.state.units) if (u.type === WAX && u.hp > 0) rememberWaxHp(u);
+    for (const u of c.state.units) if (c.state.unitTypes[u.type]?.abilities?.includes('wax-ward') && u.hp > 0) rememberWaxHp(u);
   },
   onUnitSpawned: (c) => rememberWaxHp(c.unit),
   absorbDamage: (c) => absorbSoleWaxDamage(c),
   /* 锁血的信息深度 = 100：比法棍 101 浅 → 法棍能压过；比瘦长 1000 浅 */
-  absorbDamageDepth: (c) => (c.victim.type === WAX ? WAX_LOCK_DEPTH : 0),
+  absorbDamageDepth: (c) => (c.state.unitTypes[c.victim.type]?.abilities?.includes('wax-ward') ? WAX_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => {
     assimilateOnWaxDamage(c);
     /* 彻底锁血：损耗（毒/烧）不走 absorbDamage，这里把血补回锁定值（只在全场只剩 1 只时） */

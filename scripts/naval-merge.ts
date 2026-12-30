@@ -15,6 +15,7 @@
  */
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isNaval } from '../src/core/naval.ts';
 import path from 'node:path';
 
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
@@ -209,7 +210,7 @@ for (const [type, t] of total) {
     name: def?.name ?? type,
     era: def?.era ?? 0,
     category: def?.category ?? '?',
-    domain: def?.domain === 'water' ? 'water' : 'land',
+    domain: isNaval(def) ? 'water' : 'land',
     pack: unitSourceIdOf(type) ?? 'core',
     cost,
     built: t.built,

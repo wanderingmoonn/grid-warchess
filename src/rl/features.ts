@@ -43,6 +43,8 @@
  * 伤害一律用 `atk − armor` 的粗估——精确值网络自己能从 atk/armor/hp 这三个数里学。
  */
 import { earthW, earthH, earthTiles, tileAtOn } from '../core/query.ts';
+import { hasFlag } from '../core/ability-registry.ts';
+import { isNaval } from '../core/naval.ts';
 import { EARTH } from '../core/board.ts';
 import { canUseType } from '../../src/core/draft.ts';
 import {
@@ -385,7 +387,7 @@ export function encodeGlobal(
       if (def.cost < cheapest) cheapest = def.cost;
       if (def.cost > priciest) priciest = def.cost;
       if (defLayer(def) === 'air') air = 1;
-      else if (def.domain === 'water') water = 1;
+      else if (isNaval(def)) water = 1;
       else land = 1;
     }
     const income = Math.max(1, me.income);
@@ -860,7 +862,7 @@ function encodeOne(s: GameState, ctx: ActionContext, a: Action, f: Float32Array,
   put(recDef ? (recDef.range ?? 1) / 5 : 0);
   put(recDef ? recDef.cost / 200 : 0);
   put(recDef ? recDef.era / 5 : 0);
-  put(recDef?.hero ? 1 : 0);
+  put(hasFlag(recDef, 'hero') ? 1 : 0);
   put(recDef?.category === 'economy' ? 1 : 0);
   // 造价 / 我这回合的收入：几回合的积蓄换一个兵
   put(recDef ? recDef.cost / Math.max(1, ctx.income) : 0);

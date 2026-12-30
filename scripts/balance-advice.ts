@@ -25,9 +25,11 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { rawUnitStat } from '../src/core/unit-stats.ts';
 import path from 'node:path';
 
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { hatchSpecOf, fuseSpecOf } from '../src/core/ability-registry.ts';
 
 const args = process.argv.slice(2);
 const argOf = (name: string, dflt: string): string => {
@@ -458,9 +460,9 @@ for (const [id, d] of Object.entries(defs)) {
   const outs = [
     ...(d.summon?.type ? [d.summon.type] : []),
     ...(d.summon?.random ?? []),
-    ...(d.splitInto ? [d.splitInto] : []),
-    ...(d.hatch?.into ? [d.hatch.into] : []),
-    ...(d.mergeInto ? [d.mergeInto] : []),
+    ...(rawUnitStat(d, 'splitInto') ? [rawUnitStat(d, 'splitInto') as string] : []),
+    ...(hatchSpecOf(d) ? [hatchSpecOf(d)!.into] : []),
+    ...(fuseSpecOf(d) ? [fuseSpecOf(d)!.into] : []),
   ];
   for (const t of new Set(outs)) {
     const bag = producers.get(t) ?? [];

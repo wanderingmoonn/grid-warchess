@@ -33,6 +33,7 @@
  */
 
 import { EXPANSIONS } from './expansions.ts';
+import { isBridgeDef } from './bridges.ts';
 import type { Action, AiCommit, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 
 /**
@@ -282,7 +283,7 @@ export function buildBudgetFor(
   return (def) => {
     const known = allowed.get(def.id);
     if (known !== undefined) return known;
-    let ok = !!def.bridges || price(def) <= plan.buildAllowance;
+    let ok = !!isBridgeDef(def) || price(def) <= plan.buildAllowance;
     if (!ok && plan.savingFor === 'goal') {
       goals ??= goalStepsInPlay(context());
       ok = goals.some(({ goal, step }) => goal.id === plan.targetGoalId &&

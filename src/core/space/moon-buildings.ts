@@ -96,7 +96,7 @@ export const HELIUM3: UnitTypeDef = {
   /** 月壤平地（和定居点一样）；环形山不给——那是钛矿的活 */
   buildOn: ['regolith'],
   requiresPack: 'pack-contemporary',
-  abilities: [LUNAR_BUILDING_ABILITY],
+  abilities: ['LUNAR_BUILDING_ABILITY', 'placement'],
 };
 
 /* ── 2. 钛采矿站 ────────────────────────────────────────────────── */
@@ -126,7 +126,7 @@ export const TITANIUM: UnitTypeDef = {
    */
   buildOn: ['crater'],
   requiresPack: 'armor-era7',
-  abilities: [LUNAR_BUILDING_ABILITY],
+  abilities: [LUNAR_BUILDING_ABILITY, 'placement'],
 };
 
 /* ── 3. 纪念碑 ──────────────────────────────────────────────────── */
@@ -151,7 +151,7 @@ export const MONUMENT: UnitTypeDef = {
   range: 0,
   vision: 4,
   buildOn: ['regolith'],
-  abilities: [LUNAR_BUILDING_ABILITY],
+  abilities: [LUNAR_BUILDING_ABILITY, 'placement'],
 };
 
 /* ── 4. 质量投射器 ──────────────────────────────────────────────── */
@@ -200,7 +200,7 @@ export const MASS_DRIVER: UnitTypeDef = {
   vision: 5,
   buildOn: ['regolith'],
   requiresPack: 'armor-era7',
-  abilities: [LUNAR_BUILDING_ABILITY],
+  abilities: [LUNAR_BUILDING_ABILITY, 'placement'],
   // 主动技能挂在兵种上（和空间站的攻击型机械臂同一种写法）
   skills: [MASS_DRIVE_SKILL_DEF],
 };

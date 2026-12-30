@@ -1053,7 +1053,6 @@ export const STATION_CORE: UnitTypeDef = {
    *   · 最贵的攻击型机械臂（103）要两回合。
    * 这正好是用户要的"1~2 回合建好"，而且保留了"大件更费工"的梯度。
    */
-  buildPower: 60,
   /*
    * 只剩两个技能（2026-12-02 用户定）。
    *
@@ -1065,8 +1064,9 @@ export const STATION_CORE: UnitTypeDef = {
    * 留下的两个是真的"选点"：扩建甲板（能连铺）和轨道观测（要选观测点）。
    */
   buildRange: -1,
-  // 一回合能连造好几座：见 `buildsFree` 的说明
-  buildsFree: true,
+  // 一回合能连造好几座：`builder` 的 sitesPerTurn = -1（原 `buildsFree`）
+  abilities: ['builder'],
+  builderPower: { power: 60, sitesPerTurn: -1, radius: 2 },
   builds: [
     STATION_SOLAR_ID,
     STATION_LIFE_ID,
@@ -1105,6 +1105,7 @@ export const STATION_SOLAR: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1137,6 +1138,7 @@ export const STATION_LIFE: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1173,6 +1175,7 @@ export const STATION_REMOTE: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_LAB_GRAVITY: UnitTypeDef = {
@@ -1198,6 +1201,7 @@ export const STATION_LAB_GRAVITY: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_LAB_MATERIAL: UnitTypeDef = {
@@ -1223,6 +1227,7 @@ export const STATION_LAB_MATERIAL: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_COMM: UnitTypeDef = {
@@ -1248,6 +1253,7 @@ export const STATION_COMM: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 export const STATION_THRUSTER: UnitTypeDef = {
@@ -1273,6 +1279,7 @@ export const STATION_THRUSTER: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1308,6 +1315,7 @@ export const STATION_CANNON: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1340,6 +1348,7 @@ export const STATION_ARMOR: UnitTypeDef = {
    * 虚空不行（`passable` 会放行 void，所以必须显式写）。
    */
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1365,6 +1374,7 @@ export const STATION_HATCH: UnitTypeDef = {
   footprint: 1,
   summonedOnly: true,
   buildOn: ['deck'],
+  abilities: ['placement'],
 };
 
 /**
@@ -1409,11 +1419,11 @@ export const CARGO_POD: UnitTypeDef = {
   footprint: 1,
   summonedOnly: true,
   // 建筑默认挡路；货箱也一样（"建筑怎么处理货箱就这么处理"）
-  obstacle: true,
   /**
    * 它自己就是一个"容器"（能装一仓货）——所以卸载按钮、`DockCargo` 那套
    * 一行都不用重写，`dockActions` 直接能用。
    */
+  abilities: ['obstacle', 'carry-hold'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 
@@ -1445,6 +1455,7 @@ export const LANDING_PAD: UnitTypeDef = {
    * 玩家点它一个一个卸。这样"接驳站"才真的在接东西，
    * 而不只是"把落点挪到它旁边"。
    */
+  abilities: ['carry-hold', 'placement'],
   carry: { hold: { max: DOCK_CAPACITY } },
 };
 

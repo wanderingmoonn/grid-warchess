@@ -16,6 +16,7 @@ import { footprintOf } from '../core/query.ts';
 import type { PlayerView } from '../core/fog.ts';
 import type { BoardId, PlayerId, Terrain } from '../core/types.ts';
 import { formatShortcut, getKeybinding, subscribeKeybindings } from './keybindings.ts';
+import { zoneStyles, type ObjectiveZone } from './level-zones.ts';
 
 const COLLAPSE_KEY = 'warchess:minimap-collapsed:v1';
 const MINIMAP_MIN_SIDE = 18;
@@ -65,6 +66,7 @@ export interface MinimapViewportRect {
 export interface MinimapRenderInput {
   view: PlayerView;
   boardId: BoardId;
+  objectiveZones?: readonly ObjectiveZone[];
   selectedUnitId: string | null;
   viewport: MinimapViewportRect;
   detailsOpen?: boolean;
@@ -310,6 +312,23 @@ export function createTacticalMinimap(
         ctx.closePath();
         ctx.fill();
       }
+    }
+
+    // 公开目标只画边，不盖住单位和战争迷雾。
+    if (boardId === EARTH && input.objectiveZones?.length) {
+      ctx.save();
+      for (const { kind, zone: { x0, y0, x1, y1 } } of input.objectiveZones) {
+        const inset = Math.min(1.4, cw / 4, ch / 4);
+        const rect = () => ctx.strokeRect(x0 * cw + inset, y0 * ch + inset,
+          (x1 - x0 + 1) * cw - inset * 2, (y1 - y0 + 1) * ch - inset * 2);
+        ctx.strokeStyle = '#fff9e8';
+        ctx.lineWidth = 2.8;
+        rect();
+        ctx.strokeStyle = zoneStyles[kind].color;
+        ctx.lineWidth = 1.6;
+        rect();
+      }
+      ctx.restore();
     }
 
     // 4. 单位层（view.state.units 已做迷雾裁剪）

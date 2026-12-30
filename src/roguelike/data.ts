@@ -15,7 +15,7 @@ import type { LayerId, EventDef, ArmyEntry, TrialDef } from './types.ts';
 import type { UnitTypeDef } from '../core/types.ts';
 import { UNIT_TYPES } from '../core/config.ts';
 import { EXPANSIONS } from '../core/expansions.ts';
-import { CULTIVATOR_IDS } from '../core/cultivation/identity.ts';
+import { isCultivatorDef } from '../core/cultivation/identity.ts';
 import { CORE_PACK, layerPools } from './packs.ts';
 
 /**
@@ -257,12 +257,13 @@ function l2(
 }
 
 /**
- * 修真里会"长境界"的单位：**直接复用扩展包的身份表**。
+ * 修真里会"长境界"的单位：**查兵种有没有挂「修炼者」能力**（2026-12-30 能力化）。
  *
- * 上一版手抄了 5 个 id，漏了灵体（`spirit`）——重复维护迟早会和 DLC 走散。
- * 身份判据只有一个来源：`core/cultivation/identity.ts` 的 `CULTIVATOR_IDS`。
+ * 身份判据只有一个来源：`core/cultivation/identity.ts` 的 `isCultivatorDef`。
  */
-export const CULTIVATORS: ReadonlySet<string> = CULTIVATOR_IDS;
+export function isCultivatorUnit(id: string): boolean {
+  return isCultivatorDef(ALL_UNITS[id]);
+}
 
 export const WORLDS: Record<WorldId, WorldDef> = {
   base: {

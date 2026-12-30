@@ -8,7 +8,7 @@
  *   · onUnitDamaged：损耗（毒/烧）这类不走 absorbDamage 的，把血补回去。
  */
 import type { ExpansionHooks } from '../../expansions.ts';
-import { SLENDER } from './data.ts';
+
 import { slenderWatchersOf } from './gaze.ts';
 import {
   pruneTargets,
@@ -31,7 +31,7 @@ export function settleSlenderTargets(c: {
 }): void {
   const { state, player } = c;
   rememberRealState(state);
-  const slenders = state.units.filter((u) => u.type === SLENDER && u.hp > 0 && u.owner === player);
+  const slenders = state.units.filter((u) => state.unitTypes[u.type]?.abilities?.includes('slender-immortal') && u.hp > 0 && u.owner === player);
   if (slenders.length === 0) return;
   for (const u of slenders) {
     pruneTargets(state, u);
@@ -50,10 +50,10 @@ export function settleSlenderTargets(c: {
 export const SLENDER_HOOKS: ExpansionHooks = {
   onTurnStart: (c) => {
     settleSlenderTargets({ state: c.state, player: c.player, canStand: (st, board, x, y, type) => c.api.canStandAt(st, board, x, y, type) });
-    for (const u of c.state.units) if (u.type === SLENDER && u.hp > 0 && u.owner === c.player) rememberSlenderHp(u);
+    for (const u of c.state.units) if (c.state.unitTypes[u.type]?.abilities?.includes('slender-immortal') && u.hp > 0 && u.owner === c.player) rememberSlenderHp(u);
   },
   modifyMove: ({ state, unit, move }) => {
-    if (unit.type !== SLENDER) return move;
+    if (!state.unitTypes[unit.type]?.abilities?.includes('slender-stride')) return move;
     const d = distToFirstTarget(state, unit);
     // 没有目标：不加速（基础 4）
     return move + strideBonus(d);
@@ -64,7 +64,7 @@ export const SLENDER_HOOKS: ExpansionHooks = {
    * onUnitDamaged? 记——见下）。这里只改“攻击力”，伤害结算仍走引擎。
    */
   modifyStatAtk: ({ state, unit, atk }) => {
-    if (unit.type !== SLENDER) return atk;
+    if (!state.unitTypes[unit.type]?.abilities?.includes('slender-escalate')) return atk;
     const t = firstWantedTarget(state, unit);
     const mul = rageMulFor(unit, t?.id);
     return Math.round(atk * mul);
@@ -74,17 +74,17 @@ export const SLENDER_HOOKS: ExpansionHooks = {
    * （孽蜥踩过同一个坑）→ 翻倍要在这里（modifyDamage，攻击−护甲之前的伤害）落到真伤害上。
    * 只对「正在打的单位目标」翻倍；打城/打挡路建筑不翻倍（rage 只在打单位时记）。
    */
-  modifyDamage: ({ attacker, defender, damage }) => {
-    if (attacker.type !== SLENDER) return damage;
+  modifyDamage: ({ state, attacker, defender, damage }) => {
+    if (!state.unitTypes[attacker.type]?.abilities?.includes('slender-escalate')) return damage;
     if (!defender || !defender.id) return damage;
     const mul = rageMulFor(attacker, defender.id);
     return mul === 1 ? damage : Math.round(damage * mul);
   },
   absorbDamage: (c) => absorbSlenderDamage(c),
   /* 锁血的信息深度；按 victim 报 */
-  absorbDamageDepth: (c) => (c.victim.type === SLENDER ? SLENDER_LOCK_DEPTH : 0),
+  absorbDamageDepth: (c) => (c.state.unitTypes[c.victim.type]?.abilities?.includes('slender-immortal') ? SLENDER_LOCK_DEPTH : 0),
   onUnitDamaged: (c) => {
-    if (c.unit.type !== SLENDER) return;
+    if (!c.state.unitTypes[c.unit.type]?.abilities?.includes('slender-immortal')) return;
     restoreSlenderHp(c.unit);
   },
 };

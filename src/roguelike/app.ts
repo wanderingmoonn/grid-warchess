@@ -5,7 +5,7 @@
  * `RunState` 里，这里只负责"显示它、把点击变成对它的修改"。
  */
 import { STRATEGIES, armyText, eventById, relicById, relicDesc, rankOfExp, themeOf, unitDefOf, unitName } from './run.ts';
-import { CULTIVATORS, EVENTS, WORLDS } from './data.ts';
+import { EVENTS, WORLDS, isCultivatorUnit } from './data.ts';
 import {
   PACK_PLANS,
   defaultExtraPacks,
@@ -16,7 +16,7 @@ import {
 import { EXPANSIONS } from '../core/expansions.ts';
 import { expForRank, REALMS, totalHpBonusForRank } from '../core/cultivation/progression.ts';
 import { moveForRank, realmArmorBase, realmAtkBase, realmRangeBase } from '../core/cultivation/stats.ts';
-import { abilityById } from '../core/ability-registry.ts';
+import { abilityById, hasFlag } from '../core/ability-registry.ts';
 import {
   addUnits,
   applyDecision,
@@ -366,7 +366,7 @@ export function armyRow(r: RunState, entry: ArmyEntry): string {
       : `攻 ${def.atk} · 甲 ${def.armor} · 血 ${def.maxHp} · 射 ${def.range} · 移 ${def.move}`;
   let realm = '';
   let realmLine = '';
-  if (CULTIVATORS.has(entry.type)) {
+  if (isCultivatorUnit(entry.type)) {
     // 修士的境界 = 时代钟给的下限与修出来的取高者（和 `battleFor` 一个口径）
     const base = WORLDS[r.world].rankOf?.(r.clock) ?? 0;
     const exp = r.cultivation[entry.type] ?? 0;
@@ -399,7 +399,7 @@ export function armyRow(r: RunState, entry: ArmyEntry): string {
     wound !== undefined && wound < 0.995
       ? `<i class="rg-hurt">伤 ${Math.round(wound * 100)}%</i>`
       : '';
-  const tag = def?.hero ? '<i class="rg-hero">英雄</i>' : '';
+  const tag = hasFlag(def, 'hero') ? '<i class="rg-hero">英雄</i>' : '';
   return `<div class="rg-armyrow">
     <div class="rg-armyhead">
       <span class="n">${escapeHtml(name)}${entry.count > 1 ? ` ×${entry.count}` : ''}</span>

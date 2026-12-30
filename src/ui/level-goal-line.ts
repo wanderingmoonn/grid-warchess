@@ -1,7 +1,9 @@
-import { boardIdOf, boardOf, EARTH, idxOn, xyOn } from '../core/board.ts';
+import { boardIdOf, boardOf, EARTH, xyOn } from '../core/board.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
+import { gridRange } from '../core/grid-label.ts';
+import { inZone, objectiveZones, zoneStyles } from './level-zones.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
 import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
 import { situationWhenHolds } from '../core/rules.ts';
@@ -12,22 +14,27 @@ export function musouDefenseInfo(level: LevelDef | null | undefined, me: PlayerI
   // 建局快照不带选关目录的 chapter。用关卡自身的规则和目标认出这类守城战。
   if (!level?.musou || level.musou.allowProduce || !level.onlyGoals || level.goals?.length !== 4) return null;
   const city = level.goals?.find((g) => g.kind === 'takeCity' && g.target === me);
-  const goal = level.goals?.find((g) => g.kind === 'killTarget' && g.seat === me);
-  if (city?.kind !== 'takeCity' || !city.label || goal?.kind !== 'killTarget') return null;
+  const goal = level.goals.find((g) => (g.kind === 'killTarget' || g.kind === 'escort') && g.seat === me);
+  if (city?.kind !== 'takeCity' || !city.label || (goal?.kind !== 'killTarget' && goal?.kind !== 'escort')) return null;
   const foe = level.seats?.ai?.[0] ?? (me === 'A' ? 'B' : 'A');
   const waves = level.events?.filter((e) =>
     'kind' in e.when && e.when.kind === 'turn' && e.do.some((a) => a.kind === 'spawn' && a.owner === foe),
   );
   if (!waves?.length) return null;
   if (!level.goals.some((g) => g.kind === 'survive' && g.seat === me && g.group === goal.group)) return null;
-  if (!level.goals.some((g) => g.kind === 'keepTarget' && g.seat === me && !g.unitType)) return null;
-  const objective = goal.unitType ? `击毁${goal.label ?? goal.unitType}` : '全歼来敌';
+  const escort = goal.kind === 'escort' ? goal : undefined;
+  if (escort && level.id !== 'level:musou-lantern') return null;
+  if (!level.goals.some((g) => g.kind === 'keepTarget' && g.seat === me && g.unitType === escort?.unitType)) return null;
+  const verb = level.id === 'level:musou-whale' ? '击沉' : level.id === 'level:musou-drum' ? '击倒' : '击毁';
+  const objective = escort ? '灯船停靠东港' : goal.unitType ? verb + (goal.label ?? goal.unitType) : '全歼来敌';
   const rule = musouRewardRule(level.musou);
   const reward = rule.fixed === undefined
     ? `击杀赏金为敌军造价的 ${rule.percent}%（至少 ${rule.minimum} 金）`
     : rule.fixed > 0 ? `每击杀一名敌军获得 ${rule.fixed} 金` : '本关没有击杀赏金';
-  const defeat = !revive ? '城池失守或守军全灭' : '城池失守，或守军全灭且无法复活';
-  return { city: city.label, defeat, objective, waves, total: 1 + waves.length, reward, bonus: musouBonusSize(level) };
+  const defeat = escort ? '城池失守或灯船沉没' : !revive ? '城池失守或守军全灭' : '城池失守，或守军全灭且无法复活';
+  const victory = escort ? `守住${city.label}，末波敌军行动后，灯船停在东港即可，无需全歼`
+    : `守住${city.label}，在末波${objective}`;
+  return { city: city.label, defeat, objective, victory, escort, waves, total: 1 + waves.length, reward, bonus: musouBonusSize(level) };
 }
 
 /**
@@ -58,9 +65,16 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
   const level = s.config.level;
   if (me !== 'A' || s.winner || !level) return [];
   if (level.id === 'level:main-ford') return fordPoints(s, me);
-  if (!level.id.startsWith('level:main-ch5-')) return [];
   const points: { label: string; x: number; y: number }[] = [];
   const mark = (label: string, { x, y }: { x: number; y: number }) => points.push({ label, x, y });
+  const { w, h } = boardOf(s, EARTH);
+  for (const { kind, label, zone: { x0, y0, x1, y1 } } of objectiveZones(s, me)) {
+    // 跨整行、整列的拦截区定位到来敌一侧的边线，放大后仍能看见防线。
+    const row = kind === 'guard' && x0 === 0 && x1 === w - 1;
+    const x = kind === 'avoid' ? x0 : kind === 'guard' && !row && x0 === 0 ? x1 : Math.floor((x0 + x1) / 2);
+    const y = row && y1 === h - 1 ? y0 : row && y0 === 0 ? y1 : Math.floor((y0 + y1) / 2);
+    mark(zoneStyles[kind].icon + ' ' + label, { x, y });
+  }
   const target = (type: string) => {
     for (const u of s.units) {
       if (u.type === type && u.hp > 0 && boardIdOf(u) === EARTH)
@@ -72,18 +86,35 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
     if (c) mark(label, c);
   };
   switch (level.id) {
+    case 'level:musou-lantern':
+      target('musou_lantern');
+      break;
+    case 'level:musou-eclipse':
+      target('musou_sun');
+      target('musou_moon');
+      break;
+    case 'level:musou-drum':
+      target('musou_drum_wall');
+      target('musou_drum_general');
+      break;
+    case 'level:musou-whale':
+      target('musou_whale_anchor');
+      target('musou_whale');
+      break;
+    case 'level:musou-steel':
+      target('musou_shell');
+      target('musou_battery');
+      target('musou_reactor');
+      break;
     case 'level:main-ch5-valley':
       for (const u of level.deploy?.B ?? []) {
         if (u.type === 'line_truck' && s.units.some(t => t.type === u.type && t.x === u.x && t.y === u.y))
           mark('架线车', u);
       }
       break;
-    case 'level:main-ch5-cross': {
-      const goal = level.goals?.find(g => g.kind === 'escort');
-      if (goal?.kind === 'escort') mark('接线房', { x: goal.zone.x0, y: goal.zone.y0 });
+    case 'level:main-ch5-cross':
       target('pilot_light');
       break;
-    }
     case 'level:main-ch5-watch':
       city('A', '守城');
       target('lead_car');
@@ -102,17 +133,6 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
   return points;
 }
 
-/** 护送看的是下船后实际占据的格子。两个任务共享同一个终点区。 */
-export function rendezvousTiles(s: GameState): number[] {
-  const level = s.config.level;
-  if (level?.id !== 'level:main-ch5-cross' || s.winner) return [];
-  const goal = level.goals?.find(g => g.kind === 'escort');
-  if (goal?.kind !== 'escort') return [];
-  const { x0, x1, y0, y1 } = goal.zone;
-  const cells: number[] = [];
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cells.push(idxOn(s, EARTH, x, y));
-  return cells;
-}
 
 function mechanizedProgress(s: GameState): string | undefined {
   const remaining = (type: string) => s.units.filter(u => u.type === type && u.owner === 'B' && u.hp > 0).length;
@@ -121,9 +141,9 @@ function mechanizedProgress(s: GameState): string | undefined {
     case 'level:main-ch5-valley': return `架线车已毁 ${2 - remaining('line_truck')}/2 · N4、N10`;
     case 'level:main-ch5-cross': {
       if (s.winner === 'A') return '接线房 · 两队会合';
-      const cells = rendezvousTiles(s);
+      const dock = s.config.level.goals?.find(g => g.kind === 'escort');
       const arrived = new Set(s.units.filter(u => u.owner === 'A' && u.hp > 0 &&
-        boardIdOf(u) === EARTH && cells.includes(idxOn(s, EARTH, u.x, u.y))).map(u => baseUnitType(u.type)));
+        boardIdOf(u) === EARTH && dock?.kind === 'escort' && inZone(dock.zone, u.x, u.y)).map(u => baseUnitType(u.type)));
       const missing = arrived.has('commando') ? '等工程师' : arrived.has('foreman') ? '等突击队' : '工程师＋突击队';
       return 'K6–M7 · ' + missing;
     }
@@ -143,21 +163,80 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   const objective = openingObjective(s.config.level, me);
   const segments: string[] = [];
   const defense = musouDefenseInfo(s.config.level, me, !!s.levelState?.musouRoster);
+  const zones = objectiveZones(s, me);
+  const chalEvals = evaluateChallenges(s, me);
   let goalSummary: string | undefined;
   const details: string[] = [];
   if (defense) {
     const wave = 1 + defense.waves.filter((e) => s.levelState?.fired.includes(e.id)).length;
     // 顶栏只有 40ch，城名写在简报里，给最长的「击毁指挥坦克」和两位数回合留空间。
     const parts = [`第 ${wave}/${defense.total} 波`, '守城', defense.objective];
+    const level = s.config.level!;
+    const fired = (id: string) => !!s.levelState?.fired.includes(id);
+    const markComplete = (id: string, label: string, goal: number) => {
+      const challenge = chalEvals.find(c => c.id === id && c.status === 'pending');
+      if (!challenge) return;
+      challenge.meter = { label, value: goal, goal, met: true };
+      challenge.progressText = '已按时完成';
+    };
+    let special = '';
+    if (level.id === 'level:musou-stonefall') {
+      const used = ['stone-north', 'stone-south'].filter(fired).length;
+      if (used < 2) parts[2] = `石台 ${used}/2`;
+      else markComplete('stone-both', '石台', 2);
+      special = used < 2 ? '停在石台上即可放石，每座限用一次。' : '两处落石都已用过。';
+    } else if (defense.escort) {
+      const { unitType, zone } = defense.escort;
+      const lamp = s.units.find(u => u.owner === me && u.type === unitType && u.hp > 0);
+      const docked = lamp && inZone(zone, lamp.x, lamp.y);
+      if (fired('lantern-bell')) markComplete('lantern-ring', '敲钟', 1);
+      parts[2] = !lamp ? '灯船沉没' : docked ? '灯船已靠岸' : defense.objective;
+      special = fired('lantern-bell') ? '北汊钟已响，巡船撤回。' : fired('lantern-patrol')
+        ? '东港巡船已出航。' : '第 8 轮结束前，任一己方船只停进北汊钟区可遣散巡船。';
+    } else if (level.id === 'level:musou-eclipse') {
+      const kings = s.units.filter(u => (u.type === 'musou_sun' || u.type === 'musou_moon') && u.hp > 0);
+      if (kings.length) parts[2] = kings.map(u => s.unitTypes[u.type]!.short + ' ' + u.hp).join(' / ');
+      special = fired('eclipse-both') ? '双王已倒，还魂钟沉寂。' : level.brief ?? '';
+    } else if (level.id === 'level:musou-drum') {
+      const present = s.units.filter(u => u.type === 'musou_drum_general' && u.hp > 0).length;
+      const down = (wave === defense.total ? 2 : 1) - present;
+      parts[2] = `击倒鼓将 ${down}/2`;
+      if (fired('drum-silenced')) markComplete('drum-first', '前鼓', 1);
+      special = fired('drum-open') ? '正门已开。第二名鼓将在第 12 轮出现。' : level.brief ?? '';
+    } else if (level.id === 'level:musou-whale') {
+      const anchors = s.units.filter(u => u.type === 'musou_whale_anchor' && u.hp > 0).length;
+      const flagship = s.units.find(u => u.type === 'musou_whale' && u.hp > 0);
+      parts[2] = flagship ? `白鲸号 ${flagship.hp}` : `击沉锚舰 ${2 - anchors}/2`;
+      if (!anchors) markComplete('whale-pincer', '断锚', 2);
+      special = flagship ? '击沉白鲸号即可，无须清场。'
+        : anchors ? level.brief ?? '' : '双锚尽断，白鲸号进港时将触雷。';
+    } else if (level.id === 'level:musou-steel') {
+      const living = (type: string) => s.units.some(u => u.type === type && u.hp > 0);
+      const removed = Number(wave >= 4 && !living('musou_shell'))
+        + Number(fired('steel-battery') && !living('musou_battery'))
+        + Number(fired('steel-core') && !living('musou_reactor'));
+      if (removed < 3) parts[2] = `拆甲 ${removed}/3`;
+      const timing = chalEvals.find(c => c.id === 'steel-separate' && c.status === 'pending');
+      if (fired('steel-core')) markComplete('steel-separate', '拆甲', 2);
+      else if (timing) {
+        const battery = fired('steel-battery');
+        const deadline = battery ? 13 : 10;
+        timing.meter = { label: battery ? '炮架剩' : '重壳剩', value: deadline + 1 - (s.round ?? 1),
+          goal: deadline, remaining: true, clock: 'round' };
+        timing.progressText = battery ? '第 13 轮结束前拆掉炮架' : '第 10 轮结束前击破重壳';
+      }
+      special = level.brief ?? '';
+    }
     const next = defense.waves[wave - 1]?.when;
-    if (!s.winner && next && 'kind' in next && next.kind === 'turn' && next.at > s.turn) {
-      parts.push(`下波第${next.at}回合`);
+    if (!s.winner && next && 'kind' in next && next.kind === 'turn') {
+      parts.push(next.clock === 'round' ? `下波第${next.at}轮` : `下波第${next.at}回合`);
     }
     if (!s.winner && s.levelState?.musouRoster && !s.units.some((u) => u.owner === me && u.hp > 0)) {
       parts.splice(1, parts.length - 1, '守军全灭，点城市复活');
     }
     goalSummary = parts.join(' · ');
-    details.push(goalSummary + '\n守住' + defense.city + '，末波' + defense.objective + '。' + defense.defeat + '即失败。');
+    details.push(goalSummary + '\n' + defense.victory + '。' + defense.defeat + '即失败。');
+    if (special) details.push(special);
     if (defense.bonus) {
       const peak = s.levelState?.musouPeak;
       const recruits = musouRecruitsLeft(s, me);
@@ -177,7 +256,8 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {
       if (g.kind === 'survive') {
-        const left = Math.max(0, g.untilTurn - s.turn);
+        const left = Math.max(0, g.untilTurn - (g.clock === 'round' ? s.round ?? 1 : s.turn));
+        if (g.clock === 'round') return `${goalText(g, me)}（还剩 ${left} 轮）`;
         // 我要去拆的那座城，不说"守住"
         if (g.seat !== me) return `第 ${g.untilTurn} 回合前解决对方（还剩 ${left}）`;
         return `守到第 ${g.untilTurn} 回合（还剩 ${left}）`;
@@ -186,11 +266,17 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     });
     segments.push(`目标：${parts.join(' · ')}`);
   }
-  const chalEvals = evaluateChallenges(s, me);
+  if (zones.length) {
+    if (!defense) details.push(segments[0] || '本局目标');
+    details.push(zones.map(({ kind, label, zone, detail }) => {
+      const style = zoneStyles[kind];
+      return `${style.icon} ${style.title} · ${label} ${gridRange(zone)}` + (detail ? ' · ' + detail : '');
+    }).join('\n'));
+  }
   if (chalEvals.length > 0) {
     if (!defense) {
       goalSummary ??= segments[0] || '通关目标';
-      details.push(segments.join(' · ') || '赢得本场对局');
+      if (!zones.length) details.push(segments.join(' · ') || '赢得本场对局');
     }
     details.push('困难挑战 · 获胜后，每达成一项获得一颗星');
     const cParts = chalEvals.map((c) => {

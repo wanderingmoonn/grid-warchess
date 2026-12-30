@@ -1,4 +1,5 @@
 import { terrainPassable, terrainNavigable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { earthW, earthTiles, inBoundsOn } from './query.ts';
 import { allOwnedUnits } from './stowed-units.ts';
 import { boardIdOf, EARTH } from './board.ts';
@@ -932,8 +933,8 @@ export function isArmorFrame(def: UnitTypeDef | undefined): boolean {
 export function fitsFrame(u: Unit, def: UnitTypeDef, m: ModuleDef): boolean {
   if (m.frames && !m.frames.includes(def.id)) return false;
   if (m.excludeFrames && m.excludeFrames.includes(def.id)) return false;
-  if (m.groundOnly && (def.flight || (def.layer && def.layer !== 'ground'))) return false;
-  if (m.airOnly && def.layer !== 'air') return false;
+  if (m.groundOnly && ((def.layer && def.layer !== 'ground') || (def.abilities ?? []).includes('fly-over'))) return false;
+  if (m.airOnly && def.layer !== 'air' && !(def.abilities ?? []).includes('fly-over')) return false;
   const cap = def.slots?.[m.slot] ?? 0;
   if (cap <= 0) return false;
   const used = modulesOf(u).filter((id) => MODULES[id]?.slot === m.slot).length;
@@ -1573,7 +1574,7 @@ function around(u: { x: number; y: number }): { x: number; y: number }[] {
 function deviceLayer(s: GameState, u: Unit): UnitLayer {
   if (u.layer) return u.layer;
   const def = s.unitTypes[u.type];
-  if (hasHoverModule(s, u) || def?.flight || def?.abilities?.includes('fly-over')) return 'air';
+  if (hasHoverModule(s, u) || def?.abilities?.includes('fly-over') || def?.layer === 'air') return 'air';
   return def?.layer ?? 'ground';
 }
 
@@ -1595,7 +1596,7 @@ function standableFor(s: GameState, mover: Unit, x: number, y: number): boolean 
   const layer = deviceLayer(s, mover);
   const air = layer === 'air';
   if (!air) {
-    if (def?.domain === 'water') {
+    if (isNaval(def)) {
       if (!terrainNavigable(tile.terrain)) return false;
     } else if (!terrainPassable(surfaceTerrain(tile))) return false;
   }

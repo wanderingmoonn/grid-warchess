@@ -16,6 +16,7 @@
  * 红线：纯函数 + `items.ts` / `types.ts`；**不 import rules.ts**（rules 反过来会调它）。
  */
 import type { BoardId, GameState, ItemDef, ItemInstance, PlayerId, Unit } from './types.ts';
+import { isNaval } from './naval.ts';
 import {
   addItem,
   canPickUp,
@@ -353,7 +354,7 @@ function canStandAtLite(s: GameState, board: BoardId, x: number, y: number, type
   if (!t) return false;
   const def = s.unitTypes[type];
   if (!def) return false;
-  if (def.domain === 'water') return t.terrain === 'water' || t.terrain === 'shallow' || t.terrain === 'bridge';
+  if (isNaval(def)) return t.terrain === 'water' || t.terrain === 'shallow' || t.terrain === 'bridge';
   if (t.terrain === 'water' || t.terrain === 'city') return false;
   return true;
 }

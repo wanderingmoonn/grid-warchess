@@ -13,15 +13,15 @@
  *     （hp 回到「这一下扣血前」的值）——等价于「任何掉血都免掉」。
  */
 import type { GameState, Unit } from '../../types.ts';
-import { SLENDER } from './data.ts';
+import { SLENDER, SLENDER_IMMORTAL } from './data.ts';
 
 /** 锁血的信息深度 */
 export const SLENDER_LOCK_DEPTH = 1000;
 
 /** absorbDamage 钩子：瘦长鬼影的伤害全吞（返回 amount）。 */
 export function absorbSlenderDamage(c: { state: GameState; victim: Unit; amount: number; depth?: number }): number {
-  const { victim, amount } = c;
-  if (victim.type !== SLENDER) return 0;
+  const { state, victim, amount } = c;
+  if (!state.unitTypes[victim.type]?.abilities?.includes(SLENDER_IMMORTAL)) return 0;
   if (victim.hp <= 0) return 0;
   return Math.max(0, Math.round(amount));
 }
@@ -35,6 +35,7 @@ export const SLENDER_HP_GUARD_KEY = 'slender:hpGuard';
 
 /** 记下它的「锁定血量」（每回合开始 / 出场时记一次；永远锁）。 */
 export function rememberSlenderHp(u: Unit): void {
+  /* 没有 state 可查能力——调用方（onTurnStart 循环）已按能力筛过才调它 */
   if (u.type !== SLENDER) return;
   const cur = (u.custom as Record<string, unknown> | undefined)?.[SLENDER_HP_GUARD_KEY];
   if (typeof cur !== 'number') {

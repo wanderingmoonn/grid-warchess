@@ -1,5 +1,7 @@
 import { DIRS } from '../ability-hooks.ts';
+import { hasAbility } from '../abilities.ts';
 import { resistOfDef, weakOfDef } from '../magic-fields.ts';
+import { rawUnitStat } from '../unit-stats.ts';
 import { addCustomPlus, elementMul, magicOf } from './magic.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
@@ -49,7 +51,7 @@ addSkillPart('raise-dead', 'run', (c) => {
       r.turn >= (c.state.round ?? 1) - 1 &&
       !r.revived &&
       !!c.state.unitTypes[r.type] &&
-      c.state.unitTypes[r.type]!.hero !== true,
+      !hasAbility(c.state.unitTypes[r.type], 'hero'),
   );
   if (pool.length === 0) {
     c.result.ok = false;
@@ -276,7 +278,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
       let score = 0;
       for (const f of foes) {
         if (Math.abs(f.x - p.x) + Math.abs(f.y - p.y) > blast) continue;
-        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+        score += magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility, ammoOf: c.api.ammoOf });
       }
       if (score > bestScore) {
         bestScore = score;
@@ -299,7 +301,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
   for (const f of foes) {
     if (Math.abs(f.x - best.x) + Math.abs(f.y - best.y) > blast) continue;
     const fd = c.api.utype(c.state, f.type);
-    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility });
+    const raw = magicOf(c.state, c.self, f, { utype: c.api.utype, hasAbility: c.api.hasAbility, ammoOf: c.api.ammoOf });
     const dmg = Math.max(0, Math.round(elementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
@@ -315,7 +317,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
 });
 addSkillPart('mitosis', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
-  const kid = def.splitInto;
+  const kid = rawUnitStat(def, 'splitInto') as string | undefined;
   if (!kid || !c.state.unitTypes[kid]) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可裂出的形态';
@@ -347,9 +349,9 @@ addSkillPart('mitosis', 'run', (c) => {
 });
 
 addSkillPart('fuse', 'run', (c) => {
-  const def = c.api.utype(c.state, c.self.type);
-  const bossId = def.mergeInto;
-  if (!bossId || !c.state.unitTypes[bossId]) {
+  // 'fuse' 技能只有大史莱姆一个兵种带 → 合体目标写死（见能力 `fuse` 钩子）
+  const bossId = 'slime-boss';
+  if (!c.api.hasAbility(c.state, c.self, 'fuse') || !c.state.unitTypes[bossId]) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可合体的形态';
     return;

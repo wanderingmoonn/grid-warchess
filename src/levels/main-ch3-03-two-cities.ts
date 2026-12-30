@@ -334,7 +334,7 @@ export const mainCh3TwoCities: LevelDef = {
        * 我一开始以为"建筑不挂 AI 就一枪不开"，给它挂了 `core:marcher`。
        * **错了。** 用户点得很准：「不是所有兵种都需要单兵ai的。」
        *
-       * 建筑开火走的是 `def.autoAttack` 那一套，在 `rules.ts` 里：
+       * 建筑开火走的是能力「反应射击（`reaction-shot`）」那一套，在 `rules.ts` 里：
        *   · `reactionFireOn` —— 敌人**走进**射程就立刻挨一炮；
        *   · `reactionVolleyAtTurnStart` —— 对手回合开始时，射程里已经站着人的，先打一轮。
        * 这两条加起来就是"炮台自己会开火"，压根不需要 AI 去驱动它。
@@ -405,7 +405,7 @@ export const mainCh3TwoCities: LevelDef = {
        * `core:kiter` 就是"保持在射程最远边缘、被贴脸就退"。
        * 对船特别合适：**跑得快（移 4）、血薄（46）**，贴着打是找死。
        *
-       * **注意船和炮台不一样**：`gunboat` 没有 `autoAttack`，
+       * **注意船和炮台不一样**：`gunboat` 没有「反应射击」能力，
        * 它必须挂 AI 才会动、才会开火。所以炮台撤了 AI、船留着。
        */
       /*

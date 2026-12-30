@@ -196,7 +196,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 32,
     range: 4,
     vision: 7,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 栅栏：最便宜的堵路工事，专门用来卡河岸和桥头
@@ -212,7 +212,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 45,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 夯土城墙：美索不达米亚到先秦的城垣做法，一层层夯出来的土墙。
@@ -230,7 +230,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 75,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
 
   // ---- 建造与水军 ----
@@ -266,7 +266,7 @@ const ANTIQUITY: UnitTypeDef[] = [
     maxHp: 42,
     range: 1,
     vision: 3,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
 
   /*
@@ -462,7 +462,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 60,
     range: 3,
     vision: 5,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 城墙：铁器这一段是石砌幕墙。名字从"城墙段"改成"城墙"——
@@ -479,7 +479,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 80,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 掘城兵：负责把城墙/主楼/寨垒立起来（铁器时代 sapper 的本义就是挖地道）
@@ -512,7 +512,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 55,
     range: 2,
     vision: 4,
-    domain: 'water',
+    abilities: ['carry-hold', 'naval-surface'],
     carry: { hold: { max: 3 } },
   },
   {
@@ -1057,7 +1057,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     range: 4,
     vision: 6,
     splash: 1,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 防马桩：最便宜的延迟工事，专治骑兵冲脸
@@ -1073,7 +1073,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     maxHp: 50,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 土垒胸墙：沃邦之前的野战筑城做法，夯土加木排，专门用来吃炮弹。
@@ -1090,7 +1090,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     maxHp: 110,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 军需官：火器时代军队规模爆炸，后勤本身成了兵种
@@ -1131,6 +1131,7 @@ const GUNPOWDER: UnitTypeDef[] = [
      * docs/ANALYSIS-QUARTERMASTER-2026-11-11.md；复现用
      * `npm run probe:econ-payback`（支持 --qm 试算，不改表）。
      */
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 16, plain: 9, hill: 5, forest: 4 },
   },
   {
@@ -1164,7 +1165,7 @@ const GUNPOWDER: UnitTypeDef[] = [
     maxHp: 80,
     range: 4,
     vision: 4,
-    domain: 'water',
+    abilities: ['naval-surface'],
   },
 ];
 
@@ -1327,7 +1328,7 @@ const INDUSTRY: UnitTypeDef[] = [
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 5,
     burst: 3,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 铁丝网：不为杀伤，只为把"一步"变成"三步"
@@ -1343,7 +1344,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 40,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 混凝土胸墙：钢筋水泥浇筑的固定工事，一战西线战壕的"硬边"。
@@ -1360,7 +1361,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 150,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 钢厂：蒸汽时代的经济建筑，站在城里最赚
@@ -1376,6 +1377,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 55,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 34, plain: 16, hill: 10, forest: 8 },
   },
   {
@@ -1501,7 +1503,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 70,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 混凝土掩体墙：城墙线第五环。到这个时代它已经变成"纯粹的路障"——
@@ -1518,7 +1520,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 200,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 机枪地堡：混凝土 + 重机枪，现代防线的核心
@@ -1536,7 +1538,7 @@ const MODERN: UnitTypeDef[] = [
     // 视野 = 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 5,
     burst: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 补给车队：现代战争打的是后勤，收入随地形
@@ -1552,6 +1554,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 56, plain: 34, hill: 19, forest: 17 },
   },
   {
@@ -1585,8 +1588,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 115,
     range: 7,
     vision: 7,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
   },
   {
     // 重型迫击炮：便宜、射程近、胜在能跟着步兵走

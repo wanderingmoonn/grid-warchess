@@ -1,5 +1,6 @@
 import { boardIdOf, EARTH } from './board.ts';
-import { bridgeAt, bridgePositions, canLayBridgeDeck } from './bridges.ts';
+import { isNaval } from './naval.ts';
+import { bridgeAt, bridgePositions, canLayBridgeDeck, isBridgeDef } from './bridges.ts';
 import { CONFIG } from './config.ts';
 import { memoByState, memoTable } from './memo.ts';
 import { sameTeam, tileAtOn, xyOn } from './query.ts';
@@ -20,7 +21,7 @@ type Point = { x: number; y: number };
 export function seenEnemyBridges(s: GameState, me: PlayerId): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const k of s.memory[me]?.known ?? []) {
-    if (k.seenAt !== s.turn || !s.unitTypes[k.type]?.bridges) continue;
+    if (k.seenAt !== s.turn || !isBridgeDef(s.unitTypes[k.type])) continue;
     const u = s.units.find((u) => u.id === k.id);
     if (u && !sameTeam(s, u.owner, me)) ids.add(k.id);
   }
@@ -47,7 +48,7 @@ export function shouldCutCrossing(
     const d = distance(u, at);
     if (sameTeam(view, u.owner, me)) {
       if (d === 0 || (u.acted && d <= CONFIG.buildRange + 2 &&
-          utype(view, u.type).builds?.some((id) => view.unitTypes[id]?.bridges))) {
+          utype(view, u.type).builds?.some((id) => isBridgeDef(view.unitTypes[id])))) {
         threatened = false;
         break;
       }
@@ -56,7 +57,7 @@ export function shouldCutCrossing(
     // 舰船、飞机、能独自涉水的单位和固定炮台不靠桥推进。
     if (threatened || d > 4) continue;
     const def = utype(view, u.type);
-    if (def.move > 0 && d <= def.move + 1 && def.domain !== 'water' && !crossesWater(def) &&
+    if (def.move > 0 && d <= def.move + 1 && !isNaval(def) && !crossesWater(def) &&
         unitLayer(view, u) === 'ground' && isArmed(view, u)) threatened = true;
   }
   cache?.set(key, threatened);
@@ -67,7 +68,7 @@ export function shouldCutCrossing(
 export function bridgeCount(view: GameState, me: PlayerId, board: BoardId): number {
   const table = memoTable<number>('ai-bridge-count:' + board + ':' + me);
   const count = () => view.units.filter((u) =>
-    u.owner === me && boardIdOf(u) === board && utype(view, u.type).bridges).length +
+    u.owner === me && boardIdOf(u) === board && isBridgeDef(utype(view, u.type))).length +
     bridgePositions(view, board).filter(({ bridge }) =>
       bridge.source === 'built' || bridge.source === 'memory').length;
   return table ? memoByState(table, view, count) : count();
@@ -100,7 +101,7 @@ export function yieldBridgeApproach(
     const def = utype(view, u.type);
     if (!def.builds?.some((id) => {
       const b = view.unitTypes[id];
-      return b?.bridges && b.era <= def.era && canLayBridgeDeck(b, tile) &&
+      return isBridgeDef(b) && b.era <= def.era && canLayBridgeDeck(b, tile) &&
         canPay(view.players[me], recruitResCost(view, me, b));
     })) continue;
     if (!worker || distance(u, site) < distance(worker, site)) worker = u;

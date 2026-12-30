@@ -1,8 +1,9 @@
 import { UNIT_TYPES, isPseudoUnit } from '../config.ts';
+import { isNaval } from '../naval.ts';
 import { isExpansionHidden } from '../channel.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../expansions.ts';
-import { abilityById } from '../ability-registry.ts';
-import { CULTIVATOR_IDS } from '../cultivation/identity.ts';
+import { abilityById, hasFlag } from '../ability-registry.ts';
+import { isCultivatorDef } from '../cultivation/identity.ts';
 import { unitPower } from '../unit-value.ts';
 import type { UnitTypeDef } from '../types.ts';
 
@@ -202,7 +203,7 @@ const ERA_POWER_MEDIAN: Record<number, number> = (() => {
   const all: UnitTypeDef[] = [...Object.values(UNIT_TYPES)];
   for (const e of EXPANSIONS) for (const u of e.units ?? []) all.push(u);
   for (const u of all) {
-    if (u.category !== 'combat' || u.domain === 'water' || u.summonedOnly || u.legacy || !(u.cost > 0)) continue;
+    if (u.category !== 'combat' || isNaval(u) || u.summonedOnly || u.legacy || !(u.cost > 0)) continue;
     (byEra[u.era ?? 1] ??= []).push(unitPower(u));
   }
   const out: Record<number, number> = {};
@@ -218,7 +219,7 @@ const UTILITY_MEMO = new Map<string, boolean>();
 export function isUtilityUnitDef(def: UnitTypeDef): boolean {
   const hit = UTILITY_MEMO.get(def.id);
   if (hit !== undefined) return hit;
-  if (def.category !== 'combat' || def.hero || CULTIVATOR_IDS.has(def.id)) {
+  if (def.category !== 'combat' || hasFlag(def, 'hero') || isCultivatorDef(def)) {
     UTILITY_MEMO.set(def.id, false);
     return false;
   }
@@ -244,7 +245,7 @@ export function resolveUnitDef(type: string | null | undefined): UnitTypeDef | u
 }
 
 export function isHeroUnit(type: string | null | undefined): boolean {
-  return !!resolveUnitDef(type)?.hero;
+  return hasFlag(resolveUnitDef(type), 'hero');
 }
 
 /** 兵种所属扩展 ID（原版兵返回 null）。 */
@@ -346,11 +347,11 @@ export function isKnownExpeditionUnit(type: unknown): type is string {
   const hit = EXPANSION_UNIT_MAP.get(type);
   if (!hit || EXPEDITION_PACKS[hit.packId]?.kind !== 'unit') return false;
   const u = hit.def;
-  return u.category === 'combat' && u.domain !== 'water' && !u.summonedOnly && !u.legacy && u.cost > 0;
+  return u.category === 'combat' && !isNaval(u) && !u.summonedOnly && !u.legacy && u.cost > 0;
 }
 
 function unitEligibleInPack(def: UnitTypeDef, active: ReadonlySet<string>): boolean {
-  if (def.category !== 'combat' || def.domain === 'water' || def.summonedOnly || def.legacy || !(def.cost > 0)) return false;
+  if (def.category !== 'combat' || isNaval(def) || def.summonedOnly || def.legacy || !(def.cost > 0)) return false;
   if (def.requiresPack && !active.has(def.requiresPack)) return false;
   if (isUtilityUnitDef(def)) return false;
   return true;
@@ -368,7 +369,7 @@ export function expeditionPoolForEra(
   const push = (u: UnitTypeDef) => {
     if (seen.has(u.id) || (u.era ?? 1) !== era) return;
     if (!unitEligibleInPack(u, active)) return;
-    if (opts?.heroesOnly ? !u.hero : !opts?.includeHeroes && u.hero) return;
+    if (opts?.heroesOnly ? !hasFlag(u, 'hero') : !opts?.includeHeroes && hasFlag(u, 'hero')) return;
     seen.add(u.id);
     out.push(u.id);
   };

@@ -200,7 +200,7 @@ export function openSaveSlotsPanel(
         <h2 class="modal-title-ico">${uiIcon('flag')}<span>存档槽</span></h2>
       </div>
       <div class="modal-body slots-body">
-        <p class="field-hint">每槽只保存一局棋盘与行动状态。导出不含房间席位、聊天或章节进度。跨设备带走星级和远征，请用「导出进度」。</p>
+        <p class="field-hint">每槽只导出一局棋盘与行动状态。星级和远征请用「导出进度」。回到原席位或找回旧站房间，请进「联机对战 → 我的房间」。</p>
         ${message ? `<div class="slot-message" role="status">${escapeHtml(message)}</div>` : ''}
         ${rows}
       </div>

@@ -1,6 +1,6 @@
 // 境界加成属性修正，返回的是增量
 
-import type { GameState, Unit } from '../types.ts';
+import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 import { getRank } from './progression.ts';
 import { isSpirit, isSoulMasterSpirit, isSwordCultivatorType, isBodyCultivatorType, isBloodCultivatorType } from './identity.ts';
 
@@ -100,8 +100,8 @@ function isWeakenedSpirit(u: Unit): boolean {
 }
 
 /** 攻击力修正：境界 */
-export function atkModifier(u: Unit): number {
-  return realmAtkFor(u);
+export function atkModifier(u: Unit, def?: UnitTypeDef | null): number {
+  return realmAtkFor(u, def);
 }
 
 /**
@@ -111,10 +111,10 @@ export function atkModifier(u: Unit): number {
  * 界面上那行「境界加成」印的是纯境界值（那是有意为之，见 panel.ts），
  * 所以体修要额外说明"折算后实际是多少"时用这个，别自己再乘一遍。
  */
-export function realmAtkFor(u: Unit): number {
+export function realmAtkFor(u: Unit, def?: UnitTypeDef | null): number {
   const mul = isWeakenedSpirit(u)
     ? SPIRIT_ATK_MUL
-    : isBodyCultivatorType(u.type)
+    : isBodyCultivatorType(def)
       ? BODY_ATK_MUL
       : 1;
   return Math.ceil(atkRaw(getRank(u)) * mul);
@@ -126,9 +126,9 @@ export function realmAtkFor(u: Unit): number {
  * 这是"这个修士修炼到什么程度"，不含任何外面给的加成。
  * 要算"这一下实际打多少真元"，用 `effectiveTrueDamage(s, u)`。
  */
-export function trueDamageOf(u: Unit): number {
+export function trueDamageOf(u: Unit, def?: UnitTypeDef | null): number {
   const base = trueDamageForRank(getRank(u));
-  return isBodyCultivatorType(u.type)
+  return isBodyCultivatorType(def)
     ? Math.floor(base * BODY_TRUE_DAMAGE_MUL)
     : base;
 }
@@ -211,11 +211,11 @@ export function armorModifier(u: Unit): number {
 }
 
 /** 移动修正 */
-export function moveModifier(u: Unit): number {
+export function moveModifier(u: Unit, def?: UnitTypeDef | null): number {
   const base = moveForRank(getRank(u));
   if (isWeakenedSpirit(u)) return Math.ceil(base * SPIRIT_MOVE_MUL);
   // 体修境界带来的移动折半
-  return isBodyCultivatorType(u.type) ? Math.floor(base * BODY_MOVE_MUL) : base;
+  return isBodyCultivatorType(def) ? Math.floor(base * BODY_MOVE_MUL) : base;
 }
 
 /** 溅射范围修正 */
@@ -224,10 +224,10 @@ export function SplashModifier(u: Unit): number {
 }
 
 /** 射程修正 */
-export function RangeModifier(u: Unit): number {
+export function RangeModifier(u: Unit, def?: UnitTypeDef | null): number {
   const rank = getRank(u);
   if (isWeakenedSpirit(u)) return spiritRangeForRank(rank);
-  if (isBodyCultivatorType(u.type)) return bodyRangeForRank(rank);
+  if (isBodyCultivatorType(def)) return bodyRangeForRank(rank);
   return realmRangeBase(rank);
 }
 
@@ -243,8 +243,8 @@ export function VisionModifier(u: Unit): number {
 // 共用同一份规则，改倍率只改这里。
 export const SWORD_BASE_MUL = 0.8;
 export const SWORD_SWEEP_MUL = 1.2;
-export function swordMul(u: Unit): number {
-  if (!isSwordCultivatorType(u.type)) return 1.0;
+export function swordMul(u: Unit, def?: UnitTypeDef | null): number {
+  if (!isSwordCultivatorType(def)) return 1.0;
   return u.custom?.swordSweepActive === true ? SWORD_SWEEP_MUL : SWORD_BASE_MUL;
 }
 
@@ -350,9 +350,9 @@ export const DRILL_CONV_SWORD = 2;
 export const DRILL_CONV_BLOOD = 0.5;
 
 /** 这一位修士的转化效率（1 历练 → 多少修为经验） */
-export function drillConvOf(unit: Unit): number {
-  if (isSwordCultivatorType(unit.type)) return DRILL_CONV_SWORD;
-  if (isBloodCultivatorType(unit.type)) return DRILL_CONV_BLOOD;
+export function drillConvOf(_unit: Unit, def?: UnitTypeDef | null): number {
+  if (isSwordCultivatorType(def)) return DRILL_CONV_SWORD;
+  if (isBloodCultivatorType(def)) return DRILL_CONV_BLOOD;
   return DRILL_CONV_BASE;
 }
 
@@ -388,11 +388,11 @@ export function addDrill(unit: Unit, damage: number): number {
  * 取整放在最后：`Math.floor(digest × conv)`。剑修 conv=2 时，
  * 消化 22 点就是 44 点经验——不会被中间取整吃掉。
  */
-export function digestDrill(unit: Unit): { digest: number; gain: number } {
+export function digestDrill(unit: Unit, def?: UnitTypeDef | null): { digest: number; gain: number } {
   const stock = getDrill(unit);
   if (stock <= 0) return { digest: 0, gain: 0 };
   const digest = Math.min(stock, drillDigestCap(getRank(unit)));
   if (digest <= 0) return { digest: 0, gain: 0 };
   unit.custom = { ...(unit.custom ?? {}), drillStock: stock - digest };
-  return { digest, gain: Math.floor(digest * drillConvOf(unit)) };
+  return { digest, gain: Math.floor(digest * drillConvOf(unit, def)) };
 }

@@ -1,7 +1,7 @@
 import { boardIdOf, boardIds, boardOf, EARTH, idxOn } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
 import { cityTiles, eggSpots } from '../src/core/rules.ts';
-import { seatsOf } from '../src/core/types.ts';
+import { normalizeController, seatsOf } from '../src/core/types.ts';
 
 /** The room response is an allowlist, distinct from the full state used by the rules engine. */
 export function roomView(full, seat, publicSeed, view) {
@@ -18,9 +18,16 @@ export function roomView(full, seat, publicSeed, view) {
   const own = (record) => record?.[seat] === undefined ? undefined : { [seat]: record[seat] };
   const config = { ...source.config, fixedMap: undefined, examId: undefined, seeAll: false };
   if (config.level) {
-    const { id, name, goals } = config.level;
-    config.level = { id, name, goals };
+    const { id, name, goals, seats } = config.level;
+    // 老关卡以显式同盟为准。只传分组，不带各席城位、起始配置等关卡信息。
+    config.level = { id, name, goals, seats: seats?.teams?.length
+      ? { count: seats.count, teams: seats.teams } : undefined };
   }
+  // 新对局还可以直接按席位组队。保留公开的席位关系，剥掉玩家标识和扩展私有数据。
+  const seats = source.seats?.map(({ id, team, priority, first, state, controller }) => ({
+    id, team, priority, first, state,
+    controller: normalizeController(controller).kind === 'ai' ? { kind: 'ai' } : { kind: 'human', playerId: 'local' },
+  }));
   const cities = [];
   for (const city of source.cities) {
     const board = boardOf(source, boardIdOf(city));
@@ -80,7 +87,8 @@ export function roomView(full, seat, publicSeed, view) {
     : egg;
   return {
     version: source.version, bridgeFormat: source.bridgeFormat, seed: publicSeed, config, unitTypes: source.unitTypes,
-    turn: source.turn, current: source.current, w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
+    turn: source.turn, round: source.round, current: source.current, seats,
+    w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
     cities, units, players, memory, draft: source.draft,
     fog: true, winner: source.winner, out: source.out, nextUnitSeq: 0,
     log: source.log.filter((entry) => entry.player === seat || entry.open),

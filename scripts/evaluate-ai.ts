@@ -1,5 +1,6 @@
 /** Frozen-opponent, paired-seat evaluation. A capped game remains unresolved. */
 import fs from 'node:fs';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -124,7 +125,7 @@ function game(task: Task, newSide: PlayerId) {
         if (who === 'new') {
           const def = s.unitTypes[action.unitType]!;
           if (def.category === 'economy') development.economy++;
-          if (def.hero) development.heroes++;
+          if (hasFlag(def, 'hero')) development.heroes++;
         }
       }
       if (action.type === 'UPGRADE') { budget.upgraded++; if (who === 'new') development.upgrades++; }

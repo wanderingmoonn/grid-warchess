@@ -16,7 +16,7 @@ import type { ExpansionHooks } from '../../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf, boardOf } from '../../board.ts';
 import { nextInt } from '../../rng.ts';
-import { EEL, EEL_AMPHIBIOUS, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN } from './data.ts';
+import { EEL, EEL_AMPHIBIOUS, EEL_FEAR_AURA, EEL_FEEDING_KILLS, EEL_FORAGE_MAX, EEL_FORAGE_MIN } from './data.ts';
 import { settleEelAuras, pruneMemorySeats } from './auras.ts';
 import { refreshEelLayer, refreshDynamicLayers } from './stratum.ts';
 import { injectDynamicLayerRefresh } from '../common/stratum-hook.ts';
@@ -78,7 +78,7 @@ export function settleEelTurnStart(c: {
 }): void {
   const { state, player, api } = c;
   rememberEelState(state);
-  const eels = state.units.filter((u) => u.type === EEL && u.hp > 0 && u.owner === player);
+  const eels = state.units.filter((u) => state.unitTypes[u.type]?.abilities?.includes(EEL_FEAR_AURA) && u.hp > 0 && u.owner === player);
   if (eels.length === 0) return;
   for (const u of eels) {
     // 1) 超速恢复：每自己方回合初回满
@@ -150,7 +150,7 @@ injectDynamicLayerRefresh((s) => {
 export const EEL_HOOKS: ExpansionHooks = {
   onUnitSpawned: (c) => {
     const u = c.unit;
-    if (u.type !== EEL) return;
+    if (!c.state.unitTypes[u.type]?.abilities?.includes(EEL_FEAR_AURA)) return;
     if (typeof u.custom?.[EEL_FORAGE_KEY] !== 'number') {
       const roundNow = c.state.round ?? 1;
       u.custom = { ...(u.custom ?? {}), [EEL_FORAGE_KEY]: roundNow + randomInt(c.state, EEL_FORAGE_MIN, EEL_FORAGE_MAX) };
@@ -172,7 +172,7 @@ export const EEL_HOOKS: ExpansionHooks = {
     // 眠/醒由 eel:forageQuota 表示（>0 = 正在觅食）；凶手是海鳗就把它的配额 -1，
     // 到 0 立刻回休眠（下一次觅食的轮是 forageRound，已排好）。上限就是 EEL_FEEDING_KILLS = 3。
     const killer = c.killer;
-    if (killer && killer.type === EEL && killer.hp > 0) {
+    if (killer && c.state.unitTypes[killer.type]?.abilities?.includes(EEL_FEAR_AURA) && killer.hp > 0) {
       const q = Number(killer.custom?.[EEL_FORAGE_LEFT_KEY] ?? 0);
       if (q > 0) {
         const left = q - 1;

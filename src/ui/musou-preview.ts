@@ -1,4 +1,5 @@
 import { magicAtkOfDef } from '../core/magic-fields.ts';
+import { hatchSpecOf } from '../core/ability-registry.ts';
 import { evolutionRoutes, evolutionsFrom, evolveCost, isMusouPeakType } from '../core/musou/rules.ts';
 import { musouEvolutionRestriction, musouRevivalOptions } from '../core/rules.ts';
 import { createMatch } from '../core/setup.ts';
@@ -70,8 +71,9 @@ export function musouOpening(s: GameState, me: PlayerId): string {
         ${blocked ? '<small>' + escapeHtml(blocked) + '</small>' : ''}
       </div>`;
     });
-    const hatch = type.hatch && options.some(o => o.to === type.hatch!.into)
-      ? `也可以等 ${u.hatchLeft ?? type.hatch.turns} 个己方回合免费孵化。` : '';
+    const hs = hatchSpecOf(type);
+    const hatch = hs && options.some(o => o.to === hs.into)
+      ? `也可以等 ${u.hatchLeft ?? hs.turns} 个己方回合免费孵化。` : '';
     rows.push(`<article data-musou-start="${escapeHtml(u.type)}">
       <h4>${name} · ${options.length > 1 ? '首次进化择一' : '首次进化'}</h4>
       <div class="musou-branches">${choices.join('')}</div>

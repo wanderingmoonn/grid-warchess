@@ -11,6 +11,7 @@
  */
 
 import type { GameState, PlayerId } from '../core/types.ts';
+import { hasFlag } from '../core/ability-registry.ts';
 import { sameTeam } from '../core/query.ts';
 import { getRank } from '../core/cultivation/progression.ts';
 
@@ -471,7 +472,7 @@ export function isMusouFinalWave(state: GameState): boolean {
 /** 判断当前场上是否存在存活的英雄单位 */
 export function hasHeroUnit(state: GameState): boolean {
   for (const u of state.units) {
-    if (u.hp > 0 && state.unitTypes[u.type]?.hero) return true;
+    if (u.hp > 0 && hasFlag(state.unitTypes[u.type], 'hero')) return true;
   }
   return false;
 }

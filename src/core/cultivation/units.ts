@@ -45,10 +45,9 @@ export const SPIRIT_CULTIVATOR: UnitTypeDef = {
   maxHp: 1,
   range: 1,
   vision: 3,
-  layer: 'air',
-  flight: true, 
   summonedOnly: true,
   traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['cultivator', 'fly-over'],
   skills: [SPIRIT_REBIRTH_SKILL],
 };
 export const CULTIVATOR: UnitTypeDef = {
@@ -65,6 +64,7 @@ export const CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['cultivator'],
 };
 export const SWORD_CULTIVATOR: UnitTypeDef = {
   id: UNIT_IDS.SWORD_CULTIVATOR,
@@ -80,6 +80,7 @@ export const SWORD_CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['cultivator', 'cultivator-sword'],
   skills: [SWORD_SWEEP_SKILL],
 };
 
@@ -109,7 +110,7 @@ export const BODY_CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
-  abilities: ['body-ward'],
+  abilities: ['cultivator', 'cultivator-body', 'body-ward'],
 };
 
 /**
@@ -139,6 +140,7 @@ export const BLOOD_CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['cultivator', 'cultivator-blood'],
   skills: [BLOOD_RITE_SKILL],
 };
 
@@ -171,6 +173,7 @@ export const SOUL_CULTIVATOR: UnitTypeDef = {
   range: 1,
   vision: 3,
   traits: { 'cultivation:trueDamage': 0 },
+  abilities: ['cultivator', 'cultivator-soul'],
 };
 
 export const SERVANT: UnitTypeDef = {
@@ -187,7 +190,8 @@ export const SERVANT: UnitTypeDef = {
   range: 1,
   vision: 2,
   builds: [UNIT_IDS.SPIRIT_FIELD, UNIT_IDS.SPIRIT_TOWER, UNIT_IDS.FORGE_1],
-  buildPower: 10,
+  abilities: ['builder'],
+  builderPower: { power: 10, sitesPerTurn: 1, radius: 2 },
 };
 export const DEACON: UnitTypeDef = {
   id: UNIT_IDS.DEACON,
@@ -213,7 +217,8 @@ export const DEACON: UnitTypeDef = {
     UNIT_IDS.SILENT_PAVILION,
     UNIT_IDS.ALCHEMY_FURNACE,
   ],
-  buildPower: 18,
+  abilities: ['builder'],
+  builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
 };
 
 /**
@@ -250,7 +255,8 @@ export const STEWARD: UnitTypeDef = {
     UNIT_IDS.SILENT_PAVILION,
     UNIT_IDS.ALCHEMY_FURNACE,
   ],
-  buildPower: 24,
+  abilities: ['builder'],
+  builderPower: { power: 24, sitesPerTurn: 1, radius: 2 },
 };
 
 /** 灵矿每相邻一座高山，额外产出多少灵石（钩子在 hooks.ts，规则书要引用） */
@@ -271,7 +277,7 @@ export const SPIRIT_TOWER: UnitTypeDef = {
   maxHp: 28,
   range: 4,
   vision: 6,
-  autoAttack: true,
+  abilities: ['reaction-shot'],
   burst: 0,
   skills: [TOWER_CHARGE_SKILL]
 };
@@ -316,6 +322,7 @@ export const SPIRIT_MINE: UnitTypeDef = {
   yieldByTerrain: {
     hill: { [GOLD]: 5, [SPIRIT_STONE]: 5 },
   },
+  abilities: ['mine-mountain-bonus'],
 };
 
 // ── 静心阁（2026-11-08）────────────────────────────
@@ -346,6 +353,7 @@ export const SILENT_PAVILION: UnitTypeDef = {
   range: 1,
   vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
+  abilities: ['placement'],
 };
 
 // ── 炼丹炉（2026-11-08）────────────────────────────
@@ -412,6 +420,7 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   range: 1,
   vision: 4,
   adjacent: { unit: [UNIT_IDS.SECT] },
+  abilities: ['placement'],
 };
 
 // ── 宗门大殿（2026-11-08）──────────────────────────
@@ -452,6 +461,7 @@ export const SECT: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.QI_CULTIVATOR, UNIT_IDS.SWORD_CULTIVATOR, UNIT_IDS.BODY_CULTIVATOR, UNIT_IDS.BLOOD_CULTIVATOR],
   },
+  abilities: ['camp'],
 };
 
 // ── 灵泉（2026-11-08）──────────────────────────────
@@ -516,6 +526,7 @@ export const FORGE_1: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.ARTIFACT_WOOD, UNIT_IDS.ARTIFACT_STONE],
   },
+  abilities: ['camp', 'placement'],
 };
 
 export const FORGE_2: UnitTypeDef = {
@@ -538,6 +549,7 @@ export const FORGE_2: UnitTypeDef = {
   produce: {
     units: [UNIT_IDS.ARTIFACT_WOOD, UNIT_IDS.ARTIFACT_STONE, UNIT_IDS.ARTIFACT_WATER],
   },
+  abilities: ['camp', 'placement'],
 };
 
 export const FORGE_3: UnitTypeDef = {
@@ -564,6 +576,7 @@ export const FORGE_3: UnitTypeDef = {
       UNIT_IDS.ARTIFACT_FIRE,
     ],
   },
+  abilities: ['camp', 'placement'],
 };
 
 /*
@@ -598,7 +611,6 @@ export const ARTIFACT_WOOD: UnitTypeDef = {
   era: 2,
   category: 'combat',
   campOnly: true,
-  artifact: true,
   cost: 150,
   costRes: { 'spirit-stone': 10 },
   /*
@@ -614,7 +626,7 @@ export const ARTIFACT_WOOD: UnitTypeDef = {
   maxHp: 36,
   range: 3,
   vision: 3,
-  abilities: [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, SWORD_QI_ID, FLY_ABILITY],
+  abilities: ['artifact', 'produce-near', ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, SWORD_QI_ID, FLY_ABILITY],
   /*
    * 两种产地，满足其一就行：
    *   · 挨着森林——"林中取材"，最直白的一条；
@@ -633,7 +645,6 @@ export const ARTIFACT_STONE: UnitTypeDef = {
   era: 2,
   category: 'combat',
   campOnly: true,
-  artifact: true,
   cost: 180,
   costRes: { 'spirit-stone': 10 },
   /*
@@ -650,7 +661,7 @@ export const ARTIFACT_STONE: UnitTypeDef = {
   range: 1,
   vision: 2,
   splash: 1,
-  abilities: [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, STONE_WARD_ID, FLY_ABILITY],
+  abilities: ['artifact', 'produce-near', ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, STONE_WARD_ID, FLY_ABILITY],
   /*
    * 丘陵，或者两块灵矿。
    *
@@ -668,7 +679,6 @@ export const ARTIFACT_WATER: UnitTypeDef = {
   era: 3,
   category: 'combat',
   campOnly: true,
-  artifact: true,
   cost: 190,
   costRes: { 'spirit-stone': 12 },
   /*
@@ -682,7 +692,7 @@ export const ARTIFACT_WATER: UnitTypeDef = {
   range: 4,
   vision: 5,
   splash: 2,
-  abilities: [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, CHILL_HIT_ID, FLY_ABILITY],
+  abilities: ['artifact', 'produce-near', ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, CHILL_HIT_ID, FLY_ABILITY],
   /*
    * 两种产地，满足其一就行：
    *   · 水面或浅滩——"寒水"，最直白的一条；
@@ -703,7 +713,6 @@ export const ARTIFACT_FIRE: UnitTypeDef = {
   era: 4,
   category: 'combat',
   campOnly: true,
-  artifact: true,
   cost: 260,
   costRes: { 'spirit-stone': 16 },
   /*
@@ -718,7 +727,7 @@ export const ARTIFACT_FIRE: UnitTypeDef = {
   range: 3,
   vision: 4,
   splash: 2,
-  abilities: [ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, SUNDER_HIT_ID, FIRE_QI_ID, FLY_ABILITY],
+  abilities: ['artifact', 'produce-near', ARTIFACT_SPIRIT_ID, WARM_NOURISH_ID, SUNDER_HIT_ID, FIRE_QI_ID, FLY_ABILITY],
   // 条件不只看地形，也可以看"旁边有没有某样东西"——地火要从灵矿里引
   produceNear: { unit: [UNIT_IDS.SPIRIT_MINE] },
 };
@@ -748,7 +757,8 @@ export const FORMATION_MASTER: UnitTypeDef = {
   range: 1,
   vision: 2,
   builds: [UNIT_IDS.KILL_FORMATION],
-  buildPower: 10,
+  abilities: ['builder'],
+  builderPower: { power: 10, sitesPerTurn: 1, radius: 2 },
 };
 
 export const FORMATION_MASTER_2: UnitTypeDef = {
@@ -767,7 +777,8 @@ export const FORMATION_MASTER_2: UnitTypeDef = {
   vision: 3,
   // 大阵师：杀伐 / 封印 / 守御。守御阵是他这一代才有的东西（阵要有人守才立得住）
   builds: [UNIT_IDS.KILL_FORMATION, UNIT_IDS.SEAL_FORMATION, UNIT_IDS.GUARD_FORMATION],
-  buildPower: 14,
+  abilities: ['builder'],
+  builderPower: { power: 14, sitesPerTurn: 1, radius: 2 },
 };
 
 export const FORMATION_MASTER_3: UnitTypeDef = {
@@ -790,7 +801,8 @@ export const FORMATION_MASTER_3: UnitTypeDef = {
     UNIT_IDS.GUARD_FORMATION,
     UNIT_IDS.TELEPORT_FORMATION,
   ],
-  buildPower: 18,
+  abilities: ['builder'],
+  builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
 };
 
 export const KILL_FORMATION: UnitTypeDef = {

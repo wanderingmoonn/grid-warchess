@@ -256,7 +256,7 @@ export function settingsHtml(o: SettingsOptions): string {
           <button class="btn btn-sm" data-act="new-match">新对局</button>
           <button class="btn btn-sm" data-act="new-game">回首页</button>
         </div>
-        <div class="set-title" style="margin-top:10px">长期进度 <span class="set-hint">章节星级和远征档案。单局棋盘请用上方「存档槽」，联机请凭房间码返回。</span></div>
+        <div class="set-title" style="margin-top:10px">长期进度 <span class="set-hint">章节星级和远征档案。单局棋盘请用「存档槽」，找回旧站席位请进「联机 → 我的房间」。</span></div>
         <div class="set-actions">
           <button class="btn btn-sm" data-act="export-save" title="查看将包含哪些进度">导出进度</button>
           <button class="btn btn-sm" data-act="import-save" title="比较本机与导入后的进度">导入进度</button>

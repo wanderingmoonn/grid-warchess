@@ -9,6 +9,7 @@ import type { BoardUi } from './board.ts';
 import { stackRank, layerName } from './unit-stack.ts';
 import { unitInsignia, unitRole } from './unit-insignia.ts';
 import { paintFloorDrops } from './floor-drop-art.ts';
+import { objectiveEdges, zoneStyles } from './level-zones.ts';
 
 interface Layers {
   grid: HTMLElement;
@@ -67,6 +68,7 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
   const place = new Set(ui.placeable);
   const skill = new Set(ui.skillThreatTiles);
   const tutorial = new Set(ui.tutorialTiles);
+  const borders = ui.objectiveZones?.length ? objectiveEdges(ui.objectiveZones, w) : undefined;
   const marquee = new Set(ui.marqueeTiles);
   const searched = new Set(ui.searchTiles ?? []);
   const spanAt = (node: HTMLElement, x: number, y: number, size: number) => {
@@ -208,6 +210,17 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       node.replaceChildren(badge);
     } else if (node.firstChild) {
       node.replaceChildren();
+    }
+    for (const { zone, sides, badge } of borders?.get(i) ?? []) {
+      const mark = doc.createElement('span');
+      const style = zoneStyles[zone.kind];
+      mark.className = 'objective-edge';
+      mark.setAttribute('aria-hidden', 'true');
+      mark.style.color = style.color;
+      mark.style.borderStyle = zone.kind === 'avoid' ? 'dashed' : 'solid';
+      mark.style.borderWidth = [0, 1, 2, 3].map(side => sides.includes(side) ? '2px' : '0').join(' ');
+      if (badge) mark.textContent = style.icon;
+      node.appendChild(mark);
     }
   }
   board.style.setProperty('--cols', String(w));

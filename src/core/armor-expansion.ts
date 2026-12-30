@@ -138,6 +138,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 56,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 98, forest: 54, city: 36, plain: 24 },
   },
   {
@@ -153,6 +154,7 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 50,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 94, city: 62, forest: 36, hill: 28 },
   },
 
@@ -170,7 +172,8 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 60,
     range: 1,
     vision: 2,
-    buildPower: 60,
+    abilities: ['builder'],
+    builderPower: { power: 60, sitesPerTurn: 1, radius: 2 },
     // 两代的建筑都写在它身上：第 8 代不再另出一个建造单位（设计稿 6.4）
     builds: ['armor_dock', 'armor_coal', 'armor_fusion', 'armor_yard', 'armor_cmd'],
     cityEraUnlocks: ['armor_fusion', 'armor_yard', 'armor_cmd'],
@@ -190,9 +193,8 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 42,
     range: 4,
     vision: 5,
-    layer: 'air',
-    flight: true,
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 
@@ -238,13 +240,12 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 490,
     range: 1,
     vision: 6,
-    layer: 'air',
-    flight: true,
     armorFrame: true,
     draw: 30,
     ramAtk: 48,
     slots: { main: 0, sub: 1, plate: 1, pack: 1, system: 1, device: 3 },
     chassis: 'hover',
+    abilities: ['fly-over'],
   },
   {
     id: 'armor_hunter',
@@ -259,13 +260,12 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 430,
     range: 1,
     vision: 7,
-    layer: 'air',
-    flight: true,
     armorFrame: true,
     draw: 26,
     ramAtk: 56,
     slots: { main: 1, sub: 2, plate: 1, pack: 1, system: 1, device: 2 },
     chassis: 'hover',
+    abilities: ['fly-over'],
   },
 
   // ── 建筑（3 座） ─────────────────────────────────────────────────────
@@ -328,6 +328,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 72,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 145, forest: 80, city: 56, plain: 38 },
   },
   {
@@ -343,6 +344,7 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 64,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 140, city: 92, forest: 54, hill: 44 },
   },
 
@@ -360,9 +362,8 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 76,
     range: 5,
     vision: 6,
-    layer: 'air',
-    flight: true,
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 
@@ -490,7 +491,6 @@ function idleMoveBonus(s: GameState, u: Unit | undefined): number {
 export const ARMOR_ERA7: Expansion = {
   id: 'armor-era7',
   name: '装甲时代',
-  hidden: true,
   blurb: '解锁第七时代：模块化机甲素体、6 槽装配与电网供电。',
   summary:
     '解锁第七时代「装甲时代」：推出「隼」「砧」「炉」三款可定制素体与 6 类插槽模块（主武/副盾/外甲/推进背/系统/外加）。' +
@@ -723,7 +723,6 @@ function freeSpotNear(g: { units: { x: number; y: number }[]; w: number; h: numb
 export const ARMOR_ERA8: Expansion = {
   id: 'armor-era8',
   name: '聚变时代',
-  hidden: true,
   blurb: '解锁第八时代：2×2 重型泰坦、浮空母体与聚变模块。',
   summary:
     '解锁第八时代「聚变时代」：新增「塔」（2×2 重型平台）、「蜂群母体」「猎手」三款终局素体及 24 件高阶模块与聚变基建。' +

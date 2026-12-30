@@ -196,12 +196,12 @@ export function run() {
     assert.equal(tileVisibleTo(s, 'A', 5, 3, EARTH), false);
   });
 
-  console.log('\n视野遮挡 · 单位挡视线（blocksVision）');
+  console.log('\n视野遮挡 · 单位挡视线（能力「挡视野」）');
 
-  test('带 blocksVision 的单位：它自己看得见，它后面看不见（平地）', () => {
+  test('带「挡视野」能力的单位：它自己看得见，它后面看不见（平地）', () => {
     const s = flatScene();
     place2(s, 'B', 'scout', 5, 4); // 敌人的兵挡路
-    s.unitTypes['scout'].blocksVision = true;
+    s.unitTypes['scout'].abilities = [...(s.unitTypes['scout'].abilities ?? []), 'blocks-vision'];
     place2(s, 'A', 'archer', 5, 5);
     assert.equal(visible(s, 5, 4), true, '挡路的那个兵本身看得见');
     assert.equal(visible(s, 5, 3), false, '它后面的格子看不见');
@@ -214,7 +214,7 @@ export function run() {
     place2(s, 'A', 'militia', 4, 5);
     at(s, 6, 5).terrain = 'hill';
     const seen = new Set([idxOn(s, EARTH, 5, 4), idxOn(s, EARTH, 5, 5), idxOn(s, EARTH, 4, 5)]);
-    const blockers = s.units.filter(u => s.unitTypes[u.type].blocksVision);
+    const blockers = s.units.filter(u => (s.unitTypes[u.type].abilities ?? []).includes('blocks-vision'));
     const source = { board: EARTH, x: 5, y: 5, r: 3 };
     for (const [air, sense] of [[false, false], [true, false], [false, true]]) {
       const full = visionCircleCells(s, source, air, sense);
@@ -223,7 +223,7 @@ export function run() {
       assert.equal(fresh.some(p => p.x === 5 && p.y === 3), air || sense);
     }
   });
-  test('没写 blocksVision 的单位不挡视线', () => {
+  test('没有「挡视野」能力的单位不挡视线', () => {
     const s = flatScene();
     place2(s, 'B', 'scout', 5, 4);
     place2(s, 'A', 'archer', 5, 5);
@@ -263,11 +263,11 @@ export function run() {
     assert.equal(visible(s, 5, 3), true);
   });
 
-  test('空中单位带 blocksVision：地面观察者仍会被它挡（它挡的是"不高的眼睛"）', () => {
+  test('空中单位带「挡视野」能力：地面观察者仍会被它挡（它挡的是"不高的眼睛"）', () => {
     const s = flatScene();
     const flyer = place2(s, 'B', 'scout', 5, 4);
     flyer.layer = 'air';
-    s.unitTypes['scout'].blocksVision = true;
+    s.unitTypes['scout'].abilities = [...(s.unitTypes['scout'].abilities ?? []), 'blocks-vision'];
     place2(s, 'A', 'archer', 5, 5);
     assert.equal(visible(s, 5, 3), false);
   });
@@ -285,13 +285,28 @@ export function run() {
     assert.equal(targets.includes(tower.id), true, '塔自己看得见、打得着');
   });
 
-  test('隔着丘陵：后面的兵也选不中当攻击目标', () => {
+  test('隔着丘陵：关雾不能替代视野，本方空中观察者能为射手指示目标', () => {
     const s = flatScene();
     at(s, 5, 4).terrain = 'hill';
     const archer = place2(s, 'A', 'archer', 5, 5);
     const foe = place2(s, 'B', 'militia', 5, 3);
     s.current = 'A';
-    assert.equal(attackableTargets(s, archer).map((u) => u.id).includes(foe.id), false);
+    const shot = { type: 'ATTACK', unitId: archer.id, targetId: foe.id, x: foe.x, y: foe.y };
+    const check = (allowed: boolean) => {
+      assert.equal(attackableTargets(s, archer, 'cell').includes(foe), allowed);
+      assert.equal(applyAction(s, shot, 'A').ok, allowed);
+    };
+    s.current = 'A';
+    check(false);
+    s.fog = false;
+    check(false);
+    const spotter = place2(s, 'A', 'scout', 5, 6);
+    spotter.layer = 'air';
+    check(true);
+    s.fog = true;
+    check(true);
+    s.units = s.units.filter(u => u !== spotter);
+    check(false);
   });
 
   test('真的造一座塔（BUILD 流程）：敌方造的塔立刻开始挡视线', () => {

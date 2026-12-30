@@ -56,6 +56,10 @@ export const HEART_MISSING_TURNS = 10;
 
 /* 能力 id —— 机制挂能力上（做成能力方便以后设信息深度和裁决） */
 export const ABILITY_TAKE_HEART = 'death-gate-take-heart';
+/** 「死境之门」建筑身份能力 id */
+export const ABILITY_DOOR = 'death-gate-door';
+/** 「生门」建筑身份能力 id */
+export const ABILITY_SPAWN = 'death-gate-spawn';
 export const ABILITY_HEART_MISSING = 'death-gate-heart-missing';
 export const ABILITY_BLACK_FIGURE_HIDDEN = 'death-gate-black-figure-hidden';
 export const ABILITY_NEST_SETTLE = 'death-gate-nest-settle';
@@ -122,6 +126,7 @@ export const DEATH_GATE_DOOR_DEF: UnitTypeDef = {
   summonedOnly: true,
   seat: { key: DEATH_GATE_SEAT, name: DEATH_GATE_SEAT_NAME },
   traits: { 'containment:anomaly': DEATH_GATE },
+  abilities: [ABILITY_DOOR],
 };
 
 /** 生门兵种定义：建筑（不会动），能被打碎 / 被关闭 */
@@ -142,6 +147,7 @@ export const DEATH_GATE_SPAWN_DEF: UnitTypeDef = {
   summonedOnly: true,
   seat: { key: DEATH_GATE_SEAT, name: DEATH_GATE_SEAT_NAME },
   traits: { 'containment:anomaly': DEATH_GATE },
+  abilities: [ABILITY_SPAWN],
 };
 
 /** 黑色人影兵种定义：衍生物单位（同席位），常态隐形、出手后现形 */

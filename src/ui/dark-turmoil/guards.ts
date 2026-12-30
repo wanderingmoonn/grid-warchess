@@ -472,7 +472,7 @@ export function paintBronzeGuard(ctx: CanvasRenderingContext2D, opts: AngledUnit
 /* ═════════════════════════════ 暗影卫 ═════════════════════════════ */
 
 /**
- * 暗影卫：**烧暗影的轻甲机关**（70 血 / **甲 14** / move 4 / `flight: true`）。
+ * 暗影卫：**烧暗影的轻甲机关**（70 血 / **甲 14** / move 4 / 能力 `fly-over`）。
  *
  * 装甲只盖 **约 40%**——**大量关节外露**，所以它比青铜卫"轻"。
  *
