@@ -204,6 +204,28 @@ git remote remove antigravity                       # 用完删掉：本地路�
 - 给用户展示棋盘版本时默认用「B 台阶」，需要对照时再补「C 连续缓坡」。
 - 数据结论**不要把低样本行藏起来**：全量列出、样本量单独一列，让读者自己判断。
 
+## 五·四、机制能力化（**加兵种机制 / 往兵种表加字段之前必读**）
+
+> 2026-12-29~30 把全仓兵种机制从「写死在兵种表的字段 + `info.ts` 手写说明」迁成「能力」。
+> 进度与口径：`docs/PLAN-ABILITY-REFACTOR-2026-12-29.md`。
+
+1. **新机制先写能力**：`AbilityDef`（`abilities.ts` 或扩展 `Expansion.abilities`）+ `hooks`（`ability-hooks.ts`），
+   兵种表挂 `abilities: [...]`。**不许往 `UnitTypeDef` 再加机制字段**。
+2. **开关 = 能力，数值留字段**：像 `carry` / `produce` / `incomeByTerrain` / `buildOn` 这种「数值表」可以留在兵种表，
+   当能力的参数；开关一律走 `hasFlag(def, 'xxx')` / `hasAbility(def, 'xxx')`。
+3. **新增布尔钩子要改三处清单**（少一处 `tsc` 红）：`ability-registry.ts` 的 `hasFlag` 参数、`rules.ts` 的 `FlagName`、
+   `statuses.ts` 的 `grantsFlags`。`hasBoolean` 见 `ability-registry.ts`。
+4. **说明文字由能力出**（`AbilityDef.summary`），**不许再往 `info.ts` 的 `describeUnit` 里写机制解释句**（数字行照留）。
+5. **身份用「身份能力」**（参考 `carrier-capable` / `cultivator` / `corpse-emperor`）：一条纯数据能力挂兵种，判定走 `hasAbility`，
+   不再维护兵种 id 名单。
+6. **环红线**：扩展包文件、`carry.ts`、`naval.ts`、`hooks.ts` 这类会被核心反向依赖的文件，判能力只能用
+   `abilities.ts` 的纯函数 `hasAbility(def, id)`，**不许 import `ability-registry.ts`**（会循环，Node 运行时才炸）。
+7. **不迁（明确拍了板）**：`burst`（连击）/ `splash`（溅射）/ `splashLine` 是基础属性；`footprint`（2×2 / 3×3 占地）是属性；
+   `builds` / `buildPower` / `buildCost` 等建造字段等用户的「建筑系统重构」；`traits` 里的魔法属性先不加能力。
+   `layer` 留一档 `'underwater'`（潜艇）与运行时实例层（御空/踏空/击落/海鳗）；空中层由能力「飞行」`fly-over` 管。
+8. **护栏**：`test:rules` 有「兵种表：机制字段只许走能力」白名单测试——兵种表（本体 + 各扩展 `units` / `subRules[].units`）
+   出现未登记的字段就红。白名单只减不增；要加先去计划文档 §十一 拍板。
+
 ## 五·五、旧存档兼容只许写在一个地方（**新功能动 `types.ts` 之前必读**）
 
 `GameState` 里的字段是可选的，很多是因为"老存档没有"。**这类兼容只许写在

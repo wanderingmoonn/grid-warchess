@@ -8,7 +8,7 @@
  *   src/core/naval-carrier.ts  ← 海军那边的契约（DECK_SPECS / AirwingOps / 收放容器）
  *   src/core/expansions.ts     ← 只加两行注册
  *
- * 引擎一行不改：空中层（`layer: 'air'`）、掠水（`flight: true`）、
+ * 引擎一行不改：空中层（能力「飞行」`fly-over`）、掠水、 
  * "地面打空中 +1 格"（`strikeDistance`）都是既有规则，空军只是**用**它们。
  *
  * ── 三条设计原则 ───────────────────────────────────────────────────────

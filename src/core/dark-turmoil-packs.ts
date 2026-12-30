@@ -2088,9 +2088,9 @@ const BONE_UNNAMED_DEF: UnitTypeDef = {
   burst: 2,
   splash: 1,
   /*
-   * 不写 `flight: true`：那条在引擎里等价于"**一直在空中层**"，
+   * 不挂「飞行」（`fly-over`）：「飞行」等价于"**一直在空中层**"，
    * 而"不详"要的是"平时在地上、打完才飞起来"——那是「腾空」自己把
-   * `unit.layer` 改成 'air' 的事。写了 flight 它就永远是空中单位，
+   * `unit.layer` 改成 'air' 的事。挂了它就永远是空中单位，
    * 近战根本够不着（实测表现为"目标超出射程"）。
    */
   summonedOnly: true,

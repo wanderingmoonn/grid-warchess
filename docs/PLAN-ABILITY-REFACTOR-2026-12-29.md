@@ -35,12 +35,14 @@
 | **6f. 奇想 · decays** | 能力 `decays`「自损」（**复查后挪到奇想能力表**，`hooks.decays: 5` 写死数值、`decayAmountOf()` 查、删 `def.decays` 字段）；三处清单补 decays；`rules.ts` 的 `decayUnits` 改用 `decayAmountOf`；`info.ts` 删「每回合自损 N 点生命」手写句；土墙挂 `abilities: ['obstacle','decays']`；v20 迁移补 `decays → decays` 能力并删字段 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 239 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **6g. 奇想 · ammo** | 能力 `ammo`「弹药」（**奇想能力表**，`hooks.ammo: 6` 写死、`ammoOf(def)` 读）；删除 `UnitTypeDef.ammo` 字段（只有炼金术士 1 个兵、1 个值）；炼金术士挂 `abilities: ['ammo','burn-hit']`；`rules/sandbox/roguelike/musou/draft/info` 改 `ammoOf`；`AbilityApi` + `TrueDamageAddCtx` 加 `ammoOf` 给奇想 `magic.ts` 用（它不能引 ability-registry）；`info.ts` 删弹药手写句；v20 迁移补 `ammo → ammo` 能力并删字段；test-rules 3 处改守能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 240 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）**。**2026-12-30 已清点（§九·二）：按「天生飞 / 后天飞起 / 能换层 / 只掠水」分四类，待用户拍板 5 个问题** | 同第 5 步 | 未完成（已清点，待拍板） |
+| **7·五、飞行层（`flight` + `layer: 'air'`）** | 52 个飞行兵改挂 `fly-over`、删 `flight` 字段（`layer:'air'` 留兼容、underwater 不动）；`airLayer` 改判能力；击落改修真状态 `grounded`（2 回合、落点碰撞保留、御空/踏空/腾空拒升空）；读 flight 的 15 处改能力口径；v20 迁移补能力 + `MIGRATED_FIELDS` 登记 `flight`；测试改守能力；规则书重生（§九·二 A~I） | 同第 5 步 | ✅ **完成**（2026-12-30，`d811a155`） |
 | **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **9. 黑暗动乱** | 见 §六·七 清点 + 拍板（2026-12-30）：身份类已能力化——新增 4 条身份能力 `corpse-emperor`「尸骸仙帝」/ `slumber-site`「沉眠地」/ `not-devourable`「不可吞噬」/ `heir-kin`「裔系」；`isEmperor` / `inSlumber` / `isDevourBanned` / `isWard` 改查能力；顺手修 `isWard` 的 `heir-` 前缀失效（现在按能力）；AI 相关不补词条 | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **10. 收容** | 见 §六·八：① 两座门补挂身份能力 `death-gate-door`「死境之门」/ `death-gate-spawn`「生门」；② 收割者补挂 `reaper-trail`；③ 孽蜥/蜡像锁血/瘦长鬼影/稳定锚/恐怖老人/海鳗/鸡人/死境之门 按 `type` 判的全改查能力（函数签名加 `state`，调用点同步）；④ 15 条没写 infoDepth 保持不写；规则书 256 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
+| **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`、身份能力、环红线、不迁清单）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | ✅ **完成**（2026-12-30：`AGENTS.md` 五·四节；`test-rules.ts` 新增「兵种表：机制字段只许走能力」测试——白名单 46 字段，白名单只减不增；`__city__` 伪兵种清掉旧字段 `weak/resist/bridges`；`test:rules` 2094/0） |
 | **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | 未完成 |
+| **13. 建筑系统重构** | 用户 2026-12-30 定的下一棒：建筑（城/军营/工事/造船设施…）相关机制整理成一套——`builds` / `buildPower` / `buildCost` / `buildOn` / `produce` 等「建造」相关字段与规则**另有重构计划**（用户原话：建造点数和建造能力相关我单独有重构计划；见 §二·6「水军不是不做，是放后面」同批记的口径）。**先读用户计划再开工，别自己编** | 待用户给方案 | 未开始 |
+| **14. 海军相关（先查有没有做过）** | 用户 2026-12-30 问「海军相关我不记得有没有做了要查一下」——查证结果：**能力化这条线里海军做完了**——5e `domain` 水军能力化（`naval-surface`/`naval-underwater`，50 个水军兵种挂能力、125+ 处 `domain==='water'` 改 `isNaval`，2026-12-29）；第 7 步海军 41 兵 + 空军 18 机机制基本已能力化 + 可上舰/舰载机位（`carrier-capable`/`carrier-receiver`，2026-12-30）；飞行层 7·五 也收了（`fly-over`，2026-12-30）；§六·四 C 的包级规则（封锁/港口抢修/甲板整备/深水地形/钻井平台停产）明确不算兵种机制、不动。**没有剩的坑**——若用户指的是「海军相关的另一件重构」（比如舰船/水域规则本身），需要用户说清是哪一样 | 查证完成（结论：能力化里已做完，无遗留） | ✅ 已查（2026-12-30） |
 
 > 规则：重构期规矩见 `AGENTS.md` 二·五；测试只盯规则不钉文案（二·二）；
 > 一次只做一个模块，做完停下等人看，再继续。
@@ -839,3 +841,17 @@
 - **迁移**：v20 加 `flight:true / layer:'air'` → `fly-over` 并删字段；`MIGRATED_FIELDS` 登记 `flight`；`refreshStockUnitRules` 给老档补。
 - **测试/规则书**：`test-rules` 改守能力写法（飞行层测试、空军 18、制空/对地探针、邪龙王、龙骑、猎手）；`cultivation.test` 厚土镇岳改守状态；`sacrifice-pool`、`spiral-road`、`smoke-dom`（2 处）、`sfx` 改守能力；`npm run manual` 重生（规则书能力 256 条 + 击落状态）。
 - **验证**：tsc 0、`test:rules` 2093/0、`test:ui` 530/0、黑暗动乱探针全过、sfx 12/0。
+
+---
+
+## 十一、规矩 + 护栏（2026-12-30 第 11 步，已做完）
+
+**规矩**写进 `AGENTS.md` **五·四「机制能力化」**（8 条）：新机制先写能力、开关=能力数值留字段、三处清单、说明文字由能力 `summary` 出、身份能力、环红线（`abilities.ts` 的纯 `hasAbility`，别 import `ability-registry`）、不迁清单（burst/splash/splashLine/footprint/建造/魔法 traits/layer underwater）、护栏。
+
+**护栏测试**（`scripts/test-rules.ts`）：「兵种表：机制字段只许走能力——兵种定义里不许再出现没登记的机制字段」。
+- 跑法：遍历 `UNIT_TYPES`（本体）+ 各扩展 `Expansion.units` / `subRules[].units`，把所有字段名和一张白名单对照。
+- 白名单 46 个字段分四类：纯数字/标签（`id/name/move/atk/armor/maxHp/range/vision/era/category/cost/costRes/ap/splash/burst/splashLine/income/yield/goldGrowth/yieldByTerrain/cityEraUnlocks/abilities/requiresPack/bio/footprint/garrison/buildRange/buildsFree/summonedOnly/campOnly/legacy/aiAutonomy/aiProfile/seat/traits/summon/skills` + `layer`（只给 underwater 与实例层用，旧 `layer:'air'` 兼容））、装甲模块化（`armorFrame/slots/draw/chassis/ramAtk/armorPower`）、本轮明确不迁（`incomeByTerrain/carry/builds/buildCost/buildPower/buildOn/adjacent/produce/produceNear`）。
+- 2026-12-30 顺带：`config.ts` 的 `__city__` 伪兵种清掉旧字段 `weak/resist/bridges`；`scripts/fantasy-table.ts` 末了一处 `d.flight` 改能力口径（tsc 丢出来才看见）。
+- **白名单只减不增**：以后谁往兵种表加机制字段，测试红；要留就先过 §二 拍板再进白名单。
+
+**验证**：tsc 0；`test:rules` 2094/0（+1 新护栏）；`test:ui` 530/0。

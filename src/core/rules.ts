@@ -2541,13 +2541,10 @@ function cloneActionState(s: GameState): GameState {
 /**
  * 这个兵种在不在空中层。
  *
- * 读的是**类型字段** `layer`，不是扩展能力：飞行层是原版规则的一部分
- * （它决定"占不占格"，这件事渗进寻路、产兵位、攻击距离判断），
- * 不该由某个兵种包是否勾选来决定规则代码长什么样。
- *
- * 「飞行」这类能力可以再把它标成空中层（hooks.airLayer；id 叫 fly-over），
- * 那是给自定义兵种和旧数据留的路：老存档、老角色卡照常工作，
- * 新数据则应该直接写 `layer: 'air'`。
+ * 能力化之后（2026-12-30）判据是能力钩子 `airLayer`（「飞行」`fly-over`）；
+ * `layer === 'air'` 只留作旧数据兼容（老存档 / 兵种编辑器捏的兵种表）。
+ * 飞行层是原版规则的一部分（占不占格渗进寻路、产兵位、攻击距离），
+ * 能力只是表达方式，规则代码不依赖某个扩展包。
  */
 export function airLayer(def: UnitTypeDef): boolean {
   /*
@@ -3566,9 +3563,8 @@ function statusGrantsFlag(s: GameState, u: Unit, flag: FlagName): boolean {
 /**
  * 这个兵种能不能掠水。
  *
- * 读 `flight` 字段（原版预留的机制字段），同时认能力钩子 `crossesWater`：
- * 兵种编辑器里勾「飞行」「跳跃」都落到这个钩子上——不认识它，
- * 玩家自己捏的飞行兵会当场失灵。
+ * 认两样：空中层（`airLayer`，能力「飞行」`fly-over` 带）当然过水；
+ * 其余看能力钩子 `crossesWater`（「掠空」`fly`、跳跃 `leap`、编辑器里勾的飞行）。
  *
  * 收在一个函数里，是因为漏掉任何一处都会长出那种只在特定局面才炸的 bug
  * （"蜘蛛能过河，但 AI 算不出它能过河"）。

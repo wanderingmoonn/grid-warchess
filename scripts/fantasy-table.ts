@@ -183,7 +183,7 @@ lines.push('');
 lines.push('| 兵种 | 压上 | 龟缩 | 比值 | 为什么 |');
 lines.push('|---|---|---|---|---|');
 for (const r of [...combat].sort((a, b) => b.push / b.turtle - a.push / a.turtle).slice(0, 8)) {
-  const why = (r.d.abilities ?? []).join('、') || (r.d.flight ? '飞行' : '—');
+  const why = (r.d.abilities ?? []).join('、') || '—';
   lines.push(`| ${r.d.name} | ${n(r.push)} | ${n(r.turtle)} | ${f2(r.push / r.turtle)} | ${why} |`);
 }
 

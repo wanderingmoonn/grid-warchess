@@ -779,7 +779,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'extraHpBonus',
   'overheatTurn',
   'ammoLeft',
-  /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这两个字段 */
+  /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这些字段 */
   'flight',
   'blocksVision',
   'autoAttack',

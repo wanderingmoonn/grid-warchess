@@ -349,9 +349,6 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     short: '城',          // 兵种缩写，随便填
     era: 'none' as any,   // 所属时代，如果你的 era 有严格枚举，这里直接 as any 绕过
     armor: 0,             // 真实护甲会在计算时动态替换
-    weak: undefined,
-    resist: undefined,
-    bridges: false,
     category: 'building',
     cost: 0,
     move: 0,

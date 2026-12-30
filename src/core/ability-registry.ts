@@ -88,13 +88,11 @@ export function hasAbilityIn(def: UnitTypeDef | undefined, id: string, extra?: s
 /**
  * 把能力 id 列表翻成人话，给面板用。
  *
- * 「飞行 / 掠空」已经从"能力"升格成类型字段（`flight` / `layer`），
- * 但它们仍然是玩家看得见的标签——所以字段为真时在这里补回来。
+ * 「飞行」（`fly-over`）/「掠空」（`fly`）现在都是能力 id，会自己出名字；
+ * 只有兵种表还写着旧字段 `layer: 'air'` 的（老存档 / 编辑器旧数据）在这里补一个「飞行」标签。
  *
  * 2026-11-08 两个名字对调过（见 abilities.ts 顶部）：**空中层 = 飞行**，
  * **只掠水 = 掠空**。所以下面补的标签是"飞行"，不是"掠空"。
- * 判断里那两个 id 是**旧数据的兼容写法**，不是实现分支：
- * 老存档、老角色卡、编辑器里的老勾选框都还认它们。
  */
 export function abilityNames(def: UnitTypeDef): string[] {
   const ids = def.abilities ?? [];

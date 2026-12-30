@@ -65,7 +65,7 @@ export const SACRIFICE_POOL_DEF: TerrainDef = {
  * 见 hooks.ts 的 `onUnitStep` —— 不走能力钩子，因为它是"改地形"不是"改数值"）。
  *
  * 邪龙王基础数值（`src/core/fantasy/packs.ts`）：cost 700 / move 2 / atk 40 / armor 8 /
- * maxHp 190 / range 4 / vision 11。**收割者是飞行单位**（`layer: 'air'` + `flight: true`，
+ * maxHp 190 / range 4 / vision 11。**收割者是飞行单位**（能力「飞行」`fly-over`，
  * 用户定）：空中层 → 献祭池吞地面单位管不到它，不需要「收割者豁免」特判；
  * 它照样会把走过的地形变成献祭池。
  */

@@ -29638,6 +29638,47 @@ test('旧存档修改器：已保证有值的字段，核心代码里不许再�
   );
 });
 
+test('兵种表：机制字段只许走能力——兵种定义里不许再出现没登记的机制字段', () => {
+  /*
+   * 机制能力化护栏（2026-12-30 第 11 步）。
+   * 新机制先写能力（`AbilityDef` / `Expansion.abilities`）+ 兵种表挂 `abilities`；
+   * 兵种表（`UNIT_TYPES` + 各扩展 `Expansion.units` / `subRules[].units`）不许再加
+   * 没登记的字段。白名单只减不增——要加就先去 PLAN-ABILITY-REFACTOR-2026-12-29 §十一 拍板。
+   */
+  const DATA_FIELDS = new Set([
+    // 纯数字 / 标签
+    'id', 'artId', 'artScale', 'name', 'short', 'era', 'rogueOwner', 'category', 'cost', 'costRes', 'ap',
+    'move', 'atk', 'armor', 'maxHp', 'range', 'splash', 'burst', 'vision', 'income', 'yield',
+    'goldGrowth', 'yieldByTerrain', 'cityEraUnlocks', 'abilities', 'requiresPack', 'splashLine',
+    'layer', 'bio', 'footprint', 'garrison', 'buildRange', 'buildsFree', 'summonedOnly', 'campOnly',
+    'legacy', 'aiAutonomy', 'aiProfile', 'seat', 'traits', 'summon', 'skills',
+    // 扩展包沙盒 / 模块化 / 网格（不是机制开关）
+    'armorFrame', 'slots', 'draw', 'chassis', 'ramAtk', 'armorPower',
+    // 本轮明确不迁：基础属性 / 另有重构计划 / 数值参数
+    'incomeByTerrain', 'carry', 'builds', 'buildCost', 'buildPower', 'buildOn', 'adjacent', 'produce',
+    // 能力 `produce-near`「产地要求」的数值参数（开关在能力：hasFlag(def,'produceNear')）
+    'produceNear',
+  ]);
+  const offenders: string[] = [];
+  const check = (label: string, defs: readonly UnitTypeDef[]) => {
+    for (const d of defs) {
+      for (const k of Object.keys(d as object)) {
+        if (!DATA_FIELDS.has(k)) offenders.push(`${label} · ${d.id}: ${k}`);
+      }
+    }
+  };
+  check('本体', Object.values(UNIT_TYPES));
+  for (const e of EXPANSIONS) {
+    check(`包 ${e.id}`, e.units ?? []);
+    for (const r of e.subRules ?? []) check(`子条目 ${r.id}`, r.units ?? []);
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `兵种表里出现了没登记的机制字段（机制一律写成能力，过 §十一 拍板才能进白名单）：\n` + offenders.join('\n'),
+  );
+});
+
 test('旧存档修改器：太老的存档读不开时，留备份而不是静默消失', () => {
   /*
    * 用户 2026-12-04 定的规矩：**修不好也不许静默丢。**
