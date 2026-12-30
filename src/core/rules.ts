@@ -84,7 +84,9 @@ import {
   applyBaseStatModifiers,
   canBeHealed,
   hasAbilityIn,
+  decayAmountOf,
   hasFlag,
+  hatchSpecOf,
   hooksFor,
   immuneDebuffTierOf,
   stagedFor,
@@ -3495,7 +3497,7 @@ function makeUnit(
     ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
     // 卵一落地就开始倒计时：写在这里而不是"第一次回合开始"，
     // 否则每颗卵都会比自己写的 `turns` 多待一个回合。
-    ...(hasFlag(def, 'hatch') ? { hatchLeft: def.hatch?.turns } : {}),
+    ...(hatchSpecOf(def) ? { hatchLeft: hatchSpecOf(def)!.turns } : {}),
     ...(board && board !== EARTH ? { board } : {}),
   };
 }
@@ -10674,7 +10676,8 @@ function doRecruit(
   const fresh = s.units[s.units.length - 1];
   const slotToFill = revivalType(s, s.current, def.id) && fallenSlot(s, def.id);
   if (fresh && slotToFill && s.levelState?.musouRoster) {
-    if (hasFlag(def, 'hatch')) fresh.hatchLeft = def.hatch?.turns;
+    const hs = hatchSpecOf(def);
+    if (hs) fresh.hatchLeft = hs.turns;
     s.levelState = {
       ...s.levelState,
       musouRoster: s.levelState.musouRoster.map((item) =>
@@ -11644,8 +11647,8 @@ function tickStatuses(s: GameState, p: PlayerId): void {
 function decayUnits(s: GameState, p: PlayerId): void {
   const applyDecay = (u: Unit): void => {
     if (u.owner !== p || u.hp <= 0) return;
-    const ud = utype(s, u.type);
-    const d = hasFlag(ud, 'decays') ? (ud.decays ?? 0) : 0;
+    // 2026-12-30 复查：自损数值写在能力钩子里（`hooks.decays: 5`），不再读 `def.decays` 字段。
+    const d = decayAmountOf(utype(s, u.type));
     if (d <= 0) return;
     // 自损也是"扣血"，但它不是受伤（没人打它）：走 attrition，不转移、不触发钩子
     hurtUnit(s, u, d, { attrition: true });

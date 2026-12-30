@@ -1488,14 +1488,17 @@ export interface AbilityHooks {
   navalUnderwater?: boolean;
   /** 英雄（2026-12-30 能力化）：有这条能力的单位是英雄（同方场上限 1 个 + 首次招募解锁金，数值在 `def.unlockCost`）。 */
   hero?: boolean;
-  /** 孵化（2026-12-30 能力化 · 奇想 6c）：有这条能力的单位按自己的回合倒计时，数满后变成另一个兵种（数据在 `def.hatch`）。 */
-  hatch?: boolean;
-  /** 聚合（2026-12-30 能力化 · 奇想 6d）：有这条能力的单位能和其他大史莱姆合体（目标在 `def.mergeInto`）。 */
-  fuse?: boolean;
+  /** 孵化（2026-12-30 能力化 · 奇想 6c；2026-12-30 复查：数值写进钩子、不留 `def.hatch` 字段）：
+   * 倒计时 `turns` 个自己的回合后变成 `into`（血量按比例带过去）。 */
+  hatch?: { into: string; turns: number };
+  /** 聚合（2026-12-30 能力化 · 奇想 6d；2026-12-30 复查：数值写进钩子、不留 `def.mergeInto` 字段）：
+   * 合体成 `into` 那个兵种。 */
+  fuse?: { into: string };
   /** 阻挡（2026-12-30 能力化 · 奇想 6e）：有这条能力的单位是墙——自己人也过不去（以前 `obstacle: true`）。 */
   obstacle?: boolean;
-  /** 自损（2026-12-30 能力化 · 奇想 6f）：有这条能力的单位每回合损失生命（数值在 `def.decays`）。 */
-  decays?: boolean;
+  /** 自损（2026-12-30 能力化 · 奇想 6f，2026-12-30 复查挪进奇想能力表）：**
+   * 这个数**就是每回合损的血**（只有土墙 1 个兵，数值写死在能力里——不再留 `def.decays` 字段）。 */
+  decays?: number;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

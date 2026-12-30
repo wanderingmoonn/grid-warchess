@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { TERRAIN_DEFS } from '../src/core/terrain-defs.ts';
 
-import { abilityById, allAbilities } from '../src/core/ability-registry.ts';
+import { abilityById, allAbilities, hatchSpecOf, fuseSpecOf } from '../src/core/ability-registry.ts';
 import { CONFIG, ERAS } from '../src/core/config.ts';
 import { packMap } from './lib/fantasy-observed.ts';
 import { FANTASY } from '../src/core/fantasy/packs.ts';
@@ -55,8 +55,8 @@ const packs = [FANTASY].map((p) => ({
      * 大史莱姆由小史莱姆合体——这些在表格里全看不见。
      */
     buildsText: (u.builds ?? []).map((id) => names.get(id) ?? id).join(' / '),
-    hatchText: u.hatch ? `${names.get(u.hatch.into) ?? u.hatch.into}（${u.hatch.turns} 回合）` : '',
-    mergeText: u.mergeInto ? (names.get(u.mergeInto) ?? u.mergeInto) : '',
+    hatchText: hatchSpecOf(u) ? `${names.get(hatchSpecOf(u)!.into) ?? hatchSpecOf(u)!.into}（${hatchSpecOf(u)!.turns} 回合）` : '',
+    mergeText: fuseSpecOf(u) ? (names.get(fuseSpecOf(u)!.into) ?? fuseSpecOf(u)!.into) : '',
     abilityNames: (u.abilities ?? []).map((id) => abilityById(id)?.name ?? id),
     abilitySummary: (u.abilities ?? []).map((id) => abilityById(id)?.summary ?? ''),
     // 技能表也倒出来：表格里要能给"每回合能开什么"单独一列

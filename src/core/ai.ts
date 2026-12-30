@@ -118,7 +118,7 @@ import {
   builderStandbyScore, chooseEggAction, deferRebuild, economicYield, emptyReturn, guardMoveScore, ineffectiveBasicHit,
   noteMarch, noteRebuild, noteRetreat, riskyReturn, tacticalMap, unitValue, validPosition,
 } from './ai-tactics.ts';
-import { hasFlag, terrainArmorOf } from './ability-registry.ts';
+import { hasFlag, terrainArmorOf, fuseSpecOf } from './ability-registry.ts';
 import type { TacticalMap } from './ai-tactics.ts';
 import { seatsOf } from './types.ts';
 import type { Action, AiFocus, AiIntent, City, GameState, PlayerId, ProduceSource, Terrain, Unit, UnitTypeDef } from './types.ts';
@@ -4326,7 +4326,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
         if (!foes.some((f) => distance(f, u) <= 8)) break;
         const kin = unitsOf(view, u.owner).filter((a) => a.type === u.type && a.hp > 0);
         if (kin.length < 2) break;
-        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (hasFlag(def, 'fuse') ? (def.mergeInto ?? '') : ''));
+        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (fuseSpecOf(def)?.into ?? ''));
         if (bossAlive) break;
         score = hpRatio < 0.5 ? 38 : 24 + kin.length * 3;
         break;

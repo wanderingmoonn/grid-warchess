@@ -122,7 +122,7 @@ import {
 } from '../src/core/sandbox.ts';
 // 能力表现在是"核心 + 各扩展贡献"合并出来的，测试跟着合并后的表走：
 // 扩展兵种引用自家能力时，不该因为"本体表里没有"就报不存在。
-import { allAbilities, hasFlag, terrainArmorOf } from '../src/core/ability-registry.ts';
+import { allAbilities, decayAmountOf, hasFlag, hatchSpecOf, terrainArmorOf } from '../src/core/ability-registry.ts';
 import { CORE_ABILITIES } from '../src/core/abilities.ts';
 import { auraTargets } from '../src/core/ability-hooks.ts';
 import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/seasons/climate.ts';
@@ -3286,7 +3286,7 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         !!u.summon ||
         !!u.ammo ||
         hasFlag(u, 'hero') ||
-        !!u.decays ||
+        decayAmountOf(u) > 0 ||
         !!u.splitInto ||
         (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
@@ -4424,8 +4424,8 @@ test('中毒：打中让其中毒三回合，每回合掉 6% 生命上限', () =
 
 test('自身损耗（土墙、临时召唤物）也要写进战报', () => {
   const s = fresh({ expansionIds: FANTASY });
-  // 找一个 decays > 0 的兵种：土墙是最常见的那一个
-  const wall = Object.values(s.unitTypes).find((d) => (d.decays ?? 0) > 0);
+  // 找一个会自损的兵种（挂了 decays 能力）：土墙是最常见的那一个
+  const wall = Object.values(s.unitTypes).find((d) => decayAmountOf(d) > 0);
   assert.ok(wall, '扩展里应该至少有一个会自我损耗的兵种');
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
   const u = place2(s, 'A', wall!.id, 5, 5);
@@ -23572,11 +23572,12 @@ test('无双五关只补阵亡的开局名额，不能复制进化兵，城市�
       assert.deepEqual([fresh.x, fresh.y], [at.x, at.y]);
       assert.equal(applyAction(back, action).ok, false);
       assert.deepEqual(evolutionsFrom(back, fresh).map((x) => x.to), choices);
-      if (def.hatch) {
-        assert.equal(fresh.hatchLeft, def.hatch.turns);
+      const hs = hatchSpecOf(def);
+      if (hs) {
+        assert.equal(fresh.hatchLeft, hs.turns);
         let hatched = back;
-        for (let i = 0; i < def.hatch.turns; i++) hatched = fullCycle(hatched);
-        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, def.hatch.into);
+        for (let i = 0; i < hs.turns; i++) hatched = fullCycle(hatched);
+        assert.equal(hatched.units.find((u) => u.id === fresh.id)?.type, hs.into);
         assert.equal(applyAction(hatched, action).ok, false);
       }
       const again = { ...back, units: back.units.filter((u) => u.id !== fresh.id) };

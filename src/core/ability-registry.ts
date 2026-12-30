@@ -184,6 +184,29 @@ export function hasFlag(
   return hooksFor(def ?? undefined, extra).some((h) => h[flag] === true);
 }
 
+/** 孵化（2026-12-30 复查）：能力 `hatch` 的钩子带 `{ into, turns }`，从这个兵身上的能力里取；没有返回 null。 */
+export function hatchSpecOf(def: UnitTypeDef | undefined | null): { into: string; turns: number } | null {
+  for (const h of hooksFor(def ?? undefined)) {
+    if (h.hatch) return h.hatch;
+  }
+  return null;
+}
+
+/** 聚合（2026-12-30 复查）：能力 `fuse` 的钩子带 `{ into }`，取合体目标；没有返回 null。 */
+export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string } | null {
+  for (const h of hooksFor(def ?? undefined)) {
+    if (h.fuse) return h.fuse;
+  }
+  return null;
+}
+
+/** 自损（2026-12-30 复查 · 奇想 6f）：能力 `decays` 钩子里的数就是每回合损的血；没有返回 0。 */
+export function decayAmountOf(def: UnitTypeDef | undefined | null): number {
+  let n = 0;
+  for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.decays ?? 0);
+  return n;
+}
+
 /** 此单位可免疫的最高负面状态等级（0 = 不免疫） */
 export function immuneDebuffTierOf(def: UnitTypeDef | undefined, extra?: string[]): number {
   let max = 0;

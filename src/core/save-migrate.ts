@@ -336,6 +336,9 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
     delete (def as unknown as { domain?: string }).domain;
     delete (def as unknown as { hero?: boolean }).hero;
     delete (def as unknown as { obstacle?: boolean }).obstacle;
+    delete (def as unknown as { decays?: number }).decays;
+    delete (def as unknown as { hatch?: unknown }).hatch;
+    delete (def as unknown as { mergeInto?: unknown }).mergeInto;
   }
 }
 

@@ -915,14 +915,8 @@ export interface UnitTypeDef {
    * 适合剑气、光束这类东西。同一时代里两者并存，玩家才会真的去挑"打一片还是打一列"。
    */
   splashLine?: boolean;
-  /**
-   * 孵化：这个"卵"待几回合之后变成另一个兵种（魔龙卵）。
-   *
-   * 2026-12-30 能力化（奇想 6c）：「是不是孵化」由能力 `hatch`（`hooks.hatch`）表达，
-   * 这里的 `hatch` 只当**数值参数**（变成谁、几回合）——统一用 `hasFlag(def, 'hatch')` 判断。
-   * 倒计时仍按**自己的回合开始**数（和充能型技能同一把尺子）。
-   */
-  hatch?: { into: string; turns: number };
+  // hatch 字段已删除（2026-12-30 复查 · 奇想 6c）：只有魔龙卵 1 个兵、1 个值
+  // （2 回合 → magic-dragon），数值写进能力 `hatch` 的钩子里（`hatchSpecOf(def)`）。
   // domain 字段已删除（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）：
   // 「水域行动」改由能力 `naval-surface` / `naval-underwater` 表达，
   // 统一走 `core/naval.ts` 的 `isNaval(def)`（水面或水下）。`CarryAllow.domains` 仍用 UnitDomain。
@@ -1169,8 +1163,8 @@ export interface UnitTypeDef {
    * 否则固定召 `type`。随机也必须走种子，否则回放会对不上。
    */
   summon?: { type?: string; random?: string[]; every: number; max: number };
-  /** 每回合自损多少生命。给土墙、召唤物这类"临时存在"用。 */
-  decays?: number;
+  // decays 字段已删除（2026-12-30 复查 · 奇想 6f）：数值写在能力 `decays` 的钩子里
+  // （`hooks.decays: 5`），不再留兵种表字段（只有土墙 1 个兵、1 个值）。
   /*
    * `cycle`（能切哪几种属性，至尊法师的「转属性」）**不在这里了**（2026-12-05）。
    *
@@ -1185,13 +1179,8 @@ export interface UnitTypeDef {
    * 两处都是"裂成这个兵种"，差别只在数量和触发方式，所以共用一个字段。
    */
   splitInto?: string;
-  /**
-   * 主动合体成这个兵种（大史莱姆 → 史莱姆牢大）。配「聚合」技能用。
-   *
-   * 和 splitInto 是同一对概念的正反两面：一个往下裂、一个往上并。
-   * 都写在兵的自己身上，是因为规则层不该知道"史莱姆"这个名字。
-   */
-  mergeInto?: string;
+  // mergeInto 字段已删除（2026-12-30 复查 · 奇想 6d）：只有大史莱姆 1 个兵、1 个值
+  // （slime-boss），数值写进能力 `fuse` 的钩子里（`fuseSpecOf(def)`）。
   /**
    * 英雄技能。每回合开始时冷却 −1，冷却到 0 就能用一次。
    *

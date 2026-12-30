@@ -219,7 +219,6 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     vision: 2,
     summonedOnly: true,
     abilities: ['obstacle', 'decays'],
-    decays: 5,
   },
 ];
 
@@ -396,7 +395,6 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     summary: '每回合开始恢复 10% 生命上限。',
     group: 'defense',
     hooks: {
-      hatch: true,
       onTurnStart: [
         {
           stage: TURN_START.self,
@@ -928,6 +926,37 @@ const FANTASY_ABILITIES: AbilityDef[] = [
       },
     },
   },
+  /*
+   * 英雄（2026-12-30 兵种机制能力化 · 奇想第 1 项）：
+   * 以前是兵种表上的 `hero: true` + `unlockCost: N` 两个字段（12 个奇想英雄，52 处引用）。
+   * 「英雄」= 同方场上限 1 个 + 首次招募要付解锁金；解锁金数值仍在
+   * `def.unlockCost`（能力参数，每个英雄不同），由 valueLabel 现算。
+   * 2026-12-30 复查：hero 只有奇想用 → 挪到奇想能力表（不占核心）。
+   */
+  {
+    id: 'hero',
+    name: '英雄',
+    summary: '同一方场上只能有一个；首次招募要付一笔解锁金（付过一次后永久开放）。',
+    group: 'support',
+    valueLabel: (def) => {
+      const n = def.unlockCost ?? 0;
+      return n > 0 ? `解锁 ${n} 金` : null;
+    },
+    hooks: { hero: true },
+  },
+  /*
+   * 自损（2026-12-30 兵种机制能力化 · 奇想 6f）：
+   * 以前是兵种表上的 `decays: 5` 字段——**全仓只有土墙 1 个兵、只有 1 个值**。
+   * 2026-12-30 复查：按用户规矩（只有一个包、一种参数 → 不占核心、不留字段），
+   * 能力挪进奇想能力表，数值 5 写死在能力里、`UnitTypeDef.decays` 字段删掉。
+   */
+  {
+    id: 'decays',
+    name: '自损',
+    summary: '每回合自己损失 5 点生命。',
+    group: 'defense',
+    hooks: { decays: 5 },
+  },
   {
     id: 'split',
     aiValue: { bonus: 0.1 },
@@ -960,11 +989,11 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     name: '聚合',
     summary: '和场上至少 2 只同型大史莱姆合体成更强的形态（生命相加，合体后当回合不能行动）。',
     group: 'support',
-    valueLabel: (def) => {
-      const boss = def.mergeInto;
-      return boss ? `合成 ${boss}` : null;
+    valueLabel: () => '合成 slime-boss',
+    hooks: {
+      /* 2026-12-30 复查：只有大史莱姆 1 个兵 → 数值写进钩子，不再留 `def.mergeInto` 字段 */
+      fuse: { into: 'slime-boss' },
     },
-    hooks: { fuse: true },
   },
   {
     id: 'aura-speed',
@@ -1220,20 +1249,16 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     name: '孵化',
     summary: '在自己的回合开始倒计时；数满后变成另一个兵种，血量按比例带过去。',
     group: 'support',
-    valueLabel: (def) => {
-      const h = def.hatch;
-      if (!h) return null;
-      return `${h.turns} 回合后变成 ${h.into}`;
-    },
+    valueLabel: () => '2 回合后变成 magic-dragon',
     hooks: {
-      hatch: true,
+      /* 2026-12-30 复查：只有魔龙卵 1 个兵 → 数值写进钩子，不再留 `def.hatch` 字段 */
+      hatch: { into: 'magic-dragon', turns: 2 },
       onTurnStart: [
         {
           stage: TURN_START.self,
           apply: (c) => {
             const def = c.api.utype(c.state, c.self.type);
-            const h = def.hatch;
-            if (!h) return;
+            const h = { into: 'magic-dragon', turns: 2 };
             const left = (c.self.hatchLeft ?? h.turns) - 1;
             if (left > 0) {
               c.self.hatchLeft = left;
@@ -3086,7 +3111,6 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:weak': { fire: 1.5 }
     },
     abilities: ['fuse'],
-    mergeInto: 'slime-boss',
     skills: [
       {
         id: 'fuse',
@@ -3332,7 +3356,6 @@ const HERO_UNITS: UnitTypeDef[] = [
     },
     summonedOnly: true,
     abilities: ['hatch'],
-    hatch: { into: 'magic-dragon', turns: 2 },
   },
   // 魔龙：卵孵出来的东西。面板比邪龙王低一档，但会飞、跑得快。
   {

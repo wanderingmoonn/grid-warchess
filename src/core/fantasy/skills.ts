@@ -348,9 +348,9 @@ addSkillPart('mitosis', 'run', (c) => {
 });
 
 addSkillPart('fuse', 'run', (c) => {
-  const def = c.api.utype(c.state, c.self.type);
-  const bossId = hasAbility(def, 'fuse') ? def.mergeInto : undefined;
-  if (!bossId || !c.state.unitTypes[bossId]) {
+  // 2026-12-30 复查：'fuse' 技能只有大史莱姆一个兵种带 → 合体目标写死（原先读 def.mergeInto）
+  const bossId = 'slime-boss';
+  if (!c.api.hasAbility(c.state, c.self, 'fuse') || !c.state.unitTypes[bossId]) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可合体的形态';
     return;

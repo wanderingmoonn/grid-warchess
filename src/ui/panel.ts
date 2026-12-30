@@ -75,7 +75,7 @@ import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type Un
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
 import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf, isItemDrop } from '../core/item-actions.ts';
-import { abilityById, applyBaseStatModifiers, hasFlag } from '../core/ability-registry.ts';
+import { abilityById, applyBaseStatModifiers, hasFlag, hatchSpecOf } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -2658,7 +2658,7 @@ function evolveButtons(s: GameState, unit: Unit): string {
     return peak && isMusouPeakType(s, unit.type) ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
   }
   const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
-  const hatch = hasFlag(s.unitTypes[unit.type], 'hatch') ? s.unitTypes[unit.type]?.hatch : undefined;
+  const hatch = hatchSpecOf(s.unitTypes[unit.type]);
   const hatchTurns = hatch && options.some((o) => o.to === hatch.into) ? unit.hatchLeft ?? hatch.turns : 0;
   const hint = hatchTurns
     ? `可立即孵化，也可以等 ${hatchTurns} 个己方回合免费孵化。`

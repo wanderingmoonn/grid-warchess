@@ -16,7 +16,7 @@
  */
 import { earthW, earthH, earthTiles } from '../core/query.ts';
 import { isNaval } from '../core/naval.ts';
-import { hasFlag } from '../core/ability-registry.ts';
+import { hasFlag, hatchSpecOf } from '../core/ability-registry.ts';
 import { UNIT_TYPES } from '../core/config.ts';
 import { isPassiveSeat, maxHpOf, seatsOf } from '../core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../core/setup.ts';
@@ -1166,7 +1166,7 @@ export function spawnWave(s: GameState, types: string[], seed: number, owner: Pl
       acted: false,
       bornTurn: s.turn,
       ...(typeof def.ammo === 'number' ? { custom: { ammoPlus: { left: def.ammo } } } : {}),
-      ...(hasFlag(def, 'hatch') ? { hatchLeft: def.hatch?.turns } : {}),
+      ...(hatchSpecOf(def) ? { hatchLeft: hatchSpecOf(def)!.turns } : {}),
     };
     s.units.push(u);
     out.push(u);

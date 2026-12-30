@@ -455,23 +455,6 @@ export const CORE_ABILITIES: AbilityDef[] = [
     hooks: { navalUnderwater: true },
   },
   /*
-   * 英雄（2026-12-30 兵种机制能力化 · 奇想第 1 项）：
-   * 以前是兵种表上的 `hero: true` + `unlockCost: N` 两个字段（12 个奇想英雄，52 处引用）。
-   * 「英雄」= 同方场上限 1 个 + 首次招募要付解锁金；解锁金数值仍留在
-   * `def.unlockCost`（能力参数），由 valueLabel 现算、面板与规则书共用。
-   */
-  {
-    id: 'hero',
-    name: '英雄',
-    summary: '同一方场上只能有一个；首次招募要付一笔解锁金（付过一次后永久开放）。',
-    group: 'support',
-    valueLabel: (def) => {
-      const n = def.unlockCost ?? 0;
-      return n > 0 ? `解锁 ${n} 金` : null;
-    },
-    hooks: { hero: true },
-  },
-  /*
    * 阻挡（2026-12-30 兵种机制能力化 · 奇想 6e）：
    * 以前是兵种表上的 `obstacle: true` 字段（12 个兵：土墙 + era-arms 10 + 空间站货舱 1）。
    * 「自己人也过不去」的墙改由这条能力表达——`hooks.obstacle: true`。
@@ -482,22 +465,6 @@ export const CORE_ABILITIES: AbilityDef[] = [
     summary: '自己人也无法通过这一格。',
     group: 'support',
     hooks: { obstacle: true },
-  },
-  /*
-   * 自损（2026-12-30 兵种机制能力化 · 奇想 6f）：
-   * 以前是兵种表上的 `decays: 5` 字段（只有土墙 1 个兵用）。
-   * 每回合损血改由这条能力表达；`def.decays` 数值仍是能力参数。
-   */
-  {
-    id: 'decays',
-    name: '自损',
-    summary: '每回合自己损失生命。',
-    group: 'defense',
-    valueLabel: (def) => {
-      const n = def.decays ?? 0;
-      return n > 0 ? `每回合 ${n} 点` : null;
-    },
-    hooks: { decays: true },
   },
 ];
 

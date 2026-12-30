@@ -3,7 +3,7 @@
  * 默认写 docs/MUSOU-ROUTES.md，--check 只比对，--json 输出结构化数据。
  */
 import assert from 'node:assert/strict';
-import { hasFlag } from '../src/core/ability-registry.ts';
+import { hasFlag, hatchSpecOf } from '../src/core/ability-registry.ts';
 import { isNaval } from '../src/core/naval.ts';
 import fs from 'node:fs';
 import { EXPANSIONS, expansionById } from '../src/core/expansions.ts';
@@ -124,7 +124,7 @@ for (const level of sideLevels().filter((l) => l.musou && l.chapter === '无双'
   levels.push(info);
   for (const type of starts) {
     const paths = evolutionRoutes(s, type);
-    const hatch = s.unitTypes[type]!.hatch;
+    const hatch = hatchSpecOf(s.unitTypes[type]);
     if (hatch && paths.some((path) => path[1]?.type === hatch.into)) {
       info.hatch = { from: type, to: hatch.into, turns: hatch.turns, cost: evolveCost(s, type, hatch.into) };
     }
