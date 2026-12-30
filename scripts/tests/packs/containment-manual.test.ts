@@ -178,6 +178,23 @@ export function run() {
     assert.equal(after, 0, '通了 C-3 这些块都换出来（还剩 0 块锁着）');
   });
 
+  test('规则书页面：献祭池的补充规则通 C-4 后才放出来；「异常场」哪都看不到', () => {
+    const count = (doc: Document, gate: string) => doc.querySelectorAll(`.m-gate[data-gate="${gate}"]`).length;
+    /* 没通 C-4：献祭池的补充规则是黑块 */
+    const before = openManual(pageHtml, []);
+    assert.ok(count(before, 'containment-4') > 0, '没通 C-4 时献祭池补充规则被锁着');
+    assert.equal((before.body.textContent ?? '').includes('连续 3 回合没有杀死单位'), false, '没通 C-4 不露献祭池规则正文');
+    /* 通了 C-4：这些块都换出来 */
+    const after = openManual(pageHtml, ['containment-4']);
+    assert.equal(count(after, 'containment-4'), 0, '通了 C-4 献祭池规则解锁');
+    assert.equal((after.body.textContent ?? '').includes('连续 3 回合没有杀死单位'), true, '通了 C-4 看得到献祭池机制');
+    /* 「异常场」C-4 不涉及：通没通、规则书里都**不出现** */
+    for (const doc of [before, after, openManual(pageHtml, ['containment-1', 'containment-2', 'containment-3', 'containment-4'])]) {
+      assert.equal((doc.body.textContent ?? '').includes('异常场'), false, '规则书正文不出现「异常场」');
+      assert.equal(doc.body.innerHTML.includes('异常场'), false, '连模板里也不留「异常场」原文');
+    }
+  });
+
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
     const d = openManual(pageHtml, ['containment-1', 'containment-2']);
     const text = d.body.textContent ?? '';

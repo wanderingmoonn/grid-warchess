@@ -27,7 +27,7 @@ import { createDraft } from './draft.ts';
 import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
-import { validateLevel, goalText } from './level.ts';
+import { validateLevel, goalText, DEFAULT_RHYTHM_PACKS } from './level.ts';
 import { openingObjective } from './level-objective.ts';
 import { prepareFirstLessonWall } from './tutorial-basics.ts';
 import { earthTiles, earthW } from './query.ts';
@@ -142,8 +142,10 @@ export const DEFAULT_CONFIG: MatchConfig = {
    * 默认 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
    * 2026-12-24 起包 id 和子条目 id 各是各的：包本体开着只带包自己的内容（tactics 包本体不带钩子），
    * 两条子条目是写出来的那两条（同包其余 10 条不开）。
+   * 2026-12-30：这份清单挪到 `level.ts` 的 `DEFAULT_RHYTHM_PACKS`（选关时扩展从零起算要用它，
+   * 而 level.ts 不能反过来 import setup.ts）——这里引用同一份，保证两处永远一致。
    */
-  expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
+  expansionIds: [...DEFAULT_RHYTHM_PACKS],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 

@@ -130,5 +130,18 @@ export function manualGateOpen(gate: ManualGate | undefined, cleared: ReadonlySe
   return gate.every((id) => cleared.has(id));
 }
 
+/**
+ * 一个机制词条（词条键 = `ab-<能力 id>` 或通用词条键）现在是不是**锁着**的
+ * （2026-12-30 用户：「统一做成规则书和游戏 UI 同时显示或者不显示」）。
+ *
+ * 游戏里所有会露出词条名/正文的地方——地形卡的能力芯片、能力 hovertip、百科——
+ * 都用这一个判断：解锁了就照常显示；没解锁就**什么都不露**（不显示名字、不给悬停）。
+ * `cleared` 是已通关的**关卡 id**集合（空集 = 一关没通）。
+ */
+export function manualTermLocked(termKey: string, cleared: ReadonlySet<string>): boolean {
+  const gate = allManualTermGates()[termKey];
+  return !!gate && !manualGateOpen(gate, cleared);
+}
+
 /** 页面里切换锁的脚本要用的版本号（改脚本时 +1，旧页面缓存不会读到新结构） */
 export const MANUAL_GATE_SCRIPT_VERSION = 1;

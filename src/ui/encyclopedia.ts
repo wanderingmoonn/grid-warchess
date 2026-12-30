@@ -235,6 +235,17 @@ function termLocked(termKey: string, cleared: ReadonlySet<string>): boolean {
 }
 
 /**
+ * 地形说明（`note`）要不要锁。
+ *
+ * 地形上挂的能力里**不是「异常场」**的那些还在锁着 → 整条说明锁着（涂黑）。
+ * 「异常场」现在还没有关卡能解锁（`GATE_NEVER`），它不该拖着整张地形卡永远锁住
+ * ——C-4 通了以后献祭池的「献祭」要放出来。所以这里跳过 `*-anomaly-field` 这条能力。
+ */
+function terrainNoteLocked(abilities: readonly string[], cleared: ReadonlySet<string>): boolean {
+  return abilities.some((ab) => !ab.endsWith('-anomaly-field') && termLocked(`ab-${ab}`, cleared));
+}
+
+/**
  * 这个兵种在该扩展的解锁表里被锁住的列：
  * 规则书的兵种表按列锁（名称/攻/甲/血/移/射/视/图标/特性），百科的详情卡/列表也要照同一张表涂黑。
  * 只认**自己来源包**的 manualUnlocks（雕像/蜡像/老人/孽蜥都在收容包名下）。
@@ -582,7 +593,13 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
 
     if (tab === 'terrain') {
       const scoped = terrains.filter((t) => scope === 'all' || t.inMatch);
-      const filtered = scoped.filter(({ info: t, sourceName }) => !q || t.name.toLowerCase().includes(q) || sourceName.toLowerCase().includes(q) || t.note.toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q));
+      /* 被锁的地形（有**会露给玩家**的能力还锁着）说明正文不能参与搜索——否则搜「逆时针」也能把螺旋路翻出来。
+       * 「异常场」永远是 GATE_NEVER（不给玩家看），它不算这把尺子：否则献祭池通了 C-4 也永远锁着。 */
+      const noteSearchable = (id: Terrain, t: TerrainEntry['info']): string => {
+        const abs = (TERRAIN_DEFS[id] as { abilities?: string[] } | undefined)?.abilities ?? [];
+        return terrainNoteLocked(abs, cleared) ? '' : t.note;
+      };
+      const filtered = scoped.filter(({ id, info: t, sourceName }) => !q || t.name.toLowerCase().includes(q) || sourceName.toLowerCase().includes(q) || noteSearchable(id, t).toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q));
 
       const grouped = new Map<string, { name: string; items: TerrainEntry[] }>();
       for (const item of filtered) {
@@ -609,16 +626,22 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
                 <span>${g.items.length} 种</span>
               </header>
               <div class="wiki-group-grid">
-                ${g.items.map(({ id, info: t }) => `
-                  <div class="wiki-term-card wiki-terrain-card">
+                ${g.items.map(({ id, info: t }) => {
+                  /* 地形上挂的能力**锁着**（规则书还黑着）→ 地貌卡的说明也锁着（和规则书同一把尺子）：
+                   * 螺旋路要等它的关卡、献祭池要通 C-4。规则书里地形说明从没按「永远显示」印过，
+                   * 百科地形页以前却直接全露（用户 2026-12-30 报「游戏里能看到规则书还锁着的机制」）。 */
+                  const noteLocked = terrainNoteLocked((TERRAIN_DEFS[id] as { abilities?: string[] } | undefined)?.abilities ?? [], cleared);
+                  return `
+                  <div class="wiki-term-card wiki-terrain-card${noteLocked ? ' wiki-term-locked' : ''}">
                     <div class="wiki-terrain-head">
                       <i class="wiki-swatch" style="background:${TERRAIN_SWATCH[id] ?? 'var(--plain)'}"></i>
                       <b>${esc(t.name)}</b>
                       <span class="wiki-terrain-badges"><em>${esc(t.cost)}</em><em>${esc(t.defense)}</em></span>
                     </div>
-                    <p>${esc(t.note)}</p>
+                    <p>${noteLocked ? maskText(t.note) : esc(t.note)}</p>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             </section>
           `).join('')}

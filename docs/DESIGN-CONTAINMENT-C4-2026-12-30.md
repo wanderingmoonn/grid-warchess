@@ -262,3 +262,27 @@
 - **AI 模拟（3 种子）**：普通 30 轮 A 赢（池子 35~41）；开局收割 3/3 全过；池子别长 2/3（种子 2 峰值 41 → 失星）；
   崎岖难行 3/3 全过。数值（40 格上限等）仍待实机再调。
 - 验证：tsc 0；lint:boards ✓；test:rules 2105/0。
+
+---
+
+## 十四、第六轮改动（2026-12-30 晚，作者口径）
+
+> 作者原话：「我发现一个奇怪的问题，我每次进入关卡的默认配置都不仅仅包含关卡自己要求的扩展配置以及所有模式默认开的血战、先后手补偿扩展，还有一个固定的错误配置…… 我发现这个 hovertips 展示出来了，相当于让玩家在还没解锁的时候看到了献祭池的机制，需要修改成和规则书一致的只有通关才显示出来，否则就完全隐形。这一关不涉及"异常场"能力，所以通关后这个也不显示…… 此外排查一下先前的收容物有没有类似的问题。统一做成规则书和游戏 ui 里面同时显示或者不显示。」
+
+### 1. 进关默认扩展从零起算
+
+- **根因**：`applyLevelToConfig` 只「去掉上一关独有的必开包（仅无双连续转关）」，其他时候 `expansionIds` 原样拷贝 `base`——上一局（上帝模式测试）勾的奇想/修真/太空/信息化等全被带进关卡。
+- **修法**：`src/core/level.ts` 新增 `DEFAULT_RHYTHM_PACKS = ['tactics','bloodbath','turn-order-comp']`（`setup.ts` 的 `DEFAULT_CONFIG.expansionIds` 引用它，两处永远一致）；`applyLevelToConfig(base, level)` 现在把 `expansionIds` 设为 `DEFAULT_RHYTHM_PACKS ∪ level.expansions.require`（去掉 forbid），**不再继承 base**。
+- 玩家在简报里「换扩展重打」是在 `selectLevel` 之后往 `config.expansionIds` 上加的，不受影响。
+- 测试：`chapter.test.ts` 无双连续转关那条改成守新规则（含"上一局乱勾的包不该进关卡"）。
+
+### 2. 规则书锁着的词条，游戏 UI 里也要完全隐形
+
+- **根因 1**：`panel.ts` 的地形卡能力芯片 / 单位卡能力芯片没做解锁判断（注释还写着「不做 gating」）——点献祭池格子的 hovertip 把「献祭」全文露出来，而规则书还黑着。
+  → `panel.ts` 新增 `clearedLevelSetNow()`（读 localStorage 通关记录，和 main 调百科传的是同一份），地形卡和单位卡的能力芯片都先过 `manualTermLocked('ab-'+能力id, clearedNow)`（核心 `manual-lock.ts` 新导出），没解锁就**连芯片带 hovertip 都不画**。
+- **根因 2**：`CONTAINMENT_TERM_GATES` 只列了雕像/蜡像/老人/孽蜥 16 条，**地形型（螺旋路/献祭池）和其余收容物 60+ 条能力词条没进表** → 百科词条页、地形卡、单位卡全露着，而规则书 `manualNotes` 锁着。
+  → 补全锁表：献祭池（献祭/扩散/收割者）→ `GATE_LV4`（通 C-4 解锁，和规则书一致）；异常的「异常场」→ `GATE_NEVER`（**不是永远锁**：现在还没有关卡能解锁它）；C-3 的糖/药瓶 → `GATE_LV3`；其余（鸡人/瘦长/海鳗/面具/烤面包机/动力装甲/稳定锚/弹力球/世界规则四只/幸运儿/勺子/渡劫者/异空间三只/资料卷/孽蜥四条抗性）→ `GATE_NEVER`（关卡还没写，先锁着）。
+- **根因 3**：规则书 `manualNotes` 的献祭池条目标记从 `<!-- unlock: -->` 改成 `<!-- unlock: level:containment-04-pool -->`（通 C-4 解锁）；螺旋路/献祭池的「异常场」条目从 `manualNotes` 删掉（C-4 不涉及异常场）；百科「地形地貌」页的地形卡说明（`note`）也按同一把尺子锁（挂的能力锁着就涂黑 `note`，搜索也不搜它）；例外：`*-anomaly-field` 永远锁不算「拖着整张卡锁住」，所以通了 C-4 献祭池照样显示「血红之地」。
+- 没动：雕像「掠过」（规则书从来没锁过，保持显示）；不灭孽蜥四条抗性、世界规则四只能力（子条目里的能力）也补进锁表锁上。
+- 测试：`containment-manual.test.ts` 新增「献祭池通 C-4 才放出；异常场哪都看不到」；`smoke-dom.ts` 地形卡那条改成「没通 C-4 不显示 / 通 C-4 才显示 + 异常场永不显示」；资料卷那条改到「动作」页验（base 页以前靠被锁的 hovertip 过）。
+- 验证：tsc 0；lint:boards ✓；test:rules 2106/0；smoke-dom 531/0；containment-manual 16/0；`npm run manual` 产物已同步。

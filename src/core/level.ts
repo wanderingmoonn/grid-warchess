@@ -3021,18 +3021,32 @@ export function levelById(id: string | null | undefined): LevelDef | null {
  * 关卡自带地图，所以顺手把 `fixedMap` 清空：两份地图同时躺在 config 里，
  * 谁也说不清最后用的是哪一份。
  */
+/*
+ * 默认节奏包（和 `DEFAULT_CONFIG.expansionIds` 是同一份）：血战 + 先后手补偿（tactics 只是包壳）。
+ * 放在这里是为了让 `applyLevelToConfig` 能「选关时扩展从零起算」而不 import `setup.ts`（会成环）。
+ * setup.ts 的 `DEFAULT_CONFIG.expansionIds` 直接引用它，保证两处永远一致。
+ */
+export const DEFAULT_RHYTHM_PACKS: readonly string[] = ['tactics', 'bloodbath', 'turn-order-comp'];
+
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
   if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
-  // 建局后 expansionIds 含关卡强制加入的包。从战报连打或回选关页换关时，
-  // 去掉上一关独有的必开包。保留共同前置和玩家另选的包，新关要求由 createMatch 补齐。
-  const prev = base.level;
-  const previousOnly = prev?.musou && level.musou && prev.id !== level.id
-    ? prev.expansions?.require?.filter((id) => !level.expansions?.require?.includes(id))
-    : undefined;
+  /*
+   * 2026-12-30 用户：「我每次进入关卡的默认配置都不仅仅包含关卡自己要求的扩展配置以及
+   * 所有模式默认开的血战、先后手补偿扩展，还有一个固定的错误配置」——上一局（比如上帝模式
+   * 测试）勾的一堆扩展（奇想/修真/太空/信息化……）被 `base.expansionIds` 原样带进了关卡。
+   *
+   * 修法：**选关时扩展从零起算** = 默认节奏包 ∪ 这一关 `expansions.require`（去掉 forbid），
+   * 不再继承上一局/自由对局的 `expansionIds`。玩家在简报里手动「换扩展重打」时是在
+   * `selectLevel` 之后往 `config.expansionIds` 上加的——那一步绕过这里，所以不受影响。
+   * 禁用包（forbid）也在这里先剔掉，`createMatch` 还会再剔一次（幂等）。
+   */
+  const req = level.expansions?.require ?? [];
+  const forbid = new Set(level.expansions?.forbid ?? []);
+  const expansionIds = [...new Set([...DEFAULT_RHYTHM_PACKS, ...req])].filter((id) => !forbid.has(id));
   return {
     ...base,
-    ...(previousOnly?.length ? { expansionIds: base.expansionIds.filter((id) => !previousOnly.includes(id)) } : {}),
+    expansionIds,
     level,
     levelChallenges: undefined,
     fixedMap: undefined,

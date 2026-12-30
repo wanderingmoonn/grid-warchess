@@ -1386,11 +1386,15 @@ check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能
   const u = st.units.find((x) => x.owner === 'A');
   assert.ok(u, '建局该有 A 方单位');
   addItem(st, u!, 'dossier');
+  /* 2026-12-30：技能区在「动作」页（base 页以前靠能力 hovertip 里带出「翻阅」字样；
+   * 现在没解锁的能力词条「完全隐形」，要把 base 页的 hovertip 当断言就测不到技能区了）。
+   * 改到「动作」页验：捡了资料卷的牧民能看到真正能点的「翻阅」技能按钮。 */
   const host = doc.createElement('div');
   renderPanel(host, {
     view: playerView(st, 'A'),
     me: 'A',
     selectedUnit: st.units.find((x) => x.id === u!.id)!,
+    unitTab: 'action',
     selectedCityId: null,
     selectedTile: null,
   });
@@ -18149,13 +18153,30 @@ check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位�
     canUndo: true,
     canEndTurn: true,
   }) as never;
-  const html = detailCardHtml(input(), true);
-  assert.ok(html.includes('data-act="wiki-term"'), '地形卡上要有可点的能力词条（和单位卡一样）');
-  assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
-  // 用户 2026-12-26 报：地形能力词条没有 hovertip（只有 title 属性，悬停不出来）。
-  // 和单位卡一样：宿主 `data-hover-tip` + 里面一份 `.hover-tip` 数据。
-  assert.ok(html.includes('data-hover-tip'), '地形能力词条要挂 hovertip 宿主（悬停出说明）');
-  assert.ok(html.includes('class="hover-tip"'), '地形能力词条里要藏一份 .hover-tip 说明数据');
+  /*
+   * 2026-12-30 用户：规则书还锁着的词条（献祭池要通 C-4 才显示）在游戏 UI 里
+   * 也要**完全隐形**（连名字、悬停提示都不露）。所以这里按通关记录分两次验：
+   * 没通 C-4 不出现能力词条；通了 C-4 才有可点的词条 + hovertip。
+   */
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    const htmlLocked = detailCardHtml(input(), true);
+    assert.ok(!htmlLocked.includes('data-act="wiki-term"'), '没通 C-4：地形卡不显示被锁的能力词条');
+    assert.ok(!htmlLocked.includes('data-hover-tip'), '没通 C-4：被锁词条不挂 hovertip');
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify({ 'containment-4': { cleared: true, at: 1 } }));
+    const html = detailCardHtml(input(), true);
+    assert.ok(html.includes('data-act="wiki-term"'), '通了 C-4：地形卡上要有可点的能力词条（和单位卡一样）');
+    assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
+    // 用户 2026-12-26 报：地形能力词条没有 hovertip（只有 title 属性，悬停不出来）。
+    // 和单位卡一样：宿主 `data-hover-tip` + 里面一份 `.hover-tip` 数据。
+    assert.ok(html.includes('data-hover-tip'), '地形能力词条要挂 hovertip 宿主（悬停出说明）');
+    assert.ok(html.includes('class="hover-tip"'), '地形能力词条里要藏一份 .hover-tip 说明数据');
+    assert.ok(!html.includes('异常场'), '「异常场」永远不显示（C-4 不涉及它）');
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+  }
 });
 
 /*

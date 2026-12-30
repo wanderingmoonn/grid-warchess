@@ -47,15 +47,30 @@ import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
 import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE, WAX_WARD } from './wax/data.ts';
 import { BAGUETTE_ABILITY } from './baguette/data.ts';
 import { SUPER_SENSE } from './common/abilities/super-sense.ts';
+import {
+  REAPER_TRAIL_ABILITY,
+  SACRIFICE_POOL_ABILITY,
+  SACRIFICE_POOL_ANOMALY_FIELD,
+} from './sacrifice-pool/data.ts';
+import {
+  SPIRAL_ROAD_ABILITY,
+  SPIRAL_ROAD_ANOMALY_FIELD,
+} from './spiral-road/data.ts';
 
 /* 收容关卡的**关卡 id**（关卡数据里的 id；不是路线图上的节点 id，两边由章节表换算）。 */
 const LV1 = 'level:containment-01-evac';
 const LV2 = 'level:containment-02-wax';
+const LV3 = 'level:containment-03-aircandy';
+const LV4 = 'level:containment-04-pool';
 
 /** 第一关「撤离」通关后放出来的那部分：只有凝视 */
 const GATE_LV1: ManualGate = [LV1];
 /** 第二关「蜡」通关后放出来的那部分：增殖蜡像整章 */
 const GATE_LV2: ManualGate = [LV2];
+/** 第三关「异次元入侵」通关后放出来的那部分：甜味空气糖 / 万能药瓶 */
+const GATE_LV3: ManualGate = [LV3];
+/** 第四关「血池」通关后放出来的那部分：献祭池（献祭 / 扩散 / 收割者） */
+const GATE_LV4: ManualGate = [LV4];
 /** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
@@ -148,6 +163,96 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-${ELDER_RETURN}`]: GATE_NEVER,
   [`ab-${ELDER_AURA}`]: GATE_NEVER,
   [`ab-${LIZARD_ADAPT}`]: GATE_NEVER,
+  /* 2026-12-30：螺旋路 / 献祭池（地形型收容物）以前**没进这张表**——规则书里它们的
+   * 补充规则是锁着的（`manualNotes` 行尾 `<!-- unlock: -->`），但百科的词条页/地形卡
+   * 能力芯片却把正文原样印出来了（用户 2026-12-30 报「游戏里能看到规则书还锁着的机制」）。
+   * 按规则书同一把尺子：没通对应关卡前一律涂黑。
+   *   · 螺旋路：关卡还没写，先 `GATE_NEVER`（等它那关写好再填）；
+   *   · 献祭池：C-4 血池通关后放出来；
+   *   · 异常场：**不是永远锁**，只是现在还没有关卡能解锁它（和恐怖老人 / 不灭孽蜥一样
+   *     先 `GATE_NEVER`，等后面有教它的关卡再填）。C-4 本身不涉及异常场，所以 C-4 通了也不显示。 */
+  [`ab-${SPIRAL_ROAD_ABILITY}`]: GATE_NEVER,
+  [`ab-${SPIRAL_ROAD_ANOMALY_FIELD}`]: GATE_NEVER,
+  [`ab-${SACRIFICE_POOL_ABILITY}`]: GATE_LV4,
+  [`ab-${REAPER_TRAIL_ABILITY}`]: GATE_LV4,
+  [`ab-${SACRIFICE_POOL_ANOMALY_FIELD}`]: GATE_NEVER,
+  /* 2026-12-30 接着查（用户：「排查一下先前的收容物有没有类似的问题。统一做成规则书和
+   * 游戏 UI 里面同时显示或者不显示」）：上面只补了地形型的两只，其余收容物的**能力词条**
+   * 有 50 多条没进这张表——规则书的 `manualNotes` 锁着，百科词条页/单位卡却全露着。
+   * 按规则书同一把尺子补齐：
+   *   · C-3 登场的甜味空气糖 / 万能药瓶：通 C-3 放出来（和 manualNotes 的标记一致）；
+   *   · 其余（鸡人 / 瘦长鬼影 / 巨型海鳗 / 占据面具 / 烤面包机 / 绝对排斥动力装甲 /
+   *     现实稳定锚 / 弹力球 / 世界规则四只 / 幸运儿 / 勺子 / 渡劫者 / 异空间三只 /
+   *     资料卷 / 掠过的雕像尾巴）：关卡还没写 / 规则书里锁着 → 先 `GATE_NEVER`，
+   *     等对应关卡写好再改成 `[关卡id]`。 */
+  // 甜味空气糖 / 万能药瓶（C-3 通关后解锁）
+  [`ab-omnipotent-potion-cleanse`]: GATE_LV3,
+  [`ab-air-candy-biofield`]: GATE_LV3,
+  // 雕像「掠过」：规则书词条表里没锁（没进 manualNotes）——它是雕像自带、关卡里直接看得到，照旧显示
+  // 鸡人
+  [`ab-chicken-lay`]: GATE_NEVER,
+  [`ab-chicken-hatch`]: GATE_NEVER,
+  [`ab-chicken-leave-egg`]: GATE_NEVER,
+  [`ab-chicken-egg-shell`]: GATE_NEVER,
+  [`ab-chicken-egg-regen`]: GATE_NEVER,
+  // 瘦长鬼影
+  [`ab-slender-gaze`]: GATE_NEVER,
+  [`ab-slender-stride`]: GATE_NEVER,
+  [`ab-slender-immortal`]: GATE_NEVER,
+  [`ab-slender-escalate`]: GATE_NEVER,
+  // 巨型海鳗
+  [`ab-eel-amphibious`]: GATE_NEVER,
+  [`ab-eel-memory-aura`]: GATE_NEVER,
+  [`ab-eel-fear-aura`]: GATE_NEVER,
+  [`ab-eel-regenerate`]: GATE_NEVER,
+  // 占据面具
+  [`ab-possession-mask-wearer`]: GATE_NEVER,
+  [`ab-possession-mask-convert`]: GATE_NEVER,
+  [`ab-possession-mask-pull`]: GATE_NEVER,
+  // 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷
+  [`ab-toaster-aura`]: GATE_NEVER,
+  [`ab-power-armor-repulse`]: GATE_NEVER,
+  [`ab-reality-anchor-aura`]: GATE_NEVER,
+  [`ab-reality-anchor-cart-aura`]: GATE_NEVER,
+  [`ab-personal-reality-anchor-aura`]: GATE_NEVER,
+  [`ab-bouncy-ball-holder`]: GATE_NEVER,
+  [`ab-bouncy-ball-indestructible`]: GATE_NEVER,
+  [`ab-bouncy-ball-swift`]: GATE_NEVER,
+  [`ab-bouncy-ball-elastic`]: GATE_NEVER,
+  [`ab-bouncy-ball-pickable`]: GATE_NEVER,
+  [`ab-bouncy-ball-impact`]: GATE_NEVER,
+  [`ab-dossier-holder`]: GATE_NEVER,
+  // 世界规则四只（半衰期 / 破晓之时 / 常态 / 死亡终结）+ 能力型三只 + 异空间三只
+  [`ab-lucky`]: GATE_NEVER,
+  [`ab-spoon`]: GATE_NEVER,
+  [`ab-tribulation`]: GATE_NEVER,
+  [`ab-warp-bubble`]: GATE_NEVER,
+  [`ab-death-gate-door`]: GATE_NEVER,
+  [`ab-death-gate-spawn`]: GATE_NEVER,
+  [`ab-death-gate-take-heart`]: GATE_NEVER,
+  [`ab-death-gate-heart-missing`]: GATE_NEVER,
+  [`ab-death-gate-black-figure-hidden`]: GATE_NEVER,
+  [`ab-death-gate-nest-settle`]: GATE_NEVER,
+  [`ab-death-gate-heart-use`]: GATE_NEVER,
+  [`ab-death-gate-make-door`]: GATE_NEVER,
+  [`ab-death-gate-teleport`]: GATE_NEVER,
+  [`ab-infinite-wrap`]: GATE_NEVER,
+  [`ab-infinite-swallow`]: GATE_NEVER,
+  [`ab-infinite-refresh`]: GATE_NEVER,
+  [`ab-infinite-exit-portal`]: GATE_NEVER,
+  // 不灭孽蜥的四条抗性（规则书里没单独印、但孽蜥整只锁着 → 跟着锁）
+  [`ab-lizard-counter-debuff`]: GATE_NEVER,
+  [`ab-lizard-counter-displace`]: GATE_NEVER,
+  [`ab-lizard-resist`]: GATE_NEVER,
+  [`ab-lizard-counter-mind`]: GATE_NEVER,
+  // 世界规则四只（子条目里的能力）：关卡还没写 → 先锁着
+  [`ab-halving-decay`]: GATE_NEVER,
+  [`ab-dawn-time-strike`]: GATE_NEVER,
+  [`ab-dawn-born`]: GATE_NEVER,
+  [`ab-dawn-assimilate`]: GATE_NEVER,
+  [`ab-dawn-call`]: GATE_NEVER,
+  [`ab-normal`]: GATE_NEVER,
+  [`ab-death-end`]: GATE_NEVER,
 };
 
 /** 给 `Expansion.manualUnlocks` 用的整张表 */
