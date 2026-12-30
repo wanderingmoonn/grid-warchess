@@ -833,10 +833,6 @@ export interface UnitTypeDef {
   burst?: number;
   /** 视野半径 */
   vision: number;
-  // blocksVision 字段已删除（2026-12-29 兵种机制能力化 · 试点 A）：
-  // 「挡视野」改由能力 `blocks-vision`（`hooks.blocksVision`）表达，
-  // 判据统一走 `block-vision-hook.ts` 的 `blocksVisionOf` / `hasFlag(def, 'blocksVision')`。
-  // 视线遮挡怎么算见 `src/core/sight.ts`。
   /** 固定每回合收入 */
   income?: number;
   /**
@@ -884,9 +880,6 @@ export interface UnitTypeDef {
    * 站丘陵采石（也是建材）。一种兵，三种产出，位置本身就是选择。
    */
   yieldByTerrain?: Partial<Record<Terrain, Partial<Record<ResourceId, number>>>>;
-  // autoAttack 字段已删除（2026-12-29 兵种机制能力化 · 试点 B）：
-  // 「反应射击」改由能力 `reaction-shot`（`hooks.reactionShot`）表达，
-  // 规则/AI/界面统一用 `hasFlag(def, 'reactionShot')` 查。
   /**
    * 这个单位能建造哪些建筑（建筑 id 列表）。
    * 建筑不再凭空出现在地图上，必须由建造单位走过去盖。
@@ -915,11 +908,6 @@ export interface UnitTypeDef {
    * 适合剑气、光束这类东西。同一时代里两者并存，玩家才会真的去挑"打一片还是打一列"。
    */
   splashLine?: boolean;
-  // hatch 字段已删除（2026-12-30 复查 · 奇想 6c）：只有魔龙卵 1 个兵、1 个值
-  // （2 回合 → magic-dragon），数值写进能力 `hatch` 的钩子里（`hatchSpecOf(def)`）。
-  // domain 字段已删除（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）：
-  // 「水域行动」改由能力 `naval-surface` / `naval-underwater` 表达，
-  // 统一走 `core/naval.ts` 的 `isNaval(def)`（水面或水下）。`CarryAllow.domains` 仍用 UnitDomain。
   /**
    * 移动层。缺省 ground。
    *
@@ -941,9 +929,6 @@ export interface UnitTypeDef {
    * 缺省不写，由规则层按三条线索推：建筑、机械、水上单位都算非生物。
    */
   bio?: boolean;
-  // bridges 字段已删除（2026-12-29 兵种机制能力化 · 剩余字段第 4 项）：
-  // 「架桥」改由能力 `bridge`（`hooks.bridge`）表达，统一走 bridges.ts 的 `isBridgeDef(def)`；
-  // 桥面地形清单仍留在 `buildOn`。
   /**
    * 产兵能力：这座建筑能像城市一样出兵——**产什么、多快、多贵，全由这里说了算**。
    *
@@ -1004,10 +989,6 @@ export interface UnitTypeDef {
    * "站上去有什么用"——没有它，"进驻"只是一个说法。
    */
   garrison?: boolean;
-  // obstacle 字段已删除（2026-12-30 兵种机制能力化 · 奇想 6e）：
-  // 「障碍：自己人也过不去」改由能力 `obstacle`（`hooks.obstacle`）表达，
-  // 统一用 `hasFlag(def, 'obstacle')` 查。
-  /**
   /**
    * 地形要求：只能建在这些地形上。缺省表示"任何可通行地形"。
    * 军营要平地或丘陵，桥要水面。
@@ -1080,12 +1061,6 @@ export interface UnitTypeDef {
    *
    * 以后再要"每个兵一个数"，走 `unitStats`，**别再往这里加字段**。
    */
-  // hero 字段已删除（2026-12-30）：能力 `hero`（`hooks.hero`），统一用 `hasFlag(def, 'hero')` 查；
-  // unlockCost 字段也已删除（2026-12-30 · 奇想对核心的污染清理）：是奇想包的东西 →
-  // 走扩展沙盒 `Expansion.unitStats`（奇想声明 `unlockCost` 键），存 `def.traits['fantasy-core:unlockCost']`，
-  // 核心用 `numUnitStat(def, 'unlockCost')` 读。
-  // ammo 字段已删除（2026-12-30 能力化 · 奇想 6g）：只有炼金术士 1 个兵、1 个值（6），
-  // 数值写进能力 `ammo` 的钩子（`hooks.ammo: 6`），核心用 `ammoOf(def)` 读。
   /**
    * 只能被召唤，不能从产线生产。
    *
@@ -1157,8 +1132,6 @@ export interface UnitTypeDef {
    * 否则固定召 `type`。随机也必须走种子，否则回放会对不上。
    */
   summon?: { type?: string; random?: string[]; every: number; max: number };
-  // decays 字段已删除（2026-12-30 复查 · 奇想 6f）：数值写在能力 `decays` 的钩子里
-  // （`hooks.decays: 5`），不再留兵种表字段（只有土墙 1 个兵、1 个值）。
   /*
    * `cycle`（能切哪几种属性，至尊法师的「转属性」）**不在这里了**（2026-12-05）。
    *
@@ -1166,11 +1139,6 @@ export interface UnitTypeDef {
    * （顺带更正一条老注释：它并**没有**"被手动技能取代"——
    *  `packs.ts` 里那条 `effect: 'cycle'` 的技能就是读它干活的。）
    */
-  // splitInto 字段已删除（2026-12-30 · 奇想对核心的污染清理）：是奇想包的东西 →
-  // 走扩展沙盒 `Expansion.unitStats`（奇想声明 `splitInto` 键），存 `def.traits['fantasy-core:splitInto']`，
-  // 核心用 `rawUnitStat(def, 'splitInto')` 读。
-  // mergeInto 字段已删除（2026-12-30 复查 · 奇想 6d）：只有大史莱姆 1 个兵、1 个值
-  // （slime-boss），数值写进能力 `fuse` 的钩子里（`fuseSpecOf(def)`）。
   /**
    * 英雄技能。每回合开始时冷却 −1，冷却到 0 就能用一次。
    *

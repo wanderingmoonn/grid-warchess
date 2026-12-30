@@ -86,11 +86,11 @@ export function isContainmentType(s: GameState, typeId: string): boolean {
 
 /**
  * **这一格的地形，这个兵种站不站得住**（不含占位/占地，只看地形——和引擎
- * `rules.terrainWalkable` 一个口径：`domain` 决定水/陆，能力旗标放行）。
+ * `rules.terrainWalkable` 一个口径：`isNaval` 决定水/陆，能力旗标放行）。
  *
  * 只能在陆地上走的收容物（雕像/蜡像/瘦长/鸡人/蜥蜴/老人…）被螺旋路
  * 召唤到水里去了——`pickFallback` 原来是"任意一格"，不看地形。这里补上地形过滤：
- *   · `domain === 'water'`（水军）→ `terrainNavigable`（水面/深水/浅水/桥）；
+ *   · `isNaval`（水军）→ `terrainNavigable`（水面/深水/浅水/桥）；
  *   · 两栖（`amphibious` 能力：海鳗）→ 全部地形可站；
  *   · 穿墙（`terrainPhase` 能力：恐怖老人）→ 全部地形可站；
  *   · 掠水/飞行（`crossesWater` → 飞行/掠空等，空层）→ 水也能过（空层本来就是空中）；

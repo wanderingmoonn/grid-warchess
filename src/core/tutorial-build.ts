@@ -19,7 +19,7 @@ import type { LevelDef } from './level.ts';
  * `src/core/config.ts:463` 奴隶（`laborer`）：
  *   50 金 · 移动 2 · 攻 5 · 甲 2 · 血 20 · 射程 1 · `buildPower: 8`
  * `src/core/config.ts:479` 箭塔（`tower`）：
- *   `buildCost: 16` · 攻 10 · 甲 5 · 血 30 · 射程 3 · `autoAttack: true`
+ *   `buildCost: 16` · 攻 10 · 甲 5 · 血 30 · 射程 3 · 能力「视野遮挡」「反应射击」
  *
  * 8 × 2 = 16 → **正好两回合**。这个"正好"是这一关能成立的原因：
  * 一回合剩余、一回合补齐，玩家看得见进度条动。

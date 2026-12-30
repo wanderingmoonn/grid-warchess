@@ -92,7 +92,7 @@ function rewriteOneUnitType(def: UnitTypeDef): UnitTypeDef | null {
     out.adjacent = { terrain: [...WATER_TERRAINS] };
   }
 
-  // 2026-12-29 能力化：翻译完的字段要挂上对应能力（老存档迁移链到 v20 时也会走这里）
+  // 翻译完的字段要挂上对应能力（老存档迁移链到 v20 时也会走这里）
   const ab = new Set(out.abilities ?? []);
   if (out.produce !== undefined) ab.add('camp');
   if (out.adjacent || out.buildOn) ab.add('placement');

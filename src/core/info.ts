@@ -168,9 +168,6 @@ export function describeUnit(
       `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  // 2026-12-30 能力化（奇想 6g）：弹药手写句删掉，改由能力 ammo 的 summary 出。
-  // 2026-12-30 能力化（奇想 6b）：「召唤」这句手写说明删掉了——
-  // 由能力「召唤」（summoner）的 summary 出，数字（每 N 回合 / 上限）由 valueLabel 现算。
   if (cycleOfDef(def).length > 0) {
     lines.push(
       `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}（火=点燃、水=霜缚、自然=回血 10%、暗=魔法段 ×1.5）。`,
@@ -189,19 +186,12 @@ export function describeUnit(
    * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
    * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
    */
-  // 2026-12-30 能力化：「英雄」改由能力 summary 出（悬停能力词条可见），解锁金由 valueLabel 现算。
   if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
-  // 2026-12-30 能力化（奇想 6f）：「自损」改由能力 decays 的 summary 出；这里不再手写。
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
-  // 货舱/甲板（2026-12-29 能力化）：这两段手写说明删掉了——
-  // 机制说明由能力「货舱」「甲板」的 summary 出（悬停能力词条可见），
-  // 数值（上限 / 机位 / 起降半径）由能力的 valueLabel 现算、面板与规则书共用。
-  // 2026-12-29 能力化：「架于…」这句删掉了，改由能力「架桥」的 summary 出。
   if (isProducer(def)) {
     const spec = produceOf(def) ?? {};
-    // 2026-12-29 能力化：「军营类：…」这句改由能力「军营」的 summary 出，说明区不再重复。
     if (spec.units?.length) {
       lines.push(`产能：只造 ${spec.units.map(nameOf).join('、')}。`);
     }
@@ -320,9 +310,7 @@ export function describeUnit(
     lines.push('本身不产金，依靠所建建筑创收或防守。');
   }
 
-  // 反应射击（2026-12-29 能力化 · 试点 B）：说明区那句手写文字删掉了——
-  // 信息改由能力 `reaction-shot` 的 summary 出（悬停能力词条可见），
-  // 这里只保留"基础射程"这个数字（它在兵种表里，能力 summary 里不写具体数）。
+  // 反应射击只在这里补「基础射程」这个数（兵种表里的数字，能力 summary 不写具体数）。
   if (hasFlag(def, 'reactionShot')) {
     lines.push(`基础射程 ${def.range} 格。`);
   }

@@ -348,7 +348,7 @@ export function adjacentToWater(
 export function adjacentRequirementOf(
   def: UnitTypeDef,
 ): NearSpec | null {
-  /* 2026-12-29 能力化：选址要求由能力 `placement` 表达（数据仍在 `def.adjacent`）。 */
+  /* 选址要求由能力 `placement` 表达（数据仍在 `def.adjacent`）。 */
   if (!hasFlag(def, 'placement')) return null;
   if (!def.adjacent) return null;
   const terrain = def.adjacent.terrain ?? [];
@@ -1830,7 +1830,7 @@ export function unitDisplayName(s: GameState, u: Unit): string {
  * **这一格上真正挡路的单位**（桥不算）。
  *
  * 为什么不能用 `unitAt` / `s.units.some(格相同)` 直接问：
- *   · 桥在局面里是**一条建筑单位**（`category: 'building'` + `bridges: true`），
+ *   · 桥在局面里是**一条建筑单位**（`category: 'building'` + 能力 `bridge`），
  *     同时把脚下那格的地形改成 `'bridge'`；
  *   · 引擎的口径是"**桥是双向的，谁都能站**"（`blockedAnchor` 对桥返回 `false`），
  *     所以"桥格上同时有桥和一个兵"是合法局面。
@@ -3660,7 +3660,7 @@ type StandOptions = {
   /**
    * **这个单位是来架桥的**（2026-12-07）。
    *
-   * 桥（`def.bridges`）是陆军，正常情况下站不到水上——可它要架的地方就是水。
+   * 桥（挂了 `bridge` 能力）是陆军，正常情况下站不到水上——可它要架的地方就是水。
    * 建造流程里那条路是 `layUnitBridge` 自己处理的，**关卡部署走的是
    * `canStandAt`**，所以必须在这里开一个口子，否则"开局摆一座桥"永远摆不上
    * （表现是战报里一句"木桥在 (6,3) 站不住，已跳过"，桥面压根不存在）。
@@ -6853,7 +6853,7 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
       for (const [id, n] of Object.entries(def.yield)) add(id, n);
     }
     // 金币沿用老的两条：写了表就按表（站错地方就是 0），没写表才用固定值。
-    // 2026-12-29 能力化：地形产金表要走 `terrain-income` 能力（没挂能力 = 不产金）。
+    // 地形产金表要走 `terrain-income` 能力（没挂能力 = 不产金）。
     const terrainIncome = terrainIncomeOf(def);
     if (terrainIncome) add(GOLD, terrainIncome[surfaceTerrain(tile)] ?? 0);
     else add(GOLD, def.income);
@@ -9894,7 +9894,7 @@ export function buildSiteError(
       }
 
       // 地形要求写在数据里（buildOn）：军营要平地/丘陵，桥要水面
-      // 2026-12-29 能力化：要有 `placement` 能力才算选址约束（数据仍在 buildOn）
+      // 要有 `placement` 能力才算选址约束（数据仍在 buildOn）
       if (def.buildOn && hasFlag(def, 'placement')) {
         if (!def.buildOn.includes(tile.terrain)) {
           const names = def.buildOn.map((t) => terrainNameOf(t)).join('、');
@@ -11650,7 +11650,7 @@ function tickStatuses(s: GameState, p: PlayerId): void {
 function decayUnits(s: GameState, p: PlayerId): void {
   const applyDecay = (u: Unit): void => {
     if (u.owner !== p || u.hp <= 0) return;
-    // 2026-12-30 复查：自损数值写在能力钩子里（`hooks.decays: 5`），不再读 `def.decays` 字段。
+    // 自损数值写在能力钩子里（`hooks.decays: 5`）。
     const d = decayAmountOf(utype(s, u.type));
     if (d <= 0) return;
     // 自损也是"扣血"，但它不是受伤（没人打它）：走 attrition，不转移、不触发钩子
@@ -11683,8 +11683,7 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
      */
     u.freeShotNextAttack = undefined;
 
-    /* 2026-12-30 能力化（奇想 6c）：孵化倒计时改由能力「孵化」(hatch) 的 onTurnStart 钩子做，
-     * 这里不再写死。 */
+    /* 孵化倒计时由能力「孵化」(hatch) 的 onTurnStart 钩子做，这里不写死。 */
     if (u.status) {
       // 遍历全部 key，不写死内置状态清单。
       // 原来只清 ['poison','burn','slow','curse'] 四个，连内置的「咒缚」

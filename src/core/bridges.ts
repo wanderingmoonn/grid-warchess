@@ -12,10 +12,7 @@ export function bridgeAt(tile: Tile | null | undefined): BridgeFacility | undefi
   return tile?.bridge;
 }
 
-/**
- * 2026-12-29 能力化：这个兵种是不是桥（挂了能力 `bridge`）。
- * 以前读 `def.bridges` 字段（66 处），统一改走这里。
- */
+/** 这个兵种是不是桥（挂了能力 `bridge`）。 */
 export function isBridgeDef(def: UnitTypeDef | undefined | null): boolean {
   return !!def && hasAbility(def, 'bridge');
 }

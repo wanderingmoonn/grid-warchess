@@ -266,7 +266,7 @@ const workerDist = (): number => {
   return b ? Math.abs(b.x - site!.x) + Math.abs(b.y - site!.y) : 999;
 };
 /*
- * 桥建筑按 type 名前缀认。不用 `s.unitTypes[u.type]?.bridges`：
+ * 桥建筑按 type 名前缀认。不用 `isBridgeDef(s.unitTypes[u.type])`：
  * `s.unitTypes` 是"这一局启用的兵种表"，桥这类建筑不在里面，
  * 查出来恒为 0——第一版就是这么把"造出桥了"漏成"没造出来"的。
  */

@@ -1904,7 +1904,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
        * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
       const n = Number((selectedUnit.custom as Record<string, unknown> | undefined)?.[CANDY_EAT_COUNT_KEY] ?? 0);
       const shownName = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1 ? `${a.name} ${n}` : a.name;
-      /* 2026-12-29：能力自带 valueLabel（在这个兵身上现算的数值，如货舱「上限 2」）时拼在标题后，
+      /* 能力自带 valueLabel（在这个兵身上现算的数值，如货舱「上限 2」）时拼在标题后，
        * 和规则书 traitsOf 走同一个函数——面板与规则书看到的数是同一个来源。 */
       const value = a.valueLabel?.(def) ?? null;
       const baseTitle = a.id === 'air-candy-biofield' && Number.isFinite(n) && n > 1

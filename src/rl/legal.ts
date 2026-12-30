@@ -266,7 +266,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
        *
        * 桥要多往外两格：三格宽的河心，站在岸上的工兵用 `buildRange` 够不到，
        * 只能顺着已经铺好的桥面把下一段递出去（规则的 `bridgeChainOk` 允许 +2）。
-       * 这里原来读的是 `def.bridges`（工兵的），于是桥永远只扫 2 格——
+       * 这里原来按工兵判（不是桥），于是桥永远只扫 2 格——
        * 实测剩下的 0.27% 跳过**全是桥**，769 步里没有例外。
        */
       const reach = isBridgeDef(bdef) ? CONFIG.buildRange + 2 : CONFIG.buildRange;

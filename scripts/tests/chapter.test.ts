@@ -595,7 +595,6 @@ export function run() {
              * （比如 `fugitive`），也可能写在**本体兵种表**里（比如 `battery`）。
              * 两处都要查——只查关卡那份会把本体兵种当成"没配置"。
              */
-            /* 2026-12-29 能力化：autoAttack → 能力 `reaction-shot`（hooks.reactionShot） */
             const hasReaction = (u: any) => u?.abilities?.includes('reaction-shot') === true;
             const lvDef = lv.units?.[d.type] as any | undefined;
             const coreDef = UNIT_TYPES[d.type] as any | undefined;

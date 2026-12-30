@@ -12,7 +12,7 @@
 
 // @ts-nocheck
 
-import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+import { bridgeAt as bridgeFacilityAt, isBridgeDef, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
 import { numUnitStat, rawUnitStat } from '../src/core/unit-stats.ts';
 import { isNaval } from '../src/core/naval.ts';
 
@@ -11436,7 +11436,7 @@ test('AI 会一直铺到对岸，而不是每回合换个地方重来', () => {
     st = e2.state;
   }
   const built = st.units
-    .filter((u) => st.unitTypes[u.type]?.bridges)
+    .filter((u) => isBridgeDef(st.unitTypes[u.type]))
     .map((u) => `(${u.x},${u.y})`);
   assert.ok(
     ok,
@@ -21002,8 +21002,8 @@ test('选卡：原版池子 20 个、各禁 1、各选 6，且只收战斗单位
   for (const id of draft.pool) {
     const def = s.unitTypes[id]!;
     assert.ok(
-      def.category === 'combat' || (def.category === 'building' && !isProducer(def) && !def.bridges),
-      `${def.name} 不该进池子（${def.category}${isProducer(def) ? '/军营' : ''}${def.bridges ? '/桥' : ''}）`,
+      def.category === 'combat' || (def.category === 'building' && !isProducer(def) && !isBridgeDef(def)),
+      `${def.name} 不该进池子（${def.category}${isProducer(def) ? '/军营' : ''}${isBridgeDef(def) ? '/桥' : ''}）`,
     );
   }
   // 骨架一律不进池：经济、建造、军营、桥

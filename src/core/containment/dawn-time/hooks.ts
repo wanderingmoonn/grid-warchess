@@ -30,7 +30,7 @@ import {
   GEL,
 } from './data.ts';
 
-/** 这个单位是不是「水上单位」（水军：`domain: 'water'`） */
+/** 这个单位是不是「水上单位」（水军：`naval-surface` / `naval-underwater` 能力） */
 export function isWaterUnit(s: GameState, u: Unit): boolean {
   return isNaval(s.unitTypes[u.type]);
 }

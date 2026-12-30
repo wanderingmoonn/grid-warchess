@@ -45,7 +45,7 @@ for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])])
 injectAbilityLookup((id) => byId.get(id));
 /* 能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
 injectAbilitySkillLookup((id) => byId.get(id)?.skills);
-/* 挡视野（2026-12-29 能力化）：`sight.ts`（底层、被 query.ts 引用）不能 import 本模块，
+/* 挡视野：`sight.ts`（底层、被 query.ts 引用）不能 import 本模块，
  * 走 `block-vision-hook.ts` 的注入口。判据 = 能力 `blocks-vision` 的 hooks.blocksVision。 */
 injectBlocksVisionLookup((def) => (def ? hasFlag(def, 'blocksVision') : false));
 
@@ -184,7 +184,7 @@ export function hasFlag(
   return hooksFor(def ?? undefined, extra).some((h) => h[flag] === true);
 }
 
-/** 孵化（2026-12-30 复查）：能力 `hatch` 的钩子带 `{ into, turns }`，从这个兵身上的能力里取；没有返回 null。 */
+/** 孵化：能力 `hatch` 的钩子带 `{ into, turns }`，从这个兵身上的能力里取；没有返回 null。 */
 export function hatchSpecOf(def: UnitTypeDef | undefined | null): { into: string; turns: number } | null {
   for (const h of hooksFor(def ?? undefined)) {
     if (h.hatch) return h.hatch;
@@ -192,7 +192,7 @@ export function hatchSpecOf(def: UnitTypeDef | undefined | null): { into: string
   return null;
 }
 
-/** 聚合（2026-12-30 复查）：能力 `fuse` 的钩子带 `{ into }`，取合体目标；没有返回 null。 */
+/** 聚合：能力 `fuse` 的钩子带 `{ into }`，取合体目标；没有返回 null。 */
 export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string } | null {
   for (const h of hooksFor(def ?? undefined)) {
     if (h.fuse) return h.fuse;
@@ -200,14 +200,14 @@ export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string 
   return null;
 }
 
-/** 弹药（2026-12-30 · 奇想 6g）：能力 `ammo` 钩子里的数就是弹药上限；没有返回 0。 */
+/** 弹药：能力 `ammo` 钩子里的数就是弹药上限；没有返回 0。 */
 export function ammoOf(def: UnitTypeDef | undefined | null): number {
   let n = 0;
   for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.ammo ?? 0);
   return n;
 }
 
-/** 自损（2026-12-30 复查 · 奇想 6f）：能力 `decays` 钩子里的数就是每回合损的血；没有返回 0。 */
+/** 自损：能力 `decays` 钩子里的数就是每回合损的血；没有返回 0。 */
 export function decayAmountOf(def: UnitTypeDef | undefined | null): number {
   let n = 0;
   for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.decays ?? 0);

@@ -928,11 +928,8 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     },
   },
   /*
-   * 英雄（2026-12-30 兵种机制能力化 · 奇想第 1 项）：
-   * 以前是兵种表上的 `hero: true` + `unlockCost: N` 两个字段（12 个奇想英雄，52 处引用）。
-   * 「英雄」= 同方场上限 1 个 + 首次招募要付解锁金；解锁金数值仍在
-   * `def.unlockCost`（能力参数，每个英雄不同），由 valueLabel 现算。
-   * 2026-12-30 复查：hero 只有奇想用 → 挪到奇想能力表（不占核心）。
+   * 英雄 = 同方场上限 1 个 + 首次招募要付解锁金；解锁金数值在
+   * `def.traits['fantasy-core:unlockCost']`（每个英雄不同），由 valueLabel 现算。
    */
   {
     id: 'hero',
@@ -945,12 +942,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     },
     hooks: { hero: true },
   },
-  /*
-   * 自损（2026-12-30 兵种机制能力化 · 奇想 6f）：
-   * 以前是兵种表上的 `decays: 5` 字段——**全仓只有土墙 1 个兵、只有 1 个值**。
-   * 2026-12-30 复查：按用户规矩（只有一个包、一种参数 → 不占核心、不留字段），
-   * 能力挪进奇想能力表，数值 5 写死在能力里、`UnitTypeDef.decays` 字段删掉。
-   */
+  /* 自损：数值 5 写死在能力里（只有土墙 1 个兵）。 */
   {
     id: 'decays',
     name: '自损',
@@ -958,12 +950,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'defense',
     hooks: { decays: 5 },
   },
-  /*
-   * 弹药（2026-12-30 兵种机制能力化 · 奇想 6g）：
-   * 以前是兵种表上的 `ammo: 6` 字段——**全仓只有炼金术士 1 个兵、只有 1 个值**。
-   * 能力放奇想能力表（不占核心），数值写进钩子（`hooks.ammo: 6`）、删 `UnitTypeDef.ammo` 字段；
-   * 核心用 `ammoOf(def)` 读。
-   */
+  /* 弹药：数值 6 写死在能力钩子里，核心用 `ammoOf(def)` 读（只有炼金术士 1 个兵）。 */
   {
     id: 'ammo',
     name: '弹药',
@@ -994,11 +981,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
       },
     },
   },
-  /*
-   * 聚合（2026-12-30 能力化 · 奇想 6d）：以前是兵种表上的 `mergeInto: 'slime-boss'` 字段
-   *（大史莱姆 1 个兵用）。「合体」改由这条能力表达；`def.mergeInto` 数值仍是能力参数
-   *（合成目标是谁），由 valueLabel 现算、fuse 技能与 AI 共读。
-   */
+  /* 聚合：合成目标写死在钩子里（`fuse: { into: 'slime-boss' }`），fuse 技能与 AI 共读。 */
   {
     id: 'fuse',
     name: '聚合',
@@ -1006,7 +989,6 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'support',
     valueLabel: () => '合成 slime-boss',
     hooks: {
-      /* 2026-12-30 复查：只有大史莱姆 1 个兵 → 数值写进钩子，不再留 `def.mergeInto` 字段 */
       fuse: { into: 'slime-boss' },
     },
   },
@@ -1266,7 +1248,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     group: 'support',
     valueLabel: () => '2 回合后变成 magic-dragon',
     hooks: {
-      /* 2026-12-30 复查：只有魔龙卵 1 个兵 → 数值写进钩子，不再留 `def.hatch` 字段 */
+      /* 只有魔龙卵 1 个兵 → 数值写进钩子 */
       hatch: { into: 'magic-dragon', turns: 2 },
       onTurnStart: [
         {

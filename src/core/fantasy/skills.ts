@@ -349,7 +349,7 @@ addSkillPart('mitosis', 'run', (c) => {
 });
 
 addSkillPart('fuse', 'run', (c) => {
-  // 2026-12-30 复查：'fuse' 技能只有大史莱姆一个兵种带 → 合体目标写死（原先读 def.mergeInto）
+  // 'fuse' 技能只有大史莱姆一个兵种带 → 合体目标写死（见能力 `fuse` 钩子）
   const bossId = 'slime-boss';
   if (!c.api.hasAbility(c.state, c.self, 'fuse') || !c.state.unitTypes[bossId]) {
     c.result.ok = false;

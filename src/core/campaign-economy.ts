@@ -43,7 +43,7 @@ export function campaignRuleDetail(c: MatchConfig): string {
 
 
 /**
- * 地形产金表（2026-12-29 能力化）：只有挂了 `terrain-income` 能力的兵种才算数——
+ * 地形产金表：只有挂了 `terrain-income` 能力的兵种才算数——
  * 数据字段 `def.incomeByTerrain` 还在（它是能力的参数），但**没挂能力 = 不产金**。
  * 没这张表（或没挂能力）返回 null。
  */

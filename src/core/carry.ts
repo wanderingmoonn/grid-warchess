@@ -56,9 +56,8 @@ export const DEFAULT_HOLD_ALLOW: CarryAllow = {
 export function carryOf(def: UnitTypeDef | undefined | null): CarrySpec | null {
   if (!def) return null;
   /*
-   * 2026-12-29 兵种机制能力化：开关改成能力（`carry-hold` / `carry-deck`），
-   * 数值参数仍读 `def.carry` 的数据（容量 / 准入 / 起飞半径）——
-   * 没有能力标志 = 不是载具（即使数据还在，也不生效）。
+   * 开关由能力决定（`carry-hold` / `carry-deck`），数值参数仍读 `def.carry`
+   * 的数据（容量 / 准入 / 起飞半径）——没有能力标志 = 不是载具（即使数据还在，也不生效）。
    */
   const hasHoldFlag = hasAbility(def, 'carry-hold');
   const hasDeckFlag = hasAbility(def, 'carry-deck');

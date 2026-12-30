@@ -1436,7 +1436,7 @@ export function createMatch(
         delete next.bridge;
         earth[i] = next;
       }
-      // 开局摆的桥是"桥单位 + 脚下桥面"（`def.bridges` 的兵）。桥面已经改浅流，
+      // 开局摆的桥是"桥单位 + 脚下桥面"（挂了 `bridge` 能力的兵）。桥面已经改浅流，
       // 桥单位跟着撤掉——不然场上还飘着一个"桥"对着浅流。
       const bridges = state.units.filter((u) => isBridgeDef(state.unitTypes[u.type]) && u.hp > 0);
       if (bridges.length > 0) state.units = state.units.filter((u) => !bridges.includes(u));

@@ -329,12 +329,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
       ],
     },
   },
-  /*
-   * 挡视线（2026-12-29 兵种机制能力化 · 试点 A）：
-   * 以前是兵种表上的 `blocksVision: true` 字段，5 个炮塔类建筑（箭塔/石堡/炮台/要塞/碉堡）
-   * 各写一次，规则在 sight.ts / rules.ts / AI 三处读字段，**玩家在说明区一个字都看不到**。
-   * 迁成能力后：规则查询走 hasAbility(def, 'blocks-vision')，能力词条在面板上可见。
-   */
+  /** 视野遮挡：站在它身后的敌人看不见它后面的格子（规则见 sight.ts）。 */
   {
     id: 'blocks-vision',
     name: '视野遮挡',
@@ -342,13 +337,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'defense',
     hooks: { blocksVision: true },
   },
-  /*
-   * 反应射击（2026-12-29 兵种机制能力化 · 试点 B）：
-   * 以前是兵种表上的 `autoAttack: true` 字段，10 个兵种（箭塔/石堡/炮台/要塞/碉堡 + 5 军营）
-   * 和 9 个扩展兵在用，规则/AI/面板/编辑器/关卡数据 35 处引用；
-   * 说明区现在手写一句「反应射击与手动攻击共用目标规则和次数。基础射程 N 格…」。
-   * 迁成能力后：规则查询走 hasFlagOn(s, u, 'reactionShot')，说明区那句删掉、改由能力 summary 出。
-   */
+  /** 反应射击：敌人踏进射程立刻开火，轮到自己回合开始时再清一轮。 */
   {
     id: 'reaction-shot',
     name: '反应射击',
@@ -356,13 +345,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'attack',
     hooks: { reactionShot: true },
   },
-  /*
-   * 货舱 / 甲板（2026-12-29 兵种机制能力化 · 剩余字段第 1 项）：
-   * 以前是兵种表上的 `carry: { hold: {...}, deck: {...} }` 字段，原版 1 个（渡船）+ 扩展 19 个在用。
-   * 现在「有没有货舱 / 甲板」这个开关由能力表达；**数值参数**（容量、准入、起飞半径）还留在
-   * 兵种表的 `carry` 数据里（它是能力的参数，不是机制开关）——`carry.ts` 的入口函数
-   * （`carryOf` / `holdOf` / `deckCarryOf` / `isCarrier`）内部改成检查能力标志。
-   */
+  /** 货舱 / 甲板：数值参数（容量、准入、起降半径）在兵种表的 `carry` 数据里，入口在 carry.ts。 */
   {
     id: 'carry-hold',
     name: '货舱',
@@ -387,12 +370,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     },
     hooks: { carryDeck: true },
   },
-  /*
-   * 地形产金（2026-12-29 兵种机制能力化 · 剩余字段第 2 项）：
-   * 以前是兵种表上的 `incomeByTerrain: {...}` 字段，原版 10 个（5 经济 + 5 建筑）+ 扩展 15 个在用。
-   * 「有这条能力」= 这个兵按所站地形产金（`hooks.terrainIncome`）；数值表仍留在
-   * `def.incomeByTerrain`（能力参数）——`info.ts` 的说明句改由能力 summary 出。
-   */
+  /** 地形产金：数值表仍在 `def.incomeByTerrain`（能力参数）。 */
   {
     id: 'terrain-income',
     name: '地形产金',
@@ -400,12 +378,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { terrainIncome: true },
   },
-  /*
-   * 军营 / 选址要求（2026-12-29 兵种机制能力化 · 剩余字段第 3 项）：
-   * 以前是兵种表上的 `produce`（产兵能力）与 `adjacent` + `buildOn`（选址要求）。
-   * 现在「是产兵点」「有选址要求」这两个开关由能力表达；数值/清单仍留在
-   * `def.produce` / `def.adjacent` / `def.buildOn`（能力参数）。
-   */
+  /** 军营 / 选址要求：数值与清单仍留在 `def.produce` / `def.adjacent` / `def.buildOn`（能力参数）。 */
   {
     id: 'camp',
     name: '军营',
@@ -420,11 +393,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { placement: true },
   },
-  /*
-   * 架桥（2026-12-29 兵种机制能力化 · 剩余字段第 4 项）：
-   * 以前是兵种表上的 `bridges: true` 字段（3 种桥：木桥/石桥/钢桥），规则/AI/界面 66 处引用。
-   * 现在「能不能架桥」由能力 `bridge` 表达；桥面地形清单仍留在 `def.buildOn`。
-   */
+  /** 架桥：桥面地形清单仍留在 `def.buildOn`。 */
   {
     id: 'bridge',
     name: '架桥',
@@ -432,13 +401,9 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { bridge: true },
   },
-  /*
-   * 水面单位 / 水下单位（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）：
-   * 以前是兵种表上的 `domain: 'water'`（水域行动域）—— 一个词管所有水军。
-   * 其实有 2 种：水面单位（46 个，原版 5 + 海军 41）和水下单位（4 个潜艇，另带 layer:'underwater'）。
-   * 现在拆成两条能力：`naval-surface` = 水域行动（能走水面/浅滩/深水/桥面），
-   * `naval-underwater` = 占格在水下层。潜艇两条都挂（走水面 + 占水下，和原来
-   * `domain:'water' + layer:'underwater'` 一一对应）。
+  /**
+   * 水面单位 / 水下单位：水军拆两条能力——`naval-surface` = 水域行动（能走水面/浅滩/深水/桥面），
+   * `naval-underwater` = 占格在水下层。潜艇两条都挂。
    */
   {
     id: 'naval-surface',
@@ -454,11 +419,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'move',
     hooks: { navalUnderwater: true },
   },
-  /*
-   * 阻挡（2026-12-30 兵种机制能力化 · 奇想 6e）：
-   * 以前是兵种表上的 `obstacle: true` 字段（12 个兵：土墙 + era-arms 10 + 空间站货舱 1）。
-   * 「自己人也过不去」的墙改由这条能力表达——`hooks.obstacle: true`。
-   */
+  /** 阻挡：自己人也过不去的墙。 */
   {
     id: 'obstacle',
     name: '阻挡',

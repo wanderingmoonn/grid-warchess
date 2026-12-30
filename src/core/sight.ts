@@ -161,8 +161,7 @@ function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blocke
   const tile = g.tiles[y * g.w + x];
   if (tile?.cityId) return false;
   for (const u of blockers) {
-    // 2026-12-29 能力化：挡视野从兵种表的 `blocksVision` 字段搬到了能力
-    // `blocks-vision` 的 hooks.blocksVision（走注入口，sight 不能引 ability-registry）。
+    // 挡视野走能力 `blocks-vision` 的 hooks.blocksVision（走注入口，sight 不能引 ability-registry）。
     if (u.hp <= 0 || !blocksVisionOf(s.unitTypes[u.type])) continue;
     if (boardIdOf(u) !== board) continue;
     if (coversTile(s, u, x, y)) return true;

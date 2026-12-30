@@ -107,7 +107,7 @@ function pair(
   });
 
   /*
-   * ★ 桥（以及任何 `bridges: true` 的单位）有个既有行为：隔一格打它，
+   * ★ 桥（以及任何挂了 `bridge` 能力的单位）有个既有行为：隔一格打它，
    * 整条伤害乘 0.5（`CONFIG.bridgeRangedDamageRatio`，在 `computeDamage` 末尾）。
    * 那一步在**魔法之后**，所以 `core − phys` 会变成 `magic × 0.5`。
    *

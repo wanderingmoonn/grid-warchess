@@ -1,11 +1,10 @@
 /**
- * 「水面单位 / 水下单位」能力标志的查询（2026-12-29 兵种机制能力化 · 剩余字段第 5 项）。
+ * 「水面单位 / 水下单位」能力标志的查询。
  *
- * 以前兵种表上的 `domain: 'water'` 一个词管所有水军（水面 + 水下）。
- * 现在拆成两条能力：
- *   · `naval-surface`    —— 水域行动（能走水面/浅滩/深水/桥面）—— 对应原 `domain === 'water'`
- *   · `naval-underwater` —— 在水下层占格（潜艇）—— 对应原 `layer: 'underwater'` 那一类
- * 潜艇两条都挂（走水面 + 占水下，和原 `domain:'water' + layer:'underwater'` 一一对应）。
+ * 两条能力：
+ *   · `naval-surface`    —— 水域行动（能走水面/浅滩/深水/桥面）
+ *   · `naval-underwater` —— 在水下层占格（潜艇）
+ * 潜艇两条都挂（走水面 + 占水下）。
  *
  * 用 `hasAbility`（abilities.ts 的纯函数）判断，不引 ability-registry / rules，没有循环依赖。
  */

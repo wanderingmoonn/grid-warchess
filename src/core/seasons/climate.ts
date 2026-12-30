@@ -275,6 +275,5 @@ export interface ClimateEffect {
  */
 
 /** 这个单位是不是水军（水军吃"封冻 / 浮冰"，陆军吃"冰面"）。
- * 2026-12-29 能力化：改走 core/naval.ts 的 isNaval（水面/水下能力标志），
- * 这里保留同名导出给 seasons/index.ts 用。 */
+ * 走 core/naval.ts 的 isNaval（水面/水下能力标志），这里保留同名导出给 seasons/index.ts 用。 */
 export { isNaval } from '../naval.ts';
