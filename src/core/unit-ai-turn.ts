@@ -38,6 +38,7 @@ import { abilityApi, unitsOf } from './rules.ts';
 import { sameTeam } from './query.ts';
 import { seatsOf } from './types.ts';
 import { aiActionKey, unitAiClaimsOf, unitAiOf } from './unit-ai.ts';
+import { CORE_UNIT_AI } from './unit-ai-core.ts';
 import type { Action, GameState, PlayerId, Unit } from './types.ts';
 
 /**
@@ -164,7 +165,7 @@ function liveView(s: GameState, view: GameState, u: Unit): GameState {
 }
 
 /**
- * 这个兵这一回合被接管了吗？问过就记下来，本回合不再问。
+ * 查询本回合的接管结果。已有动作的兵按剩余行动重算，待命的通用行为在交棒前复查。
  *
  * 注意 `own` 传空数组：接管层的语义是"**先问扩展，它说了算**"，
  * 不给它看 AI 本来打算干什么。否则扩展会开始模仿 AI，
@@ -172,39 +173,8 @@ function liveView(s: GameState, view: GameState, u: Unit): GameState {
  */
 function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; allies: Unit[]; visible: ReadonlySet<number> }): UnitClaim | null {
   const t = tableOf(s);
-  /*
-   * ── 缓存什么、不缓存什么（2026-12-01 实地跑出来的）─────────────
-   *
-   * 一开始缓存的是**整个 `claim`（含动作）**，结果第二手拿到的还是第一手那份
-   * 动作——兵已经走过了，它还在提"走到那里"，执行方回一句"该单位本回合
-   * 已经移动过"。整回合就这么烧光。
-   *
-   * 现在只缓存**"这个兵接不接管"**这个判断（`asked`），动作每手重算。
-   * 为什么"接不接管"可以缓存：它只取决于这个兵自己的状态（寿元、模式），
-   * 一回合里不会变。而"下一步走哪"取决于战场，每手都在变。
-   */
-  /*
-   * 问过就用手上那份，**不再问**——除非"用完"了（下面见 `nextClaimedAction`）。
-   *
-   * 为什么这里可以缓存住：`claim` 给的是**这一回合的动作序列**，按顺序执行。
-   * 第一条做完了，下一手自然轮到第二条，不需要重新问 handler。
-   * 只有序列全部做完、或者序列里的东西被局面变化作废了，才重问。
-   */
-  /*
-   * ── 缓存什么（2026-12-01，改到第六版才平衡住）────────────────
-   *
-   * 目标有两个，而且互相拉扯：
-   *   · **不能每手都调 handler** —— 帝骸渡里仙帝会召唤一批带 profile 的
-   *     召唤物，主循环"每拿一个动作进一次"，不缓存就是兵数×步数次调用；
-   *   · **不能拿过期的动作** —— 骸骨第一手算出来"朝血肉走 2 格"，
-   *     下一手血肉已经贴到身边了，它还在执行上一手那份，**反而走远了**。
-   *
-   * 折中点：**这个兵还没动过，就用手上那份；动过就重算。**
-   *
-   * 为什么这样够：一个兵一回合通常只做 1~2 件事（走一次、打一次）。
-   * 走完/打完局面就变了，正该重算；而在它动手之前，棋盘上唯一会变的
-   * 是"别人动了"——那件事对它的影响，`reask` 里重新挑落点时自然会看见。
-   */
+  // 动过的兵要按剩余行动和当前位置重算。未动的先沿用本轮决定，
+  // 缓存的通用待命指令由 nextClaimedAction 在交回指挥权前统一复查。
   // 只记问过谁，绝不能把同一个 ID 按行动次数反复写进每次试走和联机存档。
   if (!t.asked.includes(u.id)) t.asked.push(u.id);
   const known = t.claims[u.id];
@@ -325,68 +295,40 @@ export function nextClaimedAction(s: GameState, rejected: ReadonlySet<string>): 
   const sides = sidesOf(view, me, new Set(pv.visible));
   const byId = new Map(s.units.map(unit => [unit.id, unit]));
 
+  const waiting: Unit[] = [];
+  const table = tableOf(s);
+  // 用真局的行动标记过滤动作。拒过的命令、走过的移动和用完的攻击都不能重复。
+  const available = (u: Unit, claim: UnitClaim | null) =>
+    claim?.actions.find(a => !alreadyDone(u, a) && !rejected.has(aiActionKey(a)));
+
   for (const u of view.units) {
     if (u.owner !== me || u.hp <= 0) continue;
-    /*
-     * ── 读用 view，写用真局（2026-12-01 实地跑的坑）───────────────
-     *
-     * `view` 是 `playerView().state`，**一份独立克隆**。扩展在 handler 里改
-     * `unit.custom`（记模式、记在外回合）读写的是这份克隆——真局一个字没变，
-     * 下一回合读出来还是空的。症状：仙帝的 `phase` 永远是 `-`，状态机等于没跑。
-     *
-     * 所以这里把真局的单位换进去交给扩展：真局和 view 是同样的坐标和血量
-     * （view 只是把"看不见的敌人"裁掉了），对**自己的兵**来说信息完全等价，
-     * 换过去不会让扩展多看到任何东西。
-     */
+    // 扩展可以写自己的状态，其他兵和可见格只从当前视野读取。
     const real = byId.get(u.id) ?? u;
-    /* 本回合已经动完的兵不必再问：问了也白问，还多烧一次 handler */
     if (doneForTurn(real)) continue;
-
+    const prior = table.claims[real.id];
     const claim = claimOf(s, view, real, sides);
     if (!claim) continue;
-
-    for (const action of claim.actions) {
-      const key = aiActionKey(action);
-      if (rejected.has(key)) continue;
-      /*
-       * **已经做过的那类动作不再提**。
-       *
-       * 引擎的规矩：一个兵一回合只能移动一次、攻击一次、放一次技能。
-       * 而接管层每一手都会从头返回"这个兵的第一条动作"——不按这个筛，
-       * 第一条成功的 MOVE 会被反复返回，执行方拿到的全是"该单位本回合
-       * 已经移动过"。实测里仙帝一回合被拒十几次，整回合白白烧光。
-       *
-       * 用引擎自己的 `moved` / `acted` 判断，不另造一套计数：
-       *   · MOVE / LOAD / UNLOAD → 看 `moved`
-       *   · ATTACK / SIEGE / HERO_SKILL / USE_DEVICE → 看 `acted`
-       */
-      /*
-       * 注意用 `real`（真局对象）判断，不是 `u`（view 里的快照）。
-       * view 是这一手**开始前**的克隆，`moved` / `acted` 停在旧值上——
-       * 拿它判断等于永远认为"还没做过"，重复提的问题就修不掉。
-       */
-      if (alreadyDone(real, action)) continue;
-      return action;
-    }
-    /*
-     * 这一个兵的动作全被筛掉了（都做过 / 都被拒 / 它本来就说"原地不动"）。
-     *
-     * 如果它**曾经给过动作**，说明局面已经变了（走完了、打完了），
-     * 重新问一次拿一份新的——否则它这一回合剩下的时间就废了。
-     * 重问只发生一次：新的一份再被筛空，就真的收手。
-     */
+    const action = available(real, claim);
+    if (action) return action;
     if (claim.actions.length > 0) {
-      const t = s.aiUnitClaims;
-      const fresh = t ? reask(s, view, real, sides, t) : null;
-      if (fresh) {
-        for (const action of fresh.actions) {
-          if (rejected.has(aiActionKey(action))) continue;
-          if (alreadyDone(real, action)) continue;
-          return action;
-        }
-      }
+      // 原计划都被拒绝或已做完，仍按原约定给一次另选动作的机会。
+      const alternative = available(real, reask(s, view, real, sides, table));
+      if (alternative) return alternative;
+    } else if (claim === prior) {
+      // 这一手刚算过的待命无需再问。先让后面的侦察兵行动，避免每走一步
+      // 都让整排守军重新寻路。剧情脚本可能改写自身状态，不能重复触发。
+      waiting.push(real);
     }
-    /* **继续扫下一个**，不能因为它就整层放弃——别的兵可能还有话说 */
+  }
+
+  // 先前看不见的目标可能已被友军照亮，堵路的同伴也可能已让开。
+  // 此处沿用本次调用的视野和行动次数，仍由原行为决定是否出手。
+  for (const u of waiting) {
+    const profile = unitAiOf(view, u)?.profile;
+    if (!profile || CORE_UNIT_AI[profile.id] !== profile.handler) continue;
+    const action = available(u, reask(s, view, u, sides, table));
+    if (action) return action;
   }
   return null;
 }
