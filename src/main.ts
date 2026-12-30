@@ -3641,12 +3641,7 @@ function refreshSelection(): void {
       siege = [];
       return;
     }
-    reach = selectionReach();
-    targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
-    siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
-    return;
-  }
-  if (unit.owner !== me() || watching()) {
+  } else if (unit.owner !== me() || watching()) {
     reach = [];
     targets = [];
     siege = [];
@@ -3654,8 +3649,10 @@ function refreshSelection(): void {
     return;
   }
   reach = selectionReach();
-  targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
-  siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
+  const sight = viewNow().confirmedTargets ?? 'cell';
+  targets = canAttack(unit) ? attackableTargets(state, unit, sight).map((t) => t.id) : [];
+  siege = canAttack(unit) ? siegeTargets(state, unit, sight).map((c) => c.id) : [];
+  if (noSeat()) return;
   if (boardOperation.forceMode === 'move' && reach.length === 0) {
     boardOperation.forceMode = null;
   } else if (boardOperation.forceMode === 'attack' && !canAttack(unit)) {

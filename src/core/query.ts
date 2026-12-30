@@ -358,6 +358,7 @@ export interface VisionSource {
   y: number;
   r: number;
   unit?: Unit;
+  airborne?: boolean;
 }
 
 /** 规则层注入：把某一方此刻的视野来源喂给 `fn`（含扩展修正后的视野） */
@@ -484,9 +485,16 @@ export function inNaturalVision(s: GameState, p: PlayerId, board: BoardId, x: nu
      * 周围同层的台地也算「比观察者高」→ 视野被自己旁边挡住（用户实机发现）。
      * 高度查询由 `rules.ts` 注入（query 不 import rules，会成环）。 */
     const obsDelta = v.unit && visionSourceHeightWalker ? visionSourceHeightWalker(s, v.unit) : 0;
-    if (visionSourceSees(s, v, x, y, false, sourceHasSuperSense(s, v.unit), obsDelta)) lit = true;
+    if (visionSourceSees(s, v, x, y, v.airborne, sourceHasSuperSense(s, v.unit), obsDelta)) lit = true;
   });
   return lit;
+}
+
+/** 事件点亮的是地球格，按轮次过期。 */
+export function isRevealedTile(s: GameState, board: BoardId, x: number, y: number): boolean {
+  if (board !== EARTH || !s.revealed?.length) return false;
+  const i = y * boardOf(s, board).w + x;
+  return s.revealed.some((r) => r.i === i && r.until >= (s.round ?? 1));
 }
 
 /**
@@ -514,19 +522,11 @@ export function canSeeTileOn(
 ): boolean {
   // 上帝模式关雾看全图（G3，2026-12-14：读 config.god.fogView === 'off'，不再读 godMode）
   if (godFogOff(s)) return true;
-  const grid = boardOf(s, board);
   const tile = tileAtOn(s, board, x, y);
   if (!tile) return false;
-  if (tile.cityId) return true;
-  if (
-    board === EARTH
-    && (s.revealed?.length ?? 0) > 0
-    && s.revealed!.some((r) => r.i === y * grid.w + x && r.until >= (s.round ?? 1))
-  ) {
-    return true;
-  }
+  if (tile.cityId || isRevealedTile(s, board, x, y)) return true;
   if (inNaturalVision(s, side, board, x, y)) return true;
-  const cell = y * grid.w + x;
+  const cell = y * boardOf(s, board).w + x;
   if (spotlightCellsOn(s, side, board).includes(cell)) return true;
   if (reconCellsOn(s, side, board).includes(cell)) return true;
   return false;

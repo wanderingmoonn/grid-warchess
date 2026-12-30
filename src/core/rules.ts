@@ -234,7 +234,7 @@ import type {
   UnitTypeDef,
   ProduceSource,
 } from './types.ts';
-import { defaultSeats, godFogOff, godFreeMount, normalizeController, PLAYER_ORDER, seatsOf } from './types.ts';
+import { defaultSeats, godFreeMount, normalizeController, PLAYER_ORDER, seatsOf } from './types.ts';
 import { boardIdOf, boardIds, boardOf, boardState, boardStateOf, EARTH, idxOn, setBoardTile, shareBoardTiles } from './board.ts';
 import { installOrbitalDrop } from './space/orbital-drop.ts';
 import { installContainmentPlacement } from './containment/placement.ts';
@@ -246,7 +246,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
+import { canSeeTileOn, inVisionRange, isRevealedTile, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
 import { wrapDelta } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -5290,21 +5290,26 @@ function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
-/** 手动候选、落位触发和每次自动转火共用，不能把自动射击退回到只比平面距离。 */
-function isAttackTarget(s: GameState, unit: Unit, target: Unit): boolean {
+// 棋盘点射要有可见落点。AI 还会用假想位置查询只有 ID 的攻击，此时观察者尚未移动。
+// 迷雾房间只传本席已确认的目标，客户端不必知道点亮该格的技能或私有状态。
+type AimSight = 'cell' | ReadonlySet<string>;
+type Targeting = AimSight | 'id';
+
+/** 手动候选、轮巡、落位触发和自动转火共用。调用方先检查出手次数。 */
+export function isAttackTarget(s: GameState, unit: Unit, target: Unit, by: Targeting = 'id'): boolean {
   return (
     target.hp > 0 &&
     target.id !== unit.id &&
     target.owner !== unit.owner &&
     !sameTeam(s, unit.owner, target.owner) &&
     canStrike(s, unit, target) &&
-    unitSeesTarget(s, unit, target)
+    (by === 'id' ? unitSeesTarget(s, unit, target) : canAimAtUnit(s, unit.owner, target, by))
   );
 }
 
-export function attackableTargets(s: GameState, unit: Unit): Unit[] {
+export function attackableTargets(s: GameState, unit: Unit, by: Targeting = 'id'): Unit[] {
   if (utype(s, unit.type).autoAttack ? buildingShots(s, unit) <= 0 : !canAttack(unit)) return [];
-  return s.units.filter((u) => isAttackTarget(s, unit, u));
+  return s.units.filter((u) => isAttackTarget(s, unit, u, by));
 }
 
 export function bridgeAttackAt(s: GameState, unit: Unit, x: number, y: number): Extract<CombatAction, { type: 'ATTACK' }> | null {
@@ -5335,12 +5340,13 @@ function siegeRange(s: GameState, attacker: Unit, city: City, weapon: ReturnType
 }
 
 /** 射程内可用武器攻击的敌方城市。 */
-export function siegeTargets(s: GameState, unit: Unit): City[] {
+export function siegeTargets(s: GameState, unit: Unit, sight: AimSight = 'cell'): City[] {
   if (unit.acted || !hasStrikeLeft(s, unit) || underConstruction(unit) || !isArmed(s, unit)) return [];
   return s.cities.filter((city) => {
     if (!isActiveCity(city)) return false;
     if (sameTeam(s, city.owner, unit.owner)) return false;
-    if (boardIdOf(city) !== boardIdOf(unit) || !cityInSightOf(s, unit.owner, city)) return false;
+    if (boardIdOf(city) !== boardIdOf(unit)) return false;
+    if (sight === 'cell' ? !cityInSightOf(s, unit.owner, city) : !sight.has(city.id)) return false;
     return siegeAim(s, unit, city).ok;
   });
 }
@@ -12048,7 +12054,7 @@ export function cityName(city: City): string {
  */
 /** `query.ts` 的 `canSeeTileOn` 靠这个拿到"谁看得见"（几何那一层只认圆） */
 registerVisionSources((s, p, fn) => {
-  forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit }));
+  forEachVisionSource(s, p, (board, x, y, r, unit) => fn({ board, x, y, r, unit, airborne: isAirborneUnit(s, unit) }));
 });
 /* 视线遮挡也要知道观察者自己的高度修正（`query.ts` 不能 import 本文件，注入） */
 registerVisionSourceHeight((s, unit) => {
@@ -12126,17 +12132,15 @@ export function canSeeTile(s: GameState, side: PlayerId, x: number, y: number, b
    * 这里只补**扩展那一层**（`extraVision`）——它只有规则层知道，
    * 因为它要跑钩子。顺序和以前一样：先问几何，问不到再看扩展给了什么。
    */
-  if (canSeeTileOn(s, side, board, x, y)) return true;
-  // 额外视野只有地球的索引，别的图直接跳过
-  if (board !== EARTH) return false;
-  // 上帝模式关雾看全图 → 几何层（canSeeTileOn）已经返回 true，走不到这里；
-  // 这里只兜「关雾时不用再问扩展的额外视野」（G3 改读 config.god.fogView === 'off'）
-  if (godFogOff(s)) return false;
-  if (tileAtOn(s, board, x, y)?.cityId) return true;
-  const i = idxOn(s, EARTH, x, y);
+  return canSeeTileOn(s, side, board, x, y) || extraVisionAt(s, side, board, x, y);
+}
+
+/** 落点和可见性查询都认同一批扩展视野，旧的单图钩子只给地球格。 */
+function extraVisionAt(s: GameState, player: PlayerId, board: BoardId, x: number, y: number): boolean {
+  const i = idxOn(s, board, x, y);
   for (const e of activeExpansions(s)) {
-    const extra = e.hooks.extraVision?.({ state: s, player: side });
-    if (extra && extra.includes(i)) return true;
+    if (board === EARTH && e.hooks.extraVision?.({ state: s, player })?.includes(i)) return true;
+    if (e.hooks.extraVisionBoard?.({ state: s, player, board })?.includes(i)) return true;
   }
   return false;
 }
@@ -12209,6 +12213,10 @@ export function visibleTilesOn(s: GameState, p: PlayerId, id: BoardId = EARTH): 
   for (const i of spotlightCellsOn(s, p, id)) out.add(i);
   // 侦察情报：遥感模块看到的那几格，和"自己视野"同一层
   for (const i of reconCellsOn(s, p, id)) out.add(i);
+  // 关卡的大块临时照明只合并一次，供视图、记忆和同一次选敌查询共用。
+  if (id === EARTH && s.revealed) {
+    for (const mark of s.revealed) if (mark.until >= (s.round ?? 1)) out.add(mark.i);
+  }
 
   return out;
 }
@@ -12257,6 +12265,7 @@ export function tileVisibleTo(
     }
     return set.has(y * boardOf(s, id).w + x);
   }
+  if (isRevealedTile(s, id, x, y)) return true;
   let lit = false;
   /* 周期边界（无限空间）：逐格判定也按「绕圈后的最短差」算在不在视野半径内。 */
   const visGrid = boardOf(s, id);
@@ -12274,23 +12283,7 @@ export function tileVisibleTo(
     if (!visionSourceSees(s, { board: b, x: cx, y: cy, r, unit }, x, y, unit !== undefined && isAirborneUnit(s, unit), unblocked, obsDelta)) return;
     lit = true;
   }, id);
-  if (lit) return true;
-  // 额外视野只有地球的索引，别的图直接跳过
-  if (id === EARTH) {
-    const i = idxOn(s, EARTH, x, y);
-    for (const e of activeExpansions(s)) {
-      const extra = e.hooks.extraVision?.({ state: s, player: p });
-      if (extra && extra.includes(i)) return true;
-    }
-  }
-  // 按图的额外视野（任何图都认，2026-12-17）
-  {
-    const i = idxOn(s, id, x, y);
-    for (const e of activeExpansions(s)) {
-      const extra = e.hooks.extraVisionBoard?.({ state: s, player: p, board: id });
-      if (extra && extra.includes(i)) return true;
-    }
-  }
+  if (lit || extraVisionAt(s, p, id, x, y)) return true;
   // 点亮 / 侦察：按这张图的格号比对（任何图都认）
   const spotCell = y * boardOf(s, id).w + x;
   if (spotlightCellsOn(s, p, id).includes(spotCell)) return true;
@@ -12339,11 +12332,17 @@ export function unitInSightOf(s: GameState, p: PlayerId, u: Unit): boolean {
  * 自己就是 owner），不再有「不受控单位改用自身视野」的特例。
  */
 export function unitSeesTarget(s: GameState, viewer: Unit, u: Unit): boolean {
-  if (s.fog || !utype(s, viewer.type).autoAttack) return unitInSightOf(s, viewer.owner, u);
-  // 关闭雾层仍须能点到实际目标格。自动射击没有鼠标落点，多格目标可选其任意可见格。
+  // 兼容关雾时只给目标 ID 的旧指令。带落点的攻击另由 applyAction 检查实际格。
+  return (!s.fog && !utype(s, viewer.type).autoAttack) || canAimAtUnit(s, viewer.owner, u);
+}
+
+/** 红框、轮巡和自动射击都要有可瞄准的格。全图显示时仍用本方所有观察者的实际视野。 */
+export function canAimAtUnit(s: GameState, side: PlayerId, u: Unit, sight: AimSight = 'cell'): boolean {
+  if (sight !== 'cell') return sight.has(u.id);
+  if (s.fog) return unitInSightOf(s, side, u);
   const board = boardIdOf(u);
-  if (canSeeTile(s, viewer.owner, u.x, u.y, board)) return true;
-  return footprintOf(s, u) > 1 && tilesOfUnit(s, u).some((p) => canSeeTile(s, viewer.owner, p.x, p.y, board));
+  if (canSeeTile(s, side, u.x, u.y, board)) return true;
+  return footprintOf(s, u) > 1 && tilesOfUnit(s, u).some((p) => canSeeTile(s, side, p.x, p.y, board));
 }
 
 /**
@@ -12388,9 +12387,6 @@ export function refreshMemory(s: GameState): void {
      */
     const visByBoard: Record<BoardId, Set<number>> = {};
     for (const id of ids) visByBoard[id] = visibleTilesOn(s, p, id);
-    for (const mark of s.revealed ?? []) {
-      if (mark.until >= (s.round ?? 1)) visByBoard[EARTH]!.add(mark.i);
-    }
 
     const mem = s.memory[p];
     const aliveIds = new Set(s.units.map((u) => u.id));

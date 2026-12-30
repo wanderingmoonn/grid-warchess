@@ -6,7 +6,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eggSpots, reachableTiles } from '../src/core/rules.ts';
+import { playerView } from '../src/core/fog.ts';
+import { adoptRemoteState } from '../src/core/save-migrate.ts';
 import { eggPlacement } from '../src/ui/egg-placement.ts';
+import { createUnitOrders } from '../src/ui/unit-orders.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { modulesOf, setModulesOf } from '../src/core/armor.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
@@ -242,7 +245,33 @@ try {
     terrain: 'water', cityId: null,
     bridge: { source: 'built', id: 'visible-bridge', type: 'bridge', hp: 1, maxHp: 40, armor: 0 },
   };
+  // 同一队友和城墙都在攻击范围内。迷雾投影与重新入房必须保留关卡或席位表声明的同盟。
+  const hasTarget = (snapshot: RoomSnapshot) => {
+    const view = playerView(adoptRemoteState(snapshot.state), 'A', false, false, snapshot.visibleByBoard);
+    return createUnitOrders().read(view, 'A').list('targets').some(u => u.id === 'attacker');
+  };
+  for (const byLevel of [true, false]) {
+    const team = structuredClone(townMatch);
+    Object.assign(team.units[1]!, { x: 6, y: 6 });
+    const buddy = team.seats!.find(x => x.id === 'B')!;
+    buddy.custom = { secret: 'private-seat-data' };
+    if (byLevel) {
+      team.config.level = {
+        id: 'allies', name: '同盟', version: 1, seats: { count: 2, teams: [['A', 'B']] },
+        map: { id: 'private-map', name: '同盟', w: team.w, h: team.h, source: 'user',
+          rows: Array(team.h).fill('.'.repeat(team.w)), citiesA: [home], citiesB: [front, distant] },
+      };
+    } else {
+      buddy.team = team.seats!.find(x => x.id === 'A')!.team;
+    }
+    const { snapshot } = await post<Opened>('/rooms', { mode: 'current', state: team, token: tokenA });
+    assert.doesNotMatch(JSON.stringify(snapshot), /private-seat-data|private-map/);
+    assert.ok(snapshot.state.units.some(u => u.id === team.units[1]!.id));
+    assert.equal(hasTarget(snapshot), false);
+    assert.equal(hasTarget(await post<RoomSnapshot>('/rooms/' + snapshot.code + '/snapshot', { token: tokenA })), false);
+  }
   const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
+  assert.ok(hasTarget(structuredClone(townRoom.snapshot)), '真正的敌城可触发寻敌');
   const townRoute = '/rooms/' + townRoom.snapshot.code;
   const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
   const disk = JSON.parse(readFileSync(townFile, 'utf8'));

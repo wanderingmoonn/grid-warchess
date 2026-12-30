@@ -50,6 +50,8 @@ export interface PlayerView {
   visible: number[];
   /** 每张图各自的可见格；地图列表、切图渲染都读它 */
   visibleByBoard: Record<BoardId, number[]>;
+  /** 联机迷雾中本席已确认的活目标。房间会裁掉技能来源，客户端不能据此重算视野。 */
+  confirmedTargets?: ReadonlySet<string>;
   /** 记忆中但当前看不见的敌方单位，渲染成半透明幽灵 */
   ghosts: KnownUnit[];
   /**
@@ -160,24 +162,13 @@ export function playerView(
      * 空间站全可见：站是自己的，虚空只是"还没铺"，不该像未探明地形那样黑着。
      * 而且站就几格大，核心舱视野 4 基本也全罩住了——这条只是把"基本"变成"一定"。
      */
-    let set =
+    // 联机直接采用本席快照的可见格。单机的关卡点亮由 visibleTilesOn 统一并入。
+    const set =
       projectedVisibility && !reveal
         ? new Set(projectedVisibility[id] ?? [])
         : reveal || boardKindOf(s, id) === 'station'
           ? allTilesOn(s, id)
           : visibleTilesOn(s, p, id);
-    /*
-     * 事件点亮的格子并进可见集（`{ kind: 'reveal' }`）。
-     *
-     * 这里必须 new 一份：`visibleTilesOn` 返回的集合可能是算出来的缓存，
-     * 原地 add 会把"这一方看见的"污染到别的席位/别的图上。
-     */
-    if (id === EARTH && !reveal && (s.revealed?.length ?? 0) > 0) {
-      const merged = new Set(set);
-      // 只并**还没过期**的：`until >= turn` 表示"亮到这一手为止"
-      for (const r of s.revealed!) if (r.until >= (s.round ?? 1)) merged.add(r.i);
-      set = merged;
-    }
     /*
      * ── 黑暗动乱 × 浓雾蔽野：暗影格重新被雾吞掉（2026-12-01）──────────
      *
@@ -414,8 +405,19 @@ export function playerView(
     }
   }
 
+  let confirmedTargets: Set<string> | undefined;
+  if (projectedVisibility && s.fog) {
+    // 不含幽灵、上次见到的城或仅在地形上公开的城墙。
+    confirmedTargets = new Set(cloned.units.map(u => u.id));
+    for (const city of cloned.cities) {
+      const id = boardIdOf(city);
+      const seen = visibleSets[id];
+      if (city.statsKnown !== false && seen && cityInSight(s, city, seen, id)) confirmedTargets.add(city.id);
+    }
+  }
   return {
     state: cloned,
+    confirmedTargets,
     // 同上：这里是地球那一份
     board: EARTH,
     visible,

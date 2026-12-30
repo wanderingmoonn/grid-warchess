@@ -285,13 +285,28 @@ export function run() {
     assert.equal(targets.includes(tower.id), true, '塔自己看得见、打得着');
   });
 
-  test('隔着丘陵：后面的兵也选不中当攻击目标', () => {
+  test('隔着丘陵：关雾不能替代视野，本方空中观察者能为射手指示目标', () => {
     const s = flatScene();
     at(s, 5, 4).terrain = 'hill';
     const archer = place2(s, 'A', 'archer', 5, 5);
     const foe = place2(s, 'B', 'militia', 5, 3);
     s.current = 'A';
-    assert.equal(attackableTargets(s, archer).map((u) => u.id).includes(foe.id), false);
+    const shot = { type: 'ATTACK', unitId: archer.id, targetId: foe.id, x: foe.x, y: foe.y };
+    const check = (allowed: boolean) => {
+      assert.equal(attackableTargets(s, archer, 'cell').includes(foe), allowed);
+      assert.equal(applyAction(s, shot, 'A').ok, allowed);
+    };
+    s.current = 'A';
+    check(false);
+    s.fog = false;
+    check(false);
+    const spotter = place2(s, 'A', 'scout', 5, 6);
+    spotter.layer = 'air';
+    check(true);
+    s.fog = true;
+    check(true);
+    s.units = s.units.filter(u => u !== spotter);
+    check(false);
   });
 
   test('真的造一座塔（BUILD 流程）：敌方造的塔立刻开始挡视线', () => {
