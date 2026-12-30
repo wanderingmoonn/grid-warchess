@@ -215,7 +215,7 @@ export function doEvolve(state: GameState, unitId: string, toType: string, restr
       /* 弹药余量在 `Unit.custom.ammoPlus.left`；这里不引 rules.ts（会成环），直接写 */
       unit!.custom = { ...(unit!.custom ?? {}), ammoPlus: { left: target.ammo } };
     }
-    if (state.unitTypes[fromType]?.hatch) delete unit!.hatchLeft;
+    if (state.unitTypes[fromType]?.abilities?.includes('hatch')) delete unit!.hatchLeft;
   }
   if (isMusouPeakType(state, toType)) {
     const level = state.levelState ?? { fired: [] };

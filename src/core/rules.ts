@@ -615,7 +615,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -3495,7 +3495,7 @@ function makeUnit(
     ...(typeof def.ammo === 'number' ? { custom: { [AMMO_KEY]: { left: def.ammo } } } : {}),
     // 卵一落地就开始倒计时：写在这里而不是"第一次回合开始"，
     // 否则每颗卵都会比自己写的 `turns` 多待一个回合。
-    ...(def.hatch ? { hatchLeft: def.hatch.turns } : {}),
+    ...(hasFlag(def, 'hatch') ? { hatchLeft: def.hatch?.turns } : {}),
     ...(board && board !== EARTH ? { board } : {}),
   };
 }
@@ -10674,7 +10674,7 @@ function doRecruit(
   const fresh = s.units[s.units.length - 1];
   const slotToFill = revivalType(s, s.current, def.id) && fallenSlot(s, def.id);
   if (fresh && slotToFill && s.levelState?.musouRoster) {
-    if (def.hatch) fresh.hatchLeft = def.hatch.turns;
+    if (hasFlag(def, 'hatch')) fresh.hatchLeft = def.hatch?.turns;
     s.levelState = {
       ...s.levelState,
       musouRoster: s.levelState.musouRoster.map((item) =>
@@ -11676,22 +11676,8 @@ function turnStartSkills(s: GameState, p: PlayerId): void {
      */
     u.freeShotNextAttack = undefined;
 
-    // 孵化（魔龙卵）：按**自己的回合**数，和充能技能一把尺子。
-    // 换型保留血量比例：一颗被打掉半血的卵不该孵出一条满血的龙。
-    const hatch = utype(s, u.type).hatch;
-    if (hatch) {
-      const left = (u.hatchLeft ?? hatch.turns) - 1;
-      if (left > 0) {
-        u.hatchLeft = left;
-      } else {
-        const from = utype(s, u.type);
-        /* 换兵种 + 按比例带血：统一走 core/unit-transform.ts */
-        if (transformUnitType(s, u, hatch.into)) {
-          delete u.hatchLeft;
-          pushLog(s, p, `${from.name} 孵化成了 ${utype(s, u.type).name}`, true);
-        }
-      }
-    }
+    /* 2026-12-30 能力化（奇想 6c）：孵化倒计时改由能力「孵化」(hatch) 的 onTurnStart 钩子做，
+     * 这里不再写死。 */
     if (u.status) {
       // 遍历全部 key，不写死内置状态清单。
       // 原来只清 ['poison','burn','slow','curse'] 四个，连内置的「咒缚」

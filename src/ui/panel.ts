@@ -2658,7 +2658,7 @@ function evolveButtons(s: GameState, unit: Unit): string {
     return peak && isMusouPeakType(s, unit.type) ? `<div class="evolve-peak">已满级 · ${escapeHtml(peak.role)}</div>` : '';
   }
   const extra = !s.levelState?.musouPeak && musouBonusSize(s.config.level);
-  const hatch = s.unitTypes[unit.type]?.hatch;
+  const hatch = hasFlag(s.unitTypes[unit.type], 'hatch') ? s.unitTypes[unit.type]?.hatch : undefined;
   const hatchTurns = hatch && options.some((o) => o.to === hatch.into) ? unit.hatchLeft ?? hatch.turns : 0;
   const hint = hatchTurns
     ? `可立即孵化，也可以等 ${hatchTurns} 个己方回合免费孵化。`

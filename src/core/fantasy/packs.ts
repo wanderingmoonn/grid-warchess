@@ -396,6 +396,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     summary: '每回合开始恢复 10% 生命上限。',
     group: 'defense',
     hooks: {
+      hatch: true,
       onTurnStart: [
         {
           stage: TURN_START.self,
@@ -1193,6 +1194,40 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             if (alive >= spec.max) return;
             if (!c.api.spawnNear(c.state, c.owner, type, c.self)) return;
             c.api.pushLog(c.state, c.owner, `${def.name} 召唤出 ${c.api.utype(c.state, type).name}`);
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'hatch',
+    name: '孵化',
+    summary: '在自己的回合开始倒计时；数满后变成另一个兵种，血量按比例带过去。',
+    group: 'support',
+    valueLabel: (def) => {
+      const h = def.hatch;
+      if (!h) return null;
+      return `${h.turns} 回合后变成 ${h.into}`;
+    },
+    hooks: {
+      hatch: true,
+      onTurnStart: [
+        {
+          stage: TURN_START.self,
+          apply: (c) => {
+            const def = c.api.utype(c.state, c.self.type);
+            const h = def.hatch;
+            if (!h) return;
+            const left = (c.self.hatchLeft ?? h.turns) - 1;
+            if (left > 0) {
+              c.self.hatchLeft = left;
+              return;
+            }
+            /* 换兵种 + 按比例带血：统一走 core/unit-transform.ts（和原来 rules 里的写法一致） */
+            if (transformUnitType(c.state, c.self, h.into)) {
+              delete c.self.hatchLeft;
+              c.api.pushLog(c.state, c.owner, `${def.name} 孵化成了 ${c.api.utype(c.state, c.self.type).name}`, true);
+            }
           },
         },
       ],
@@ -3279,6 +3314,7 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:element': 'dark'
     },
     summonedOnly: true,
+    abilities: ['hatch'],
     hatch: { into: 'magic-dragon', turns: 2 },
   },
   // 魔龙：卵孵出来的东西。面板比邪龙王低一档，但会飞、跑得快。
