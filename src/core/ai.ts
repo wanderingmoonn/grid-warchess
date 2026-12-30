@@ -4326,7 +4326,7 @@ function skillCandidate(view: GameState, u: Unit): Candidate | null {
         if (!foes.some((f) => distance(f, u) <= 8)) break;
         const kin = unitsOf(view, u.owner).filter((a) => a.type === u.type && a.hp > 0);
         if (kin.length < 2) break;
-        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (def.mergeInto ?? ''));
+        const bossAlive = unitsOf(view, u.owner).some((a) => a.type === (hasFlag(def, 'fuse') ? (def.mergeInto ?? '') : ''));
         if (bossAlive) break;
         score = hpRatio < 0.5 ? 38 : 24 + kin.length * 3;
         break;

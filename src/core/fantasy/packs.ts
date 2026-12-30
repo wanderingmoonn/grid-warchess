@@ -950,6 +950,22 @@ const FANTASY_ABILITIES: AbilityDef[] = [
       },
     },
   },
+  /*
+   * 聚合（2026-12-30 能力化 · 奇想 6d）：以前是兵种表上的 `mergeInto: 'slime-boss'` 字段
+   *（大史莱姆 1 个兵用）。「合体」改由这条能力表达；`def.mergeInto` 数值仍是能力参数
+   *（合成目标是谁），由 valueLabel 现算、fuse 技能与 AI 共读。
+   */
+  {
+    id: 'fuse',
+    name: '聚合',
+    summary: '和场上至少 2 只同型大史莱姆合体成更强的形态（生命相加，合体后当回合不能行动）。',
+    group: 'support',
+    valueLabel: (def) => {
+      const boss = def.mergeInto;
+      return boss ? `合成 ${boss}` : null;
+    },
+    hooks: { fuse: true },
+  },
   {
     id: 'aura-speed',
     aiValue: { bonus: 0.08 },
@@ -3069,6 +3085,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     traits: {
       'fantasy-core:weak': { fire: 1.5 }
     },
+    abilities: ['fuse'],
     mergeInto: 'slime-boss',
     skills: [
       {

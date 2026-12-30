@@ -1490,6 +1490,8 @@ export interface AbilityHooks {
   hero?: boolean;
   /** 孵化（2026-12-30 能力化 · 奇想 6c）：有这条能力的单位按自己的回合倒计时，数满后变成另一个兵种（数据在 `def.hatch`）。 */
   hatch?: boolean;
+  /** 聚合（2026-12-30 能力化 · 奇想 6d）：有这条能力的单位能和其他大史莱姆合体（目标在 `def.mergeInto`）。 */
+  fuse?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

@@ -349,7 +349,7 @@ addSkillPart('mitosis', 'run', (c) => {
 
 addSkillPart('fuse', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
-  const bossId = def.mergeInto;
+  const bossId = hasAbility(def, 'fuse') ? def.mergeInto : undefined;
   if (!bossId || !c.state.unitTypes[bossId]) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可合体的形态';
