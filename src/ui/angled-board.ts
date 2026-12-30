@@ -179,7 +179,8 @@ export function cityDropCells(
 ): Map<number, { x: number; y: number; here: Array<{ fromType: string; left?: number }>; hasKey: boolean }> {
   const out = new Map<number, { x: number; y: number; here: Array<{ fromType: string; left?: number }>; hasKey: boolean }>();
   if (!state.drops || state.drops.length === 0) return out;
-  const w = state.w;
+  /* 按传入的棋盘取宽（不能读 `state.w`——那是默认地球的口径，多图会静默错）。 */
+  const w = boardOf(state, board).w;
   const lootOn = state.lootOwner !== undefined;
   for (const city of cities) {
     for (const t of cityTiles(city)) {

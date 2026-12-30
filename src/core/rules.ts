@@ -6355,7 +6355,8 @@ function pickByWhich(
 
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
-    // 困难要求「只认击杀」激活时：守到第 N 轮不算胜利（2026-12-30 容-3 第 3 星）
+    // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
+    // （2026-12-30 容-3 第 3 星「直捣黄龙」用）
     if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurvive === true)) return null;
     // 还没到点
     if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;

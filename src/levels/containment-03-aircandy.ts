@@ -1,5 +1,6 @@
 /**
- * 收容扩展 · 第 3 关「异次元入侵」（2026-12-30 首稿；原名「甜味空气糖」）。
+ * 收容扩展 · 第 3 关「异次元入侵」（2026-12-30 定稿；曾用名「甜味空气糖」，
+ * 关卡 id 仍是 `level:containment-03-aircandy`——存档/章节表都指着它，别改）。
  *
  * ── 场景 ────────────────────────────────────────────────────────
  * 玩家守城。奇想包开着，但玩家造不了任何奇想兵（`banUnits` = 奇想包全部兵种），
@@ -9,7 +10,7 @@
  *   1. 收容物是「超模」的：糖（吃了以后射程/视野/移动/攻击次数/护甲翻倍 + 减伤）
  *      和药瓶（不占行动、无限次清负面 + 回满血）；
  *   2. 不好好利用就会输：普通兵扛不住带负面状态的奇想兵；
- *   3. 用了就能赢：守到第 N 轮（或打掉陨石坑中心的传送石碑，提前赢）。
+ *   3. 用了就能赢：守到第 30 轮，或提前打掉陨石坑中心的「传送石碑」。
  *
  * ── 地图（21×19，陨石坑）──────────────────────────────────────────
  *   玩家城在西南 (0,15)；奇想敌人从东北角的**陨石坑**里刷出来——
@@ -17,14 +18,14 @@
  *   中间是开阔地 + 零散丘陵/森林，距离够远，刷兵不会直接刷在脸上。
  *
  * ── 胜负 ─────────────────────────────────────────────────────────
- *   胜：守到第 `C03_SURVIVE_ROUNDS` 轮（`survive`），或提前打掉坑心的「传送石碑」
+ *   胜：守到第 `C03_SURVIVE_ROUNDS` 轮（=30，`survive`），或提前打掉坑心的「传送石碑」
  *      （`killTarget`）——两个目标组间任选其一。
- *   困难第 3 星「直捣黄龙」：只能靠打碑赢（守够轮数不算）。
+ *   困难第 3 星「直捣黄龙」：只能靠打碑赢（守够轮数不算），且碑要在第 29 轮前打掉。
  *   负：城被攻破、或玩家全灭（普通判负，onlyGoals 只关「我能赢」不关「我会输」）。
  */
 import type { LevelDef } from '../core/level.ts';
 
-/** 守到第几轮（首稿） */
+/** 守到第几轮（普通模式）：守到第 30 轮 = 赢 */
 export const C03_SURVIVE_ROUNDS = 30;
 
 /** 糖 / 药瓶摆的格子（城外西南角的两格，玩家开局就能捡） */
@@ -129,7 +130,10 @@ export const containment03AirCandy: LevelDef = {
    * 朝目标推进分随回合加码；riskAversion 0.2 = 愿意用伤亡换推进。cohesion 0 / appetite 3 同「黄雀」那关。
    */
   ai: { riskAversion: 0.2, cohesion: 0, appetite: 3, pressure: 3 },
-  /* 奇想包的兵全部禁造（= FANTASY.units 的全部 84 个 id）；敌人照样由事件刷出来 */
+  /*
+   * 奇想包的兵全部禁造（= FANTASY.units 的全部 84 个 id；其中圣剑勇者/邪龙王要
+   * 「信息化」包才进场，本关没开，列着只是对齐清单）。敌人照样由事件刷出来。
+   */
   banUnits: [
     'swordsman', 'elite-cavalry', 'royal-cavalry', 'royal-king', 'ranger', 'priest', 'thief',
     'cataphract', 'mage', 'assassin', 'berserker', 'paladin', 'rune-guardian', 'royal-guard',
@@ -148,7 +152,7 @@ export const containment03AirCandy: LevelDef = {
   /*
    * 关卡自定义建筑物「传送石碑」（2026-12-30 用户）：
    *   · 没有传送作用——只是敌人刷怪点（陨石坑中心）里立的一块碑；
-   *   · 提前把它打掉 = 提前胜利（`goals` 里的 killTarget），困难第 3 星「提前清场」考的就是这个；
+   *   · 把它打掉 = 胜利（`goals` 里的 killTarget）；困难第 3 星「直捣黄龙」只认这一条；
    *   · 建筑（category: 'building'、move 0），不会动，也不会主动开火（atk 0 / range 0）；
    *   · 站位在坑心 (17,4)。借 `tower` 的美术（本体兵种，不依赖扩展包）。
    */
@@ -331,12 +335,11 @@ export const containment03AirCandy: LevelDef = {
    * 困难三星（2026-12-30 用户定第 3 星）：
    *   ① 城防过半：守下时城血全程不掉一半；
    *   ② 精兵少损：守下时阵亡 ≤6；
-   *   ③ 只能打碑：守到第 30 轮不算赢——必须打掉坑心的「传送石碑」；且满 30 轮后
-   *      会刷一大波敌人（不可能守赢），只剩"打碑"一条路。`modifier.extraEnemyUnits`
-   *      只是占位（combo 要求 check 非 clearWithModifier 不强制要 modifier），
-   *      真正的"30 轮后增兵"由事件 `c03-overflow` 读激活挑战来刷。
-   *      判据：maxRounds 29（第 29 轮及以前打掉碑）+ 禁止 `survive` 那条胜利
-   *      （见 `c03-clear` 的 check 与 `level-challenges` 的 forbidSurvive 字段）。
+   *   ③ 直捣黄龙：守到第 30 轮不算赢——必须打掉坑心的「传送石碑」；且满 30 轮后
+   *      每轮会刷一大波敌人（不可能守赢），只剩"打碑"一条路（事件 `c03-overflow`，
+   *      由激活挑战触发）。判据：maxRounds 29（第 29 轮及以前打掉碑）+ 禁止 `survive`
+   *      那条胜利（`modifier.forbidSurvive`，见 `level-challenges` 与 `rules.ts`
+   *      的 `singleGoalWinner`）。
    */
   challenges: [
     {
