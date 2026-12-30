@@ -758,6 +758,9 @@ export function run() {
       for (const node of ch.nodes) {
         const lv = levelById(node.levelId);
         assert.ok(lv, `${ch.id}/${node.id} 指向的关卡应该存在`);
+        /* 1 席关卡（只有 A 一家，如 C-4「血池」）没有敌人——敌人是收容物自己刷的
+         * （@reaper 等独立席位，controller 也是 ai），不需要在 seats.ai 里声明 */
+        if ((lv.seats?.count ?? 2) === 1) continue;
         const aiSeats = lv.seats?.ai ?? [];
         assert.ok(
           aiSeats.length > 0,

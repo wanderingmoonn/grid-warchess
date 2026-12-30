@@ -4547,8 +4547,9 @@ function normalizeSeats(
   const obj = raw as Partial<LevelSeats> & Record<string, unknown>;
 
   const count = Math.round(Number(obj.count));
-  if (!(count >= 2 && count <= 6)) {
-    errors.push(`关卡有几家（seats.count）只能是 2~6，现在是 ${String(obj.count)}`);
+  /* 1~6：只有 A 一家的关卡（2026-12-30 C-4「血池」——没有敌人，敌人就是献祭池自己）也算合法 */
+  if (!(count >= 1 && count <= 6)) {
+    errors.push(`关卡有几家（seats.count）只能是 1~6，现在是 ${String(obj.count)}`);
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];

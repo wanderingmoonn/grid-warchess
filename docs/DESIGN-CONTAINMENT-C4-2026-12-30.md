@@ -224,3 +224,20 @@
   terrainBoost（ring）5 层内无平原、墙外是平原、四种难走地形都出现。
 - AI 模拟（新地图 3 种子）：普通 30 轮池子 33~58；池子星 33~38 全过；收割星 43~56；
   崎岖星 34~35；三星 44~69（40 上限全失败——池子上限待实机再调）。
+
+---
+
+## 十二、第四轮改动（2026-12-30 晚，作者口径）
+
+> 作者原话：「第 4 关就不应该有敌人，或者说敌人就是献祭池自己刷出来的，只应该有 A 席和中途可能出现的收割者所属的献祭池阵营。然后初始城市太靠地图边缘了，往右移动 2 格」
+
+- **只有 A 一席**：`seats: { count: 1, ai: [] }`；`deploy` 只剩 `A`；删掉 B 的开局 4 兵、4 个刷兵波次事件（`c04-wave-2..5`）和 `ai` 旋钮。
+  敌人 = 献祭池自己刷的「收割者」——它们占独立的收容物席位 `@reaper`（`REAPER_DEF.seat = {}` → `adoptContainmentSeat` 自动建席）。
+- **为了让 1 席关卡合法**（3 处核心小改）：
+  - `level.ts` `normalizeSeats`：`seats.count` 下限 2 → **1**（1~6）；
+  - `types.ts` `SeatCount` 加 `1`；`defaultSeats` 的夹子 `Math.max(2, …)` → `Math.max(1, …)`（否则 `levelSeats` 返回 A,B，lint 报 B 没兵）；
+  - `setup.ts` 困难「额外敌军」：没有敌方席位（`foeSeat` undefined）时，若兵种带收容物席位（`def.seat !== undefined`）→ 用 `firstSeat` 先放、结尾 `fireUnitSpawnedForNew` 把它收编到 `@reaper`。这样 1 席局「开局收割」（`extraEnemyUnits` 放一只收割者）也能生效。
+  - `ui/level-seats.ts` 席位编辑器按钮加「1 家」；`smoke-dom.ts` 断言 1~6；`chapter.test.ts`「非教程关敌人都是电脑」对 1 席关卡豁免；`setup-panel.ts` 1 席时文案「只有你这一席（没有敌人）」/「开始对局」。
+- **城右移 2 格**：`citiesA: [{ x: 2, y: 12 }]`（原来 0,12 贴左边缘）；开局 4 兵跟着往右（musketeer 4,12 / 5,12，halberdier 4,11，crossbow 5,11）。
+- **实测（1 席新图）**：普通局 30 轮 A 赢（池子 50~52 格，@reaper 三个收割者会刷出来）；三星局：开局收割放上（@reaper 席），A 不动 2 种子 1 胜 1 负（种子 5 收割者把 A 打爆 winner=@reaper）。
+- 验证：tsc 0；test:rules 2105/0（收容关卡 18/0）；smoke-dom 531/0；chapter 73/0；`npm run manual` 无 diff。

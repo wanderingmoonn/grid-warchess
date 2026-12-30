@@ -15861,7 +15861,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   assert.ok(doc.querySelector('[data-start-era]'), '要有开局时代的下拉');
   const chips = [...doc.querySelectorAll<HTMLElement>('[data-count-btn]')].map((el) => el.dataset.countBtn);
   // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
-  assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
+  // 2026-12-30：下限放到 1（C-4「血池」没有敌人，只有 A 一席）
+  assert.deepEqual(chips, ['1', '2', '3', '4', '5', '6'], `几家应该是 1~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   // 第 4 步：`hidden` 删了——「晚登场」开关不再有（改用事件里的 addSeat）
   assert.equal(doc.querySelector('[data-hidden-for="A"]'), null, '不再有「晚登场」开关');

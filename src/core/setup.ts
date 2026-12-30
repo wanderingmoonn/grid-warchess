@@ -1354,7 +1354,10 @@ export function createMatch(
       for (const c of activeChallenges) {
         for (const e of c.modifier?.extraEnemyUnits ?? []) {
           const def = state.unitTypes[e.type];
-          const owner = foeSeat;
+          /* 1 席关卡（没有敌方席位，C-4「血池」）：若这个兵种带收容物席位（`def.seat`
+           * 声明了 `@<type>`，如收割者 `@reaper`），照样能摆——它自己认领收容物席位，
+           * 不用“敌方席位”。`fireUnitSpawnedForNew` 结尾会把 owner 收编到那个席位。 */
+          const owner = foeSeat ?? (def?.seat !== undefined ? firstSeat : undefined);
           if (!def || !owner) {
             state.log.push({
               turn: 1,

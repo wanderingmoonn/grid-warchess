@@ -4,7 +4,7 @@
  * ── 场景 ────────────────────────────────────────────────────────
  * 玩家守城。地图**东侧**有一片**4×4 的献祭池**（`Z`，地形型收容物），离玩家城很远；
  * 带「崎岖难行」时池子**外面 5 层**全变成丘陵/森林/沼泽/浅流，像一圈厚墙把它围住。
- * 敌人（B 席，无城、电脑）从东北角来打城。
+ * **没有敌人**：全场只有 A 席；敌人就是献祭池自己刷出来的「收割者」（收容物席位 `@reaper`）。
  * 池子会自己「长」：一片连续池子连续 3 回合没杀到人 → 随机往外扩 1 格；连续 9 回合没杀到人
  * → 冒出一只「收割者」（飞行、攻 40 / 甲 8 / 血 190 / 射程 4 / 视野 11、走过的格子都变池子）。
  * 谁都有可能在池子上：踩上去又走出去不死，但**回合结束时还站在池上的地面单位**会吃
@@ -16,8 +16,8 @@
  *   · 困难星之一是「若干轮后池子范围不扩大到一定程度」。
  *
  * ── 地图（26×16）────────────────────────────────────────────────
- *   池子在东侧：**4×4**（x=19~22, y=5~8，**16 格**）；玩家城在西南 (0,12)；
- *   敌人从东北角来。池子周围平时是平原，带「崎岖难行」时池子外面 5 层全变难走地形
+ *   池子在东侧：**4×4**（x=19~22, y=5~8，**16 格**）；玩家城在西南 (2,12)（离左边缘 2 格）；
+ *   池子周围平时是平原，带「崎岖难行」时池子外面 5 层全变难走地形
  *   （`terrainBoost` 的 `ring`：到池心 (21,7) 的方环距离 2~6）。
  *
  * ── 胜负 ─────────────────────────────────────────────────────────
@@ -80,10 +80,10 @@ const ROWS = [
  * 守城用的 4 个兵摆在城边，不挡池子。
  */
 const PLAYER_OPEN = [
-  { type: 'musketeer', x: 2, y: 12 },
-  { type: 'musketeer', x: 3, y: 12 },
-  { type: 'halberdier', x: 2, y: 11 },
-  { type: 'crossbow', x: 3, y: 11 },
+  { type: 'musketeer', x: 4, y: 12 },
+  { type: 'musketeer', x: 5, y: 12 },
+  { type: 'halberdier', x: 4, y: 11 },
+  { type: 'crossbow', x: 5, y: 11 },
 ];
 
 /**
@@ -115,74 +115,21 @@ export const containment04Pool: LevelDef = {
     w: 26,
     h: 16,
     rows: ROWS,
-    citiesA: [{ x: 0, y: 12 }],
+    citiesA: [{ x: 2, y: 12 }],
     citiesB: [],
   },
-  /* 2 席：A 玩家（有城）、B 敌人（无城、电脑、从东北来） */
-  seats: { count: 2, ai: ['B'] },
+  /*
+   * 只有 A 一席（玩家）——**没有敌人**（2026-12-30 用户定）。
+   * 「敌人」就是献祭池自己刷出来的「收割者」：它们占独立的收容物席位 `@reaper`
+   * （`REAPER_DEF.seat = {}` → `adoptContainmentSeat` 建席），不在开局席位表里。
+   */
+  seats: { count: 1, ai: [] },
   /* 地形型收容物「献祭池」来自收容包；本关没有别的扩展要禁 */
   expansions: { require: ['containment'] },
   setup: { startEra: 4, firstSide: 'A' },
-  /*
-   * 敌人（B 席，无城）的 AI 旋钮（照 C-3 的经验）：不加的话无城席位的 AI 会「压到射程外就不动」；
-   * pressure 3 = 督战推进 + 朝目标推进分随回合加码；riskAversion 0.2 = 愿意用伤亡换推进。
-   */
-  ai: { riskAversion: 0.2, cohesion: 0, appetite: 3, pressure: 3 },
   deploy: {
     A: PLAYER_OPEN,
-    B: [
-      { type: 'militia', x: 23, y: 2 },
-      { type: 'militia', x: 24, y: 3 },
-      { type: 'archer', x: 22, y: 1 },
-      { type: 'knight', x: 23, y: 4 },
-    ],
   },
-  events: [
-    /* 第 6 轮补一小波（很稀：守城有压力，又不至于把池子的戏抢走） */
-    {
-      id: 'c04-wave-2',
-      when: { kind: 'turn', at: 6, clock: 'round' },
-      do: [{
-        kind: 'spawn', owner: 'B', units: [
-          { type: 'militia', x: 24, y: 1 }, { type: 'militia', x: 25, y: 2 },
-          { type: 'archer', x: 22, y: 3 },
-        ],
-      }],
-    },
-    /* 第 12 轮再补一波 */
-    {
-      id: 'c04-wave-3',
-      when: { kind: 'turn', at: 12, clock: 'round' },
-      do: [{
-        kind: 'spawn', owner: 'B', units: [
-          { type: 'knight', x: 24, y: 1 }, { type: 'militia', x: 23, y: 2 },
-          { type: 'archer', x: 25, y: 3 },
-        ],
-      }],
-    },
-    /* 第 18 轮再补一波 */
-    {
-      id: 'c04-wave-4',
-      when: { kind: 'turn', at: 18, clock: 'round' },
-      do: [{
-        kind: 'spawn', owner: 'B', units: [
-          { type: 'knight', x: 23, y: 2 }, { type: 'knight', x: 24, y: 3 },
-          { type: 'archer', x: 22, y: 1 },
-        ],
-      }],
-    },
-    /* 第 24 轮最后一波 */
-    {
-      id: 'c04-wave-5',
-      when: { kind: 'turn', at: 24, clock: 'round' },
-      do: [{
-        kind: 'spawn', owner: 'B', units: [
-          { type: 'knight', x: 24, y: 1 }, { type: 'militia', x: 23, y: 2 },
-          { type: 'archer', x: 25, y: 3 }, { type: 'militia', x: 16, y: 3 },
-        ],
-      }],
-    },
-  ],
   /*
    * 胜利只有一条：守到第 30 轮活着（`survive`，clock:round）。
    * 2026-12-30 用户：「献祭池就让玩家自己摸索其规律，若干回合后活着就行了」。

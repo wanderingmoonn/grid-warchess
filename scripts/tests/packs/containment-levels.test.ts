@@ -119,9 +119,10 @@ function run() {
     assert.ok((rough.modifier.terrainBoost ?? []).every((t) => t.ring), '围着血池的方环（ring），不是整张图');
   });
 
-  test('C-4「血池」：开局地图上有 4×4 献祭池、只有两席（没有第三家）、普通模式守到轮数才赢', () => {
+  test('C-4「血池」：开局地图上有 4×4 献祭池、只有 A 一席（没有敌人）、普通模式守到轮数才赢', () => {
     const lv = levelById('level:containment-04-pool');
-    const s = fresh({ level: lv, expansionIds: ['containment'] });
+    /* 用 createMatch 原样建局（fresh 会把城重新钉到角落，测不到真实城位） */
+    const s = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
     const W = lv.map.w;
     const poolIdx = s.tiles.map((t, i) => (t.terrain === 'sacrifice-pool' ? i : -1)).filter((i) => i >= 0);
     assert.equal(poolIdx.length, 16, '献祭池是 4×4 = 16 格');
@@ -131,10 +132,12 @@ function run() {
     assert.equal(Math.min(...ys), 5, '池子 y 从 5 开始');
     assert.equal(Math.max(...ys), 8, '池子 y 到 8 结束');
     assert.equal(s.units.some((u) => u.type === 'reaper'), false, '普通模式开局没有收割者');
-    /* 开局只有 A（玩家）和 B（敌人）—— 不能冒出 C 席 */
+    /* 只有 A 一席（没有敌人）：敌人是献祭池自己刷的收割者（@reaper 独立席位） */
     const owners = new Set(s.units.map((u) => u.owner));
-    assert.equal(owners.has('C'), false, '没有 C 席（第三家）');
-    assert.deepEqual([...owners].sort(), ['A', 'B'], '只有 A/B 两席');
+    assert.deepEqual([...owners].sort(), ['A'], '开局只有 A 一席（没有敌人、没有 C 席）');
+    assert.equal(s.seats.map((x) => x.id).join(','), 'A', '席位表只有 A');
+    assert.equal(s.cities.length, 1, '只有玩家一座城');
+    assert.equal(s.cities[0].x, 2, '城在 x=2（离左边缘 2 格，不是贴边）');
   });
 
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {

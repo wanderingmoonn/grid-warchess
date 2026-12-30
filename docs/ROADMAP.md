@@ -53,7 +53,7 @@
       │    · 下一步：实机验收无限空间（周期边界的射程/溅射/AI 已接全，103dc6a7）
       │  → 2026-12-27：收容扩展**关卡设计**开始（先 10~15 关，方案 → `docs/PLAN-CONTAINMENT-LEVELS-2026-12-27.md`）；第一只多收容物情景 = 改 C-2「蜡」（去掉 waxBelow/aiControl，改杀蜡像 + 法棍破锁血教学）；下一步从改 C-2 开工
       │  → 收容关卡 3 关全部定稿（2026-12-30）：C-1「撤离」、C-2「蜡」（2026-12-28 改完）、C-3「异次元入侵」（`level:containment-03-aircandy`，原甜味空气糖：糖+药瓶守 30 轮或打碑；困难三星含「直捣黄龙」；石碑守卫）
-      │  → C-4「血池」地形关已做（2026-12-30，`level:containment-04-pool`）：守 30 轮活着；困难三星 = 池子别长（新判据 `terrainMax`，看整局峰值 ≤ 40 格）/ 开局收割（`extraEnemyUnits`）/ 崎岖难行（`terrainBoost.ring` 围着血池往外 5 层全变丘陵/森林/沼泽/浅流）；地图 26×16、池子 4×4 在东侧（远离城）、只有 A/B 两席；数值待实机调；**下一步 = 讨论 C-5 世界规则关**（`PLAN-CONTAINMENT-LEVELS-2026-12-27.md` §五）
+      │  → C-4「血池」地形关已做（2026-12-30，`level:containment-04-pool`）：守 30 轮活着；困难三星 = 池子别长（新判据 `terrainMax`，看整局峰值 ≤ 40 格）/ 开局收割（`extraEnemyUnits`）/ 崎岖难行（`terrainBoost.ring` 围着血池往外 5 层全变丘陵/森林/沼泽/浅流）；地图 26×16、池子 4×4 在东侧（远离城）、**只有 A 一席（没有敌人：敌人=献祭池自己刷出来的收割者 @reaper）、城 (2,12)**；数值待实机调；**下一步 = 讨论 C-5 世界规则关**（`PLAN-CONTAINMENT-LEVELS-2026-12-27.md` §五）
       │  → docs/DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md · 进度表 → docs/PLAN-CONTAINMENT-R4-2026-12-21.md §一
       │  —— 冲突清点/深度裁决已清完（docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md）
       │

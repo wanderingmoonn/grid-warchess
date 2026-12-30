@@ -46,7 +46,8 @@ export type SeatState = 'active' | 'passive' | 'dormant';
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
-export type SeatCount = 2 | 3 | 4 | 5 | 6;
+/** 席位数量：1 = 只有 A 一方（C-4「血池」：没有敌人，敌人就是献祭池自己） */
+export type SeatCount = 1 | 2 | 3 | 4 | 5 | 6;
 /**
  * 一个**席位**：这一局里"一家"的全部资料。
  *
@@ -147,7 +148,8 @@ export interface SeatInit {
  */
 export function defaultSeats(s: { config: { playerCount?: number } }): Seat[] {
   const n = s.config.playerCount ?? 2;
-  const count = Math.max(2, Math.min(PLAYER_ORDER.length, Math.round(n)));
+  /* 1 席（只有 A 一家）是合法配置（C-4「血池」没有敌人）：别再夹到 2 */
+  const count = Math.max(1, Math.min(PLAYER_ORDER.length, Math.round(n)));
   return PLAYER_ORDER.slice(0, count).map((id, i) => ({
     id,
     controller: { kind: 'human', playerId: 'local' } as SeatController,

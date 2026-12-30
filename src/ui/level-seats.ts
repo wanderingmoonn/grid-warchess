@@ -203,7 +203,7 @@ export function openLevelSeats(opts: LevelSeatsOptions): void {
         : allied
           ? '队号相同的互为友军：不能互打、可以穿过对方的兵、按队判胜负。视野仍然各看各的。'
           : '不勾就是各自为战。勾上之后每家行尾会出现「第 N 队」。';
-    countEl.innerHTML = [2, 3, 4, 5, 6]
+    countEl.innerHTML = ([1, 2, 3, 4, 5, 6] as const)
       .map(
         (n) => `<button type="button" class="chip ${count === n ? 'active' : ''}" data-count-btn="${n}">${n} 家</button>`,
       )

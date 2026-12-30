@@ -1607,6 +1607,7 @@ export function openSetupPanel(
         )
         .join('');
       const levelAiText = config.level?.guide === 'basics' ? '你执红方，蓝方按教学流程行动'
+        : playerCount === 1 ? '只有你这一席（没有敌人）'
         : !aiSeats.length ? '所有席位由玩家轮流操作'
         : aiSeats.length === playerCount ? '由电脑操作所有席位'
         : `${aiSeats.map(p => seatLabel[p]).join('、')}由电脑操作，其余席位由玩家操作`;
@@ -1640,6 +1641,7 @@ export function openSetupPanel(
         : !aiOn ? '两人共用这台设备，轮流操作红蓝双方'
         : `你执${seatLabel[mySeat]}，${seatLabel[aiSeats[0]!]}由${levelName}电脑操作`;
       const battleAction = config.godMode ? '进入沙盒'
+        : playerCount === 1 ? '开始对局'
         : humans === 0 ? (playerCount === 2 ? '双 AI 观战' : `${playerCount} 方 AI 观战`)
         : playerCount > 2 ? (aiOn ? `${humans} 人 + ${aiSeats.length} 电脑` : `${humans} 人轮流开始`)
         : aiOn ? `开始${levelName}人机` : '双人轮流开始';
