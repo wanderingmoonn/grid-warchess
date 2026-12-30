@@ -138,6 +138,11 @@ function run() {
     assert.equal(s.seats.map((x) => x.id).join(','), 'A', '席位表只有 A');
     assert.equal(s.cities.length, 1, '只有玩家一座城');
     assert.equal(s.cities[0].x, 2, '城在 x=2（离左边缘 2 格，不是贴边）');
+    /* 2026-12-30 用户：非「崎岖难行」时初始地形不要全平原——零星点缀森林和沼泽 */
+    const cnt = (t: string) => s.tiles.filter((x) => x.terrain === t).length;
+    assert.ok(cnt('forest') > 0, '基线地图要有零星森林');
+    assert.ok(cnt('marsh') > 0, '基线地图要有零星沼泽');
+    assert.ok(cnt('plain') > 0, '大部分还是平原');
   });
 
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
@@ -191,16 +196,18 @@ test('新修饰 terrainBoost（ring）：围着血池往外 5 层全变成难走
   }
   assert.equal(ringBad, 0, '5 层里没有留下平原（全被难走地形盖住）');
   assert.ok(ringHard > 100, '5 层确实铺了很多难走地形');
-  /* 墙外（d > 6）还是平原（不动远处） */
-  let outsidePlain = 0, outsideBad = 0;
+  /* 墙外（d > 6）不动：和基线地图逐格一样（2026-12-30 起基线地图有零星的森林/沼泽点缀，
+   * 所以判据是「没被 terrainBoost 改过」而不是「只有平原」） */
+  let outsidePlain = 0, outsideChanged = 0;
   for (let i = 0; i < at.length; i++) {
     const d = dOf(i);
     if (d <= 6) continue;
     const t = at[i]!.terrain;
-    if (t === 'plain') outsidePlain++; else if (t !== 'city') outsideBad++;
+    if (t === 'plain') outsidePlain++;
+    if (t !== base.tiles[i]!.terrain) outsideChanged++;
   }
   assert.ok(outsidePlain > 0, '墙外还有平原');
-  assert.equal(outsideBad, 0, '墙外不动（不加难走地形）');
+  assert.equal(outsideChanged, 0, '墙外不动（和基线地图逐格一样）');
   /* 四种难走地形都在环里出现 */
   const cnt = (s: typeof base, t: string) => s.tiles.filter((x) => x.terrain === t).length;
   for (const t of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(cnt(boosted, t) > cnt(base, t), `环里变出了${t}`);

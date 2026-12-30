@@ -154,7 +154,7 @@
   要么**不加**，用 `avoidEvent` 去盯一条**由关卡事件自己触发**的事件（比如关卡在第 N 轮用 `terrain` 动作在池子周围画一圈「警戒线」，
   可「池子有没有长出去」依然要看地形——`when` 里只有 `turn / unitDied / enter / fired / challenge / cityEra / cityHp …`，**没有「地形是什么」的条件**）。
   → **想不用核心改动只能靠 `avoidEvent` + 关卡自己设计的事件**，但那等于「事实上的格数判据」绕不过去。
-- **建议**：加一个**很小的新判据 `terrainMax`**（`{ kind: 'terrainMax', terrain: 'sacrifice-pool', max: 30 }`），
+- **建议**：加一个**很小的新判据 `terrainMax`**（`{ kind: 'terrainMax', terrain: 'sacrifice-pool', max: N }`），
   在 `level-challenges.ts` 里加一个 kind、到 `evaluateChallenges` 里数一下 `state.tiles`（按图、只数地球）。
   好处：C-4 的整颗星就是它，而且以后「地形关」都能复用。
 
@@ -182,7 +182,7 @@
 - **地图**：20×14；献祭池是 x=9~11 × y=4~9 的竖带（18 格）+ (13,7) 一格 = **开局 19 格**；A 城西南 (0,12)，时代 4、4 兵（火枪兵×2/戟兵/弩手）；B 从东北来（4 兵 + 第 6/12/18/24 轮各补 3~4 兵）。
 - **胜利**：`survive` 30 轮（`C04_SURVIVE_ROUNDS = 30`），`onlyGoals`；没有别的胜利条件。
 - **困难三星**（作者定）：
-  1. **池子别长**（`c04-pool`）：新判据 `terrainMax` —— `{ kind: 'terrainMax', terrain: 'sacrifice-pool', max: 40 }`，看**整局历史峰值**（`levelState.historic.terrainPeak`，规则层每手记）不超过 40 格；超了立刻判失星。
+  1. **池子别长**（`c04-pool`）：新判据 `terrainMax` —— `{ kind: 'terrainMax', terrain: 'sacrifice-pool', max: 30 }`，看**整局历史峰值**（`levelState.historic.terrainPeak`，规则层每手记）不超过 30 格（2026-12-30 晚用户从 40 改成 30）；超了立刻判失星。
   2. **开局收割**（`c04-reaper`）：`modifier.extraEnemyUnits` 在池子 (10,6) 多放一只 `reaper`（带它的单兵 AI `sacrifice-pool-reaper`）。
   3. **崎岖难行**（`c04-rough`）：`modifier.terrainBoost: [{ from: 'plain', to: 'hill' }]` —— 开局把整张图的平原改成丘陵（「通往献祭池的路有更多丘陵」）。
 - **为它加的核心口子**（都在 `level-challenges.ts`，`terrainMax` 的峰值记录在 `rules.ts` 的 `applyActionRaw` 收尾）：
@@ -286,3 +286,16 @@
 - 没动：雕像「掠过」（规则书从来没锁过，保持显示）；不灭孽蜥四条抗性、世界规则四只能力（子条目里的能力）也补进锁表锁上。
 - 测试：`containment-manual.test.ts` 新增「献祭池通 C-4 才放出；异常场哪都看不到」；`smoke-dom.ts` 地形卡那条改成「没通 C-4 不显示 / 通 C-4 才显示 + 异常场永不显示」；资料卷那条改到「动作」页验（base 页以前靠被锁的 hovertip 过）。
 - 验证：tsc 0；lint:boards ✓；test:rules 2106/0；smoke-dom 531/0；containment-manual 16/0；`npm run manual` 产物已同步。
+
+---
+
+## 十五、第七轮改动（2026-12-30 晚，作者口径）
+
+> 作者原话：「"池子别长"改成不大于 30 格，非"崎岖难行"时的初始地形也不要全平原，可以零星点缀一些沼泽和森林。把设置的窗口宽度搞宽一些，和我的相关文案精简一起提交了。」
+
+- **池子别长上限 40 → 30**：`C04_POOL_MAX = 30`（`terrainMax` 判据与挑战 desc 自动跟着变「整局献祭池最高不超过 30 格」）。
+- **基线地图不再全平原**：`ROWS` 在池子 5 层环外零星点缀森林 / 沼泽（北侧、西侧、南侧开阔地：森林 13 格、沼泽 7 格，其余仍是平原 376 + 池 16 + 城 4）。不挡进池子的路、不压城和开局兵；环内（d 2..6）保持全平原，困难「崎岖难行」的 5 层墙仍成立。
+  - 测试 `containment-levels.test.ts` 改：① 基线图要有森林和沼泽；②「崎岖难行」那条「墙外不动」的判据从「只有平原」改成「和基线地图逐格一样」。
+- **设置弹窗加宽**：`.modal.modal-settings { width: min(640px, 100%) }`（原 `.modal-narrow` 440px 照旧给联机/剪贴板/规则书用）；`settingsHtml` 的弹窗类加 `modal-settings`。
+- 文案精简（用户改的，随本次一起提交）：`settings.ts` 删掉「战场标记」一行；`build-manual.ts` 三条词条说明精简（反应射击 / 建筑「移动力 0。」/ 装载），`npm run manual` 产物同步。
+- 验证：tsc 0；test:css ✓；test:contrast ✓；test:rules 2106/0；test:ui 全绿（smoke-dom 531/0）。
