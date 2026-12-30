@@ -255,7 +255,7 @@
 | 批次 | 范围 | 状态 |
 |---|---|---|
 | 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
-| 海军 / 空军 | 船、舰、飞机、航母等（待清点） | 未开始 |
+| 海军 / 空军 | 见 §六·四 清点（2026-12-30）：兵种群已基本能力化，剩飞行层 / 上舰白名单 / footprint | 清点完成、**未开工** |
 | 修真 | 真元/法术/丹药（部分已能力化，待查剩余） | 未开始 |
 | 黑暗动乱 | 待清点 | 未开始 |
 | 收容 | 已按能力化写完，查漏 | 未开始 |
@@ -338,6 +338,68 @@
 3. **`traits` 里的魔法属性先不加能力**（数值留在 `traits`，`magic-fields.ts` 已有统一读数）。
 4. **`hero` + `unlockCost` 合并成一条能力**（一条「英雄」、`valueLabel` 现算解锁金）。
 5. **`skills`（英雄天赋技能）不动**（它已是面板上的技能按钮，不是「机制」）。
+
+### 六·四、海军 / 空军清点（2026-12-30，**先看方案、未开工**）
+
+海军 `src/core/naval-packs.ts` **41 个兵**（38 船 + 3 建筑：`nv-dock` / `nv-shipyard` / `nv-naval-yard`；
+另有 1 个 `nv_oil_platform` 是经济建筑）；空军 `src/core/air-packs.ts` **18 个兵**（18 架飞机）。
+
+**先说结论：这一批和奇想不一样——大部分机制已经能力化了。**
+海军 11 条能力（岸轰 / 布雷 / 扫雷 / 反潜 / 潜航 / 对地 / 区域防空 / 海上补给 / 潜母 / 旗舰 / 远洋补给）
+和空军 6 条能力（制空 / 对地攻击 / 反舰 / 隐身 / 空中指挥 / 电子压制）**都在各自包的
+`Expansion.abilities` 里**，兵种表的 `abilities` 也基本挂齐了。**没迁的主要是三类**：
+① 全仓飞行层（`flight` + `layer`，52 个兵）；② 航母起降的「上舰白名单」；③ 包级规则
+（封锁 / 港口抢修 / 甲板整备 / 深水地形）——那是**规则**不是兵种机制，不算这条线的活。
+
+#### A. 兵种字段：**只剩飞行层**（`flight` + `layer: 'air'`）
+
+18 架飞机**全部**写 `...AIRFRAME = { layer: 'air', flight: true }`（`air-packs.ts:167`），
+**18 个兵一挂 `fly-over` 能力的都没有**；`fly-over`（名字「飞行」）在 `abilities.ts` 里
+早就写好（`hooks: { crossesWater: true, airLayer: true }`）。全仓 `flight: true` 52 个兵
+（奇想 14 + 海军空军 18 + 修真/时代军备/黑暗动乱/收容/未来…），`layer: 'air'` 56 个。
+这一步就是进度表的 **7·五**。**面很大**，单独一步做。
+
+#### B. 航母「上舰白名单」：`CARRIER_CAPABLE`（`air-packs.ts:510`）
+
+能上舰的飞机是一份**写死的 Set**：
+`af_naval_plane` / `af_jet` / `af_attack_jet` / `af_awacs` 四个。
+`AIRWING_OPS.canBoard` 只认这份名单（`air-packs.ts:564`）。
+**这是机制**（「这架飞机能不能停航母」），但现在既不是能力、也没有任何容量/条件参数。
+候选做法：给能上舰的兵挂一条 `carrier-capable`（或 `carrier-board`）能力，
+`canBoard` 改成 `hasAbility(plane, 'carrier-capable')`。**未拍板——等用户定**。
+
+#### C. 包级规则（不是兵种机制，本轮不动）
+
+| 机制 | 在哪 | 为什么不算兵种机制 |
+|---|---|---|
+| 封锁（敌船贴城，每城 −8 金 / 封顶 −24） | `naval-packs.ts` `modifyIncome` | 扩展开关的规则，不是某条船的属性 |
+| 港口抢修（贴自家城的水面单位 +4） | `naval-packs.ts` 共享函数 `portRepair` | 同上（任何水面单位都吃） |
+| 甲板整备（航母上的飞机每回合回一半血） | `naval-packs.ts` `deckUpkeep` → 空军 `onDeckTurnStart` | 同上（任何有甲板的船都吃） |
+| 深水地形 `deep`（`owner: 'naval'`） | `naval-packs.ts` `terrainDefs` | 地形定义已归扩展（R1 重构做完） |
+| 造船设施挂进工程兵的 `builds` | `attachShipyards` | 建造相关 → 用户另有重构计划 |
+| 钻井平台敌舰贴着就停产 | `platformYield`（`modifyYield`） | 扩展规则；**没有能力词条**——玩家在面板上只能看到「地形产金」 |
+
+#### D. 不是机制（不迁）
+
+- `burst`（连击：`nv_frigate` 1 艘，=2）/ `splash`（溅射：5 艘）——基础属性，用户 2026-12-29 定不迁。
+- `carry` 数值（货舱容量 / 机位 / 起飞半径）——能力参数，开关已由 `carry-hold`/`carry-deck` 管。
+- `buildCost` / `buildOn`（3 个造船设施 + 钻井平台）/ `incomeByTerrain`（钻井平台）——
+  数值参数，开关在 `placement` / `terrain-income` 能力里。
+- `footprint: 2`（2×2 大型单位：**舰队航母 / 航空母舰**两艘）——**是「大型单位」属性**，
+  和 `carry` 一样是数值参数还是该做成能力？**待用户定**。
+
+#### E. 已经对、不用动
+
+- 海军 11 条能力全在 `Expansion.abilities`：`nv-shore-bombard` 岸轰 / `nv-mine` 水雷 /
+  `nv-sweep` 扫雷 / `nv-asw` 反潜 / `nv-lay-mines` 布雷 / `nv-submerge` 潜航 /
+  `nv-surface-strike` 对地 / `nv-aa-cover` 区域防空 / `nv-fleet-repair` 海上补给 /
+  `nv-sub-tender` 潜母 / `nv-fleet-oiler` 远洋补给 / `nv-fleet-command` 旗舰。
+- 空军 6 条能力全在 `Expansion.abilities`：`af-superiority` 制空 / `af-ground-strike` 对地攻击 /
+  `af-anti-ship` 反舰 / `af-stealth` 隐身 / `af-command` 空中指挥 / `af-jam` 电子压制。
+- 41 艘船 38 艘挂 `naval-surface`（潜艇两条都挂），3 个造船设施挂 `camp`+`placement` —— 这一半已经对齐。
+
+**要用户拍板的**：① 飞行层（7·五）是否按原计划做；② 航母上舰白名单要不要做成能力；
+③ `footprint: 2` 是否能力化。
 
 ---
 
