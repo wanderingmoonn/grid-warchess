@@ -76,14 +76,18 @@ const ROWS = [
 ];
 
 /**
- * 玩家开局兵（本体兵，时代 4：火枪兵/戟兵/弩手）。
- * 守城用的 4 个兵摆在城边，不挡池子。
+ * 玩家开局兵（2026-12-30 用户定：初始时代 5、开局兵不低于时代 4、要有初始空军）：
+ *   · 陆军——坦克、重机枪组、突击队（时代 5）和装甲车（时代 4），摆在城边；
+ *   · 空军——强击机、活塞战斗机（时代 5，来自「空军」包），摆在城头上空。
+ * 都在玩家自己的城池附近（图西南角），不碰东边的血池。
  */
 const PLAYER_OPEN = [
-  { type: 'musketeer', x: 4, y: 12 },
-  { type: 'musketeer', x: 5, y: 12 },
-  { type: 'halberdier', x: 4, y: 11 },
-  { type: 'crossbow', x: 5, y: 11 },
+  { type: 'tank', x: 4, y: 12 },
+  { type: 'hmg', x: 5, y: 12 },
+  { type: 'commando', x: 4, y: 11 },
+  { type: 'armoredcar', x: 5, y: 11 },
+  { type: 'af_sturmovik', x: 3, y: 11 },
+  { type: 'af_fighter', x: 3, y: 13 },
 ];
 
 /**
@@ -124,9 +128,13 @@ export const containment04Pool: LevelDef = {
    * （`REAPER_DEF.seat = {}` → `adoptContainmentSeat` 建席），不在开局席位表里。
    */
   seats: { count: 1, ai: [] },
-  /* 地形型收容物「献祭池」来自收容包；本关没有别的扩展要禁 */
-  expansions: { require: ['containment'] },
-  setup: { startEra: 4, firstSide: 'A' },
+  /*
+   * 地形型收容物「献祭池」来自收容包；另外开「空军」（开局有空军）和「信息化」
+   * （2026-12-30 用户定：把空军和信息化扩展包也开了）。
+   */
+  expansions: { require: ['containment', 'air', 'pack-contemporary'] },
+  /* 初始时代 5（时代 5 = 机械化；第 6 时代「信息化」要靠「信息化」包才升得上去） */
+  setup: { startEra: 5, firstSide: 'A' },
   deploy: {
     A: PLAYER_OPEN,
   },

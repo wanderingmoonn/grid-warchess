@@ -241,3 +241,24 @@
 - **城右移 2 格**：`citiesA: [{ x: 2, y: 12 }]`（原来 0,12 贴左边缘）；开局 4 兵跟着往右（musketeer 4,12 / 5,12，halberdier 4,11，crossbow 5,11）。
 - **实测（1 席新图）**：普通局 30 轮 A 赢（池子 50~52 格，@reaper 三个收割者会刷出来）；三星局：开局收割放上（@reaper 席），A 不动 2 种子 1 胜 1 负（种子 5 收割者把 A 打爆 winner=@reaper）。
 - 验证：tsc 0；test:rules 2105/0（收容关卡 18/0）；smoke-dom 531/0；chapter 73/0；`npm run manual` 无 diff。
+
+---
+
+## 十三、第五轮改动（2026-12-30 晚，作者口径）
+
+> 作者原话：「把初始时代改成时代 5，然后把空军和信息化扩展包也开了，开局兵力不要低于时代 4，并且有初始空军兵力。」
+
+- **`setup.startEra` 4 → 5**（时代 5「机械化」；第 6 时代「信息化」要升时代才到，不会开局就送）。
+- **扩展包**：`expansions.require: ['containment', 'air', 'pack-contemporary']`
+  —— 收容 + 空军 + 信息化（`pack-contemporary`，即「信息化」包）。
+  注意：`resolveExpansionSelection` 的「开包 = 只开包本体」口径下，`air` 的子条目（制空/对地攻击等 7 条）不会自动带进来；
+  第六代喷气机/无人机靠兵种级 `requiresPack: 'pack-contemporary'` 门控（已经开了信息化，所以进本局兵种表）。
+- **开局 6 兵**（`PLAYER_OPEN`，全部挂在玩家城附近，不碰血池）：
+  陆军 4 —— 坦克 tank(4,12)、重机枪组 hmg(5,12)、突击队 commando(4,11)（时代 5）、装甲车 armoredcar(5,11)（时代 4）；
+  空军 2 —— 强击机 af_sturmovik(3,11)、活塞战斗机 af_fighter(3,13)（时代 5，来自「空军」包）。
+  全部 ≥ 时代 4；强击机 = 空中坦克歼击车（对地 +14）、活塞战斗机 = 制空主力。
+- **实测（建局检查）**：`config.expansionIds = ['pack-contemporary','air','containment']`，`startEra 5`，
+  units 6 个（above），`cities [(2,12)]`，普通模式无收割者、`c04-reaper` 开局放上 @reaper 席 (21,7)。
+- **AI 模拟（3 种子）**：普通 30 轮 A 赢（池子 35~41）；开局收割 3/3 全过；池子别长 2/3（种子 2 峰值 41 → 失星）；
+  崎岖难行 3/3 全过。数值（40 格上限等）仍待实机再调。
+- 验证：tsc 0；lint:boards ✓；test:rules 2105/0。
