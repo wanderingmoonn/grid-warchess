@@ -441,6 +441,16 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '全部增殖蜡像已被杀光，站点收容状态恢复稳定。',
     defeatLine: '别让受伤的守军落单，否则会被蜡像化变成新的蜡像。最后一只蜡像锁血，普通手段打不动它。',
   },
+  'level:containment-03-aircandy': {
+    levelId: 'level:containment-03-aircandy',
+    theme: 'containment',
+    code: 'Site-19 密电 · 容-3',
+    commander: 'O5-简报员',
+    quote: '城边有两样东西：一颗糖，一个瓶子。它们不是摆设——捡起来，用起来。奇想的兵正从东北方向压过来，靠普通兵硬扛扛不住。',
+    tip: '把糖和药瓶拿在手里，别让它们在地上放着。',
+    victoryLine: '守住了。站点收容状态恢复稳定。',
+    defeatLine: '收容物摆在你手边，不用它，就只能硬扛奇想兵。',
+  },
 };
 
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {
