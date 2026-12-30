@@ -118,6 +118,12 @@ export interface LevelChallengeModifier {
    * 实现上就是建局后自动跑一段「把所有带桥的格子改成 shallow」的地形事件。
    */
   bridgeToShallow?: boolean;
+  /**
+   * 困难词条「只认击杀」（2026-12-30，容-3 第 3 星用）：
+   * 这一局里**「守到第 N 轮」（survive）不算胜利**——只剩别的胜利条件（比如打掉某只兵/某建筑）。
+   * 由 `singleGoalWinner` 的 survive 分支读：激活时 survive 恒不成立。
+   */
+  forbidSurvive?: boolean;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -657,6 +663,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.productionOverheat) tags.push('造完涨价');
   if (m.bridgeToShallow) tags.push('桥变浅流');
   if (m.loseOnCityLost) tags.push('丢城即败');
+  if (m.forbidSurvive) tags.push('不能靠守赢');
   return tags;
 }
 
@@ -940,6 +947,7 @@ export function validateLevelChallenges(
         ...(m.productionOverheat === true ? { productionOverheat: true } : {}),
         ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
+        ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])

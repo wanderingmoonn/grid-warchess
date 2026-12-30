@@ -58,13 +58,21 @@ const ROWS = [
   '.....................', // 18
 ];
 
-/** 玩家开局兵（时代 4 / 本体兵） */
+/**
+ * 玩家开局兵（本体兵，**时代 ≥4**：步枪兵 4、重机枪组 5、突击队 5）。
+ * 2026-12-30 用户：初始时代改到 5，初始兵也不要用低于时代 4 的。
+ */
 const PLAYER_OPEN = [
-  { type: 'musketeer', x: 2, y: 15 },
-  { type: 'musketeer', x: 3, y: 15 },
-  { type: 'halberdier', x: 2, y: 13 },
-  { type: 'crossbow', x: 3, y: 13 },
+  { type: 'rifleman', x: 2, y: 15 },
+  { type: 'rifleman', x: 3, y: 15 },
+  { type: 'hmg', x: 2, y: 13 },
+  { type: 'commando', x: 3, y: 13 },
 ];
+
+/** 「传送石碑」：关卡自定义建筑（没有传送作用），蹲在陨石坑坑心。 */
+export const C03_PORTAL_STONE = 'portal-stone';
+/** 石碑摆的格子（坑心 (17,4)，坑底谷地中央） */
+export const C03_PORTAL_STONE_AT = { x: 17, y: 4 } as const;
 
 export const containment03AirCandy: LevelDef = {
   id: 'level:containment-03-aircandy',
@@ -93,7 +101,7 @@ export const containment03AirCandy: LevelDef = {
     require: ['containment', 'fantasy'],
     forbid: ['halving', 'dawn-time', 'normal', 'death-end'],
   },
-  setup: { startEra: 4, firstSide: 'A' },
+  setup: { startEra: 5, firstSide: 'A' },
   /*
    * 敌人（C 席，无城）的 AI 旋钮（2026-12-30 加）：不加的话无城席位的 AI 会「压到射程外就不动」
    * （实测 8 轮里 44 次全是 MOVE、0 次 ATTACK）；pressure 3 = 督战推进（无城席专属）+
@@ -116,10 +124,36 @@ export const containment03AirCandy: LevelDef = {
     'archmage', 'angel', 'assassin-master', 'slime-boss', 'slime-giant', 'night-necromancer',
     'holy-knight-lord', 'sword-saint', 'evil-dragon-king', 'dragon-egg', 'magic-dragon',
   ],
+  /*
+   * 关卡自定义建筑物「传送石碑」（2026-12-30 用户）：
+   *   · 没有传送作用——只是敌人刷怪点（陨石坑中心）里立的一块碑；
+   *   · 提前把它打掉 = 提前胜利（`goals` 里的 killTarget），困难第 3 星「提前清场」考的就是这个；
+   *   · 建筑（category: 'building'、move 0），不会动，也不会主动开火（atk 0 / range 0）；
+   *   · 站位在坑心 (17,4)。借 `tower` 的美术（本体兵种，不依赖扩展包）。
+   */
+  units: {
+    [C03_PORTAL_STONE]: {
+      id: C03_PORTAL_STONE,
+      name: '传送石碑',
+      short: '碑',
+      artId: 'tower',
+      category: 'building',
+      era: 5,
+      cost: 0,
+      summonedOnly: true,
+      move: 0,
+      atk: 0,
+      armor: 3,
+      maxHp: 60,
+      range: 0,
+      vision: 3,
+    },
+  },
   deploy: {
     A: PLAYER_OPEN,
     B: [],
     C: [
+      { type: C03_PORTAL_STONE, x: C03_PORTAL_STONE_AT.x, y: C03_PORTAL_STONE_AT.y },
       { type: 'curser', x: 18, y: 3 },
       { type: 'necromancer', x: 18, y: 4 },
       { type: 'gargoyle', x: 16, y: 3 },
@@ -207,17 +241,73 @@ export const containment03AirCandy: LevelDef = {
         ],
       }],
     },
+    /*
+     * ── 困难第 3 星专属：满 30 轮之后的无穷增援（2026-12-30 用户）──────────
+     * 只在这个挑战激活时刷：从第 30 轮起**每轮**从坑心周围涌出一大波奇想兵
+     * （`repeat: true` + `fired` 自引用 = 每轮各触发一次，见 main-ch2-03-duel 的模板）。
+     * 目的：30 轮后不可能靠"再守几轮"赢，只剩"打掉传送石碑"一条路。
+     */
+    {
+      id: 'c03-overflow',
+      repeat: true,
+      when: {
+        all: [
+          { kind: 'turn', at: 30, op: '>=', clock: 'round' },
+          { kind: 'challenge', id: 'c03-clear' },
+          {
+            not: {
+              all: [
+                { kind: 'fired', id: 'c03-overflow-seen' },
+                { kind: 'fired', id: 'c03-overflow', times: 1 },
+              ],
+            },
+          },
+        ],
+      },
+      do: [
+        {
+          kind: 'spawn', owner: 'C', units: [
+            { type: 'demon', x: 14, y: 1 }, { type: 'demon', x: 20, y: 1 },
+            { type: 'hydra', x: 13, y: 3 }, { type: 'hydra', x: 20, y: 6 },
+            { type: 'bone-dragon', x: 15, y: 2 }, { type: 'bone-dragon', x: 19, y: 7 },
+            { type: 'evil-dragon-king', x: 17, y: 1 },
+            { type: 'night-necromancer', x: 18, y: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'c03-overflow-seen',
+      when: {
+        all: [
+          { kind: 'turn', at: 30, op: '>=', clock: 'round' },
+          { kind: 'challenge', id: 'c03-clear' },
+        ],
+      },
+      do: [{ kind: 'log', text: '陨石坑里的传送石碑开始共鸣，敌人无穷无尽地涌出来。' }],
+    },
   ],
   /*
    * 两个目标，组间 or：
    *   1. 守到第 30 轮（`survive`，clock:round）
-   *   2. 把场上敌人全部清光（`killTarget` 不写兵种 = 清场）
-   * 想早点下班就杀光：这正是困难第 3 星「提前清场」要考的（30 轮之前杀光）。
+   *   2. 打掉「传送石碑」（`killTarget`，坑心那块碑）→ 提前胜利
+   * 2026-12-30 用户：清光敌人容易出差错，改成打掉石碑。
    */
   goals: [
     { kind: 'survive', seat: 'A', untilTurn: C03_SURVIVE_ROUNDS, clock: 'round', group: 1 },
-    { kind: 'killTarget', seat: 'A', group: 2 },
+    { kind: 'killTarget', seat: 'A', unitType: C03_PORTAL_STONE, label: '对方传送石碑', group: 2 },
   ],
+  /*
+   * 困难三星（2026-12-30 用户定第 3 星）：
+   *   ① 城防过半：守下时城血全程不掉一半；
+   *   ② 精兵少损：守下时阵亡 ≤6；
+   *   ③ 只能打碑：守到第 30 轮不算赢——必须打掉坑心的「传送石碑」；且满 30 轮后
+   *      会刷一大波敌人（不可能守赢），只剩"打碑"一条路。`modifier.extraEnemyUnits`
+   *      只是占位（combo 要求 check 非 clearWithModifier 不强制要 modifier），
+   *      真正的"30 轮后增兵"由事件 `c03-overflow` 读激活挑战来刷。
+   *      判据：maxRounds 29（第 29 轮及以前打掉碑）+ 禁止 `survive` 那条胜利
+   *      （见 `c03-clear` 的 check 与 `level-challenges` 的 forbidSurvive 字段）。
+   */
   challenges: [
     {
       id: 'c03-hold',
@@ -233,8 +323,9 @@ export const containment03AirCandy: LevelDef = {
     },
     {
       id: 'c03-clear',
-      title: '提前清场',
-      desc: '在 30 轮之前把场上敌人全部清光，提前结束',
+      title: '只能打碑',
+      desc: '守到第 30 轮不算赢：必须打掉陨石坑中心的「传送石碑」；满 30 轮后敌人会无穷增援',
+      modifier: { forbidSurvive: true },
       check: { kind: 'maxRounds', max: 29 },
     },
   ],
