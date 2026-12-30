@@ -897,3 +897,45 @@
 - 扩展工人：`src/core/cultivation/units.ts` 184-256（管事/执事/仆役/阵师三阶）、`armor-expansion.ts` 175、`space/station.ts` 1056（核心舱 buildsFree）
 - 测试：`scripts/test-rules.ts` 14402-14456（点数/合力叠加）、`scripts/smoke-dom.ts` 12606-12617、`scripts/tests/packs/cultivation.test.ts` 1629/5893、`scripts/tests/packs/space.test.ts` 197/532
 - 说明：`src/core/info.ts` 205-225（建造点数/施工能力/可建造）、`src/ui/campaign-briefing.ts` 73-76
+
+---
+
+## 十二·二、建筑系统方案讨论（2026-12-30 第二轮，用户提「借光环机制」，不改代码）
+
+> 用户原话的口径：**一个工人的建造能力包含几个数字**——
+> ① 建造能力（每回合多少点数）；② **每回合能立几个工地**（现在一律 1，以后可能改）；③ **建造光环半径**（现在一律 2，和能立起工地的范围一样）。
+> 在**自己回合末**，光环把**范围内工地的进度条**加上这个工人的建造能力。
+> 好处：工兵死了光环就没了、工地不再「人走力留」；行为变化：**光环范围内多个工地时工人效率翻倍**，用户接受。
+
+### 一、现有代码能借什么 / 要先改什么
+
+| 点 | 现状（代码位置） | 借光环之后 |
+|---|---|---|
+| 到账时机 | `advanceConstruction(s, nextPlayer)` 在 `doEndTurn` 里**交给下一家之后**、对自己回合开始时算（`rules.ts` 11945）；它只读 `u.buildRate`（`rules.ts` 7333-7355） | 改成**自己回合末**：`doEndTurn` 里的 `onTurnEnd` 能力钩子（`ability-hooks.ts` 1413；`rules.ts` 11888-11920 那段：先取快照、**只跑 `prevPlayer` 的活单位**、`c.self` 是工人、`c.state` 是本周期的 s，`TurnEndCtx` 有 `state/board/self/owner/api`）。顺序在 `e.hooks.onTurnEnd`（扩展层）**之后**、`sweepDead` 之前。**结论：光环到账挂在能力 `onTurnEnd` 钩子上最省事**（不用碰 `advanceConstruction` 的调用点之外的东西）；`advanceConstruction` 要么删掉新的 buildRate 路径、要么只留旧档兼容 |
+| 「光环」怎么表达 | AuraSpec 是**给单位加减属性/对敌削弱**的（`allyAtk/allyArmor/foeMovePct/...` + `radius`），由 `auras.ts` 合并；`aura` 字段不是「给工地上进度」这种事 | **不要硬塞进 AuraSpec**。用「**能力带钩子**」表达：新建能力 `ability: 'build-power'`（或 `'builder'`），`hooks: { buildPower: { power: N, sitesPerTurn: 1, radius: 2 } }`（数字写在钩子里 → 以后工人各不相同；`builds` 白名单继续留字段当「能盖什么」） |
+| 能力三处清单 | `FlagName`（rules.ts 621）、`hasFlag`（ability-registry 178）、`grantsFlags`（statuses 412）——**布尔标志要三处补**；数值参数用 `stagedFor`/`hooksFor` 读则不用 | 要不要走「三处清单」看形态：如果只是 `abilityById(id).hooks.buildPower`（读数值），不用加布尔标志；如果要 `hasFlag(def,'builder')` 则要补 |
+| 到账时**找哪些工地** | 现在只算自己那一座（`advanceConstruction` 按 owner 遍历所有 `underConstruction` 单位，按各自 `buildRate`） | **按半径找**：`c.state.units.filter(u => u.owner===c.self.owner && underConstruction(u) && 同图 && 覆盖格到工人的曼哈顿距离 <= radius)`；**所有工地都加** `power`（多个工地 = 多个都涨，用户已接受） |
+| 半径与能建的范围 | `CONFIG.buildRange = 2`（`config.ts` 53）；`buildOutOfRange`（`rules.ts` 9781）算距离；钻井平台 `def.buildRange = 6`、核心舱 `-1`（全图） | 光环半径**先一律 2**；和 `buildRange` 的关系：**「能立在哪」用 `buildRange`，「光环覆盖到哪」用光环半径**（两者都=2 时等价；以后可分开，比如钻井平台能立 6 格远但光环只照 2 格——见问题 4） |
+| 每回合能立几个工地 | `doBuild` 不数为某工人立了几座；`buildsFree`（核心舱）不占回合可连造 | 新字段/新钩子数字：`sitesPerTurn`（现在 1）。`doBuild` 里如果**该工人本回合已立的工地数 ≥ sitesPerTurn** 就不能再立（但可能还能续建？见问题 5）；记录放哪：`u.custom['builder:builtTurn']` 记 `{turn, count}` 或 `u.custom.builtTurnCount`（按 `s.turn` 或 `seatTurn`，参考 `skyStepTurn`） |
+| 面板/说明 | `info.ts` 219「施工能力 N：每回合投入工地的建造点数。」；`panel.ts` 741-746「施工中 X/Y · 每回合 +N，还要 M 回合」 | 改成光环口径：能力 `summary` 出「建造光环：2 格内的工地每回合 +N 点（每回合可立 M 座）」；工地状态行要算「**此刻范围内**的施工光环之和」而不是存的 rate |
+
+### 二、要用户拍板的细节（问题清单）
+
+1. **「每回合能立几个工地」的含义**：是「每回合最多能**新建**几个工地」（续建不占 quota），还是「每回合能**动手**几次（新建+续建都算）」？现在续建本来就占整回合（`doBuild` 里 `builder.acted=true`），一个工人一回合只能动一次——所以 `sitesPerTurn` 现在=1 时就是「一回合只能动手一次」；以后 >1 才需要「一次 BUILD 之后还能再来一次」的连造逻辑（参考 `buildsFree`）。**建议**：`sitesPerTurn` = 每回合最多新建/动手次数，`buildsFree`（核心舱）保留为特例（不耗行动、不计数）。
+2. **续建还保不保留 `buildRate`**：光环方案下工伤是**每回合实算**（看谁的光环罩着），那 `buildRate` 这个字段还有必要吗？建议：**删 `buildRate`**（不再存「每回合到账」），`buildNeed/buildDone` 保留（进度条还得有分母）；`advanceConstruction` 里旧字段兜底（老存档 `buildRate` 有值 → 按旧法加）。
+3. **「续建」动作还要不要**：光环自动给进度之后，玩家还要不要手动「再派一个工人去同一座工地「续建」」？如果不要——`doBuild` 的 `site` 分支删掉、工人只负责立工地，进度全靠光环（这样「两个工人同回合叠加」的测试要改成「两个光环」）；如果要——续建就是「让另一个工人也来」（他站到范围内就行），不需要 BUILD 动作。**我倾向删掉自动 BUILD 续建分支**（光环已经是「谁站得近谁出力」），但**保留**「行动：动工」。
+4. **光环半径和 `buildRange`**：现在都=2；钻井平台 `buildRange: 6`（能立 6 格外）、核心舱 `buildRange: -1`（全图）——光环半径也按 `buildRange` 走吗？（如果按 `buildRange` 走，钻井平台工人能隔 6 格立，但光环只照 2 格 → 立完第一回合之后进度不涨？）建议：**光环半径独立字段**，现在一律 2；`-1`（核心舱）视为全图；
+5. **建筑被打死 / 工地被杀**：光环方案下工兵死了光环消失、下一回合工地就不涨了（自然解决 #2）；如果工兵和工地都死光，工地就停在原进度——要不要「无光环工地自动废掉/消失」？建议：**停摆不消失**，等另一个工人来罩。
+6. **面板上的进度文案**：「施工中 X/Y · 每回合 +N（来自光环）」；`buildProgress` 的 `rate` 从「工地存的 buildRate」改成「此刻范围内光圈之和」——如果半径内没工人，rate=0、「还要 ∞ 回合」还是怎么写？
+7. **能力化形态**：新能力叫什么、放核心还是扩展（`build-power`「建造光环」？或者一个工人一条 `builder` 能力，把 `builds` 白名单也并进去——顺带把 `builds` 能力化）；`buildPower`/`builds` 字段还留不留（数值参数 vs 改钩子数字）。
+8. **AI**：`ai.ts` / `ai-v3.ts` 里建造评分用 `buildPower`、`buildCost`、`buildRange` 的很多处（见 §十二 C）；光环方案下 AI 要**知道**「现在光环盖着几座工地、派这个工人过去能涨几座」——这波要不要一起改（建议先只改规则，AI 沿用现有估值，等规则稳了再动 AI）。
+9. **旧存档兼容**：`buildDone/buildNeed` 在、`buildRate` 可能还在；`buildLeft` 旧路径还要不要（见 §十二 A#6）；`save-migrate` 要不要迁。
+10. **工人被「光环」覆盖的其他工地**：同一工人同时给多个工地加进度（用户已接受）；**同一个工地被两个工人覆盖 → 两份都加**（`rate = 工A + 工B`），这就是「合力」自然成立。
+
+### 三、改动面（预估，本轮不动）
+
+- 新能力 + 钩子（`ability-hooks.ts` 加 `buildPower` 数值钩子；`AbilityDef` 能力定义；若走 `hasFlag` 就补三处清单）
+- `rules.ts`：`advanceConstruction` 改成「每个工人回合末按半径扫工地加进度」/ 或新增 `applyBuildAuras` 在 `onTurnEnd` 之后跑；`doBuild` 去掉 `buildRate` 写入、加 `sitesPerTurn` 计数、去掉/保留续建分支；`buildProgress` 现算半径内光环之和
+- `types.ts`：`buildRate` 字段注释改/删；新增 `sitesPerTurn`/`buildAuraRadius`（如果放字段）
+- `panel.ts` 进度行文案；`info.ts` 施工能力/光环说明；`tutorial.ts` 第三课（奴隶 8 点/箭塔 16 点两回合，光环口径下一样成立）
+- 测试：`test-rules.ts` 14402-14456（两个工兵同回合叠加）改成「光环口径」；others 见 §十二 C
