@@ -37,7 +37,7 @@
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
 | **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **9. 黑暗动乱** | 同上 | 同第 5 步 | 未完成 |
+| **9. 黑暗动乱** | 见 §六·七 清点（2026-12-30）：27 兵、**41 条能力已在**（影/血/骨/蝗/仆从/傀儡/裔系/帝碑/衰败 全在 `Expansion.abilities`）；**剩「身份」类按 id 硬判**（仙帝/裔系/不能吞噬/沉眠地，候选做成能力）+ 仆从vs怪异无词条；`flight` 9 个跟着 §九；**发现 `isWard` 的 `heir-` 前缀永远不成立** | 同第 5 步 | 清点完成、**未开工** |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
 | **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | 未完成 |
@@ -257,7 +257,7 @@
 | 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
 | 海军 / 空军 | 见 §六·四 清点（2026-12-30）：已完成——能力已基本能力化，上舰白名单改能力（carrier-capable / carrier-receiver）；飞行层挪到 §九（收容包之后）；footprint 是属性不迁 | ✅ 完成（2026-12-30） |
 | 修真 | 见 §六·六 清点（2026-12-30）：身份/流派/灵矿/produceNear 已能力化（+8 条能力）；体修误挂已修 | ✅ 完成（2026-12-30） |
-| 黑暗动乱 | 待清点 | 未开始 |
+| 黑暗动乱 | 见 §六·七 清点（2026-12-30）：41 条能力已在；身份类（仙帝/裔系/不能吞噬/沉眠地）候选 + `isWard` 前缀 bug | 清点完成、**未开工** |
 | 收容 | 已按能力化写完，查漏 | 未开始 |
 
 ### 六·一、奇想清点（2026-12-30，**先看方案、未开工**）
@@ -479,6 +479,72 @@
 
 老存档：`refreshStockUnitRules` 按旧名单补 `cultivator` + 流派能力、按 `artifact`/`produceNear` 旧字段补 3 条能力。
 规则书：250 条能力（+8）。验证：tsc 0、test:rules 2093/0、test:ui 530/0。
+
+### 六·七、黑暗动乱清点（2026-12-30，**先看方案、未开工**）
+
+黑暗动乱只有一个大文件 `src/core/dark-turmoil-packs.ts`（8648 行），**27 个兵 + 41 条能力**，
+能力全部在 `DARK_TURMOIL.abilities`（`Expansion.abilities`）里、兵种表 `abilities` 也挂齐了。
+
+**先说结论：这一包是「本来就能力化」的样板**——连暗蚀/暗影这种数值都走 `traits` 而不是字段；
+**没做成能力的地方主要是「身份」**：谁是仙帝、谁是裔系、什么不能吞、什么算仆从、谁该被护着，
+全靠**写死的兵种 id 判断**。**真正一个能力都没有的只有 1 个兵**：沉眠地 `slumber-site`
+（只有「挨打的建筑」属性，没有词条）。
+
+#### A. 已经做成能力的（41 条，对照 `Expansion.abilities`）
+
+| 系列 | 能力（id = 名字） |
+|---|---|
+| 影系 | `shadow-possess` 暗影侵蚀 · `shadow-spawn` 化影 |
+| 血系 | `blood-clot` 化血 · `blood-siphon` 汲取 · `blood-infect` 侵染 · `blood-grow` 增生 |
+| 骨系 | `bone-seek-body` 寻躯 · `bone-revive` 复苏 · `bone-airborne` 腾空 · `bone-assemble` 拼装 · `bone-transmute` 点化 · `bone-dissolve` 解离 |
+| 蝗/茧/诡异 | `locust-breed` 繁殖 · `locust-cocoon` 结茧 · `cocoon-ascend` 升华 · `shadow-breath` 暗影呼吸 · `unnamable-formless` 无形 |
+| 仆从 | `break-lineage` 断传承 · `dull-wit` 痴愚 · `leave-food` 留食 · `shadow-drive` 暗影驱动 |
+| 傀儡/勾魂/血医 | `wreck-revive` 重启 · `weaken-cry` 衰鸣 · `puppet-craft` 傀儡制造 · `shadow-stalk` 暗影潜行 · `soul-hook` 勾魂 · `blood-aura` 增生光环 |
+| 裔系 | `heir-withdraw` 避城 · `scorn-city` 不据城 · `kindred-convert` 归附 · `heir-summon-descendant` 传裔 · `heir-summon-offspring` 衍嗣 |
+| 帝/碑/罐 | `transcend` 超脱 · `knowledge-pollution` 知识污染 · `dark-source` 黑暗之源 · `lineage-well` 衍脉 · `swift-aging` 加速衰老 · `emperor-cycle` 出山 |
+| 衰败 | `decay-3` / `decay-4` / `decay-5`（工厂生成，5 个炮灰按血量分档；规则书合并成一条「衰败」） |
+
+**这批 41 条里没有共享核心能力、没有 `fly-over`**（飞行层 7·五 见 §九），
+但 **`flight: true` + `layer: 'air'` 有 9 个兵**（仙帝 / 暗影 / 影主 / 黑蝗 / 诡异 / 暗影卫 /
+勾魂使 / 子嗣 / 红尘仙），跟着 §九 一起做。
+
+#### B. 还在按兵种 id 硬判的（**真正的候选**）
+
+| # | 机制 | 现在怎么写 | 谁在用 | 候选能力 |
+|---|---|---|---|---|
+| 1 | **尸骸仙帝身份** | `isEmperor(u) = u.type === EMPEROR` + 9 处 `u.type === EMPEROR` 硬判 | 出山/回巢、白骨遗言、面板「正在沉眠地休整」 | `corpse-emperor`「尸骸仙帝」——一条身份能力 |
+| 2 | **裔系** | `isWard(u) = u.type === EMPEROR \|\| u.type.startsWith('heir-')` | 血医的「护的人」（仙帝 + 裔系） | 可拆成 `ward`「守护对象」或沿用「裔系」能力 |
+| 3 | **不能吞噬** | `isDevourBanned = FUNERARY_URN \| IMPERIAL_STELE \| SLUMBER` | 吞噬技能（弃置/禁止目标） | `not-devourable` 之类（或「来历」身份） |
+| 4 | **沉眠地** | `s.type !== SLUMBER`（5 处：出山/衰老判「在不在沉眠地附近」） | 加速衰老、出山判据 | 是否要 `slumber-site` 能力（建筑身份） |
+| 5 | **仆从 / 怪异**（听不听指挥） | `aiAutonomy` 数值 + `aiProfile`，按兵种数据；**没有能力词条** | 规则书手写「怪异 / 仆从」两类 | 和第 1 条是同一个问题：能不能挂一条「怪异 / 仆从」能力来表达 |
+| 6 | **血核 / 血肉 / 蚀影 等按 id 找** | `u.type === FLESH`（AI 里 4 处）、`u.type === BLOOD_CORE`（1 处）、`u.type === SHADE`（1 处） | 血系 AI 的配对判断 | 这些是「AI 配对」，不是兵种机制；倾向**不做** |
+
+#### C. 数值在 `traits`、不是字段（本来就对，不用迁）
+
+- 暗蚀 `traits['dark-turmoil:erosion']` + `DARK_TURMOIL.hooks.extraTrueDamage`（外挂式真伤，非能力）——**2026-12-14 已从能力改成扩展钩子**，别改回去。
+- 暗影 `traits['dark-turmoil:shadow']`（`shadowRadiusOf` 三态：`undefined` 不投 / `0` 只投脚下 / `n` 半径 n）。
+- 寿元 `AGING` 表（仙帝 200/140、红尘仙 160/120）——`SWIFT_AGING` 能力里 `AGING[self.type]` 取。
+- `DECAY_OF`（蚀影 3 / 暗影 4 / 淤血 4 / 骸骨 4 / 血肉 5）——`decayAbility(n)` 工厂生成。
+
+#### D. 不是兵种机制的（这轮不动）
+
+- 包级规则：`DARK_TURMOIL.hooks` 里的 `onTurnStart`（衰老 / 读碑清算 / 勾魂）`onMatchStart`（铺暗影）、`onTurnEnd`（重铺暗影 / 凝结）、`onUnitKilled`（超脱召回）。
+- 技能：`soul-devour` 吞噬、`shadow-step` 暗影跳跃（`skills` 用户 2026-12-29 定不动）。
+- `AI`（`unitAi` 21 个 profile）、`manualNotes`、`manualDiagram`。
+- `summonedOnly`、`aiAutonomy`、`aiProfile`（兵种数据字段，和 H 之前一样不算机制）。
+
+#### E. 要用户拍板的
+
+① **身份类**（尸骸仙帝 / 裔系 / 不能吞噬 / 沉眠地）：做不做成能力？
+**我倾向做**（和修真「修炼者」「法器」同一套路：给兵挂能力、判定改 `hasAbility`）；
+② **仆从 vs 怪异**（听不听指挥）——`aiAutonomy` 是数值、规则书手写分类，要不要给个能力词条；
+③ **血系 AI 的按 id 配对**（影主→血核、血肉→蚀影）——我倾向**不做**（那是 AI 逻辑不是兵种机制）；
+④ 那 **9 个带 `flight`/`layer: 'air'` 的兵**跟着 §九 飞行层一起做，这里不动。
+
+**顺带发现**：`isWard` 写的是 `u.type.startsWith('heir-')`，但裔系 3 个兵的 id 是 `kindred` / `descendant` / `offspring`
+（**都不是 `heir-` 开头**）——所以 `isWard` 的第二个条件**永远不成立**，血医只护仙帝、不护裔系。
+这大概率是 bug（裔系改名后忘了改判断），要修的话建议顺势和能力化一起改（按能力判，不靠前缀）。
+（这次只清点，没改代码。）
 
 ---
 

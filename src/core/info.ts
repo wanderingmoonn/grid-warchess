@@ -7,7 +7,6 @@
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
-import { isNaval } from './naval.ts';
 import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
 import { hasFlag } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
@@ -138,13 +137,6 @@ export function describeUnit(
     if (description) lines.push(description);
   }
 
-  if (isNaval(def)) {
-    lines.push('水军：仅在水上行动，只能由临水城市出产；可与岸上单位互攻。');
-  }
-  // ── 移动层与飞行（原版机制，不是某个兵种包的特权） ────────────────────
-  if (def.layer === 'underwater') {
-    lines.push('水下层：可从舰船下方穿行或停留，与水面、空中单位互不占格。');
-  }
   if (def.layer === 'air' || def.flight === true) {
     lines.push(
       '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');

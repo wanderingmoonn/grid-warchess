@@ -404,7 +404,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'naval-surface',
     name: '水面单位',
-    summary: '只能在水面、浅滩、深水与桥面上行动；只能由临水的城市出产；可与岸上单位互攻。',
+    summary: '只能在水上行动。',
     group: 'move',
     hooks: { navalSurface: true },
   },
