@@ -52,7 +52,7 @@ export const mainCh5Whistle: LevelDef = {
     command_tower: {
       id: 'command_tower', artId: 'fortress', name: '号令塔', short: '令',
       category: 'building', era: 5, cost: 0, summonedOnly: true,
-      move: 0, atk: 28, armor: 10, maxHp: 100, range: 4, vision: 6, autoAttack: true,
+      move: 0, atk: 28, armor: 10, maxHp: 100, range: 4, vision: 6, abilities: ['reaction-shot'],
     },
     ambulance: {
       id: 'ambulance', artId: 'foreman', name: '救护队', short: '救',

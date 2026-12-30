@@ -34,7 +34,11 @@ export const AIR_CANDY_SKY_STEP_SKILL: SkillDef = {
   multiCast: true,
 };
 
+/** 被击落的状态键（与修真/核心同一字符串：设计上核心认它把单位按在地上） */
+const GROUNDED_STATUS = 'grounded';
+
 function canSkyStep(s: import('../../types.ts').GameState, u: import('../../types.ts').Unit, api: AbilityApi): string | null {
+  if ((u.status?.[GROUNDED_STATUS] ?? 0) > 0) return '被击落，暂时飞不起来';
   if (api.movePower(s, u) <= 0) return '剩余移动力不足';
   if ((u.custom?.skyStepTurn as number) === s.turn) return '踏空每回合只能一次';
   return null;

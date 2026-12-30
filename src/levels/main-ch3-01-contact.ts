@@ -207,7 +207,7 @@ export const mainCh3FirstContact: LevelDef = {
      *     在 deploy 里摆了 3 个 `type: 'bridge'`。
      *   · 结果：那 3 个桥单位站在 `source: 'map'` 的桥面上，
      *     `bridgeSupportedBy(tile, unit)` 只认 `source: 'unit'` → 返回 **false**
-     *     → `blockedAnchor` 里 `d.bridges` 那条判成"这一格被桥挡着，谁都不能停"
+     *     → `blockedAnchor` 里"桥不是占位者"那条判反了，判成"这一格被桥挡着，谁都不能停"
      *     → **桥面上多了三个"隐形墙"，连强制移动都上不去。**
      *
      * 所以修法是**把桥单位删掉**：地图画了 `=`，桥就在那儿，不需要任何单位。

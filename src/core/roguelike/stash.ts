@@ -1,4 +1,5 @@
 import { syncDiscoveredItems, type RogueProfile, type RunEnding } from './profile.ts';
+import { hasFlag } from '../ability-registry.ts';
 import type { StageResult } from './runner.ts';
 import { newRun, type RosterUnit } from './run-state.ts';
 import { cityCapacity, ensureRosterIdentity, healRoster, validUnitType } from './roster.ts';
@@ -104,7 +105,7 @@ export function sellStashItem(p: RogueProfile, index: number, source: 'stash' | 
 
 export function buyRecruit(p: RogueProfile, type: string): RogueProfile {
   const def = validUnitType(type) ? resolveUnitDef(type) : undefined;
-  if (!def || def.hero || !isUnitEnabledInProfile(type, p.expansions) || !p.unlockedUnits.includes(type) || p.gold < def.cost) return p;
+  if (!def || hasFlag(def, 'hero') || !isUnitEnabledInProfile(type, p.expansions) || !p.unlockedUnits.includes(type) || p.gold < def.cost) return p;
   const unit = createBarracksUnit(type, p.nextSerial);
   return { ...p, gold: p.gold - def.cost, barracks: [...p.barracks, unit], nextSerial: p.nextSerial + 1 };
 }

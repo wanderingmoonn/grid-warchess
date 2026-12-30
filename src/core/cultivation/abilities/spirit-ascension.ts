@@ -2,12 +2,13 @@ import { boardIdOf } from '../../board.ts';
 import type { AbilityDef } from '../../abilities.ts';
 import {
   isCultivatorUnit,
-  isSoulMasterType,
+  isSoulMasterTyped,
   isSpirit,
   SPIRIT_ASCENSION_RANK,
   UNIT_IDS,
 } from '../identity.ts';
 import { getRank, isDoomed, REALMS } from '../progression.ts';
+import { SOUL_CULTIVATOR_ABILITY_ID } from './identity-abilities.ts';
 
 /** 化灵时保留原境界生命加成的比例 */
 export const SPIRIT_HP_BONUS_KEEP = 0.3;
@@ -51,9 +52,9 @@ export const SPIRIT_ASCENSION: AbilityDef = {
        *
        * 这两处**不是**另写一套加成，只是不走那条削弱分支——真正的"战斗力
        * 不下降"在 `stats.ts` 的 `isWeakenedSpirit` 里，那里查的是同一张
-       * `SOUL_MASTER_IDS`。三处必须保持同一个判据，所以都走 `isSoulMasterType`。
+       * 魂修能力 `soul-cultivator`。三处必须保持同一个判据（查能力）。
        */
-      const soulMaster = isSoulMasterType(originType);
+      const soulMaster = isSoulMasterTyped(state.unitTypes[originType]);
 
       // 暂存与过滤
       const savedExtraSkills = victim.extraSkills ?? [];
@@ -89,7 +90,9 @@ export const SPIRIT_ASCENSION: AbilityDef = {
       victim.freeShotNextAttack = undefined;
       delete victim.countersLeft;
       victim.extraSkills = soulMaster ? savedExtraSkills : soulBound;
-      victim.extraAbilities = otherAbilities;
+      victim.extraAbilities = soulMaster
+        ? [...otherAbilities, SOUL_CULTIVATOR_ABILITY_ID]
+        : otherAbilities;
 
       state.units.push(victim);
       api.pushLog(state, victim.owner,

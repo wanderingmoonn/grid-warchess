@@ -21,7 +21,7 @@ import {
   TRIALS,
   packsForUnit,
   growthOf,
-  CULTIVATORS,
+  isCultivatorUnit,
   eventById,
   pickEnemyTypes,
   relicById,
@@ -29,6 +29,8 @@ import {
   unitName,
 } from './data.ts';
 import type { DecisionOption, LayerTheme, WorldId } from './data.ts';
+import { numUnitStat } from '../core/unit-stats.ts';
+import { hasFlag } from '../core/ability-registry.ts';
 import { CORE_PACK, PACK_PLANS, isUtilityUnit, layerPools, mergeBattlePacks, normalizeExtraPacks, storyPacksFor } from './packs.ts';
 import { expForRank } from '../core/cultivation/progression.ts';
 import { expansionById } from '../core/expansions.ts';
@@ -96,13 +98,13 @@ export function unitDefOf(type: string): import('../core/types.ts').UnitTypeDef 
  *   · `valueOf` 把解锁费算进它的"自身费用"，敌人编成与商店标价都用这个数，
  *     否则 470 造价的英雄会以 470 的价格买到一个价值 690 的单位。
  */
-const isHero = (id: string): boolean => CATALOG[id]?.hero === true;
+const isHero = (id: string): boolean => hasFlag(CATALOG[id], 'hero');
 /** 给界面层用：这一件货是不是英雄（买了会占掉唯一的英雄名额） */
 export const isHeroUnit = (id: string): boolean => isHero(id);
-const heroUnlockOf = (id: string): number => (CATALOG[id]?.hero ? (CATALOG[id]?.unlockCost ?? 0) : 0);
+const heroUnlockOf = (id: string): number => (hasFlag(CATALOG[id], 'hero') ? numUnitStat(CATALOG[id], 'unlockCost') : 0);
 /** 一个兵的"自身费用"：造价 +（英雄的）解锁费 */
 const valueOf = (id: string): number => costOf(id) + heroUnlockOf(id);
-const isAirUnit = (id: string): boolean => CATALOG[id]?.layer === 'air' || CATALOG[id]?.flight === true;
+const isAirUnit = (id: string): boolean => CATALOG[id]?.layer === 'air' || (CATALOG[id]?.abilities ?? []).includes('fly-over');
 const armyHasHero = (army: ArmyEntry[]): boolean => army.some((a) => isHero(a.type));
 
 /**
@@ -1278,7 +1280,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
       ? node.trial.seniorType && node.trial.enemy.includes(node.trial.seniorType)
         ? node.trial.seniorType
         : [...new Set(node.trial.enemy)]
-            .filter((t) => CULTIVATORS.has(t))
+            .filter((t) => isCultivatorUnit(t))
             .reduce<string | undefined>(
               (best, t) => (!best || costOf(t) > costOf(best) ? t : best),
               undefined,
@@ -1443,7 +1445,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
  */
 function pickElder(run: RunState, types: string[]): string | undefined {
   if (run.world !== 'cultivation') return undefined;
-  const cults = types.filter((t) => CULTIVATORS.has(t));
+  const cults = types.filter((t) => isCultivatorUnit(t));
   if (cults.length < 2) return undefined;
   return cults.reduce((best, t) => (costOf(t) > costOf(best) ? t : best), cults[0] as string);
 }

@@ -17,6 +17,7 @@
 
 /** 每个兵几个格 */
 import type { Chest, ItemDef as CoreItemDef, UnitTypeDef } from '../types.ts';
+import { hasFlag } from '../ability-registry.ts';
 import { registerItem } from '../items.ts';
 import { isKnownExpeditionUnit, normalizeExpeditionPacks, packName, resolveUnitDef } from './packs.ts';
 
@@ -38,7 +39,7 @@ export function itemRarity(id: string | null | undefined): ItemRarity {
   const type = permitUnitId(id);
   if (!type) return itemById(id)?.quality ?? 1;
   const def = resolveUnitDef(type);
-  if (def?.hero) return 5;
+  if (hasFlag(def, 'hero')) return 5;
   const era = def?.era ?? 1;
   return era <= 1 ? 2 : era === 2 ? 3 : era === 3 ? 4 : 5;
 }
@@ -258,7 +259,7 @@ export function permitDisplayName(id: string): string {
   const type = permitUnitId(id);
   const def = type ? resolveUnitDef(type) : undefined;
   if (!def) return '未知许可';
-  return def.name + (def.hero ? '英雄招募许可' : '解锁许可');
+  return def.name + (hasFlag(def, 'hero') ? '英雄招募许可' : '解锁许可');
 }
 
 export function permitPrice(id: string): number {
@@ -349,7 +350,7 @@ export function gearBonusText(b: Partial<GearBonus>): string {
 export function itemEffectText(id: string): string {
   if (id === ESCORT_SEAL) return '押运物资 · 占1格，带回完成押运委托';
   const permit = permitUnitId(id);
-  if (permit) return resolveUnitDef(permit)?.hero ? '占1格 · 回基地消耗许可招募该英雄一次' : '占1格 · 回基地解锁兵种';
+  if (permit) return hasFlag(resolveUnitDef(permit), 'hero') ? '占1格 · 回基地消耗许可招募该英雄一次' : '占1格 · 回基地解锁兵种';
   return gearBonusText(itemById(id) ?? {});
 }
 

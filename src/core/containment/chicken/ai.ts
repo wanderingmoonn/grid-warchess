@@ -21,7 +21,7 @@ import type { Action, Unit } from '../../types.ts';
 import type { UnitAiCtx, UnitAiProfile, UnitAiResult } from '../../expansions.ts';
 import { boardIdOf } from '../../board.ts';
 import { reachableTilesOf, sameTeam } from '../../query.ts';
-import { CHICKEN, CHICKEN_EGG } from './data.ts';
+import { CHICKEN, CHICKEN_EGG, CHICKEN_HATCH } from './data.ts';
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -250,7 +250,7 @@ export const CHICKEN_AI: UnitAiProfile = {
         if (me.moved) return { claim: { actions: [], reason: '鸡人：离巢扩散（本回合已走）' } };
         const spots = steps(c);
         if (spots.length === 0) return { claim: { actions: [], reason: '鸡人：离巢扩散，但走不了' } };
-        const allEggs = [...eggs, ...c.state.units.filter((u) => u.type === CHICKEN_EGG && u.hp > 0)];
+        const allEggs = [...eggs, ...c.state.units.filter((u) => c.state.unitTypes[u.type]?.abilities?.includes(CHICKEN_HATCH) && u.hp > 0)];
         const score = (p: { x: number; y: number }): number =>
           allEggs.length > 0 ? Math.min(...allEggs.map((e) => dist(p, e))) : 99;
         const cur = score({ x: me.x, y: me.y });

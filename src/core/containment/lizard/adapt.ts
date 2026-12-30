@@ -18,8 +18,8 @@
  *   9 每次被攻击导致坏血 → 对来源兵种伤害抗性 +25%，4 次完全免疫
  *   另（2026-12-18 用户新增，不是成长条目）：每回合初，射程 > 视野时，视野提到射程 + 1
  */
-import type { Unit } from '../../types.ts';
-import { LIZARD } from './data.ts';
+import type { GameState, Unit } from '../../types.ts';
+import { LIZARD_ADAPT } from './data.ts';
 
 /** custom 键 */
 export const ADAPT_KEY = 'lizard:adapt';
@@ -59,8 +59,9 @@ export function setAdapt(u: Unit, a: LizardAdapt): void {
   u.custom = { ...(u.custom ?? {}), [ADAPT_KEY]: a };
 }
 
-export function isLizard(u: Pick<Unit, 'type'>): boolean {
-  return u.type === LIZARD;
+/** 这个单位是不是「不灭孽蜥」（挂了 `lizard-adapt` 能力） */
+export function isLizard(s: GameState, u: Pick<Unit, 'type'>): boolean {
+  return s.unitTypes[u.type]?.abilities?.includes(LIZARD_ADAPT) === true;
 }
 
 /** 射程覆盖的格子数：|dx|+|dy| ≤ range 的格数（曼哈顿，和 inVisionRange 同口径）。 */
@@ -90,8 +91,8 @@ export function splashUpgradeN(splashNow: number, targetCount: number): number |
  * ══════════════════════════════════════════════════════════════════ */
 
 /** 第 2 条：单次受伤损失血量 > 当前护甲 → 护甲翻倍。 */
-export function onDamagedLoseOverArmor(u: Unit, lossHp: number, curArmor: number): void {
-  if (!isLizard(u)) return;
+export function onDamagedLoseOverArmor(s: GameState, u: Unit, lossHp: number, curArmor: number): void {
+  if (!isLizard(s, u)) return;
   if (lossHp > curArmor) {
     const a = adaptOf(u);
     a.armorMul *= 2;
@@ -100,8 +101,8 @@ export function onDamagedLoseOverArmor(u: Unit, lossHp: number, curArmor: number
 }
 
 /** 第 3 条：自己单次攻击不造成伤害 → 攻击翻倍。 */
-export function onOwnAttackZeroDamage(u: Unit, dealt: number): void {
-  if (!isLizard(u)) return;
+export function onOwnAttackZeroDamage(s: GameState, u: Unit, dealt: number): void {
+  if (!isLizard(s, u)) return;
   if (dealt <= 0) {
     const a = adaptOf(u);
     a.atkMul *= 2;
@@ -110,8 +111,8 @@ export function onOwnAttackZeroDamage(u: Unit, dealt: number): void {
 }
 
 /** 第 4 条：被移动力 ≥ 自己的单位攻击 → 移动力 +1（比来源当前数值）。 */
-export function onAttackedByMoveGe(u: Unit, sourceMove: number, myMove: number): void {
-  if (!isLizard(u)) return;
+export function onAttackedByMoveGe(s: GameState, u: Unit, sourceMove: number, myMove: number): void {
+  if (!isLizard(s, u)) return;
   if (sourceMove >= myMove) {
     const a = adaptOf(u);
     a.movePlus += 1;
@@ -120,8 +121,8 @@ export function onAttackedByMoveGe(u: Unit, sourceMove: number, myMove: number):
 }
 
 /** 第 5 条：被射程 ≥ 自己的单位攻击 → 射程 +1。 */
-export function onAttackedByRangeGe(u: Unit, sourceRange: number, myRange: number): void {
-  if (!isLizard(u)) return;
+export function onAttackedByRangeGe(s: GameState, u: Unit, sourceRange: number, myRange: number): void {
+  if (!isLizard(s, u)) return;
   if (sourceRange >= myRange) {
     const a = adaptOf(u);
     a.rangePlus += 1;
@@ -130,8 +131,8 @@ export function onAttackedByRangeGe(u: Unit, sourceRange: number, myRange: numbe
 }
 
 /** 第 6 条：受到视野外的攻击 → 视野 +1。 */
-export function onAttackedFromOutOfVision(u: Unit): void {
-  if (!isLizard(u)) return;
+export function onAttackedFromOutOfVision(s: GameState, u: Unit): void {
+  if (!isLizard(s, u)) return;
   const a = adaptOf(u);
   a.visionPlus += 1;
   setAdapt(u, a);
@@ -164,8 +165,8 @@ function pendingOf(u: Unit): PendingAttacks {
  * `atTurn`：打这一刀时是第几回合（`state.turn`）——**待生效账记的是"哪一回合打的"**，
  * 下回合（`turn > atTurn`）才转正。不传 = 0（旧调用方），下一回合（turn ≥ 1）就生效。
  */
-export function onOwnAttackNoKill(u: Unit, targetHp: number, atTurn = 0): void {
-  if (!isLizard(u)) return;
+export function onOwnAttackNoKill(s: GameState, u: Unit, targetHp: number, atTurn = 0): void {
+  if (!isLizard(s, u)) return;
   if (targetHp <= 0) return;
   const p = pendingOf(u);
   // 同一回合里连砍：累加；跨了回合还没清掉的旧账先归到"之前那回合"，避免被新回合吃掉
@@ -181,8 +182,8 @@ export function onOwnAttackNoKill(u: Unit, targetHp: number, atTurn = 0): void {
  * `atTurn` 是当前回合序号（`state.turn`）。待生效的 `turn` 存的是**记下这一笔时的回合**：
  * 只要 `atTurn > pending.turn` 就说明已经跨过一回合，该生效了。
  */
-export function flushNextTurnAttacks(u: Unit, atTurn: number): number {
-  if (!isLizard(u)) return 0;
+export function flushNextTurnAttacks(s: GameState, u: Unit, atTurn: number): number {
+  if (!isLizard(s, u)) return 0;
   const p = pendingOf(u);
   // 回合号 0 是"不知道哪一回合"（旧调用方）：只要已经进入正式回合（atTurn ≥ 1）就该生效
   const from = p.turn <= 0 ? 0 : p.turn;
@@ -195,8 +196,8 @@ export function flushNextTurnAttacks(u: Unit, atTurn: number): number {
 }
 
 /** 这个单位下回合开始时还会多出来几次攻击（面板/测试用）。 */
-export function pendingAttacksOf(u: Unit): number {
-  return isLizard(u) ? pendingOf(u).n : 0;
+export function pendingAttacksOf(s: GameState, u: Unit): number {
+  return isLizard(s, u) ? pendingOf(u).n : 0;
 }
 
 /**
@@ -204,8 +205,8 @@ export function pendingAttacksOf(u: Unit): number {
  * `inVisionTargets` = 视野内可攻击目标数（不是射程内）。
  * 返回值：这次新长到的 n（没到阈值返回 null）。
  */
-export function onSplashCountReached(u: Unit, inVisionTargets: number): number | null {
-  if (!isLizard(u)) return null;
+export function onSplashCountReached(s: GameState, u: Unit, inVisionTargets: number): number | null {
+  if (!isLizard(s, u)) return null;
   const a = adaptOf(u);
   const n = splashUpgradeN(a.splashPlus, inVisionTargets);
   if (n === null) return null;
@@ -216,8 +217,8 @@ export function onSplashCountReached(u: Unit, inVisionTargets: number): number |
 }
 
 /** 第 9 条：每次被攻击导致掉血 → 对来源兵种抗性 +1（4 次 = 完全免疫）。 */
-export function onDamagedBySourceType(u: Unit, sourceType: string): void {
-  if (!isLizard(u)) return;
+export function onDamagedBySourceType(s: GameState, u: Unit, sourceType: string): void {
+  if (!isLizard(s, u)) return;
   const a = adaptOf(u);
   const n = a.resist[sourceType] ?? 0;
   if (n >= 4) return;

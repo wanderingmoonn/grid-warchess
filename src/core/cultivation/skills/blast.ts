@@ -35,13 +35,13 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import type { Unit } from '../../types.ts';
+import type { Unit, UnitTypeDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { coversTile, unitsOnBoard, idxOn, tileAtOn } from '../../query.ts';
 import { boardOf, setBoardTile } from '../../board.ts';
 import { getRank } from '../progression.ts';
 import { trueDamageOf } from '../stats.ts';
-import { stunFor, rootFor, timedStatusFor } from '../spell-statuses.ts';
+import { stunFor, rootFor, timedStatusFor, GROUNDED_STATUS } from '../spell-statuses.ts';
 import { placeField } from './field.ts';
 import {
   blastCoords,
@@ -90,8 +90,8 @@ export interface BlastParams extends Record<string, unknown> {
 }
 
 /** 这一发打多少。和族 1 同一套口径，免得两族的面板数对不上 */
-export function blastDamage(p: BlastParams, self: Unit, rank: number): number {
-  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self) * p.trueMul);
+export function blastDamage(p: BlastParams, self: Unit, rank: number, def?: UnitTypeDef | null): number {
+  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self, def) * p.trueMul);
   return p.base + p.perRank * Math.max(0, rank);
 }
 
@@ -393,7 +393,15 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
   if (!c.api.isAirborne(c.state, victim)) return;
   const s = c.state;
   const vName = c.api.utype(s, victim.type).name;
-  victim.layer = 'ground';
+  /*
+   * 击落 = 贴一条**负面状态**「击落」（持续 2 回合：本回合 + 下一回合，存 2 与麻痹同口径）：
+   *   · 状态在的期间，核心 `unitLayer()` 把这台当 **ground** 层（和地面单位叠格、
+   *     地面近战够得着、美术也不再抬高 10）；
+   *   · 期间「御空 / 踏空 / 腾空」都升不上去（各自入口判 `GROUNDED_STATUS`）；
+   *   · 到期自然恢复飞行。
+   * 不再直接写 `victim.layer = 'ground'`——那是永久的，击落该是暂时的。
+   */
+  c.api.putStatus(s, victim, GROUNDED_STATUS, 2, c.self, 'grounded');
 
   const ground = s.units.find(
     (o) =>
@@ -467,7 +475,7 @@ registerSkill({
       return;
     }
 
-    const dmg = blastDamage(p, self, getRank(self));
+    const dmg = blastDamage(p, self, getRank(self), c.state.unitTypes[self.type]);
     const { total, killed } = strikeAll(
       c,
       cast.victims,

@@ -44,7 +44,7 @@ export const mainCh5Ferry: LevelDef = {
     pilot_light: {
       id: 'pilot_light', artId: 'tower', name: '引航灯', short: '灯',
       category: 'building', era: 5, cost: 0, summonedOnly: true,
-      move: 0, atk: 16, armor: 5, maxHp: 52, range: 4, vision: 5, autoAttack: true,
+      move: 0, atk: 16, armor: 5, maxHp: 52, range: 4, vision: 5, abilities: ['reaction-shot'],
     },
   },
   deploy: {

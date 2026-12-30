@@ -1,6 +1,6 @@
 // 境界、经验、寿元、生命
 
-import type { GameState, Unit } from '../types.ts';
+import type { GameState, Unit, UnitTypeDef } from '../types.ts';
 import { ANOMALY_ABILITY_ID, SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // --- 升级事件监听机制 ---
@@ -291,14 +291,14 @@ export function cultivationRank(u: Unit): number {
   return getRank(u);
 }
 
-// 自然经验增长
-export function getExpGrowth(u: Unit): number {
+// 自然经验增长（`def` = 兵种定义；2026-12-30 能力化后流派按能力判，需要 def）
+export function getExpGrowth(u: Unit, def?: UnitTypeDef | null): number {
   // 剑修注重实战，打坐只能获得一半经验（向下取整，最少 1）
-  if (isSwordCultivatorType(u.type)) {
+  if (isSwordCultivatorType(def)) {
     return Math.max(1, Math.floor((getRank(u) + EXP_GROWTH_FLAT) / 2));
   }
   // 魔修不靠打坐：固定 1 点，涨修为得去血祭（那条路绕过了击杀上限）
-  if (isBloodCultivatorType(u.type)) return EXP_GROWTH_BLOOD;
+  if (isBloodCultivatorType(def)) return EXP_GROWTH_BLOOD;
   const rank = getRank(u);
   // 低境界加成只给 0~2 期，见 LOW_RANK_GROWTH 的说明
   return rank + EXP_GROWTH_FLAT + (LOW_RANK_GROWTH[rank] ?? 0);

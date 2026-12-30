@@ -30,6 +30,7 @@
  */
 
 import { applyAction, utype } from '../src/core/rules.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { GameState, PlayerId } from '../src/core/types.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
@@ -133,7 +134,7 @@ function playOne(seed: number, v4Side: PlayerId): Result {
     foeUnits: s.units.filter((u) => u.owner === foe && utype(s, u.type).category === 'combat').length,
     v4Gold: s.players[v4]?.gold ?? 0,
     v4Bridges: s.units.filter(
-      (u) => u.owner === v4 && (utype(s, u.type).bridges ?? false),
+      (u) => u.owner === v4 && isBridgeDef(utype(s, u.type)),
     ).length,
   };
 }

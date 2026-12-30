@@ -35,6 +35,7 @@
  */
 
 import './../src/core/rules.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { computeDamage, occupantAt, abilityApi } from '../src/core/rules.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { elementMul, magicSegmentOf, magicAtkOfUnit, magicResOfUnit } from '../src/core/fantasy/magic.ts';
@@ -106,14 +107,14 @@ function pair(
   });
 
   /*
-   * ★ 桥（以及任何 `bridges: true` 的单位）有个既有行为：隔一格打它，
+   * ★ 桥（以及任何挂了 `bridge` 能力的单位）有个既有行为：隔一格打它，
    * 整条伤害乘 0.5（`CONFIG.bridgeRangedDamageRatio`，在 `computeDamage` 末尾）。
    * 那一步在**魔法之后**，所以 `core − phys` 会变成 `magic × 0.5`。
    *
    * 它不是要搬的东西，也不是 bug（是有意的"远距离打桥吃亏"）——
    * 但会让这一层的算式失真，所以标出来、按折减算期望值。
    */
-  const rangedBridge = s.unitTypes[defType]?.bridges === true && manhattan(a, b) > 1;
+  const rangedBridge = isBridgeDef(s.unitTypes[defType]) && manhattan(a, b) > 1;
 
   clear(s, a, b);
   return { core, phys, magicNew, rangedBridge };

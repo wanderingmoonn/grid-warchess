@@ -32,6 +32,12 @@ import {
 
 type Custom = Record<string, unknown>;
 
+/** 这个单位身上带着某条能力吗（兵种自带或 extraAbilities）——不引 ability-registry（会成环） */
+function hasAbility(s: GameState, u: Unit, id: string): boolean {
+  if (s.unitTypes[u.type]?.abilities?.includes(id)) return true;
+  return (u.extraAbilities ?? []).includes(id);
+}
+
 /** 这一格是不是献祭池 */
 function isPool(t: { terrain: string } | null | undefined): boolean {
   return !!t && t.terrain === SACRIFICE_POOL;
@@ -255,9 +261,9 @@ export function sacrificePoolOnKilled(s: GameState, victim: Unit): void {
   }
 }
 
-/** 收割者走过一格：把这一格改成献祭池（`REAPER` 走过的地形都变献祭池） */
+/** 收割者走过一格：把这一格改成献祭池（带着「收割者的足迹」能力的单位走过都算） */
 export function reaperTrail(s: GameState, unit: Unit, x: number, y: number, api?: { changeTerrain?: (s: GameState, b: never, x: number, y: number, to: Terrain, src?: string) => boolean }): void {
-  if (unit.type !== REAPER) return;
+  if (!hasAbility(s, unit, REAPER_TRAIL_ABILITY)) return;
   const g = boardOf(s, boardIdOf(unit));
   const t = g.tiles[y * g.w + x];
   if (!t || t.terrain === SACRIFICE_POOL) return;

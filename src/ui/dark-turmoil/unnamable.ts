@@ -80,7 +80,7 @@ function line(
  *   · 两三笔**极短的腿**（暗示是活的，不用数得清）
  *   · **中间一点暗红**（这是这个包唯一允许的能量色，也让它从黑团里跳出来）
  *
- * ⚠️ 它在**空中层**（`flight: true`）。按作者定的"人形飞行单位共用黑云"，
+ * ⚠️ 它在**空中层**（能力 `fly-over`「飞行」）。按作者定的"人形飞行单位共用黑云"，
  * 但它**不是人形**——所以**不挂黑云**，只保留一个很小的地面投影。
  */
 export function paintBlackLocust(ctx: CanvasRenderingContext2D, opts: AngledUnitPaintOpts): void {
@@ -455,7 +455,7 @@ export function paintUnnamable(ctx: CanvasRenderingContext2D, opts: AngledUnitPa
    * ══════════════════════════════════════════════════════════════
    *  **没有影子、没有黑云**（2026-12-14 作者：「诡异脚底下的黑云还在，去掉」）
    *
-   * 它是 `flight: true`，按规则"人形飞行单位共用黑云"应该挂云。
+   * 它是空中单位（能力 `fly-over`），按规则"人形飞行单位共用黑云"应该挂云。
    * **但诡异是唯一的例外，连地面投影都不要。**
    *
    * > 它不是"飞"，是"**悬在那儿**"。

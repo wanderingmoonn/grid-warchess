@@ -23,6 +23,7 @@ import { EXPANSIONS } from './expansions.ts';
 import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
 import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.ts';
+import { injectBlocksVisionLookup } from './block-vision-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -44,6 +45,9 @@ for (const e of [...EXPANSIONS, ...EXPANSIONS.flatMap((x) => x.subRules ?? [])])
 injectAbilityLookup((id) => byId.get(id));
 /* 能力带来的技能（`AbilityDef.skills`，如生物力场→踏空）→ `query.ts` 的 skillsOf 合并用 */
 injectAbilitySkillLookup((id) => byId.get(id)?.skills);
+/* 挡视野：`sight.ts`（底层、被 query.ts 引用）不能 import 本模块，
+ * 走 `block-vision-hook.ts` 的注入口。判据 = 能力 `blocks-vision` 的 hooks.blocksVision。 */
+injectBlocksVisionLookup((def) => (def ? hasFlag(def, 'blocksVision') : false));
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。
@@ -84,19 +88,18 @@ export function hasAbilityIn(def: UnitTypeDef | undefined, id: string, extra?: s
 /**
  * 把能力 id 列表翻成人话，给面板用。
  *
- * 「飞行 / 掠空」已经从"能力"升格成类型字段（`flight` / `layer`），
- * 但它们仍然是玩家看得见的标签——所以字段为真时在这里补回来。
+ * 「飞行」（`fly-over`）/「掠空」（`fly`）现在都是能力 id，会自己出名字；
+ * 只有兵种表还写着旧字段 `layer: 'air'` 的（老存档 / 编辑器旧数据）在这里补一个「飞行」标签。
  *
  * 2026-11-08 两个名字对调过（见 abilities.ts 顶部）：**空中层 = 飞行**，
  * **只掠水 = 掠空**。所以下面补的标签是"飞行"，不是"掠空"。
- * 判断里那两个 id 是**旧数据的兼容写法**，不是实现分支：
- * 老存档、老角色卡、编辑器里的老勾选框都还认它们。
  */
 export function abilityNames(def: UnitTypeDef): string[] {
   const ids = def.abilities ?? [];
   const names = ids.map((id) => abilityById(id)?.name ?? id);
+  /* 旧数据兼容：兵种表还写着 `layer: 'air'` 的（老存档/编辑器捏的）补一个「飞行」标签。
+   * `fly-over` 现在都是能力 id（会自己出名字），`flight` 字段已删。 */
   if (def.layer === 'air' && !ids.includes('fly-over')) names.unshift('飞行');
-  else if (def.flight === true && !ids.includes('fly') && !ids.includes('fly-over')) names.unshift('飞行');
   return names;
 }
 
@@ -173,11 +176,61 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
-  def: UnitTypeDef | undefined,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain',
+  def: UnitTypeDef | undefined | null,
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear' | 'builder',
   extra?: string[],
 ): boolean {
-  return hooksFor(def, extra).some((h) => h[flag] === true);
+  return hooksFor(def ?? undefined, extra).some((h) => h[flag] === true);
+}
+
+/** 孵化：能力 `hatch` 的钩子带 `{ into, turns }`，从这个兵身上的能力里取；没有返回 null。 */
+export function hatchSpecOf(def: UnitTypeDef | undefined | null): { into: string; turns: number } | null {
+  for (const h of hooksFor(def ?? undefined)) {
+    if (h.hatch) return h.hatch;
+  }
+  return null;
+}
+
+/** 聚合：能力 `fuse` 的钩子带 `{ into }`，取合体目标；没有返回 null。 */
+export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string } | null {
+  for (const h of hooksFor(def ?? undefined)) {
+    if (h.fuse) return h.fuse;
+  }
+  return null;
+}
+
+/** 建造：能力 `builder` 的 `hooks.buildPower = { power, sitesPerTurn, radius }`；没有返回 null。 */
+export function buildPowerSpecOf(
+  def: UnitTypeDef | undefined,
+  extra?: string[],
+): { power: number; sitesPerTurn: number; radius: number } | null {
+  /* 兵种自己的数字优先（每个工人不同）；没有就用能力 `builder` 的默认钩子。 */
+  if (def?.builderPower) return def.builderPower;
+  for (const h of hooksFor(def ?? undefined, extra)) {
+    if (h.buildPower) return h.buildPower;
+  }
+  return null;
+}
+
+/** 建造能力里的 `power`（每回合每座工地 +N）：`buildPowerOf` 的能力口径版（取整、至少 1）。 */
+export function buildPowerValueOf(def: UnitTypeDef | undefined): number {
+  const bp = buildPowerSpecOf(def);
+  if (bp && typeof bp.power === 'number') return Math.max(1, Math.round(bp.power));
+  return 8;
+}
+
+/** 弹药：能力 `ammo` 钩子里的数就是弹药上限；没有返回 0。 */
+export function ammoOf(def: UnitTypeDef | undefined | null): number {
+  let n = 0;
+  for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.ammo ?? 0);
+  return n;
+}
+
+/** 自损：能力 `decays` 钩子里的数就是每回合损的血；没有返回 0。 */
+export function decayAmountOf(def: UnitTypeDef | undefined | null): number {
+  let n = 0;
+  for (const h of hooksFor(def ?? undefined)) n = Math.max(n, h.decays ?? 0);
+  return n;
 }
 
 /** 此单位可免疫的最高负面状态等级（0 = 不免疫） */

@@ -206,7 +206,7 @@ function attacksRemaining(c: UnitAiCtx): number {
  * 只要 `state.turn > 记下时的回合`，就把它转过去（幂等：转完把待生效清零）。
  */
 function settlePendingAttacks(c: UnitAiCtx): void {
-  if (c.unit.type !== 'immortal-lizard') return;
+  if (!c.state.unitTypes[c.unit.type]?.abilities?.includes('lizard-adapt')) return;
   const pending = (c.unit.custom as Record<string, unknown> | undefined)?.['lizard:nextTurnAttacks'] as
     { turn?: number; n?: number } | undefined;
   if (!pending || !pending.n || typeof pending.turn !== 'number') return;
@@ -218,7 +218,7 @@ function settlePendingAttacks(c: UnitAiCtx): void {
    * 兜底时用 `flushNextTurnAttacks` 同一份逻辑，别自己再加一遍——否则会和
    * onTurnStart 抢着加（2026-12-17 实测多加了 1）。
    */
-  flushNextTurnAttacks(c.unit, c.state.seatTurn?.[c.unit.owner] ?? 0);
+  flushNextTurnAttacks(c.state, c.unit, c.state.seatTurn?.[c.unit.owner] ?? 0);
 }
 
 export const LIZARD_AI: UnitAiProfile = {

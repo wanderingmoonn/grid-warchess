@@ -120,6 +120,37 @@ export function isRooted(u: Unit): boolean {
   return (u.status?.[ROOT_STATUS] ?? 0) > 0;
 }
 
+// ── 击落（被按回地面）────────────────────────────────
+
+/**
+ * 状态键：不是「无法移动」——是**回到地面层**（飞不动了）。
+ *
+ * 来自修真「击落」（法术 blast 的 downAir 参数，见 skills/blast.ts 的 knockDown）：
+ * 把空中单位按回地面层一段时间。核心 `unitLayer()` 认这个名字（`GROUNDED_STATUS = 'grounded'`）
+ * ——状态在的时候它把单位视为地面层（和地面单位叠格、地面近战够得着），
+ * 期间「御空 / 踏空 / 腾空」都升不上去；到期自然恢复飞行。
+ *
+ * 击落那一刻落点上有地面单位时按血量对撞（血多者活、平局坠落方死）——
+ * 那段碰撞留在击落技能里，状态只负责"按在地上若干回合"。
+ */
+export const GROUNDED_STATUS = 'grounded';
+
+registerStatus({
+  id: GROUNDED_STATUS,
+  name: '击落',
+  summary: '被按回地面：视为地面单位，期间无法升空',
+  polarity: 'debuff',
+  tier: 2,
+  from: 'cultivation',
+  /* 和定身/减速一类但更重：排在定身之后、减速之前 */
+  order: 280,
+});
+
+/** 这个单位现在是不是被击落着（读核心同一个状态键） */
+export function isGroundedStatus(u: Unit): boolean {
+  return (u.status?.[GROUNDED_STATUS] ?? 0) > 0;
+}
+
 // ── 族 6 的法术加成 ────────────────────────────────
 //
 // 2026-12-04 之前这里有一条 `spell-buff`「术法加持」，只用来数回合，

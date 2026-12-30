@@ -29,6 +29,7 @@
  */
 
 import { earthW, earthH, earthTiles } from '../query.ts';
+import { isNaval } from '../naval.ts';
 import { allOwnedUnits } from '../stowed-units.ts';
 import { boardIdOf } from '../board.ts';
 import './skills.ts';
@@ -45,6 +46,7 @@ import {
 } from '../ability-hooks.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { cycleOfDef, elementOfDef, elementOfUnitIn, setUnitElementNow } from '../magic-fields.ts';
+import { numUnitStat, rawUnitStat } from '../unit-stats.ts';
 import { amplifyMagic, fantasyExtraTrueDamage, magicAtkOfUnitNow, magicResOfUnitNow } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
@@ -183,8 +185,7 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     summonedOnly: true,
-    flight: true,
-    layer: 'air',
+    abilities: ['fly-over'],
   },
   {
     id: 'phantom',
@@ -217,8 +218,7 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     summonedOnly: true,
-    obstacle: true,
-    decays: 5,
+    abilities: ['obstacle', 'decays'],
   },
 ];
 
@@ -733,7 +733,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             if (c.target.hp <= 0) return;
             const targetDef = c.api.utype(c.state, c.target.type);
-            const canFloat = targetDef.domain === 'water' || targetDef.layer === 'air';
+            const canFloat = isNaval(targetDef) || targetDef.layer === 'air';
             let pulled = 0;
             for (let i = 0; i < 2; i += 1) {
               const dx = Math.sign(c.self.x - c.target.x);
@@ -926,6 +926,38 @@ const FANTASY_ABILITIES: AbilityDef[] = [
       },
     },
   },
+  /*
+   * 英雄 = 同方场上限 1 个 + 首次招募要付解锁金；解锁金数值在
+   * `def.traits['fantasy-core:unlockCost']`（每个英雄不同），由 valueLabel 现算。
+   */
+  {
+    id: 'hero',
+    name: '英雄',
+    summary: '同一方场上只能有一个；首次招募要付一笔解锁金（付过一次后永久开放）。',
+    group: 'support',
+    valueLabel: (def) => {
+      const n = numUnitStat(def, 'unlockCost');
+      return n > 0 ? `解锁 ${n} 金` : null;
+    },
+    hooks: { hero: true },
+  },
+  /* 自损：数值 5 写死在能力里（只有土墙 1 个兵）。 */
+  {
+    id: 'decays',
+    name: '自损',
+    summary: '每回合自己损失 5 点生命。',
+    group: 'defense',
+    hooks: { decays: 5 },
+  },
+  /* 弹药：数值 6 写死在能力钩子里，核心用 `ammoOf(def)` 读（只有炼金术士 1 个兵）。 */
+  {
+    id: 'ammo',
+    name: '弹药',
+    summary: '弹药有限，打光之后魔法段归零、射程退到 1。',
+    group: 'attack',
+    valueLabel: () => '6 发',
+    hooks: { ammo: 6 },
+  },
   {
     id: 'split',
     aiValue: { bonus: 0.1 },
@@ -935,7 +967,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     hooks: {
       onDeath: (c) => {
         const def = c.api.utype(c.state, c.victim.type);
-        const kid = def.splitInto ?? 'slimelet';
+        const kid = (rawUnitStat(def, 'splitInto') as string | undefined) ?? 'slimelet';
         let born = 0;
         for (let k = 0; k < 2; k += 1) {
           // 落点按死者那张图找：月球上死掉的史莱姆，小史莱姆也该在月球上，
@@ -946,6 +978,17 @@ const FANTASY_ABILITIES: AbilityDef[] = [
         }
         if (born > 0) c.api.pushLog(c.state, c.victim.owner, `${def.name} 分裂出 ${born} 只小史莱姆`, true);
       },
+    },
+  },
+  /* 聚合：合成目标写死在钩子里（`fuse: { into: 'slime-boss' }`），fuse 技能与 AI 共读。 */
+  {
+    id: 'fuse',
+    name: '聚合',
+    summary: '和场上至少 2 只同型大史莱姆合体成更强的形态（生命相加，合体后当回合不能行动）。',
+    group: 'support',
+    valueLabel: () => '合成 slime-boss',
+    hooks: {
+      fuse: { into: 'slime-boss' },
     },
   },
   {
@@ -1159,6 +1202,11 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     name: '召唤',
     summary: '每隔几个自己的回合，在相邻空格召唤一个随从（有数量上限）。',
     group: 'support',
+    valueLabel: (def) => {
+      const spec = def.summon;
+      if (!spec) return null;
+      return `每 ${spec.every} 回合 · 上限 ${spec.max} 个`;
+    },
     hooks: {
       onTurnStart: [
         {
@@ -1187,6 +1235,36 @@ const FANTASY_ABILITIES: AbilityDef[] = [
             if (alive >= spec.max) return;
             if (!c.api.spawnNear(c.state, c.owner, type, c.self)) return;
             c.api.pushLog(c.state, c.owner, `${def.name} 召唤出 ${c.api.utype(c.state, type).name}`);
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'hatch',
+    name: '孵化',
+    summary: '在自己的回合开始倒计时；数满后变成另一个兵种，血量按比例带过去。',
+    group: 'support',
+    valueLabel: () => '2 回合后变成 magic-dragon',
+    hooks: {
+      /* 只有魔龙卵 1 个兵 → 数值写进钩子 */
+      hatch: { into: 'magic-dragon', turns: 2 },
+      onTurnStart: [
+        {
+          stage: TURN_START.self,
+          apply: (c) => {
+            const def = c.api.utype(c.state, c.self.type);
+            const h = { into: 'magic-dragon', turns: 2 };
+            const left = (c.self.hatchLeft ?? h.turns) - 1;
+            if (left > 0) {
+              c.self.hatchLeft = left;
+              return;
+            }
+            /* 换兵种 + 按比例带血：统一走 core/unit-transform.ts（和原来 rules 里的写法一致） */
+            if (transformUnitType(c.state, c.self, h.into)) {
+              delete c.self.hatchLeft;
+              c.api.pushLog(c.state, c.owner, `${def.name} 孵化成了 ${c.api.utype(c.state, c.self.type).name}`, true);
+            }
           },
         },
       ],
@@ -1233,7 +1311,7 @@ const CORE: Expansion = {
   // 五个奇想包共用的能力词汇，全在这张表里（实现在上面）
   abilities: FANTASY_ABILITIES,
   summary:
-    '奇想兵种的前置基础包：开启「魔法攻击 / 魔法抗性」「属性伤害与弱点」「中毒·点燃·减速·诅咒」四类负面状态，以及「空中层」——飞行单位可以和地面单位站在同一格。',
+    '奇想兵种的前置基础包：开启「魔法攻击 / 魔法抗性」「属性伤害与弱点」「中毒·点燃·减速·诅咒」四类负面状态。',
   hooks: {
     /*
      * 临时魔抗加成（圣旗「魔抗 +4」）。
@@ -1562,8 +1640,7 @@ const KNIGHTS: Expansion = {
       maxHp: 44,
       range: 1,
       vision: 6,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     // 龙骑兵：飞行 + 冲锋 + 溅射。三条机制叠在一个兵上，所以面板压得低。
     //
@@ -1587,9 +1664,7 @@ const KNIGHTS: Expansion = {
       range: 1,
       vision: 6,
       splash: 1,
-      flight: true,
-      layer: 'air',
-      abilities: ['charge'],
+      abilities: ['charge', 'fly-over'],
     },
     // 炼金术士：六发。前三发改变战场，后三发是余量，打光就退回近战。
     //
@@ -1623,8 +1698,7 @@ const KNIGHTS: Expansion = {
         'fantasy-core:element': 'fire'
       },
       splash: 1,
-      ammo: 6,
-      abilities: ['burn-hit'],
+      abilities: ['ammo', 'burn-hit'],
     },
     // ── 5 级：圣骑尖刀 ────────────────────────────────────────────────────
     // 独角兽重骑士：骑士团 5 代王牌陆地重骑——高血、高双防、5 速冲锋，且免疫所有一级 debuff
@@ -1791,8 +1865,7 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 5,
       burst: 3,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     {
       id: 'centaur',
@@ -1827,8 +1900,8 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 2,
       abilities: ['split'],
-      splitInto: 'slimelet',
       traits: {
+        'fantasy-core:splitInto': 'slimelet',
         'fantasy-core:weak': { fire: 2 }
       },
     },
@@ -1942,9 +2015,7 @@ const BEASTS: Expansion = {
       traits: {
         'fantasy-core:magicRes': 3
       },
-      flight: true,
-      layer: 'air',
-      abilities: ['berserk'],
+      abilities: ['berserk', 'fly-over'],
     },
     {
       id: 'harpy',
@@ -1959,8 +2030,7 @@ const BEASTS: Expansion = {
       maxHp: 24,
       range: 2,
       vision: 6,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     // ── 4 级 ──────────────────────────────────────────────────────────────
     {
@@ -2011,9 +2081,7 @@ const BEASTS: Expansion = {
       maxHp: 92,
       range: 1,
       vision: 6,
-      flight: true,
-      layer: 'air',
-      abilities: ['siege-master'],
+      abilities: ['siege-master', 'fly-over'],
     },
     // 石巨人：荒兽 5 代超重型陆地肉盾——520 血、13 甲 4 魔抗、2 速、36 中攻近战。
     // 它不靠爆发秒人，也不靠机动绕后，靠的是一座"走得慢但几乎推不倒的活体山岩"死死卡住关键通道：
@@ -2087,9 +2155,8 @@ const BEASTS: Expansion = {
       maxHp: 22,
       range: 2,
       vision: 3,
-      domain: 'water',
       // 打了就跑：水上唯一会风筝的廉价火力
-      abilities: ['kite'],
+      abilities: ['kite', 'naval-surface'],
     },
     {
       // 海妖：射程 3 的水面炮台，攻击后把目标往自己这边拖两格；
@@ -2106,8 +2173,7 @@ const BEASTS: Expansion = {
       maxHp: 45,
       range: 3,
       vision: 4,
-      domain: 'water',
-      abilities: ['drag-to-sea'],
+      abilities: ['drag-to-sea', 'naval-surface'],
     },
     {
       // 矮人攻城车：4 速重甲铁箍冲车，带破城。2 代重装高速攻城主力，能扛箭塔火力强冲城墙。
@@ -2473,9 +2539,7 @@ const ARCANE: Expansion = {
       maxHp: 42,
       range: 1,
       vision: 5,
-      flight: true,
-      layer: 'air',
-      abilities: ['knockback'],
+      abilities: ['knockback', 'fly-over'],
     },
     // 幽灵：穿行 + 5 魔抗。堵枪眼对它无效；怕光，天使和圣骑士能治它。
     {
@@ -2571,9 +2635,7 @@ const ARCANE: Expansion = {
       maxHp: 56,
       range: 1,
       vision: 5,
-      flight: true,
-      layer: 'air',
-      abilities: ['lifesteal'],
+      abilities: ['lifesteal', 'fly-over'],
       traits: {
         'fantasy-core:weak': { fire: 2, light: 2 }
       },
@@ -2613,9 +2675,7 @@ const ARCANE: Expansion = {
         'fantasy-core:magicAtk': 10,
         'fantasy-core:element': 'fire'
       },
-      flight: true,
-      layer: 'air',
-      abilities: ['kamikaze', 'summoner'],
+      abilities: ['kamikaze', 'summoner', 'fly-over'],
       summon: { type: 'imp', every: 3, max: 2 },
     },
     // ── 被召唤的（不进产线、不占编制） ────────────────────────────────────
@@ -2684,9 +2744,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 105,
     range: 6,
     vision: 6,
-    hero: true,
-    unlockCost: 180,
-    abilities: ['forest-walk', 'woodland', 'elf-shot'],
+
+    traits: { 'fantasy-core:unlockCost': 180 },
+    abilities: ['hero', 'forest-walk', 'woodland', 'elf-shot'],
     skills: [
       {
         id: 'forest-tide',
@@ -2722,9 +2782,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 120,
     range: 1,
     vision: 3,
-    hero: true,
-    unlockCost: 80,
-    abilities: ['shield-wall'],
+
+    traits: { 'fantasy-core:unlockCost': 80 },
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'war-cry',
@@ -2757,9 +2817,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 101,
     range: 1,
     vision: 4,
-    hero: true,
-    unlockCost: 150,
-    abilities: ['aura-armor', 'shield-wall'],
+
+    traits: { 'fantasy-core:unlockCost': 150 },
+    abilities: ['hero', 'aura-armor', 'shield-wall'],
     skills: [
       {
         id: 'throw-axe',
@@ -2813,14 +2873,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 2,
     vision: 7,
     traits: {
+      'fantasy-core:unlockCost': 220,
       'fantasy-core:magicAtk': 10,
       'fantasy-core:element': 'fire'
     },
-    hero: true,
-    unlockCost: 220,
-    flight: true,
-    layer: 'air',
-    abilities: ['rebirth'],
+    abilities: ['hero', 'rebirth', 'fly-over'],
     skills: [
       {
         id: 'dive',
@@ -2856,6 +2913,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 9,
     traits: {
+      'fantasy-core:unlockCost': 350,
       'fantasy-core:magicAtk': 36,
       'fantasy-core:magicRes': 14,
       'fantasy-core:element': 'fire',
@@ -2865,13 +2923,12 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 法抗 14 让它不至于被对面一发法师打回原形：至尊法师该是"法师里的法师"，
     // 对轰的时候不能比对面脆。
     splash: 2,
-    hero: true,
-    unlockCost: 350,
+
     // 属性不再只是"这一回合上什么状态"，而是四种形态：
     // 火/水继续压状态，自然变成自愈，暗变成纯粹的伤害放大（见 element-mastery）。
     // 「同源护壁」是这次加的：火属性的至尊法师被火打只吃一半——
     // 它自己的属性就是它的护甲，切属性同时在换"怕什么、不怕什么"。
-    abilities: ['element-mastery', 'element-ward'],
+    abilities: ['hero', 'element-mastery', 'element-ward'],
     skills: [
       {
         id: 'shift',
@@ -2901,15 +2958,12 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 7,
     traits: {
+      'fantasy-core:unlockCost': 250,
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
     },
-    hero: true,
-    unlockCost: 250,
-    flight: true,
-    layer: 'air',
-    abilities: ['heal-aura'],
+    abilities: ['hero', 'heal-aura', 'fly-over'],
     skills: [
       {
         id: 'descend',
@@ -2944,9 +2998,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     // 视野 5 → 7：刺客要挑"从哪边绕过去"，看不清两格外的援兵就挑不了
     vision: 7,
-    hero: true,
-    unlockCost: 180,
-    abilities: ['kill-rush', 'armor-pierce', 'first-strike'],
+
+    traits: { 'fantasy-core:unlockCost': 180 },
+    abilities: ['hero', 'kill-rush', 'armor-pierce', 'first-strike'],
     skills: [
       {
         id: 'vanish',
@@ -2984,14 +3038,15 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 222,
     range: 2,
     vision: 4,
-    hero: true,
-    unlockCost: 200,
+
+    abilities: ['hero'],
     traits: {
+      'fantasy-core:splitInto': 'slime-giant',
+      'fantasy-core:unlockCost': 200,
       'fantasy-core:weak': { fire: 1.5 }
     },
     // 和「分裂」能力共用这一个字段：牢大没有 split 能力，所以阵亡时不会自动裂；
     // 「裂殖」技能读它来决定裂成什么（见 rules 的 castSkill）。
-    splitInto: 'slime-giant',
     skills: [
       {
         id: 'mitosis',
@@ -3029,7 +3084,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     traits: {
       'fantasy-core:weak': { fire: 1.5 }
     },
-    mergeInto: 'slime-boss',
+    abilities: ['fuse'],
     skills: [
       {
         id: 'fuse',
@@ -3067,13 +3122,13 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 4,
     traits: {
+      'fantasy-core:unlockCost': 160,
       'fantasy-core:magicAtk': 14,
       'fantasy-core:magicRes': 3,
       'fantasy-core:element': 'dark'
     },
-    hero: true,
-    unlockCost: 160,
-    abilities: ['element-ward'],
+
+    abilities: ['hero', 'element-ward'],
     skills: [
       {
         id: 'raise-dead',
@@ -3112,12 +3167,12 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     traits: {
+      'fantasy-core:unlockCost': 220,
       'fantasy-core:magicRes': 5,
       'fantasy-core:element': 'light'
     },
-    hero: true,
-    unlockCost: 220,
-    abilities: ['shield-wall'],
+
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'holy-banner',
@@ -3164,16 +3219,16 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 4,
     vision: 8,
     traits: {
+      'fantasy-core:unlockCost': 260,
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
     },
     splash: 1,
     splashLine: true,
-    hero: true,
-    unlockCost: 260,
+
     requiresPack: 'pack-contemporary',
-    abilities: ['shield-wall'],
+    abilities: ['hero', 'shield-wall'],
     skills: [
       {
         id: 'ascend',
@@ -3212,6 +3267,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 视野 12：它落在哪儿，方圆十二格就该是它的疆域——陨卵的射程同步对齐为 12。
     vision: 12,
     traits: {
+      'fantasy-core:unlockCost': 350,
       'fantasy-core:magicAtk': 30,
       'fantasy-core:magicRes': 12,
       'fantasy-core:element': 'dark',
@@ -3220,12 +3276,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     },
     // 飞行：它飞在王座之上，不和地面单位抢格子（见 layer 的说明）。
     // 代价是地形护甲对它不再生效——这是空中层本来就有的交易。
-    flight: true,
-    layer: 'air',
-    hero: true,
     // 300 → 350（2026-11-10）：上一轮刚给它加过射程和陨卵的选点自由，
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
-    unlockCost: 350,
+    abilities: ['hero', 'fly-over'],
     requiresPack: 'pack-contemporary',
     skills: [
       {
@@ -3273,7 +3326,7 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:element': 'dark'
     },
     summonedOnly: true,
-    hatch: { into: 'magic-dragon', turns: 2 },
+    abilities: ['hatch'],
   },
   // 魔龙：卵孵出来的东西。面板比邪龙王低一档，但会飞、跑得快。
   {
@@ -3298,9 +3351,8 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:weak': { light: 2 },
       'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
     },
-    flight: true,
-    layer: 'air',
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 
@@ -3877,7 +3929,7 @@ export const FANTASY: Expansion = {
      * `cycle` = "这个兵能切哪几种属性"（至尊法师的转属性）。
      * 它也是魔法概念，同样不该是 `UnitTypeDef` 的具名字段。
      */
-    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle'],
+    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle', 'unlockCost', 'splitInto'],
     get: (def, key) => def.traits?.[`fantasy-core:${key}`],
     /* 写回：`customUnits` 的老数据修正要用（核心不自己拼键名） */
     set: (def, key, value) => ({

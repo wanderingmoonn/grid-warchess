@@ -1,9 +1,10 @@
 import type { ActionTrace } from '../core/rules.ts';
+import { isNaval } from '../core/naval.ts';
 import { returnedFire } from './combat-events.ts';
 import { injury, type Injury } from './combat-reaction.ts';
 import { resolveArmorWeapon } from '../core/armor.ts';
 import { boardIdOf, boardIds, boardOf } from '../core/board.ts';
-import { bridgeCombatTarget } from '../core/bridges.ts';
+import { bridgeCombatTarget, isBridgeDef } from '../core/bridges.ts';
 import type { PlayerView } from '../core/fog.ts';
 import { combatTargetOf, footprintOf, isCityUnit } from '../core/query.ts';
 import type { BoardId, CombatAction, CombatDefeats, Unit } from '../core/types.ts';
@@ -165,9 +166,9 @@ export function combatMotion(
     attacker,
     target: unit,
     surface:
-      s.unitTypes[targetType]?.bridges || targetType === 'anc_palisade'
+      isBridgeDef(s.unitTypes[targetType]) || targetType === 'anc_palisade'
         ? 'timber'
-        : s.unitTypes[targetType]?.domain === 'water'
+        : isNaval(s.unitTypes[targetType])
           ? 'water'
           : targetType === 'anc_rammed_wall' || targetType === 'med_wall'
             ? 'earth'

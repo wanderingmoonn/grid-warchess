@@ -24,6 +24,7 @@
  *     这是"上限"——真打起来只会更少（有人要补位、有人被挡）。所以这个数是**天花板**。
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { utype } from '../src/core/rules.ts';
 import type { GameState } from '../src/core/types.ts';
 
@@ -71,7 +72,7 @@ function firing(types: string[], d: number): number {
 const rows: string[] = [];
 const shooters = new Map<number, string>(); /* 射程 → 兵名 */
 for (const def of Object.values(s.unitTypes)) {
-    if (def.category !== 'combat' || (def.domain ?? 'land') === 'water') continue;
+    if (def.category !== 'combat' || isNaval(def)) continue;
   const r = def.range ?? 1;
   if (!shooters.has(r)) shooters.set(r, def.name);
 }
@@ -86,7 +87,7 @@ for (const d of [1, 2, 3, 4, 5, 6, 8, 10, 12]) {
 }
 function pickType(range: number): string {
   for (const def of Object.values(s.unitTypes)) {
-    if (def.category === 'combat' && (def.domain ?? 'land') !== 'water' && (def.range ?? 1) === range) return def.id;
+    if (def.category === 'combat' && !isNaval(def) && (def.range ?? 1) === range) return def.id;
   }
   return 'militia';
 }

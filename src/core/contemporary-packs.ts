@@ -214,6 +214,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 32,
     range: 2,
     vision: 4,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 62, city: 42, forest: 24, hill: 21 },
   },
   {
@@ -231,7 +232,8 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 32,
     range: 2,
     vision: 3,
-    buildPower: 36,
+    abilities: ['builder'],
+    builderPower: { power: 36, sitesPerTurn: 1, radius: 2 },
     // 海上钻井平台也归它：那是第六时代唯一一座"盖在海面上"的经济建筑。
     // 挂在这一位（底座工程兵）而不是「工程兵团」，是因为「现代海军」只要求
     // 「信息化」——挂到需要「现代战争」的那一位身上，会有整整一档玩家修不了自己的平台。
@@ -255,7 +257,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     range: 6,
     // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 7,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 产业园：第六代固定经济建筑。城内 72 / 平原 68（约 5.8~6.2 回合回本），
@@ -273,6 +275,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 64,
     range: 2,
     vision: 4,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 72, plain: 68, valley: 50, plateau: 34, forest: 32, hill: 32 },
   },
   {
@@ -292,7 +295,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 92,
     range: 2,
     vision: 8,
-    autoAttack: true,
+    abilities: ['reaction-shot', 'camp', 'placement'],
     // 现代的前线基地：沿用产兵点默认值（不设白名单、当回合成型、原价）
     produce: {},
     buildOn: ['plain', 'hill'],
@@ -447,9 +450,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 32,
     range: 7,
     vision: 9,
-    flight: true,
-    layer: 'air',
     bio: false,
+    abilities: ['fly-over'],
   },
 
   // ---- 海军 ----
@@ -467,8 +469,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 120,
     range: 8,
     vision: 9,
-    domain: 'water',
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'naval-surface'],
     bio: false,
   },
 
@@ -488,7 +489,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 240,
     range: 1,
     vision: 2,
-    obstacle: true,
+    abilities: ['obstacle'],
   },
   {
     // 加固地堡：底座混凝土碉堡的"上一档"——连发机关炮（burst 4）＋ 更厚的墙，射程 6 / 视野 7 与前线对齐。
@@ -507,7 +508,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     // 视野 ≥ 射程：反应射击也要求看得见（见 config.ts bunker 的注释）
     vision: 7,
     burst: 4,
-    autoAttack: true,
+    abilities: ['reaction-shot'],
   },
   {
     // 前进指挥所：不还手，但给友军提供指挥光环、可驻军 +3 护甲，视野 8。
@@ -544,6 +545,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 3,
+    abilities: ['terrain-income'],
     incomeByTerrain: { plain: 68, city: 44, forest: 27, hill: 24 },
   },
   {
@@ -562,8 +564,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 34,
     range: 1,
     vision: 2,
-    buildPower: 40,
     builds: [],
+    builderPower: { power: 40, sitesPerTurn: 1, radius: 2 },
   },
 ];
 

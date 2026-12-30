@@ -114,6 +114,8 @@ function arena(): Arena {
     return u;
   };
   mk('keep-alive', 'militia', 'A', 0, 20);
+  /* 双方都得有兵：默认胜负是「清光敌方单位就算赢」，只给 A 摆一个会让第一次 END_TURN 就判完。 */
+  mk('keep-b', 'militia', 'B', 21, 20);
   s.current = 'B';
   s.turn = 10;
   return { s, mk };
@@ -1206,9 +1208,9 @@ section('3.15 衰败真的会掉血');
     after ? `血 ${hp0} → ${after.hp}` : '已经不在了',
   );
 
-  /* 老死：推到够久 */
+  /* 老死：推到够久。B 要留个兵陪跑，否则第一回合就判 A 赢、对局结束。 */
   let c2 = a.s;
-  c2.units = [{ ...u, hp: hp0 } as Unit];
+  c2.units = [{ ...u, hp: hp0 } as Unit, { id: 'keep-b', type: 'militia', owner: 'B', x: 21, y: 20, hp: a.s.unitTypes['militia']!.maxHp, kills: 0, moved: false, acted: false } as Unit];
   for (let i = 0; i < 40 && c2.units.some((x) => x.id === u.id); i += 1) {
     c2.current = 'A';
     const e = applyAction(c2, { type: 'END_TURN' });
@@ -1473,9 +1475,13 @@ section('6 仆系');
   const pull = arena();
   const hooker = pull.mk('h', SOUL_HOOKER, 'B', 10, 10);
   refreshShadow(pull.s);
-  const victim = pull.mk('v', 'militia', 'A', 10, 13);
+  /* 勾魂把人拉向「暗影最深处」——那是暗影菱形里离边缘最远的那格（就是勾魂使自己脚下）。
+   * 被拉的人只有 1 次 MOVE 能走到那儿： 原来摆在 (10,13)、离最深 (10,10) 3 格，militia 移动力 2
+   * 够不着 → 拉不动，是测不到而非规则坏。摆在 (10,11) 紧邻最深格即可。 */
+  const victim = pull.mk('v', 'militia', 'A', 10, 11);
   const before = dist(victim, hooker);
-  check('勾魂：没动过的人被拽过去', dist(endTurnOf(pull.s, 'A').units.find((u) => u.id === 'v')!, hooker) < before);
+  /* 勾魂在「被拉的那个单位自己回合开始」时结算（2026-12-22），所以要让 B 结束回合、轮到 A 开始。 */
+  check('勾魂：没动过的人被拽过去', dist(endTurnOf(pull.s, 'B').units.find((u) => u.id === 'v')!, hooker) < before);
 
   const heal = arena();
   heal.mk('medic', BLOOD_MEDIC, 'B', 10, 10);
@@ -1498,7 +1504,8 @@ section('7 裔系');
   mk('kid', KINDRED, 'B', 3, 3); // 要站在城的视野内（视野 6），不然它"看不见"
   s.cities.find((c) => c.id === 'ca')!.era = 3;
   const t = beginTurnOf(s, 'B');
-  check('看到时代 ≤3 的敌城就进入撤离期', Number(t.units.find((u) => u.id === 'kid')!.custom?.retreatUntil ?? 0) > t.turn);
+  /* 撤离期按「自己的回合数」seatTurn 算（2026-12-18 C7），不是行动序号 turn。 */
+  check('看到时代 ≤3 的敌城就进入撤离期', Number(t.units.find((u) => u.id === 'kid')!.custom?.retreatUntil ?? 0) > (t.seatTurn?.B ?? 0));
 
   const conv = arena();
   conv.mk('kid', KINDRED, 'B', 5, 5);

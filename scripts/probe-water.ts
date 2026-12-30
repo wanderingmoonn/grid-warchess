@@ -16,6 +16,7 @@
 
 // @ts-nocheck
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { airLayer, applyAction, canStandAt, crossesWater, recruitSpawnCells, reachableTiles } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import type { GameState } from '../src/core/types.ts';
@@ -63,10 +64,10 @@ function bridgeTest(): Array<{ type: string; name: string; can: boolean; reachRi
     if (rightmost !== null) {
       const act = applyAction(r.state, { type: 'MOVE', unitId: unit.id, x: rightmost % r.state.w, y: Math.floor(rightmost / r.state.w) }, 'A');
       moves = act.ok === true;
-      if (!moves) rows.push({ type: def.id, name: def.name, can: crossesWater(def) || def.domain === 'water', reachRight: true, moves: false, reason: act.reason });
-      else rows.push({ type: def.id, name: def.name, can: crossesWater(def) || def.domain === 'water', reachRight: true, moves: true });
+      if (!moves) rows.push({ type: def.id, name: def.name, can: crossesWater(def) || isNaval(def), reachRight: true, moves: false, reason: act.reason });
+      else rows.push({ type: def.id, name: def.name, can: crossesWater(def) || isNaval(def), reachRight: true, moves: true });
     } else {
-      rows.push({ type: def.id, name: def.name, can: crossesWater(def) || def.domain === 'water', reachRight: false, moves: false });
+      rows.push({ type: def.id, name: def.name, can: crossesWater(def) || isNaval(def), reachRight: false, moves: false });
     }
   }
   return rows;
@@ -106,7 +107,7 @@ if (!camp.ok) {
     if (def.category === 'building') continue;
     const cells = recruitSpawnCells(camp.state, undefined, campId, def.id);
     const standable = cells.length > 0;
-    const should = def.domain === 'water' ? false : airLayer(def) || crossesWater(def);
+    const should = isNaval(def) ? false : airLayer(def) || crossesWater(def);
     if (should || standable) {
       console.log(`  ${def.name}(${def.id})`.padEnd(24), `出兵格 ${cells.length}`, standable ? '' : '  ← 说没地方');
     }

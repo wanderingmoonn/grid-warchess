@@ -27,6 +27,8 @@
  */
 
 import type { CarryAllow, CarryDeck, CarryHold, CarrySpec, UnitTypeDef } from './types.ts';
+import { hasAbility } from './abilities.ts';
+import { isNaval } from './naval.ts';
 
 /**
  * 货舱的默认准入：地面上的、不是建筑的单位。
@@ -53,9 +55,16 @@ export const DEFAULT_HOLD_ALLOW: CarryAllow = {
  */
 export function carryOf(def: UnitTypeDef | undefined | null): CarrySpec | null {
   if (!def) return null;
+  /*
+   * 开关由能力决定（`carry-hold` / `carry-deck`），数值参数仍读 `def.carry`
+   * 的数据（容量 / 准入 / 起飞半径）——没有能力标志 = 不是载具（即使数据还在，也不生效）。
+   */
+  const hasHoldFlag = hasAbility(def, 'carry-hold');
+  const hasDeckFlag = hasAbility(def, 'carry-deck');
+  if (!hasHoldFlag && !hasDeckFlag) return null;
   const spec = def.carry;
-  if (spec && (spec.hold || spec.deck)) return spec;
-  return null;
+  if (!spec) return null;
+  return spec;
 }
 
 /** 货舱（没有就 null） */
@@ -93,7 +102,7 @@ export function allowPass(allow: CarryAllow | undefined, pax: UnitTypeDef): bool
   if (!allow) return true;
   if (allow.except?.includes(pax.id)) return false;
   if (allow.types && !allow.types.includes(pax.id)) return false;
-  const domain = pax.domain ?? 'land';
+  const domain = isNaval(pax) ? 'water' : 'land';
   if (allow.domains && !allow.domains.includes(domain)) return false;
   if (allow.categories && !allow.categories.includes(pax.category)) return false;
   const layer = pax.layer ?? 'ground';
@@ -127,10 +136,10 @@ export function canHold(carrier: UnitTypeDef, pax: UnitTypeDef): CarryVerdict {
   if (allow.types && !allow.types.includes(pax.id)) {
     return { ok: false, reason: `${carrier.name}不载${pax.name}` };
   }
-  if (allow.domains && !allow.domains.includes(pax.domain ?? 'land')) {
+  if (allow.domains && !allow.domains.includes(isNaval(pax) ? 'water' : 'land')) {
     return {
       ok: false,
-      reason: (pax.domain ?? 'land') === 'water' ? '船上装不了船' : '这种单位上不了船',
+      reason: isNaval(pax) ? '船上装不了船' : '这种单位上不了船',
     };
   }
   if (allow.categories && !allow.categories.includes(pax.category)) {

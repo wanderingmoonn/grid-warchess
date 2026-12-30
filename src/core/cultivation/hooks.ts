@@ -4,6 +4,7 @@ import { EARTH } from '../board.ts';
 import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
+import { hasAbility } from '../abilities.ts';
 import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isSpirit, UNIT_IDS } from './identity.ts';
 import {
   SECT_ID,
@@ -574,7 +575,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
     }
 
     if (!isCultivatorUnit(state, attacker)) return damage;
-    let out = damage + Math.floor(atkModifier(attacker) * swordMul(attacker));
+    let out = damage + Math.floor(atkModifier(attacker, state.unitTypes[attacker.type]) * swordMul(attacker, state.unitTypes[attacker.type]));
     /*
      * 族 6 的临时加成。放在这里而不是 `modifyStatAtk`：
      *   · 体术的 ×3 是"打出来的伤害"，不是面板攻击力——写进面板会让玩家
@@ -606,14 +607,14 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
   },
 	modifySiegeDamage: ({ state, attacker, damage }) => {
     if (!isCultivatorUnit(state, attacker)) return damage;
-    return Math.max(0, damage + Math.floor(atkModifier(attacker) * swordMul(attacker)));
+    return Math.max(0, damage + Math.floor(atkModifier(attacker, state.unitTypes[attacker.type]) * swordMul(attacker, state.unitTypes[attacker.type])));
   },
 	// 面板显示的是「普攻期望」：不随剑气纵横开关跳动，所以固定用 SWORD_BASE_MUL，
   // 不走 swordMul。这是策划决定，不是遗漏——改之前先确认需求。
   modifyStatAtk: ({ state, unit, atk }) => {
     if (!isCultivatorUnit(state, unit)) return atk;
-    const mul = isSwordCultivatorType(unit.type) ? SWORD_BASE_MUL : 1.0;
-    return atk + Math.floor(atkModifier(unit) * mul);
+    const mul = isSwordCultivatorType(state.unitTypes[unit.type]) ? SWORD_BASE_MUL : 1.0;
+    return atk + Math.floor(atkModifier(unit, state.unitTypes[unit.type]) * mul);
   },
 	// 护甲修正
 	modifyArmor: ({ state, defender, armor, armorOf, visionOf }) => {
@@ -693,7 +694,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 *
 		 * 两边都写就会算两次——2026-12-04 第 6 步踩过（体术 ×3 被乘两次）。
 		 */
-		return range + RangeModifier(unit);
+		return range + RangeModifier(unit, state.unitTypes[unit.type]);
 	},
 	// ── 额外视野：异象点亮的那一格 ──────────────────
 	// 这是**纯函数**，会被寻路、威胁圈、记忆刷新反复调用，所以
@@ -779,10 +780,10 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 */
 		if (giantStuckOf(unit)) return 0;
 		// 天魔解体 / 天外飞仙的移动加成走 `StatusDef.modifyMove`（状态自己做）
-		return move + moveModifier(unit);
+		return move + moveModifier(unit, state.unitTypes[unit.type]);
 	},
   modifyYield: ({ state, unit, yields }) => {
-    if (unit.type !== UNIT_IDS.SPIRIT_MINE) return yields;
+    if (!hasAbility(state.unitTypes[unit.type], 'mine-mountain-bonus')) return yields;
     let mountainCount = 0;
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (const [dx, dy] of dirs) {
@@ -1453,7 +1454,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
       // 乘在这里而不是改进 getExpGrowth：那个函数只拿得到 Unit，
       // 看不见棋盘上有没有宗门，改进它就得把 GameState 塞进去（或做缓存），
       // 而缓存会过期——师父一走加成还挂着，玩家根本没法验证规则。
-      addExp(u, state, getExpGrowth(u) * sectLegacyMul(state, u));
+      addExp(u, state, getExpGrowth(u, state.unitTypes[u.type]) * sectLegacyMul(state, u));
 
       /*
        * ── 消化历练（2026-12-14）───────────────────────────────────
@@ -1476,7 +1477,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
        * 而消化上限对所有人都一样，血祭照旧是另一条独立的路。
        * 这两个数相乘就是他的上限，天然咬合，不需要"整个跳过"这种特例。
        */
-      const digested = digestDrill(u);
+      const digested = digestDrill(u, state.unitTypes[u.type]);
       if (digested.gain > 0) {
         addExp(u, state, digested.gain);
         /*
@@ -1625,8 +1626,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (age === -1) {
 				state.log.push({ turn: state.turn, player, text: `${state.unitTypes[u.type].name}寿元将尽，身体每况愈下。` });
 			}
-			addExp(u, state, getExpGrowth(u));
-			const digested = digestDrill(u);
+			addExp(u, state, getExpGrowth(u, state.unitTypes[u.type]));
+			const digested = digestDrill(u, state.unitTypes[u.type]);
 			if (digested.gain > 0) addExp(u, state, digested.gain);
 		}
 	},

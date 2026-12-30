@@ -32,7 +32,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import type { Unit } from '../../types.ts';
+import type { Unit, UnitTypeDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { coversTile, distBetweenUnits, unitsOnBoard } from '../../query.ts';
 import { boardIdOf } from '../../board.ts';
@@ -73,8 +73,8 @@ export interface BoltParams extends Record<string, unknown> {
 }
 
 /** 这一发打多少。面板、按钮、结算共用这一份算式 */
-export function boltDamage(p: BoltParams, self: Unit, rank: number): number {
-  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self) * p.trueMul);
+export function boltDamage(p: BoltParams, self: Unit, rank: number, def?: UnitTypeDef | null): number {
+  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self, def) * p.trueMul);
   return p.base + p.perRank * Math.max(0, rank);
 }
 
@@ -284,7 +284,7 @@ registerSkill({
         c.result.reason = `灵力不足（需要 ${cost} 点）`;
         return;
       }
-      const dmg = boltDamage(p, self, getRank(self));
+      const dmg = boltDamage(p, self, getRank(self), c.state.unitTypes[self.type]);
       const { total, killed } = strikeAll(
         c,
         victims,
@@ -323,7 +323,7 @@ registerSkill({
 
     const first = cast.victims[0]!;
     const victims = p.chain ? chainVictims(c, first, p.chain, p.chainRadius ?? 2) : [first];
-    const dmg = boltDamage(p, self, getRank(self));
+    const dmg = boltDamage(p, self, getRank(self), c.state.unitTypes[self.type]);
 
     // 麻痹挂在命中之前也行，但挂在伤害之后更符合"先挨打、再失灵"的读感；
     // 且伤害不致死时它才是这发法术真正的价值。

@@ -25,6 +25,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { applyAction, utype } from '../src/core/rules.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import type { Action, GameState, PlayerId } from '../src/core/types.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET, aiActionKey } from '../src/core/ai.ts';
@@ -57,7 +58,7 @@ const cityHpOf = (s: GameState, owner: PlayerId): number =>
 const combatOf = (s: GameState, owner: PlayerId): number =>
   s.units.filter((u) => u.owner === owner && utype(s, u.type).category === 'combat').length;
 const bridgeOf = (s: GameState, owner: PlayerId): number =>
-  s.units.filter((u) => u.owner === owner && (utype(s, u.type).bridges ?? false)).length;
+  s.units.filter((u) => u.owner === owner && isBridgeDef(utype(s, u.type))).length;
 
 /* ── 开一局 ─────────────────────────────────────────────── */
 resetV4();

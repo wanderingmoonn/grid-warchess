@@ -28,6 +28,7 @@
  *     没录进表的能力按 0.05 兜底——宁可低估，也不要给冷门能力凭空抬价。
  */
 import { allAbilities } from './ability-registry.ts';
+import { isNaval } from './naval.ts';
 import type { UnitTypeDef } from './types.ts';
 import { magicAtkOfDef, magicResOfDef } from './magic-fields.ts';
 
@@ -58,16 +59,13 @@ export const ABILITY_VALUE: Record<string, number> = {
 /**
  * 面板上的**特性字段**：它们不在 `abilities` 数组里，但和主动能力一样值钱。
  *
- * 漏掉这两个是审计里最明显的一处系统性低估：
- *   · `flight`（20 个兵）——飞越水/林/山，等于"没有地形能拦住它"，
- *     而且能直接贴后排。它写在**类型字段**上（`flight` / `layer: 'air'`），
- *     不在 `abilities` 数组里，于是飞兵在这把尺子上曾被当成"移速快一点的陆军"。
- *   · `splash`（34 个兵）——每次开火额外打一圈，按 50% 伤害算。
+ * 漏掉这个是审计里最明显的一处系统性低估：
+ *   · `splash`（34 个兵）——每次开火额外打一圈，按 50% 伤害算。（`flight` 已于 2026-12-30
+ *     能力化：飞行兵挂 `fly-over`，值已在 ABILITY_VALUE 里算 0.18，不再另加。）
  *     半径 1 约等于输出 +5%，半径 3 约 +15%；再往上封顶（地图没那么挤）。
  * 效力对照：加上这两条之后，"模型说它便宜"的榜单里飞兵集体回落，
  * 龙骑兵的性价比从 5.03 抬到 5.9 左右（见 docs/BALANCE-2026-11-03-stats-audit.md）。
  */
-const FLIGHT_VALUE = 0.15;
 const SPLASH_PER_RADIUS = 0.05;
 const SPLASH_CAP = 0.15;
 
@@ -116,7 +114,7 @@ export function abilityValue(d: UnitTypeDef, ctx: ValueContext = NEUTRAL_CONTEXT
   }
   for (const _ of d.skills ?? []) v += 0.08; // 有技能表（主动技）也是钱
   // 飞行也是"位置类"：它兑现的是"能不能绕过地形贴上去"，速攻时更贵一点。
-  if (d.flight) v += FLIGHT_VALUE * (1 + 0.35 * tempo);
+  // 2026-12-30 能力化：`fly-over` 已在 ABILITY_VALUE 里算（0.18），这里不再重复加。
   // 溅射兑现的是"对面挤不挤"，和速攻无关——它既可能发生在进攻，也可能发生在守城。
   if ((d.splash ?? 0) > 0) v += Math.min(SPLASH_CAP, (d.splash as number) * SPLASH_PER_RADIUS);
   return Math.min(0.6, v);
@@ -192,7 +190,7 @@ export const visionWeight = (ctx: ValueContext): number => {
  * 飞兵不吃这条：空中没有"地图不通"的问题。陆军同理。
  */
 export const domainFactor = (d: UnitTypeDef, ctx: ValueContext = NEUTRAL_CONTEXT): number => {
-  if (d.domain !== 'water') return 1;
+  if (!isNaval(d)) return 1;
   const wet = Math.max(0, Math.min(1, ctx.waterShare ?? 0.25));
   return 0.55 + 0.45 * wet;
 };
@@ -567,7 +565,7 @@ export function raidPremium(d: UnitTypeDef, ctx: ValueContext = NEUTRAL_CONTEXT)
   const era = ctx.era ?? d.era;
   const spec = eraSpectrum(era);
   const bypass =
-    d.flight || d.layer === 'air'
+    d.layer === 'air' || (d.abilities ?? []).includes('fly-over')
       ? 2
       : (d.abilities ?? []).some((a) => a === 'leap' || a === 'phase')
         ? 1.2

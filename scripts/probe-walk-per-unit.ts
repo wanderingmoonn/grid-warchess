@@ -23,6 +23,7 @@
  *   ... --size 16
  */
 import { terrainPassable, terrainNavigable } from '../src/core/terrain-defs.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { graph, field } from '../src/core/v5/reach.ts';
 import { boardOf, EARTH } from '../src/core/board.ts';
@@ -91,7 +92,7 @@ for (let k = 0; k < n; k++) {
 /** 起点候选：水军只能从"水军能走"的格上出发 */
 const startPool = (def: UnitTypeDef | undefined): number[] => {
   if (!def) return [...wetOnly, ...shared];
-  if (def.domain === 'water') return [...wetOnly, ...shared];
+  if (isNaval(def)) return [...wetOnly, ...shared];
   if (airLayer(def)) return [...wetOnly, ...shared, ...dryOnly];
   return [...dryOnly, ...shared];
 };
@@ -154,7 +155,7 @@ for (const { id, label } of samples) {
 
   /* 判据：水面兵水上有、陆地无；陆军反之；飞行都有 */
   let ok = false;
-  if (def.domain === 'water') ok = r.wetN > 0 && r.dryN === 0;
+  if (isNaval(def)) ok = r.wetN > 0 && r.dryN === 0;
   else if (airLayer(def)) ok = r.wetN > 0 && r.dryN > 0;
   else ok = r.wetN === 0 && r.dryN > 0;
   rows.push({ label, wetN: r.wetN, dryN: r.dryN, ok });

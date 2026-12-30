@@ -1,5 +1,13 @@
 // 各种身份认定
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
+import { hasAbility } from '../abilities.ts';
+import {
+  CULTIVATOR_ABILITY_ID,
+  SWORD_CULTIVATOR_ABILITY_ID,
+  BODY_CULTIVATOR_ABILITY_ID,
+  BLOOD_CULTIVATOR_ABILITY_ID,
+  SOUL_CULTIVATOR_ABILITY_ID,
+} from './abilities/identity-abilities.ts';
 
 /**
  * 本扩展所有兵种的 id。
@@ -49,22 +57,9 @@ export const UNIT_IDS = {
 
 // 修士身份判定
 //
-// 这是本扩展里**唯一**"认识具体兵种"的地方。以前每个钩子里都写了一遍
-// `type === 'qi-cultivator'`，加一个流派要回来改十几处，漏一次就是
-// "这个流派能修炼但不涨攻击"或"所有兵种都能修炼但不涨数值"。
-//
-// 判据用 id 集合，不用"带某条能力"：能力是机制（剑气、金身各有各的），
-// 身份只是"这个兵种吃修炼规则"。两者今天一致，明天就不一定了。
-//
-// 加新流派 → 在 UNIT_IDS 加一行 id、在 CULTIVATOR_IDS 里也加一行；别的钩子一个字都不用改。
-export const CULTIVATOR_IDS: ReadonlySet<string> = new Set([
-  UNIT_IDS.QI_CULTIVATOR,
-  UNIT_IDS.SWORD_CULTIVATOR,
-  UNIT_IDS.SPIRIT,
-  UNIT_IDS.BODY_CULTIVATOR,
-  UNIT_IDS.BLOOD_CULTIVATOR,
-  UNIT_IDS.SOUL_CULTIVATOR,
-]);
+// 2026-12-30 能力化：身份由能力声明（`cultivator`「修炼者」/ `artifact`「法器」/
+// 流派能力 `cultivator-sword` …），不再按兵种 id 名单判（旧 `CULTIVATOR_IDS` 已删）。
+// 「谁挂能力谁就是」——加新流派只要给兵种挂能力，判定点一个字不改。
 
 /**
  * 变体 id → 原始兵种 id。
@@ -80,9 +75,9 @@ export function baseUnitId(id: string): string {
   return id.split('#')[0]!.replace(/^(?:[^:@]+:)+/, '').split('@')[0]!.replace(/~[LR]\d+$/g, '');
 }
 
-/** 从兵种定义查。给"手里只有 def"的场合用。 */
+/** 从兵种定义查「是不是修士」（挂了 `cultivator`「修炼者」能力）。 */
 export function isCultivatorDef(def: UnitTypeDef | undefined | null): boolean {
-  return !!def && CULTIVATOR_IDS.has(baseUnitId(def.id));
+  return hasAbility(def ?? undefined, CULTIVATOR_ABILITY_ID);
 }
 
 /** 从单位查。给钩子用——钩子里拿到的几乎都是 Unit。 */
@@ -91,35 +86,32 @@ export function isCultivatorUnit(s: GameState, u: Unit): boolean {
 }
 
 /**
- * 是不是剑修，只给 type 字符串的版本。
+ * 是不是剑修（挂了 `sword-cultivator` 能力）。
  *
- * 和 `isCultivatorUnit` 的区别：那个要 state 才能查兵种定义，而
- * `getExpGrowth(u)` / `swordMul(u)` 手里只有 Unit，拿不到 state。
+ * 2026-12-30 能力化：以前按 `u.type` 查 id 名单，现在查兵种的 `abilities`。
+ * 所以参数从「type 字符串」改成「兵种定义」——调用方都有 `state`，
+ * 传 `state.unitTypes[u.type]` 就行。
+ *
  * 剑修这一支的特殊规则（打坐减半、击杀翻倍、境界加成 ×0.8/×1.2）全走它。
  */
-export function isSwordCultivatorType(type: string): boolean {
-  return baseUnitId(type) === UNIT_IDS.SWORD_CULTIVATOR;
+export function isSwordCultivatorType(def: UnitTypeDef | undefined | null): boolean {
+  return hasAbility(def ?? undefined, SWORD_CULTIVATOR_ABILITY_ID);
+}
+
+/** 是不是体修（挂了 `body-cultivator` 能力）。 */
+export function isBodyCultivatorType(def: UnitTypeDef | undefined | null): boolean {
+  return hasAbility(def ?? undefined, BODY_CULTIVATOR_ABILITY_ID);
 }
 
 /**
- * 是不是体修。同上，只认 type 字符串。
- *
- * 体修的境界加成是"偏科"的（攻 ×1.1、真元/移动/射程 ×0.5），这些系数在
- * `stats.ts` 里按流派分支；身份判定留在这里，避免 stats 反过来import 兵种表。
- */
-export function isBodyCultivatorType(type: string): boolean {
-  return baseUnitId(type) === UNIT_IDS.BODY_CULTIVATOR;
-}
-
-/**
- * 是不是魔修。
+ * 是不是魔修（挂了 `blood-cultivator` 能力）。
  *
  * 魔修不走"打坐"这条常规路（见 progression.ts 的 getExpGrowth
  * 与 hooks.ts 的 onUnitKilled），全部修为来自「血祭」——那条路的经验绕过了
  * 每回合击杀上限，所以它不能同时再吃一份击杀经验，否则节奏直接翻倍。
  */
-export function isBloodCultivatorType(type: string): boolean {
-  return baseUnitId(type) === UNIT_IDS.BLOOD_CULTIVATOR;
+export function isBloodCultivatorType(def: UnitTypeDef | undefined | null): boolean {
+  return hasAbility(def ?? undefined, BLOOD_CULTIVATOR_ABILITY_ID);
 }
 
 export function isSpirit(u: Unit): boolean {
@@ -152,27 +144,35 @@ export const ANOMALY_ABILITY_ID = 'defier-of-heaven';
 export const LEGACY_ANOMALY_ID = 'anomaly';
 
 /**
- * 魂修：化灵之后**不吃灵体削弱**的那一支。
+ * 魂修：化灵之后**不吃灵体削弱**的那一支（挂了 `soul-cultivator` 能力）。
  *
- * 这个集合原本是空的，只有一条注释占着位置（"未来魂修集合：化灵后不吃削弱"）。
- * 现在它是整条魂修设计的**唯一开关**——`stats.ts` 的 `isWeakenedSpirit`
- * 查的就是这里：
+ * 整条魂修设计的唯一开关——`stats.ts` 的 `isWeakenedSpirit` 查的就是这里：
  *
  *   · 普通灵体：攻击 ×0.1、护甲 ×10、移动 ×1.2（`SPIRIT_*_MUL`）
  *   · 魂修灵体：攻击/护甲/移动全按**活着时**的境界值算
  *
  * 所以"魂修死了战斗力掉得不多"不是另写一套加成，而是**不走进那条削弱分支**。
- * 想让某个流派也免疫灵体削弱，把 id 加进来就行，别处一个字不用改。
+ * 想让某个流派也免疫灵体削弱，给它挂 `soul-cultivator` 能力就行，别处一个字不用改。
  */
-const SOUL_MASTER_IDS = new Set<string>([UNIT_IDS.SOUL_CULTIVATOR]);
+export function isSoulMasterType(type: string, s?: GameState): boolean {
+  if (!s) return false;
+  return isSoulMasterTyped(s.unitTypes[type]);
+}
 
-/** 只看 type 字符串：化灵那一刻 `u.type` 还没换成灵体，拿不到 `isSpirit` */
-export function isSoulMasterType(type: string): boolean {
-  return SOUL_MASTER_IDS.has(baseUnitId(type));
+/** 兵种定义版（有 def 时直接用）。 */
+export function isSoulMasterTyped(def: UnitTypeDef | undefined | null): boolean {
+  return hasAbility(def ?? undefined, SOUL_CULTIVATOR_ABILITY_ID);
 }
 
 export function isSoulMasterSpirit(u: Unit): boolean {
   if (!isSpirit(u)) return false;
-  const origin = u.custom?.originType as string | undefined;
-  return !!origin && SOUL_MASTER_IDS.has(origin);
+  /* 化灵那一刻若原身是魂修，`spirit-ascension` 会把 `soul-cultivator` 能力
+   * 留在 `extraAbilities` 里（兵种天赋挂在灵体兵种上就没有了）——
+   * 所以这里查「后天挂的能力」而不是 id。 */
+  return u.extraAbilities?.includes(SOUL_CULTIVATOR_ABILITY_ID) === true;
+}
+
+/** 魂修判定（需要 state 的版本：化灵那一刻原 type 还没换成灵体）。 */
+export function isSoulMasterId(type: string, s: GameState): boolean {
+  return isSoulMasterTyped(s.unitTypes[type]);
 }

@@ -831,7 +831,6 @@ export function openSetupPanel(
     const checkSelection = (cleared: ReadonlySet<string>): boolean => {
       const hit = nodeOfLevel(CHAPTERS, config.level?.id);
       if (!hit) return true;
-      if (!cleared.has(hit.node.id)) config.levelChallenges = undefined;
       if (nodeState(hit.chapter, hit.node, cleared) !== 'locked') return true;
       selectLevel(null);
       lastNodeClick = { id: '', at: 0 };
@@ -2761,20 +2760,7 @@ export function openSetupPanel(
         const lvChallenges = resolveLevelChallenges(lv);
         if (lvChallenges.length === 0) return '';
         const lvKey = progressKeyOfLevel(lv.id);
-        const lvCleared = Boolean(progress[lvKey]?.cleared);
-        if (!lvCleared) {
-          return `
-            <section class="field level-hard-box is-locked" data-hard-mode="locked">
-              <div class="level-hard-head">
-                <div class="level-hard-title">
-                  <span class="level-hard-stars" aria-hidden="true">☆☆☆</span>
-                  <b>困难模式</b>
-                  <span class="level-hard-pill">通关本关后解锁</span>
-                </div>
-              </div>
-              <div class="field-hint">首次通关后再次进入，可自由勾选 3 项困难通关要求；每达成 1 项点亮 1 颗星（共 ${lvChallenges.length} ★）。</div>
-            </section>`;
-        }
+        /* 困难模式不再要求先通关普通模式：没通关也能直接勾选挑战开打 */
         const earned = earnedStarsOf(progress, lvKey, lv.musou ? lvChallenges : undefined);
         const gradeOfEarned = new Map(
           starGradesOf(progress, lvKey, lv.musou ? lvChallenges : undefined).map((g, i) => [i, g] as const),
@@ -3598,21 +3584,17 @@ export function openSetupPanel(
         return;
       }
 
-      // 困难模式：勾选/取消单项挑战（仅已通关关卡生效）
+      // 困难模式：勾选/取消单项挑战（不要求先通关普通模式）
       const chalBtn = target.closest<HTMLElement>('[data-challenge-id]');
       if (chalBtn?.dataset.challengeId && config.level) {
-        const lvKey = progressKeyOfLevel(config.level.id);
-        const curProg = readProgress(localStorage);
-        if (curProg[lvKey]?.cleared) {
-          const all = resolveLevelChallenges(config.level);
-          const id = chalBtn.dataset.challengeId;
-          const set = new Set(config.levelChallenges ?? []);
-          if (set.has(id)) set.delete(id);
-          else set.add(id);
-          const next = all.map((c) => c.id).filter((cid) => set.has(cid));
-          config.levelChallenges = next.length > 0 ? next : undefined;
-          paint();
-        }
+        const all = resolveLevelChallenges(config.level);
+        const id = chalBtn.dataset.challengeId;
+        const set = new Set(config.levelChallenges ?? []);
+        if (set.has(id)) set.delete(id);
+        else set.add(id);
+        const next = all.map((c) => c.id).filter((cid) => set.has(cid));
+        config.levelChallenges = next.length > 0 ? next : undefined;
+        paint();
         return;
       }
 

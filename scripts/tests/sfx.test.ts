@@ -80,8 +80,8 @@ check('六类行军机动方式分类准确（步/骑/机/海/空/修真）', ()
   assert.equal(classifyMoveSfx('militia', UNIT_TYPES.militia), 'foot');
   assert.equal(classifyMoveSfx('knight', UNIT_TYPES.knight), 'hoof');
   assert.equal(classifyMoveSfx('tank', UNIT_TYPES.tank), 'mech');
-  assert.equal(classifyMoveSfx('frigate', { domain: 'water' }), 'water');
-  assert.equal(classifyMoveSfx('fighter', { layer: 'air', flight: true }), 'air');
+  assert.equal(classifyMoveSfx('frigate', { abilities: ['naval-surface'] }), 'water');
+  assert.equal(classifyMoveSfx('fighter', { abilities: ['fly-over'] }), 'air');
   assert.equal(classifyMoveSfx('sword-cultivator', { era: 2 }), 'qi');
 });
 
@@ -98,8 +98,8 @@ check('词边界防串音：军团/碉堡/巡洋舰/工兵/陆舰/修真法器�
   assert.equal(classifyWeaponSfx('illusionist', { era: 3, range: 3 }), 'magic');
   assert.equal(classifyWeaponSfx('ct_pillbox', { era: 6, range: 4 }), 'burst');
   assert.equal(classifyWeaponSfx('ind_pillbox', { era: 4, range: 3 }), 'burst');
-  assert.equal(classifyWeaponSfx('nv_cruiser', { era: 5, domain: 'water', range: 4 }), 'cannon');
-  assert.equal(classifyWeaponSfx('nv_battlecruiser', { era: 5, domain: 'water', range: 5 }), 'cannon');
+  assert.equal(classifyWeaponSfx('nv_cruiser', { era: 5, abilities: ['naval-surface'], range: 4 }), 'cannon');
+  assert.equal(classifyWeaponSfx('nv_battlecruiser', { era: 5, abilities: ['naval-surface'], range: 5 }), 'cannon');
   assert.equal(classifyWeaponSfx('cnt_mbt', { era: 6, range: 3 }), 'cannon');
   assert.equal(classifyWeaponSfx('cnt_sph', { era: 6, range: 6 }), 'cannon');
   assert.equal(classifyWeaponSfx('spearman', UNIT_TYPES.spearman), 'blade');
@@ -113,7 +113,7 @@ check('五类受击材质判定准确（肉体/护甲/木质/土石/水面）', 
   assert.equal(classifyImpactSurface({ armor: 4 }), 'armor');
   assert.equal(classifyImpactSurface({ armor: 1, bio: false }), 'armor');
   assert.equal(classifyImpactSurface({ category: 'building' }), 'earth');
-  assert.equal(classifyImpactSurface({ domain: 'water' }), 'water');
+  assert.equal(classifyImpactSurface({ abilities: ['naval-surface'] }), 'water');
   assert.equal(classifyImpactSurface({ armor: 0 }, 'timber'), 'timber');
 });
 

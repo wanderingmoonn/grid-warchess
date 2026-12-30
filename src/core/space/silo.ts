@@ -105,6 +105,7 @@ export const ROCKET_SILO: UnitTypeDef = {
    * 两者必须一致——`holdOf` 是唯一的口径，兵种表里别各写一个数。
    */
   // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
+  abilities: ['carry-hold'],
   carry: { hold: { max: 1 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
@@ -148,6 +149,7 @@ export const SILO_LIGHT: UnitTypeDef = {
   footprint: 1,
   requiresPack: 'pack-contemporary',
   // `hold.max` = 一个货箱装几个；`pods` = 这座井能装几个货箱（井永远 1：一趟一仓）
+  abilities: ['carry-hold'],
   carry: { hold: { max: 1 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
@@ -179,6 +181,7 @@ export const SILO_HEAVY: UnitTypeDef = {
   vision: 5,
   footprint: 2,
   requiresPack: 'pack-contemporary',
+  abilities: ['carry-hold'],
   carry: { hold: { max: 5 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 1,
@@ -210,6 +213,7 @@ export const SILO_ADVANCED: UnitTypeDef = {
   vision: 5,
   footprint: 1,
   requiresPack: 'armor-era7',
+  abilities: ['carry-hold'],
   carry: { hold: { max: 6 }, pods: 1 },
   traits: {
     [SILO_LAUNCHES_KEY]: 3,

@@ -40,7 +40,7 @@ export const musouLantern = musouDefense({
   units: {
     ...Object.fromEntries(NAVAL.units!.filter(u => Object.hasOwn(shipArt, u.id)).map(u => [u.id, { ...u, artId: shipArt[u.id] }])),
     [LAMP]: {
-      id: LAMP, name: '灯船', short: '灯', artId: 'ferry', category: 'combat', domain: 'water',
+      id: LAMP, name: '灯船', short: '灯', artId: 'ferry', category: 'combat', abilities: ['naval-surface'],
       summonedOnly: true, era: 1, cost: 60, move: 2, atk: 0, armor: 4, maxHp: 82, range: 0, vision: 5,
     },
   },

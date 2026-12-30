@@ -15,7 +15,7 @@ import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
-import { bridgeAt, migrateBridges, surfaceTerrain } from './bridges.ts';
+import { bridgeAt, migrateBridges, surfaceTerrain, isBridgeDef } from './bridges.ts';
 import { migrateRuins } from './city.ts';
 import { visibleMarks } from './marks.ts';
 import { cityTiles, isHiddenFrom, unitHeightOf, visibleTilesOn, visionOf } from './rules.ts';
@@ -326,7 +326,7 @@ export function playerView(
   }
 
   // 看不见的格只保留自己修的桥，或上次观察到的桥面。
-  const ownBridges = new Set(s.units.filter((u) => u.owner === p && s.unitTypes[u.type]?.bridges).map((u) => u.id));
+  const ownBridges = new Set(s.units.filter((u) => u.owner === p && isBridgeDef(s.unitTypes[u.type])).map((u) => u.id));
   const rememberedBridges = cloned.memory[p]?.bridgesByBoard;
   for (const id of ids) {
     const board = boardOf(cloned, id);

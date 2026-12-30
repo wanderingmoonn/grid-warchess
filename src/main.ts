@@ -6,6 +6,8 @@
  */
 
 import { openingObjective } from './core/level-objective.ts';
+import { isNaval } from './core/naval.ts';
+import { hasFlag } from './core/ability-registry.ts';
 import { installBetaStorageIsolation } from './core/beta-storage.ts';
 import { isBetaChannel } from './core/channel.ts';
 import { notifyBetaDevtools, registerMainBetaBridge } from './ui/beta-devtools-bridge.ts';
@@ -29,7 +31,7 @@ import { createSupplyTutorialMatch } from './core/tutorial-supply-run.ts';
 import { parseTutorialLesson, type TutorialLesson } from './ui/tutorial-lessons.ts';
 
 import { holdOf } from './core/carry.ts';
-import { bridgeAt, bridgeCombatTarget } from './core/bridges.ts';
+import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
@@ -610,7 +612,7 @@ const sideDrawer = createSideDrawer({
     state,
     starOpen,
     selectedKind: selection.kind,
-    camp: selection.kind === 'unit' && selection.as === 'camp',
+    camp: (() => { if (selection.kind !== 'unit') return false; const sid: string = selection.id; const u = state.units.find((x) => x.id === sid); return !!u && isProducer(utype(state, u.type)); })(),
     replaying: replay !== null,
     limitedReplay: !!replaySeat,
     moveAvailable: reach.length > 0,
@@ -939,7 +941,7 @@ function syncTopbarBadges(): void {
  */
 type Selection =
   | { kind: 'none' }
-  | { kind: 'unit'; id: string; as?: 'camp' }
+  | { kind: 'unit'; id: string }
   | { kind: 'city'; id: string }
   | { kind: 'tile'; x: number; y: number };
 
@@ -1820,7 +1822,6 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     rogueUnit: picked?.rosterUid ? activeRogueStage()?.run.roster.find(r => r.uid === picked.rosterUid) : undefined,
     selectedUnit: starOpen ? null : picked,
     selectedCityId: !starOpen && selection.kind === 'city' ? selection.id : null,
-    selectedCampId: !starOpen && selection.kind === 'unit' && selection.as === 'camp' ? selection.id : null,
     selectedTile: !starOpen && selection.kind === 'tile' ? selection : null,
     /* 选中单位时也把"它站的那一格"传给面板 → 单位卡里照样能看到/拾取脚下的地上物品 */
     selectedUnitTile: !starOpen && selection.kind === 'unit' ? { x: picked?.x ?? 0, y: picked?.y ?? 0 } : null,
@@ -1897,7 +1898,7 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
      * `withoutGodShelf` 是给 godDetailHtml 打破递归用的（见上面注释）。
      */
     /* 单位侧栏页签：只给"选中的是单位"时；其它选中（城/营/地形）不起页签 */
-    ...(picked && selection.kind === 'unit' && selection.as !== 'camp'
+    ...(picked && selection.kind === 'unit'
       ? {
           unitTab: unitTabFor === picked.id ? unitTab : 'base',
           armorSlot:
@@ -3779,6 +3780,17 @@ function activeBoardView(view: PlayerView): PlayerView {
   return scoped;
 }
 
+/**
+ * 选中自己的产兵建筑（军营 / 宗门大殿……）：和普通选中一样，但默认页签落在「动作」页
+ *（产兵列表、扩展包/时代筛选、搜索都在动作页）。
+ */
+function selectCampDefault(u: Unit): void {
+  selectUnit(u);
+  unitTab = 'action';
+  unitTabFor = u.id;
+  render();
+}
+
 function selectUnit(u: Unit): void {
   const changed = selectedUnitId() !== u.id;
   if (changed) {
@@ -3792,25 +3804,6 @@ function selectUnit(u: Unit): void {
   boardOperation.loadPlan = null;
   boardOperation.unloadPlan = null;
   selection = { kind: 'unit', id: u.id };
-  refreshSelection();
-  render();
-}
-
-/**
- * 选中军营：直接进产兵面板。
- *
- * 军营是建筑，本来就没有移动/攻击可选，所以点它跟点城市是一类操作；
- * 只有自己（或同盟视角）的军营才这么处理，敌方的还是走普通单位面板看属性。
- */
-function selectCamp(u: Unit): void {
-  if (selection.kind !== 'unit' || selection.as !== 'camp' || selection.id !== u.id) {
-    sideEl.scrollTop = 0;
-    recruitQuery = '';
-  }
-  sideDrawer.closeDesktopDock();
-  boardOperation.buildPlan = null;
-  boardOperation.spawnPlan = null;
-  selection = { kind: 'unit', id: u.id, as: 'camp' };
   refreshSelection();
   render();
 }
@@ -5037,9 +5030,9 @@ function inspectAt(coords: BoardHit | null): void {
   // 2026-12-16：4 格全占的城市，连点同一格翻到"城市"时 pickUnitId 返回 null → 落到下面的 cityAt 分支打开城市
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
-    // 自己的军营点开是产兵面板，只读的时候也一样：
-    // "这座营还能出什么"是它身上最值得看的一条（沙盒模式下退回普通选中）
-    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
+    // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
+    // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
+    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
     else selectUnit(u);
     return;
   }
@@ -5462,7 +5455,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     canControlNow && !inPlan && coords && !coords.cityId
       ? stackHere.filter((u) => targets.includes(u.id))
       : [];
-  const nonBridgeTargetsHere = attackTargetsHere.filter((u) => !utype(state, u.type).bridges);
+  const nonBridgeTargetsHere = attackTargetsHere.filter((u) => !isBridgeDef(utype(state, u.type)));
   const canWalkHere =
     canControlNow &&
     !inPlan &&
@@ -5472,7 +5465,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   // 1.2) 点在**可达的桥面**上（且桥上没有可攻击的敌方非桥单位）：默认走上桥，拆桥按住 Shift 或强制攻击。
   const bridgeWalk =
     canWalkHere && !wantAttack && nonBridgeTargetsHere.length === 0
-      ? stackHere.find((u) => utype(state, u.type).bridges)
+      ? stackHere.find((u) => isBridgeDef(utype(state, u.type)))
       : undefined;
 
   // 这一格上真正要开火的敌方目标：包含与友军/自身同格叠放的敌人，不再要求切「强制攻击」
@@ -5658,7 +5651,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCamp(u);
+      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
       else selectUnit(u);
       return;
     }
@@ -6286,27 +6279,20 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'open-camp': {
-      const id = el.dataset.id;
-      if (!id) return;
-      const camp = state.units.find((u) => u.id === id);
-      if (!camp) return;
-      selectCamp(camp);
-      return;
-    }
-
     case 'recruit': {
       const type = el.dataset.type;
       if (!type) return;
       const def = state.unitTypes[type];
       const cityId = selection.kind === 'city' ? selection.id : undefined;
-      const campId = selection.kind === 'unit' && selection.as === 'camp' ? selection.id : undefined;
+      const selId: string | null = selection.kind === 'unit' ? selection.id : null;
+      const selUnit = selId ? state.units.find((x) => x.id === selId) : undefined;
+      const campId = selUnit && selUnit.owner === me() && isProducer(utype(state, selUnit.type)) ? selUnit.id : undefined;
 
       // 水军：能下水的位置不止一格时，先让玩家点一格。
       //
       // 临水的城常常挨着好几片水，以前永远从"列表里的第一格"下水——
       // 想让它从另一侧的河道绕过去，唯一的办法是把那格水填了再挖开。
-      if (def?.domain === 'water') {
+      if (isNaval(def)) {
         const cells = recruitSpawnCells(state, cityId, campId, type);
         if (cells.length > 1) {
           boardOperation.spawnPlan = { cityId, campId, type, cells: cells.map((c) => c.y * earthW(state) + c.x) };
@@ -10160,7 +10146,7 @@ function slotCost(unitId: string, paid?: Set<string>): number {
   const def = state.unitTypes[unitId];
   if (!def) return 0;
   const quote = recruitPriceOf(state, commanderSeat(), def);
-  if (!def.hero || !paid) return quote.gold;
+  if (!hasFlag(def, 'hero') || !paid) return quote.gold;
   if (paid.has(def.id)) return Math.max(0, quote.gold - quote.unlockFee);
   paid.add(def.id);
   return quote.gold;
@@ -12443,10 +12429,10 @@ function previewHoveredCombat(event: MouseEvent, coords: ReturnType<typeof coord
   const directId = coords.targetUnitId ?? (event.target as HTMLElement).closest<HTMLElement>('.unit')?.dataset.id;
   const target = coords.cityId ? undefined :
     (known.state.units.find((unit) => unit.id === directId && targets.includes(unit.id) &&
-      (!walkBridgeOnly || !utype(known.state, unit.type).bridges)) ??
+      (!walkBridgeOnly || !isBridgeDef(utype(known.state, unit.type)))) ??
       known.state.units.find((unit) => targets.includes(unit.id) && boardIdOf(unit) === activeBoardId &&
         coversTile(known.state, unit, coords.x, coords.y) &&
-        (!walkBridgeOnly || !utype(known.state, unit.type).bridges)));
+        (!walkBridgeOnly || !isBridgeDef(utype(known.state, unit.type)))));
   const attacker = selectedUnit(known.state);
   const city = attacker && known.state.cities.find((entry) => siege.includes(entry.id) && boardIdOf(entry) === activeBoardId &&
     (coords.cityId ? entry.id === coords.cityId : coversTile(known.state, entry, coords.x, coords.y)));
@@ -13131,7 +13117,7 @@ if (typeof __APP_CHANNEL__ === 'string' && __APP_CHANNEL__ === 'beta') {
         if (!underConstruction(u)) return '该单位当前不在建造中';
         delete u.buildDone;
         delete u.buildNeed;
-        delete u.buildRate;
+        delete (u as unknown as { buildRate?: number }).buildRate;
         delete u.buildLeft;
         u.hp = maxHpOf(state, u);
         commitBetaMutation();

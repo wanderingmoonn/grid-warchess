@@ -40,6 +40,7 @@ import {
   utype,
   cityById,
 } from '../src/core/rules.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { canUseType, eraWindowOk } from '../src/core/draft.ts';
 import type { Action, GameState, PlayerId, Unit, City } from '../src/core/types.ts';
 import type { AiBudget } from '../src/core/ai-meta.ts';
@@ -119,7 +120,7 @@ export function scriptNextAction(s: GameState, budget: AiBudget): Action | null 
           !d.summonedOnly &&
           canUseType(s, me, d.id) &&
           eraWindowOk(s, d, city.era) &&
-          (wantEco ? d.category === 'economy' : d.category === 'combat' && d.domain !== 'water') &&
+          (wantEco ? d.category === 'economy' : d.category === 'combat' && !isNaval(d)) &&
           recruitPriceOf(s, me, d).gold <= s.players[me].gold,
       );
       // "看着最唬人的那个"（人类看面板也就这么挑）
@@ -168,7 +169,7 @@ export function scriptNextAction(s: GameState, budget: AiBudget): Action | null 
     if (u.moved) continue;
     const d = utype(s, u.type);
     if (d.category !== 'combat') continue;
-    if (d.domain === 'water') continue; // 这条脚本不会打海战
+    if (isNaval(d)) continue; // 这条脚本不会打海战
     const target = nearestFoeCity(s, me, u);
     if (!target) continue;
     let best: { x: number; y: number; d: number } | null = null;

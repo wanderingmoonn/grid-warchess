@@ -32,6 +32,7 @@ import { boardIdOf, boardOf } from './board.ts';
 import { coversTile } from './query.ts';
 import { surfaceTerrain } from './bridges.ts';
 import { terrainHeightOf } from './terrain-defs.ts';
+import { blocksVisionOf } from './block-vision-hook.ts';
 import type { BoardId, GameState, Unit } from './types.ts';
 
 /** 一格坐标 */
@@ -124,7 +125,8 @@ export function visionLineCells(x0: number, y0: number, x1: number, y1: number):
  * ── 规则（用户 2026-12-16 定）───────────────────────────────────────
  *
  *   · 地形按**高度**挡：`terrainHeightOf(tile.terrain)`；
- *   · 单位看它的 `blocksVision` 字段：为真就挡（挡一切的高度，地面/空中都算），
+ *   · 单位看它有没有能力「挡视野」（`blocks-vision` 的 `hooks.blocksVision`）：
+ *     有就挡（挡一切的高度，地面/空中都算），
  *     但**从高处看低处、空中看永远不被遮挡**——所以按"脚下高度 + 1"来比（比
  *     观察者高就挡、不高于观察者不挡）；看它本身不受影响，挡的是它**后面**的格子；
  *   · 观察者是**空中单位** → 不被遮挡（直接看得见）；
@@ -151,7 +153,7 @@ export interface VisionSourceInfo {
 }
 
 /**
- * 这一格上有没有"挡视线"的单位（`blocksVision: true`）。按图找，只看活着的。
+ * 这一格上有没有"挡视线"的单位（挂「挡视野」能力，见 `blocks-vision`）。按图找，只看活着的。
  * 城格不参与（`cityId` 非空直接跳过——城永远可见、不挡）。
  */
 function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blockers: readonly Unit[]): boolean {
@@ -159,7 +161,8 @@ function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blocke
   const tile = g.tiles[y * g.w + x];
   if (tile?.cityId) return false;
   for (const u of blockers) {
-    if (u.hp <= 0 || s.unitTypes[u.type]?.blocksVision !== true) continue;
+    // 挡视野走能力 `blocks-vision` 的 hooks.blocksVision（走注入口，sight 不能引 ability-registry）。
+    if (u.hp <= 0 || !blocksVisionOf(s.unitTypes[u.type])) continue;
     if (boardIdOf(u) !== board) continue;
     if (coversTile(s, u, x, y)) return true;
   }
@@ -171,7 +174,7 @@ function unitBlocksAt(s: GameState, board: BoardId, x: number, y: number, blocke
  *
  * 两个来源：
  *   · **地形**按高度挡：这一格比观察者所在格**高**就挡（`h > oh`）；
- *   · **带 `blocksVision` 的单位**：从它到它身后的格子都挡。但"高处看低处、
+ *   · **带「挡视野」能力的单位**：从它到它身后的格子都挡。但"高处看低处、
  *     空中看"永远不被遮挡（用户 2026-12-16 补的口径）——所以它在**高度**上
  *     按"脚下那格 + 1"算：比观察者高就挡（平地挡平地、挡低处），观察者站得
  *     比它高（或空中，由调用方判）就不挡。

@@ -1,4 +1,5 @@
 import { CITY, CONFIG, supportsFortifiedRebuild } from './config.ts';
+import { hasAbility } from './abilities.ts';
 import type { MatchConfig, UnitTypeDef } from './types.ts';
 
 export const CAMPAIGN_ECONOMY_PERCENT = 75;
@@ -38,4 +39,21 @@ export function campaignRuleDetail(c: MatchConfig): string {
     return `经济单位基础产金为 ${CAMPAIGN_ECONOMY_PERCENT}%，向下取整，正产出至少 1 金。经济单位和经济建筑临水产金翻倍。${recovery}`;
   if (c.campaignV2 || c.mineContest) return '保留原局矿区与驻守收益。' + recovery;
   return `产金单位临水每回合多 ${CONFIG.riverTradeBonus} 金。${recovery}`;
+}
+
+
+/**
+ * 地形产金表：只有挂了 `terrain-income` 能力的兵种才算数——
+ * 数据字段 `def.incomeByTerrain` 还在（它是能力的参数），但**没挂能力 = 不产金**。
+ * 没这张表（或没挂能力）返回 null。
+ */
+export function terrainIncomeOf(def: UnitTypeDef | undefined | null): Partial<Record<string, number>> | null {
+  if (!def) return null;
+  if (!hasAbility(def, 'terrain-income')) return null;
+  return def.incomeByTerrain ?? null;
+}
+
+/** 这个兵种是不是「按地形产金」（挂 `terrain-income` 能力）。 */
+export function hasTerrainIncome(def: UnitTypeDef | undefined | null): boolean {
+  return def != null && hasAbility(def, 'terrain-income') && !!def.incomeByTerrain;
 }

@@ -29,6 +29,7 @@
  *   · 指挥官模式的 SET_ORDERS / 选卡的 DRAFT_*：它们不是"一步棋"，是另一套入口。
  */
 import { earthW, tileAtOn } from '../core/query.ts';
+import { isNaval } from '../core/naval.ts';
 import { EARTH } from '../core/board.ts';
 import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
 import { canStandAt } from '../core/rules.ts';
@@ -60,6 +61,7 @@ import { CONFIG } from '../../src/core/config.ts';
 import { neutralFacilities } from '../../src/core/city.ts';
 import { canHold, holdOf, holdRoom } from '../../src/core/carry.ts';
 import { canUseType } from '../../src/core/draft.ts';
+import { isBridgeDef } from '../../src/core/bridges.ts';
 import { canPay } from '../../src/core/resources.ts';
 import {
   isProducer,
@@ -183,7 +185,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
   };
   const slotsCache = new Map<string, Array<{ x: number; y: number }>>();
   const slotsFor = (cityId: string | undefined, campId: string | undefined, def: UnitTypeDef) => {
-    const key = `${cityId ?? ''}|${campId ?? ''}|${def.domain === 'water' ? 'w' : 'l'}`;
+    const key = `${cityId ?? ''}|${campId ?? ''}|${isNaval(def) ? 'w' : 'l'}`;
     let v = slotsCache.get(key);
     if (!v) {
       v = recruitSpawnCells(s, cityId, campId, def.id);
@@ -264,10 +266,10 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
        *
        * 桥要多往外两格：三格宽的河心，站在岸上的工兵用 `buildRange` 够不到，
        * 只能顺着已经铺好的桥面把下一段递出去（规则的 `bridgeChainOk` 允许 +2）。
-       * 这里原来读的是 `def.bridges`（工兵的），于是桥永远只扫 2 格——
+       * 这里原来按工兵判（不是桥），于是桥永远只扫 2 格——
        * 实测剩下的 0.27% 跳过**全是桥**，769 步里没有例外。
        */
-      const reach = bdef.bridges ? CONFIG.buildRange + 2 : CONFIG.buildRange;
+      const reach = isBridgeDef(bdef) ? CONFIG.buildRange + 2 : CONFIG.buildRange;
       // doBuild 会先问一句"这个产兵点建起来有没有用"，没用直接拒
       // （提前修七代船坞 = 花 460 金买块石头）。
       // 2026-11-08 起产兵建筑按**自己的档位**出兵，不再看落点附近城市的时代，

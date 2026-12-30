@@ -12,6 +12,7 @@
  */
 
 import type { Action, CombatDefeats, GameState, Terrain, Unit, UnitTypeDef } from '../core/types.ts';
+import { isNaval } from '../core/naval.ts';
 import { hasHoverModule, LANCE_KIND, MODULES, resolveArmorWeapon } from '../core/armor.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import type { CombatMotion } from './combat-motion.ts';
@@ -490,7 +491,7 @@ export function classifyWeaponSfx(
   }
 
   // 2. 海军舰艇优先于太空（避免 nv_cruiser / nv_battlecruiser 撞太空 cruiser 变激光）
-  if (def?.domain === 'water' || id.startsWith('nv_')) {
+  if (isNaval(def) || id.startsWith('nv_')) {
     if (has('siren', 'fireship')) return 'magic';
     if (has('dromon', 'galley', 'trireme', 'cog', 'kayak') || id === 'tower_ship') return 'bow';
     if (has('boat', 'ferry', 'transport', 'oiler', 'tender', 'repair')) return 'blade';
@@ -720,13 +721,13 @@ export function classifyMoveSfx(
   }
 
   // 1. 建筑/墙体/固定工事（如反坦克拒马、炮台、夯土城墙）默认不走飞行/水军
-  if (def?.category === 'building' && def?.domain !== 'water' && def?.layer !== 'air' && !def?.flight) {
+  if (def?.category === 'building' && !isNaval(def) && def?.layer !== 'air' && !def?.abilities?.includes('fly-over')) {
     return (def?.era ?? 1) >= 7 ? 'mech' : 'foot';
   }
 
   // 2. 水军（排除陆地坦克 ind_landship）
   if (
-    def?.domain === 'water' ||
+    isNaval(def) ||
     id.startsWith('nv_') ||
     has('ship', 'boat', 'galley', 'frigate', 'destroyer', 'cruiser', 'battlecruiser', 'battleship', 'submarine', 'carrier', 'trireme', 'ironclad', 'dromon', 'carrack', 'galleon', 'gunboat', 'kayak', 'ferry', 'cog', 'shipofline', 'siren')
   ) {
@@ -736,7 +737,7 @@ export function classifyMoveSfx(
   // 3. 空中/飞行单位（词边界匹配，避免 combat-engineer / battery 撞 bat、dragonsteeth 撞 dragon）
   if (
     def?.layer === 'air' ||
-    def?.flight === true ||
+    (def?.abilities ?? []).includes('fly-over') ||
     id.startsWith('af_') ||
     id.startsWith('missile-') ||
     has(
@@ -878,7 +879,7 @@ export function classifyImpactSurface(
   if (motionSurface === 'water') return 'water';
   if (motionSurface === 'timber') return 'timber';
   if (motionSurface === 'earth') return 'earth';
-  if (target?.domain === 'water') return 'water';
+  if (isNaval(target)) return 'water';
   if (target?.category === 'building') return 'earth';
   if ((target?.armor ?? 0) >= 3 || target?.bio === false) return 'armor';
   return 'flesh';

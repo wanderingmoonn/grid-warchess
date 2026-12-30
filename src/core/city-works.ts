@@ -20,6 +20,7 @@
  */
 
 import { terrainNavigable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { campaignEconomyGold, riverEconomy } from './campaign-economy.ts';
 import { earthW, earthTiles } from './query.ts';
 import { allOwnedUnits } from './stowed-units.ts';
@@ -343,6 +344,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
     maxHp: 16,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { city: 0, plain: 0, hill: 0, forest: 0 },
   },
   {
@@ -359,6 +361,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     // 丘陵是他吃饭的地方；林地和城郊只是"不至于白跑"
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 26, forest: 14, plain: 6, city: 6 },
   },
   {
@@ -374,6 +377,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
     maxHp: 26,
     range: 1,
     vision: 2,
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 40, forest: 22, plain: 9, city: 11 },
   },
   {
@@ -390,6 +394,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 2,
     // 现代建材不只从山里来：城郊的拆迁料、预制件也算，所以 city 一档给得不低
+    abilities: ['terrain-income'],
     incomeByTerrain: { hill: 58, forest: 31, city: 22, plain: 14 },
   },
 ];
@@ -513,7 +518,7 @@ export const CITY_WORKS: Expansion = {
        * 而且都是海战包的经济核心（按金/回合定的价），折成粮食等于把它推倒重来。
        * 所以水域经济单位直接放行，保持原样。
        */
-      if (def.domain === 'water') return yields;
+      if (isNaval(def)) return yields;
 
       // 经济建筑维持原口径：磨坊磨粮、工厂出材，折八成
       if (ecoBuilding) {

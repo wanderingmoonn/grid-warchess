@@ -35,11 +35,11 @@ export const musouWhale = musouDefense({
   general: { expansions: { require: ['naval', 'pack-contemporary', 'era-arms'] } },
   units: {
     [ANCHOR]: {
-      id: ANCHOR, name: '锚舰', short: '锚', artId: 'nv_monitor', category: 'combat', domain: 'water', era: 4,
+      id: ANCHOR, name: '锚舰', short: '锚', artId: 'nv_monitor', category: 'combat', abilities: ['naval-surface'], era: 4,
       summonedOnly: true, cost: 125, move: 0, atk: 10, armor: 6, maxHp: 64, range: 2, vision: 5,
     },
     [WHALE]: {
-      id: WHALE, name: '白鲸号', short: '鲸', artId: 'nv_battleship', category: 'combat', domain: 'water', era: 5,
+      id: WHALE, name: '白鲸号', short: '鲸', artId: 'nv_battleship', category: 'combat', abilities: ['naval-surface'], era: 5,
       summonedOnly: true, cost: 320, move: 3, atk: 30, armor: 10, maxHp: 285, range: 5, vision: 7,
     },
   },

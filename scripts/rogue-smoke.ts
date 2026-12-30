@@ -9,6 +9,7 @@
  * 它不属于 `npm test`（那套是本体自己的回归），也不改任何既有脚本。
  */
 import { AI_MAX_STEPS, aiActionKey, aiNextAction } from '../src/core/ai.ts';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { UNIT_TYPES } from '../src/core/config.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai-meta.ts';
 import {
@@ -1042,7 +1043,7 @@ console.log('\n[16] 试验型方略：成长型英雄 / 成长型坦克');
   const hs = buildBattle(battleFor(h, { kind: 'battle', title: 't', sub: '' }, 7));
   check(
     hs.units.filter((u) => u.owner === 'A').length === 1 &&
-      hs.units.some((u) => u.owner === 'A' && hs.unitTypes[u.type]?.hero === true),
+      hs.units.some((u) => u.owner === 'A' && hasFlag(hs.unitTypes[u.type], 'hero')),
     '英雄队能带出英雄（且兵种包已开）',
   );
 

@@ -9,6 +9,7 @@
  */
 
 import { isBetaChannel } from '../core/channel.ts';
+import { hasFlag } from '../core/ability-registry.ts';
 import { isPseudoUnit } from '../core/config.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
 import { levelById } from '../core/level.ts';
@@ -184,7 +185,7 @@ function rogue2UnitOptions(): Array<{ id: string; label: string }> {
     .sort((a, b) => (a.era ?? 1) - (b.era ?? 1) || (a.cost ?? 0) - (b.cost ?? 0))
     .map((u) => ({
       id: u.id,
-      label: `E${u.era ?? 1} ${u.name}${u.hero ? ' [英雄]' : ''}`,
+      label: `E${u.era ?? 1} ${u.name}${hasFlag(u, 'hero') ? ' [英雄]' : ''}`,
     }));
 }
 

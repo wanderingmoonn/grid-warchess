@@ -1,4 +1,5 @@
 import { unitDisplayName, unitLayer, utype } from '../core/rules.ts';
+import { isNaval } from '../core/naval.ts';
 import type { GameState, Unit } from '../core/types.ts';
 
 export function stackRank(s: GameState, u: Unit): number {
@@ -10,7 +11,7 @@ export function layerName(s: GameState, u: Unit): string {
   const def = utype(s, u.type);
   if (def.category === 'building') return '建筑';
   const layer = unitLayer(s, u);
-  if (layer === 'ground') return def.domain === 'water' ? '水面' : '地面';
+  if (layer === 'ground') return isNaval(def) ? '水面' : '地面';
   return layer === 'air' ? '空中层' : '水下层';
 }
 

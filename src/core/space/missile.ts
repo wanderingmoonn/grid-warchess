@@ -3,7 +3,7 @@
  *
  * ── 三条口径，都是用户当天定的 ──────────────────────────────────
  *
- * 1. **不另做框架**。飞行用现成的 `layer: 'air'` + `flight`，多次攻击用现成的
+ * 1. **不另做框架**。飞行用现成的能力「飞行」（`fly-over`），多次攻击用现成的
  *    `burst`，寿命与殉爆都挂在「导弹类」能力里（见 `abilities.ts`）。
  *    这个文件只提供**数值**和那座发射井。
  *
@@ -90,11 +90,9 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   vision: 5,
   burst: 3,
   splash:2,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'camp', 'placement', 'fly-over'],
 };
 
 export const MISSILE_CRUISE: UnitTypeDef = {
@@ -111,11 +109,9 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   range: 7,
   vision: 7,
   splash:1,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 export const MISSILE_BALLISTIC: UnitTypeDef = {
@@ -131,12 +127,10 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   maxHp: 45,
   range: 2,
   vision: 5,
-  layer: 'air',
-  flight: true,
   bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 export const MISSILE_INTERCEPT: UnitTypeDef = {
@@ -153,11 +147,9 @@ export const MISSILE_INTERCEPT: UnitTypeDef = {
   range: 10,
   vision: 4,
   burst: 3,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 /** 所有导弹兵种（发射井的白名单、测试、界面都从这里取，别再手抄一遍） */
@@ -207,6 +199,7 @@ export const MISSILE_SILO: UnitTypeDef = {
   // 拆成四座井只会让玩家到处找"哪个井能造哪个"
   produce: { units: ALL_MISSILES.map((d) => d.id) },
   requiresPack: MISSILE_REQUIRES_PACK,
+  abilities: ['camp', 'placement'],
 };
 
 /**

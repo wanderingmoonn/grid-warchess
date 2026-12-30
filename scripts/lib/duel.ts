@@ -8,6 +8,7 @@
  * 一份实现两处读——不然"量的东西"和"拟合的东西"会悄悄分叉。
  */
 import { DEFAULT_CONFIG, createMatch } from '../../src/core/setup.ts';
+import { isNaval } from '../../src/core/naval.ts';
 import { applyAction, attackableTargets, reachableTiles, utype } from '../../src/core/rules.ts';
 import type { GameState, PlayerId } from '../../src/core/types.ts';
 
@@ -164,6 +165,6 @@ export function fight(a: string, b: string, n: number, expansionIds: readonly st
 /** 同代陆军战斗单位 */
 export function combatOfEra(s: GameState, era: number): string[] {
   return Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === era)
+    .filter((d) => d.category === 'combat' && !isNaval(d) && (d.era ?? 1) === era)
     .map((d) => d.id);
 }

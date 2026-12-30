@@ -19,6 +19,7 @@
  * 读数不看"同代/跨代"两个字，只看这三组数。
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { applyAction, utype } from '../src/core/rules.ts';
 import { b1WorthOfType, unitWorthOfType } from '../src/core/v4/world.ts';
 import { duel, flushDuelCache } from './lib/duel-cache.ts';
@@ -36,7 +37,7 @@ const name = (t: string): string => s.unitTypes[t]?.name ?? t;
 
 /** 全部陆军战斗兵，按 id 排——**这就是全部标签**，代码里再没有别的分组 */
 const POOL = Object.values(s.unitTypes)
-  .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water')
+  .filter((d) => d.category === 'combat' && !isNaval(d))
   .map((d) => d.id)
   .sort();
 

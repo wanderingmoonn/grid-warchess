@@ -1,4 +1,5 @@
 import { terrainPassable } from '../terrain-defs.ts';
+import { isNaval } from '../naval.ts';
 import { surfaceTerrain } from '../bridges.ts';
 /**
  * v4 的**服务层**（阶段 1a）。
@@ -162,7 +163,7 @@ export function b1WorthOfType(s: GameState, typeId: string): number {
  */
 export function b1Pool(s: GameState, self: string): string[] {
   return Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && d.id !== self)
+    .filter((d) => d.category === 'combat' && !isNaval(d) && d.id !== self)
     .map((d) => d.id);
 }
 
@@ -304,7 +305,7 @@ function worthRefs(s: GameState, era: number): string[] {
   const hit = refsCache.get(era);
   if (hit) return hit;
   const ids = Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && (d.domain ?? 'land') !== 'water' && (d.era ?? 1) === era)
+    .filter((d) => d.category === 'combat' && !isNaval(d) && (d.era ?? 1) === era)
     .map((d) => d.id);
   if (ids.length === 0) return [];
   const pick = (key: (t: string) => number): string =>
@@ -1828,7 +1829,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
   const bestPerCell = (city: City, needRoom = true): { type: string; gold: number; worth: number } | undefined => {
     let best: { type: string; gold: number; worth: number } | undefined;
     for (const o of affordable(city, Number.MAX_SAFE_INTEGER, needRoom)) {
-      if (utype(s, o.type).domain === 'water') continue;
+      if (isNaval(utype(s, o.type))) continue;
       const w = unitWorthOfType(s, o.type);
       if (!best || w > best.worth) best = { type: o.type, gold: o.gold, worth: w };
     }
@@ -2105,7 +2106,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     let refWorth = -1;
     for (const info of cities) {
       for (const o of affordable(info.city, Number.MAX_SAFE_INTEGER, false)) {
-        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        if (isNaval(utype(s, o.type))) continue;
         const w = unitWorthOfType(s, o.type);
         if (w > refWorth) {
           refWorth = w;
@@ -2139,7 +2140,7 @@ export function buildWorld(s: GameState, me: PlayerId): World {
     for (const c of myCities) {
       if (c.ruined) continue;
       for (const o of affordable(c, Number.MAX_SAFE_INTEGER, false)) {
-        if ((utype(s, o.type).domain ?? 'land') === 'water') continue;
+        if (isNaval(utype(s, o.type))) continue;
         pool.add(o.type);
       }
     }

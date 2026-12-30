@@ -13,7 +13,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/sacrifice-pool.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, airLayer } from '../../../src/core/rules.ts';
 import { unitAiClaimsOf, unitAiOf, unitAiProfileOf } from '../../../src/core/unit-ai.ts';
 import {
   SACRIFICE_POOL,
@@ -124,8 +124,8 @@ export function run() {
   test('收割者是飞行单位（空中层），所以「献祭池吞地面单位」天然管不到它（不再需要收割者豁免）', () => {
     const s = flat();
     const def = s.unitTypes[REAPER];
-    assert.equal(def.layer, 'air', '收割者是空中层');
-    assert.equal(def.flight, true, '收割者会飞');
+    assert.equal(airLayer(def), true, '收割者是空中层');
+    assert.ok((def.abilities ?? []).includes('fly-over'), '收割者会飞（fly-over）');
     const r = place2(s, 'A', REAPER, 5, 5);
     pool(s, 5, 5);
     s.current = 'A';

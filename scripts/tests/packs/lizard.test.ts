@@ -98,11 +98,11 @@ export function run() {
       // 伤害 = 护甲（没打穿）→ 翻倍；同时「没杀死」也记一笔（第 3、7 条不互斥，2026-12-19 用户）
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, `伤害 ${armor} ≤ 护甲 ${armor} → 攻击翻倍`);
-      assert.equal(pendingAttacksOf(l2), 1, '没杀死也同时记「下回合攻次+1」（不互斥）');
+      assert.equal(pendingAttacksOf(s2, l2), 1, '没杀死也同时记「下回合攻次+1」（不互斥）');
       // 伤害 > 护甲（打穿了，但没打死）→ 不翻倍、只记「下回合攻次+1」
       ab.hooks.onStrike[0].apply({ state: s2, self: l2, target: m2, damage: armor + 1, api: abilityApi });
       assert.equal(adaptOf(l2).atkMul, 2, '打穿护甲就不翻倍');
-      assert.equal(pendingAttacksOf(l2), 2, '再记一笔 → 下回合攻次共 +2');
+      assert.equal(pendingAttacksOf(s2, l2), 2, '再记一笔 → 下回合攻次共 +2');
     }
     /*
      * 没杀死（target.hp>0）→ 记下「下回合 +1」，**本回合有效次数不变**（作者 2026-12-17 确认：
@@ -112,17 +112,17 @@ export function run() {
     assert.equal(adaptOf(l).attacksPlus, 0, '没杀死 → 本回合不立即加（待下回合）');
     assert.equal(attacksPerTurn(s, l), 1, '本回合有效攻击次数仍是 1');
     // 这之前 0 伤害那一刀也记了「没杀死」（第3、7条不互斥）→ 待生效 2 次
-    assert.equal(pendingAttacksOf(l), 2, '0 伤害没杀死 → 也记「下回合攻次+1」（不互斥）');
+    assert.equal(pendingAttacksOf(s, l), 2, '0 伤害没杀死 → 也记「下回合攻次+1」（不互斥）');
     // 同一回合又砍一刀没杀死 → 累加到 3，但本回合仍只有 1 次
     ab.hooks.onStrike[0].apply({ state: s, self: l, target: m, damage: 5, api: abilityApi });
     assert.equal(attacksPerTurn(s, l), 1, '同回合连砍，本回合次数不变');
-    assert.equal(pendingAttacksOf(l), 3, '三刀都没杀死 → 待下回合 +3');
+    assert.equal(pendingAttacksOf(s, l), 3, '三刀都没杀死 → 待下回合 +3');
     // 跨过回合（turn 推进）→ 待生效转正
     const before = attacksPerTurn(s, l);
-    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 3, '下一回合开始结算待生效次数');
+    assert.equal(flushNextTurnAttacks(s, l, s.turn + 1), 3, '下一回合开始结算待生效次数');
     assert.equal(attacksPerTurn(s, l), before + 3, '下回合攻击次数 +3（有效 4）');
-    assert.equal(pendingAttacksOf(l), 0, '结算后待生效清零');
-    assert.equal(flushNextTurnAttacks(l, s.turn + 1), 0, '同一回合再结算不重复加');
+    assert.equal(pendingAttacksOf(s, l), 0, '结算后待生效清零');
+    assert.equal(flushNextTurnAttacks(s, l, s.turn + 1), 0, '同一回合再结算不重复加');
   });
 
   test('L2 无限适应·成长：被攻击掉血 > 当前护甲 → 护甲翻倍；对来源兵种抗性 +25%（4 次免疫）', () => {

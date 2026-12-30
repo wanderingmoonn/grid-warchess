@@ -25,6 +25,7 @@
  */
 
 import { isActiveCity } from './query.ts';
+import { hasAbility } from './abilities.ts';
 import type { GameState, PlayerId, ProduceSpec, Unit, UnitTypeDef } from './types.ts';
 import type { ResourceCost } from './resources.ts';
 
@@ -55,6 +56,8 @@ export const PRODUCE_DEFAULTS = { everyTurns: 1, costScale: 1, pop: 0 } as const
  */
 export function produceOf(def: UnitTypeDef | undefined | null): ProduceSpec | null {
   if (!def) return null;
+  /* 是不是产兵点由能力 `camp` 决定（数值仍在 `def.produce`）。 */
+  if (!hasAbility(def, 'camp')) return null;
   return def.produce ?? null;
 }
 

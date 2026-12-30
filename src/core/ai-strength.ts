@@ -1,4 +1,5 @@
 import { terrainPassable } from './terrain-defs.ts';
+import { isNaval } from './naval.ts';
 import { earthW, earthH, sameTeam, tileAtOn } from './query.ts';
 import { EARTH } from './board.ts';
 import { surfaceTerrain } from "./bridges.ts";
@@ -165,7 +166,7 @@ export function productionCapacity(s: GameState, me: PlayerId): number {
   const sites = productionSites(s, me);
   if (sites.length === 0) return 0;
   const probe = Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && d.domain !== 'water')
+    .filter((d) => d.category === 'combat' && !isNaval(d))
     .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
   if (!probe) return 0;
   let cells = 0;
@@ -241,7 +242,7 @@ export function econSurvey(s: GameState, me: PlayerId): EconSurvey {
   if (own.length === 0) return empty;
   const foe = s.cities.filter((c) => !c.ruined && !sameTeam(s, c.owner, me));
   const probe = Object.values(s.unitTypes)
-    .filter((d) => d.category === 'combat' && d.domain !== 'water')
+    .filter((d) => d.category === 'combat' && !isNaval(d))
     .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
   const spawn = new Set<number>();
   if (probe) {
@@ -299,7 +300,7 @@ export function powerPerTurn(s: GameState, me: PlayerId): number {
   if (income <= 0) return 0;
   let best: { units: number; power: number } | null = null;
   for (const d of Object.values(s.unitTypes)) {
-    if (d.category !== 'combat' || d.domain === 'water') continue;
+    if (d.category !== 'combat' || isNaval(d)) continue;
     const price = d.cost ?? 0;
     if (price <= 0 || price > income) continue;
     const units = Math.min(capacity, Math.floor(income / price));
@@ -380,7 +381,7 @@ export function powerInputOf(s: GameState, me: PlayerId): PowerInput {
     const price = d.cost ?? 0;
     if (price <= 0) continue;
     if ((d.era ?? 1) > eraNow) continue;
-    if (d.category === 'combat' && d.domain !== 'water') {
+    if (d.category === 'combat' && !isNaval(d)) {
       units.push({ id: d.id, price, power: unitPower(d) });
     } else if (d.category === 'economy') {
       const inc = expectedIncome(d);

@@ -11,6 +11,7 @@
  * "便宜但强"（可能变成必拿）。这个脚本只打印，不改数据。
  */
 import { WORLDS, unitName } from '../src/roguelike/data.ts';
+import { hasFlag } from '../src/core/ability-registry.ts';
 import { themeFor } from '../src/roguelike/run.ts';
 import { ALL_UNITS } from '../src/roguelike/data.ts';
 import { unitPower } from '../src/core/unit-value.ts';
@@ -26,7 +27,7 @@ function poolStats(label: string, ids: readonly string[]): void {
   const rows = [...new Set(ids)]
     .map((id) => {
       const def = ALL_UNITS[id];
-      return { id, name: def ? unitName(id) : id, cost: def?.cost ?? 0, power: def ? unitPower(def) : 0, hero: def?.hero === true };
+      return { id, name: def ? unitName(id) : id, cost: def?.cost ?? 0, power: def ? unitPower(def) : 0, hero: hasFlag(def, 'hero') };
     })
     .sort((a, b) => b.power - a.power);
   const total = rows.reduce((n, r) => n + r.power, 0);

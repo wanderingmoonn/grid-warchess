@@ -45,7 +45,7 @@ import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts
  *   · 剑修：效率 2，同理。
  * 效率不是 1 的时候把换算写出来，这是"面板必须和规则同一个数"的老规矩。
  */
-function drillLineOf(unit: Unit): string {
+function drillLineOf(state: GameState, unit: Unit): string {
   const stock = getDrill(unit);
   const cap = drillStockCap(getRank(unit));
   const full = stock >= cap;
@@ -72,7 +72,7 @@ function drillLineOf(unit: Unit): string {
    */
   const capDigest = drillDigestCap(getRank(unit));
   const digest = Math.min(capDigest, stock);
-  const conv = drillConvOf(unit);
+  const conv = drillConvOf(unit, state.unitTypes[unit.type]);
   if (digest <= 0) return `${head}（${fullMark}没有历练可消化）`;
   /*
    * 库存不够时，第一个数印**实际吃到多少**，但要能看出"这回合被库存卡住了"。
@@ -150,7 +150,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 	nextExp !== null
 			? `修为经验：${exp} / ${nextExp}`
 			: `修为经验：${exp}（已臻化境）`,
-	drillLineOf(unit),
+	drillLineOf(state, unit),
 	/* 面板的「寿元」与「油尽灯枯」两行不再印——寿元改成「天人五衰」倒计时状态，
 	 * 状态在属性卡第一行，不会被漏过去。 */
 	];
@@ -242,7 +242,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
   const legacy = sectLegacyMul(state, unit);
   if (legacy > 1) {
     lines.push(
-      `宗门传承：打坐 ×${legacy}（师父比自己高 ${legacy + 1} 层以上）→ 每轮 +${getExpGrowth(unit) * legacy} 修为`,
+      `宗门传承：打坐 ×${legacy}（师父比自己高 ${legacy + 1} 层以上）→ 每轮 +${getExpGrowth(unit, state.unitTypes[unit.type]) * legacy} 修为`,
     );
   }
 

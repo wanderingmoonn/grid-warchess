@@ -43,7 +43,7 @@ export const ELDER_ABILITIES: AbilityDef[] = [
         {
           stage: STRIKE_STAGE.afterDamage,
           apply: (c) => {
-            if (c.self.type !== 'horror-elder') return;
+            if (!c.state.unitTypes[c.self.type]?.abilities?.includes('elder-decay')) return;
             if (!c.target || c.target.hp <= 0) return;
             applyDecay(c.state, c.target, c.self, ELDER_DECAY);
           },

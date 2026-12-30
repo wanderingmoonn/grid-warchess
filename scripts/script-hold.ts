@@ -46,6 +46,7 @@ import {
   utype,
   unitYield,
 } from '../src/core/rules.ts';
+import { isNaval } from '../src/core/naval.ts';
 import { canUseType, eraWindowOk } from '../src/core/draft.ts';
 import type { Action, City, GameState, PlayerId, Unit, UnitTypeDef } from '../src/core/types.ts';
 import type { AiBudget } from '../src/core/ai-meta.ts';
@@ -235,7 +236,7 @@ export function holdNextAction(s: GameState, budget: AiBudget): Action | null {
         s,
         me,
         city,
-        (d) => d.category === 'combat' && d.domain !== 'water' && (d.move ?? 1) <= 2,
+        (d) => d.category === 'combat' && !isNaval(d) && (d.move ?? 1) <= 2,
         (a, b) => punch(b) - punch(a) || (a.cost ?? 0) - (b.cost ?? 0),
       );
       if (c) return c;
@@ -244,7 +245,7 @@ export function holdNextAction(s: GameState, budget: AiBudget): Action | null {
         s,
         me,
         city,
-        (d) => d.category === 'combat' && d.domain !== 'water',
+        (d) => d.category === 'combat' && !isNaval(d),
         (a, b) => punch(b) - punch(a) || (a.cost ?? 0) - (b.cost ?? 0),
       );
       if (fallback) return fallback;
@@ -262,7 +263,7 @@ export function holdNextAction(s: GameState, budget: AiBudget): Action | null {
           s,
           me,
           city,
-          (d) => d.category === 'combat' && d.domain !== 'water' && d.era === city.era,
+          (d) => d.category === 'combat' && !isNaval(d) && d.era === city.era,
           (a, b) => (b.cost ?? 0) - (a.cost ?? 0) || punch(b) - punch(a),
         );
         if (c) return c;
@@ -278,7 +279,7 @@ export function holdNextAction(s: GameState, budget: AiBudget): Action | null {
           s,
           me,
           city,
-          (d) => d.category === 'combat' && d.domain !== 'water',
+          (d) => d.category === 'combat' && !isNaval(d),
           (a, b) => punch(b) - punch(a) || (a.cost ?? 0) - (b.cost ?? 0),
         );
         if (c) return c;
@@ -321,7 +322,7 @@ export function holdNextAction(s: GameState, budget: AiBudget): Action | null {
           s,
           me,
           city,
-          (d) => d.category === 'combat' && d.domain !== 'water' && (d.cost ?? 0) <= 120,
+          (d) => d.category === 'combat' && !isNaval(d) && (d.cost ?? 0) <= 120,
           (a, b) => (a.cost ?? 0) - (b.cost ?? 0),
         );
         if (c) return c;

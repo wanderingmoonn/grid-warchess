@@ -82,6 +82,7 @@ export const MOON_SETTLEMENT: UnitTypeDef = {
   range: 0,
   vision: 4,
   footprint: 2,
+  abilities: ['placement'],
   buildOn: MOON_SETTLE_TERRAINS,
   /**
    * 每方最多一座、施工完成之后转成城市：这两件事不走兵种字段，

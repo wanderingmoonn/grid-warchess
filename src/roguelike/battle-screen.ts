@@ -628,7 +628,6 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
           }
         : {}),
       selectedCityId: cityId,
-      selectedCampId: null,
       selectedTile,
       activeBoard: EARTH,
       forceMode,
@@ -1474,7 +1473,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
 
     // 生产/建造/升级：肉鸽前三层没有城，也不让在战场上补员
-    if (actName === 'recruit' || actName === 'build' || actName === 'upgrade' || actName === 'open-camp') {
+    if (actName === 'recruit' || actName === 'build' || actName === 'upgrade') {
       flash('肉鸽里不能造兵：兵只从战利品、商店和事件来');
       return;
     }

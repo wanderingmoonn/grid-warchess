@@ -274,7 +274,6 @@ export interface ClimateEffect {
  * 这个文件只留标签本身（类型、名字）和它们共同的效果结构。
  */
 
-/** 这个单位是不是水军（水军吃"封冻 / 浮冰"，陆军吃"冰面"） */
-export function isNaval(def: { domain?: string }): boolean {
-  return def.domain === 'water';
-}
+/** 这个单位是不是水军（水军吃"封冻 / 浮冰"，陆军吃"冰面"）。
+ * 走 core/naval.ts 的 isNaval（水面/水下能力标志），这里保留同名导出给 seasons/index.ts 用。 */
+export { isNaval } from '../naval.ts';

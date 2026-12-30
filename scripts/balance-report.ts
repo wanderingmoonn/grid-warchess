@@ -18,6 +18,8 @@
  */
 
 import { EARTH } from '../src/core/board.ts';
+import { isNaval } from '../src/core/naval.ts';
+import { isBridgeDef } from '../src/core/bridges.ts';
 import { terrainCostOf } from '../src/core/terrain-defs.ts';
 import { DEFAULT_SIZE_FOR_ERA } from '../src/ui/setup-panel.ts';
 import { AI_MAX_STEPS, DEFAULT_BUDGET } from '../src/core/ai.ts';
@@ -424,7 +426,7 @@ function canEverReach(s: GameState, p: PlayerId, foes: City[]): boolean | null {
     const def = s.unitTypes[u.type];
     if (!def || def.category === 'building' || def.move <= 0 || def.atk <= 0) continue;
     tried += 1;
-    const waterUnit = def.domain === 'water';
+    const waterUnit = isNaval(def);
     const seen = new Set<number>([idx(s, u.x, u.y)]);
     const queue: Array<{ x: number; y: number }> = [{ x: u.x, y: u.y }];
     while (queue.length > 0) {
@@ -559,8 +561,8 @@ function drawSnapshot(s: GameState, play: PlayCounters, seed: number): DrawInfo 
     armyA: armySize(s, 'A'),
     armyB: armySize(s, 'B'),
     cap: CONFIG.maxUnits,
-    bridgesA: unitsA.filter((u) => !!s.unitTypes[u.type]?.bridges).length,
-    bridgesB: unitsB.filter((u) => !!s.unitTypes[u.type]?.bridges).length,
+    bridgesA: unitsA.filter((u) => isBridgeDef(s.unitTypes[u.type])).length,
+    bridgesB: unitsB.filter((u) => isBridgeDef(s.unitTypes[u.type])).length,
     bandGap: minBridgeSpan(s),
     cityHpA: cityHp(citiesA),
     cityFullA: cityFull(citiesA),

@@ -6,7 +6,7 @@
  */
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
 import { CONFIG } from '../src/core/config.ts';
-import { surfaceTerrain } from '../src/core/bridges.ts';
+import { isBridgeDef, surfaceTerrain } from '../src/core/bridges.ts';
 import { applyAction } from '../src/core/rules.ts';
 import { placeUnit } from '../src/core/sandbox.ts';
 import { DEFAULT_BUDGET } from '../src/core/ai.ts';
@@ -266,7 +266,7 @@ const workerDist = (): number => {
   return b ? Math.abs(b.x - site!.x) + Math.abs(b.y - site!.y) : 999;
 };
 /*
- * 桥建筑按 type 名前缀认。不用 `s.unitTypes[u.type]?.bridges`：
+ * 桥建筑按 type 名前缀认。不用 `isBridgeDef(s.unitTypes[u.type])`：
  * `s.unitTypes` 是"这一局启用的兵种表"，桥这类建筑不在里面，
  * 查出来恒为 0——第一版就是这么把"造出桥了"漏成"没造出来"的。
  */
@@ -336,7 +336,7 @@ for (let round = 1; round <= ROUNDS; round++) {
     s = r.state;
     if (a.type === 'MOVE') moves += 1;
     // 完工桥会落成中立地块，原建筑已不在单位表里。必须追踪实际施工和通行。
-    if (a.type === 'BUILD' && s.unitTypes[a.unitType]?.bridges &&
+    if (a.type === 'BUILD' && isBridgeDef(s.unitTypes[a.unitType]) &&
         a.x === site.x && a.y === site.y && bridgeTiles() > 0) firstBuilt ||= round;
     if (firstBuilt && a.type === 'MOVE' && a.x === site.x && a.y === site.y &&
         surfaceTerrain(s.tiles[a.y * s.w + a.x]!) === 'bridge') firstUsed ||= round;

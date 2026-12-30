@@ -41,6 +41,7 @@
 
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 import { deckCarryOf } from './carry.ts';
+import { hasAbility } from './abilities.ts';
 
 /** 拥有此能力的航母起飞舰载机时，为起飞飞机赋予常驻出击增益（不限半径，返舰重置） */
 export const CARRIER_LAUNCH_ABILITY_ID = 'nv-fleet-command';
@@ -79,14 +80,16 @@ export interface DeckSpec {
 }
 
 /**
- * 哪些船有甲板：**看兵种数据**，不看登记表。
+ * 哪些船有甲板：**看兵种挂没挂「舰载机位」能力**（`carrier-receiver`），
+ * 机位数与起降半径则读兵种的 `carry.deck` 数据。
  *
  * 以前这里是一张 `DECK_SPECS` 常量表，船名和机位数在 naval-packs 之外
  * 又抄了一份——加一艘能带飞机的船要改两个文件，改漏了就是"面板说 4 个机位、
  * 实际收不下第二架"。现在机位就写在兵的 `carry.deck` 上，
- * 这里只是把它翻译成甲板视图；没写 `carry.deck` 的船自然返回 null。
+ * 这里只是把它翻译成甲板视图；没挂能力或没写 `carry.deck` 的船自然返回 null。
  */
 export function deckSpecOf(def: UnitTypeDef | undefined | null): DeckSpec | null {
+  if (!hasAbility(def ?? undefined, 'carrier-receiver')) return null;
   const deck = deckCarryOf(def);
   if (!deck || deck.max <= 0) return null;
   return { capacity: deck.max, launchRange: deck.launchRange };
