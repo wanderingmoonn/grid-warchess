@@ -209,7 +209,7 @@ export const mainCh4OilPort: LevelDef = {
     },
     {
       id: 'oilport-gunboat',
-      title: '舰不沉',
+      title: '舰不沉没',
       desc: '我方炮艇全程不沉（开局后不能再造炮艇）',
       check: { kind: 'noLossOfType', type: 'gunboat' },
     },

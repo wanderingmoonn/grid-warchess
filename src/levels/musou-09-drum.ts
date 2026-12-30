@@ -60,7 +60,7 @@ export const musouDrum = musouDefense({
       check: { kind: 'avoidEvent', eventId: BREACH, progress: ['营门未破', '已进营'] },
     },
     {
-      id: REAR, title: '双钩', hint: '两路夹击',
+      id: REAR, title: '双钩夹击', hint: '两路夹击',
       desc: '第 5 轮，南北山道各多一名骑士直奔雁门。',
     },
   ],

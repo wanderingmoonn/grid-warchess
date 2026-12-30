@@ -30,7 +30,7 @@ import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
 import { validateLevel, goalText } from './level.ts';
 import { openingObjective } from './level-objective.ts';
 import { prepareFirstLessonWall } from './tutorial-basics.ts';
-import { earthTiles } from './query.ts';
+import { earthTiles, earthW } from './query.ts';
 import { supportsCampaignV2 } from './campaign-economy.ts';
 import { placeCampaignMines } from './campaign-mines.ts';
 import { evolutionsFrom } from './musou/rules.ts';
@@ -1456,10 +1456,17 @@ export function createMatch(
     for (const c of activeChallenges) {
       for (const tb of c.modifier?.terrainBoost ?? []) {
         const earth = earthTiles(state);
+        const area = tb.area;
+        const mod = tb.when?.mod;
         let changed = 0;
         for (let i = 0; i < earth.length; i += 1) {
           const tile = earth[i];
           if (!tile || tile.terrain !== tb.from) continue;
+          const width = earthW(state);
+          const x = i % width;
+          const y = Math.floor(i / width);
+          if (area && (x < area.x0 || x > area.x1 || y < area.y0 || y > area.y1)) continue;
+          if (mod && (((x + 2 * y) % mod[0]) + mod[0]) % mod[0] !== mod[1]) continue;
           earth[i] = { ...tile, terrain: tb.to as Tile['terrain'] };
           changed += 1;
         }

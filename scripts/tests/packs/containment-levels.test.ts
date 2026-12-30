@@ -109,9 +109,14 @@ function run() {
     assert.ok(ch.nodes.some((n) => n.levelId === 'level:containment-04-pool' && n.num === 'C-4'), '收容章含 C-4');
     const chals = lv.challenges ?? [];
     assert.equal(chals.length, 3, '三颗星');
+    for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
     assert.ok(chals.some((c) => c.check?.kind === 'terrainMax' && c.check.terrain === 'sacrifice-pool'), '一颗星看献祭池格数（terrainMax）');
     assert.ok(chals.some((c) => (c.modifier?.extraEnemyUnits ?? []).some((u) => u.type === 'reaper')), '一颗星开局多一只收割者');
-    assert.ok(chals.some((c) => (c.modifier?.terrainBoost ?? []).length > 0), '一颗星把平原改得更难走（terrainBoost）');
+    const rough = chals.find((c) => (c.modifier?.terrainBoost ?? []).length > 0);
+    assert.ok(rough, '一颗星把路改得更难走（terrainBoost）');
+    const tos = new Set((rough.modifier.terrainBoost ?? []).map((t) => t.to));
+    for (const terr of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(tos.has(terr), `崎岖难行里应包含 ${terr}`);
+    assert.ok((rough.modifier.terrainBoost ?? []).every((t) => t.area), '只改「路区」那一块，不是整张图');
   });
 
   test('C-4「血池」：开局地图上有献祭池、普通模式守到轮数才赢', () => {
@@ -149,15 +154,21 @@ test('新判据 terrainMax：献祭池格数超过上限即失星；没超过则
   assert.equal(after?.status, 'fail', '超过上限 → 失星');
 });
 
-test('新修饰 terrainBoost：开局把平原改成指定的地形（通往血池的路更难走）', () => {
+test('新修饰 terrainBoost：只把「路区」里的平原改成指定地形，别的平原不动', () => {
   const lv = levelById('level:containment-04-pool');
   /* 用 createMatch 建局（fresh 会 pinCities 之类地动地图，这里要的是原样开局） */
   const base = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
-  const plain = base.tiles.filter((t) => t.terrain === 'plain').length;
   const boosted = createMatch({ ...BASE, level: lv, expansionIds: ['containment'], levelChallenges: ['c04-rough'] }, 12345);
-  assert.equal(boosted.tiles.filter((t) => t.terrain === 'plain').length, 0, '平原都变成了别的');
-  assert.equal(boosted.tiles.filter((t) => t.terrain === 'hill').length, base.tiles.filter((t) => t.terrain === 'hill').length + plain, '多出来的丘陵数 = 原来的平原数');
-  assert.ok(plain > 0, '普通局平原还在');
+  /* 只变少、不变没：路区之外还有平原没被动 */
+  const plainBase = base.tiles.filter((t) => t.terrain === 'plain').length;
+  const plainBoost = boosted.tiles.filter((t) => t.terrain === 'plain').length;
+  assert.ok(plainBoost < plainBase, '路区里的平原被改掉了一部分');
+  assert.ok(plainBoost > 0, '不是整张图都变（路区之外还有平原）');
+  /* 变出来的是丘陵/森林/沼泽/浅流 */
+  const count = (s: typeof base, t: string) => s.tiles.filter((x) => x.terrain === t).length;
+  for (const t of ['hill', 'forest', 'marsh', 'shallow']) {
+    assert.ok(count(boosted, t) > count(base, t), `变多出了${t}`);
+  }
 });
 
 run();

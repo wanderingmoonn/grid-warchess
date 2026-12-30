@@ -121,15 +121,24 @@ export interface LevelChallengeModifier {
    */
   bridgeToShallow?: boolean;
   /**
-   * 困难词条「崎岖难行」（2026-12-30，C-4 用）：**开局把整张图（地球）上某种地形改成另一种**。
+   * 困难词条「崎岖难行」（2026-12-30，C-4 用）：**开局把某种地形改成另一种**。
    *
    * 例：`terrainBoost: [{ from: 'plain', to: 'hill' }]` —— 把所有平原变成丘陵（路更难走）。
+   * 可选 `area`（只改这个矩形区域里的格子，含端点）+ 可选 `when`（按坐标再筛一层，
+   * 让同一个 `to` 之外还能混着几种难走的地形）——用在「只把*通往血池的路*变难走」上。
    * 走和关卡地形事件（`applyTerrainEvent`）同一条路：只改 `terrain` 字段、保留城/桥不动，
    * 不经过异常场裁决（这是关卡自己的开局修饰，不是「别的机制」在改地形）；
    * 和「涉水而过」同一个时段（建局最后、摆完兵之后）统一改，改完刷新视野记忆。
    * 只认地球（关卡事件的 `terrain` 动作也只作用地球）。
    */
-  terrainBoost?: Array<{ from: string; to: string }>;
+  terrainBoost?: Array<{
+    from: string;
+    to: string;
+    /** 只改这个矩形里的格子（含端点）；不写 = 整张图 */
+    area?: { x0: number; y0: number; x1: number; y1: number };
+    /** 按坐标筛选：`mod: [n, r]` 表示 `(x + 2y) % n === r` 的格子才改（x、y 都参与） */
+    when?: { mod?: [number, number] };
+  }>;
   /**
    * 困难词条「只认击杀」（2026-12-30，C-3 第 3 星「直捣黄龙」用）：
    * 这一局里**「守到第 N 轮」（survive）不算胜利**——只剩别的胜利条件（比如打掉某只兵/某建筑）。
@@ -989,12 +998,26 @@ export function validateLevelChallenges(
         ...(Array.isArray(m.terrainBoost)
           ? {
               terrainBoost: (m.terrainBoost as unknown[])
-                .filter((r): r is { from: string; to: string } => {
+                .filter((r): r is NonNullable<LevelChallengeModifier['terrainBoost']>[number] => {
                   const o = r as { from?: unknown; to?: unknown } | null;
                   return !!o && typeof o.from === 'string' && o.from.length > 0
                     && typeof o.to === 'string' && o.to.length > 0;
                 })
-                .map((r) => ({ from: r.from, to: r.to })),
+                .map((r) => {
+                  const o = r as { from: string; to: string; area?: unknown; when?: unknown };
+                  const area = o.area as { x0?: unknown; y0?: unknown; x1?: unknown; y1?: unknown } | undefined;
+                  const when = o.when as { mod?: unknown } | undefined;
+                  const mod = Array.isArray(when?.mod) && when.mod.length === 2
+                    && Number.isFinite(Number(when.mod[0])) && Number(when.mod[0]) > 0 && Number.isFinite(Number(when.mod[1]))
+                    ? ([Math.round(Number(when.mod[0])), Math.round(Number(when.mod[1]))] as [number, number]) : undefined;
+                  return {
+                    from: o.from, to: o.to,
+                    ...(area && Number.isFinite(Number(area.x0)) ? {
+                      area: { x0: Math.round(Number(area.x0)), y0: Math.round(Number(area.y0 ?? 0)), x1: Math.round(Number(area.x1)), y1: Math.round(Number(area.y1 ?? 0)) },
+                    } : {}),
+                    ...(mod ? { when: { mod } } : {}),
+                  };
+                }),
             }
           : {}),
         ...(Array.isArray(m.enemyTypeStats)
