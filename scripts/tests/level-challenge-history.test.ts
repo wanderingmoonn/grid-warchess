@@ -43,6 +43,9 @@ function earliestVictory(level: LevelDef) {
     const group = g.group ?? 1;
     groups.set(group, Math.max(bound, groups.get(group) ?? 1));
   }
+  // 2026-12-30：多个组时是「组间 or」——只要有一组能赢就行，
+  // 所以"最早能赢的回合"取**各组下限里最小的**；杀光敌人的组下限是 1（随时能赢）。
+  // 只有关卡的唯一目标就是「守到第 N 轮」（单组 survive）时下限才是 N。
   return groups.size ? Math.min(...groups.values()) : 1;
 }
 

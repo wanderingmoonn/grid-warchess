@@ -149,6 +149,8 @@ export const containment03AirCandy: LevelDef = {
         kind: 'spawn', owner: 'C', units: [
           { type: 'skeleton', x: 16, y: 2 }, { type: 'skeleton', x: 17, y: 2 },
           { type: 'skeleton', x: 18, y: 2 }, { type: 'harpy', x: 19, y: 3 },
+          /* 挂负面状态：剑士（光系命中→诅咒 3 回合） */
+          { type: 'swordsman', x: 20, y: 1 },
         ],
       }],
     },
@@ -160,6 +162,8 @@ export const containment03AirCandy: LevelDef = {
           { type: 'gargoyle', x: 15, y: 2 }, { type: 'gargoyle', x: 19, y: 5 },
           { type: 'hellhound', x: 16, y: 4 }, { type: 'hellhound', x: 18, y: 6 },
           { type: 'harpy', x: 20, y: 2 },
+          /* 水元素（霜缚：减速 2 回合） */
+          { type: 'water-elemental', x: 16, y: 1 },
         ],
       }],
     },
@@ -171,6 +175,8 @@ export const containment03AirCandy: LevelDef = {
           { type: 'vampire', x: 17, y: 1 }, { type: 'vampire', x: 20, y: 4 },
           { type: 'elf-archer', x: 19, y: 4 }, { type: 'elf-archer', x: 18, y: 5 },
           { type: 'werewolf', x: 15, y: 5 }, { type: 'werewolf', x: 17, y: 6 },
+          /* 蜘蛛骑士（自然命中→中毒） */
+          { type: 'spider-rider', x: 19, y: 2 },
         ],
       }],
     },
@@ -182,6 +188,8 @@ export const containment03AirCandy: LevelDef = {
           { type: 'ogre', x: 16, y: 1 }, { type: 'ogre', x: 20, y: 3 },
           { type: 'gargoyle', x: 14, y: 4 }, { type: 'gargoyle', x: 18, y: 7 },
           { type: 'hellhound', x: 16, y: 5 }, { type: 'vampire', x: 19, y: 1 },
+          /* 火元素（燃焰：点燃）、诅咒骑士（咒域：相邻护甲 −2） */
+          { type: 'fire-elemental', x: 17, y: 4 }, { type: 'cursed-knight', x: 20, y: 5 },
         ],
       }],
     },
@@ -194,10 +202,41 @@ export const containment03AirCandy: LevelDef = {
           { type: 'werewolf', x: 20, y: 5 }, { type: 'elf-archer', x: 15, y: 3 },
           { type: 'elf-archer', x: 19, y: 6 }, { type: 'ogre', x: 18, y: 1 },
           { type: 'gargoyle', x: 14, y: 2 }, { type: 'hellhound', x: 17, y: 5 },
+          /* 压轴状态兵：火元素（燃焰：点燃）、诅咒骑士（咒域：相邻护甲 −2） */
+          { type: 'fire-elemental', x: 13, y: 5 }, { type: 'cursed-knight', x: 20, y: 4 },
         ],
       }],
     },
   ],
-  goals: [{ kind: 'survive', seat: 'A', untilTurn: C03_SURVIVE_ROUNDS, clock: 'round' }],
+  /*
+   * 两个目标，组间 or：
+   *   1. 守到第 30 轮（`survive`，clock:round）
+   *   2. 把场上敌人全部清光（`killTarget` 不写兵种 = 清场）
+   * 想早点下班就杀光：这正是困难第 3 星「提前清场」要考的（30 轮之前杀光）。
+   */
+  goals: [
+    { kind: 'survive', seat: 'A', untilTurn: C03_SURVIVE_ROUNDS, clock: 'round', group: 1 },
+    { kind: 'killTarget', seat: 'A', group: 2 },
+  ],
+  challenges: [
+    {
+      id: 'c03-hold',
+      title: '城防过半',
+      desc: '守下时城池全程损血不超过一半',
+      check: { kind: 'holdHalfWall' },
+    },
+    {
+      id: 'c03-loss',
+      title: '精兵少损',
+      desc: '守下时我方阵亡单位不超过 6 个',
+      check: { kind: 'maxLosses', max: 6 },
+    },
+    {
+      id: 'c03-clear',
+      title: '提前清场',
+      desc: '在 30 轮之前把场上敌人全部清光，提前结束',
+      check: { kind: 'maxRounds', max: 29 },
+    },
+  ],
   onlyGoals: true,
 };
