@@ -116,14 +116,25 @@ function run() {
     assert.ok(rough, '一颗星把路改得更难走（terrainBoost）');
     const tos = new Set((rough.modifier.terrainBoost ?? []).map((t) => t.to));
     for (const terr of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(tos.has(terr), `崎岖难行里应包含 ${terr}`);
-    assert.ok((rough.modifier.terrainBoost ?? []).every((t) => t.area), '只改「路区」那一块，不是整张图');
+    assert.ok((rough.modifier.terrainBoost ?? []).every((t) => t.ring), '围着血池的方环（ring），不是整张图');
   });
 
-  test('C-4「血池」：开局地图上有献祭池、普通模式守到轮数才赢', () => {
+  test('C-4「血池」：开局地图上有 4×4 献祭池、只有两席（没有第三家）、普通模式守到轮数才赢', () => {
     const lv = levelById('level:containment-04-pool');
     const s = fresh({ level: lv, expansionIds: ['containment'] });
-    assert.ok(s.tiles.some((t) => t.terrain === 'sacrifice-pool'), '开局地图上有献祭池');
+    const W = lv.map.w;
+    const poolIdx = s.tiles.map((t, i) => (t.terrain === 'sacrifice-pool' ? i : -1)).filter((i) => i >= 0);
+    assert.equal(poolIdx.length, 16, '献祭池是 4×4 = 16 格');
+    const xs = poolIdx.map((i) => i % W), ys = poolIdx.map((i) => Math.floor(i / W));
+    assert.equal(Math.min(...xs), 19, '池子 x 从 19 开始');
+    assert.equal(Math.max(...xs), 22, '池子 x 到 22 结束');
+    assert.equal(Math.min(...ys), 5, '池子 y 从 5 开始');
+    assert.equal(Math.max(...ys), 8, '池子 y 到 8 结束');
     assert.equal(s.units.some((u) => u.type === 'reaper'), false, '普通模式开局没有收割者');
+    /* 开局只有 A（玩家）和 B（敌人）—— 不能冒出 C 席 */
+    const owners = new Set(s.units.map((u) => u.owner));
+    assert.equal(owners.has('C'), false, '没有 C 席（第三家）');
+    assert.deepEqual([...owners].sort(), ['A', 'B'], '只有 A/B 两席');
   });
 
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
@@ -154,21 +165,42 @@ test('新判据 terrainMax：献祭池格数超过上限即失星；没超过则
   assert.equal(after?.status, 'fail', '超过上限 → 失星');
 });
 
-test('新修饰 terrainBoost：只把「路区」里的平原改成指定地形，别的平原不动', () => {
+test('新修饰 terrainBoost（ring）：围着血池往外 5 层全变成难走地形，墙外平原不动', () => {
   const lv = levelById('level:containment-04-pool');
   /* 用 createMatch 建局（fresh 会 pinCities 之类地动地图，这里要的是原样开局） */
   const base = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
   const boosted = createMatch({ ...BASE, level: lv, expansionIds: ['containment'], levelChallenges: ['c04-rough'] }, 12345);
-  /* 只变少、不变没：路区之外还有平原没被动 */
-  const plainBase = base.tiles.filter((t) => t.terrain === 'plain').length;
-  const plainBoost = boosted.tiles.filter((t) => t.terrain === 'plain').length;
-  assert.ok(plainBoost < plainBase, '路区里的平原被改掉了一部分');
-  assert.ok(plainBoost > 0, '不是整张图都变（路区之外还有平原）');
-  /* 变出来的是丘陵/森林/沼泽/浅流 */
-  const count = (s: typeof base, t: string) => s.tiles.filter((x) => x.terrain === t).length;
-  for (const t of ['hill', 'forest', 'marsh', 'shallow']) {
-    assert.ok(count(boosted, t) > count(base, t), `变多出了${t}`);
+  const W = lv.map.w;
+  const at = boosted.tiles;
+  const dOf = (i: number) => {
+    const x = i % W, y = Math.floor(i / W);
+    return Math.max(Math.abs(x - 21), Math.abs(y - 7)); // 池心 (21,7)
+  };
+  const hard = new Set(['hill', 'forest', 'marsh', 'shallow']);
+  /* 5 层里（d 2..6）除了池子/城，全变难走 */
+  let ringHard = 0, ringBad = 0;
+  for (let i = 0; i < at.length; i++) {
+    const d = dOf(i);
+    if (d < 2 || d > 6) continue;
+    const t = at[i]!.terrain;
+    if (t === 'sacrifice-pool' || t === 'city') continue;
+    if (hard.has(t)) ringHard++; else ringBad++;
   }
+  assert.equal(ringBad, 0, '5 层里没有留下平原（全被难走地形盖住）');
+  assert.ok(ringHard > 100, '5 层确实铺了很多难走地形');
+  /* 墙外（d > 6）还是平原（不动远处） */
+  let outsidePlain = 0, outsideBad = 0;
+  for (let i = 0; i < at.length; i++) {
+    const d = dOf(i);
+    if (d <= 6) continue;
+    const t = at[i]!.terrain;
+    if (t === 'plain') outsidePlain++; else if (t !== 'city') outsideBad++;
+  }
+  assert.ok(outsidePlain > 0, '墙外还有平原');
+  assert.equal(outsideBad, 0, '墙外不动（不加难走地形）');
+  /* 四种难走地形都在环里出现 */
+  const cnt = (s: typeof base, t: string) => s.tiles.filter((x) => x.terrain === t).length;
+  for (const t of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(cnt(boosted, t) > cnt(base, t), `环里变出了${t}`);
 });
 
 run();

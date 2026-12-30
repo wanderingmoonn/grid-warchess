@@ -136,6 +136,12 @@ export interface LevelChallengeModifier {
     to: string;
     /** 只改这个矩形里的格子（含端点）；不写 = 整张图 */
     area?: { x0: number; y0: number; x1: number; y1: number };
+    /**
+     * 只改「到 `at` 这格的距离（切比雪夫距离 `max(|dx|, |dy|)`）在 `[min, max]` 之间」的格子。
+     * 用 = 「围着某个点扩 N 层」：C-4「崎岖难行」把血池（4×4）外面 5 层全变成难走地形，
+     * 把池子围成一圈墙，绕不过去。
+     */
+    ring?: { at: [number, number]; min?: number; max: number };
     /** 按坐标筛选：`mod: [n, r]` 表示 `(x + 2y) % n === r` 的格子才改（x、y 都参与） */
     when?: { mod?: [number, number] };
   }>;
@@ -1004,17 +1010,28 @@ export function validateLevelChallenges(
                     && typeof o.to === 'string' && o.to.length > 0;
                 })
                 .map((r) => {
-                  const o = r as { from: string; to: string; area?: unknown; when?: unknown };
+                  const o = r as { from: string; to: string; area?: unknown; when?: unknown; ring?: unknown };
                   const area = o.area as { x0?: unknown; y0?: unknown; x1?: unknown; y1?: unknown } | undefined;
                   const when = o.when as { mod?: unknown } | undefined;
                   const mod = Array.isArray(when?.mod) && when.mod.length === 2
                     && Number.isFinite(Number(when.mod[0])) && Number(when.mod[0]) > 0 && Number.isFinite(Number(when.mod[1]))
                     ? ([Math.round(Number(when.mod[0])), Math.round(Number(when.mod[1]))] as [number, number]) : undefined;
+                  const rg = o.ring as { at?: unknown; min?: unknown; max?: unknown } | undefined;
+                  const ring = rg && Array.isArray(rg.at) && rg.at.length === 2
+                    && Number.isFinite(Number(rg.at[0])) && Number.isFinite(Number(rg.at[1]))
+                    && Number.isFinite(Number(rg.max)) && Number(rg.max) >= 0
+                    ? {
+                        at: [Math.round(Number(rg.at[0])), Math.round(Number(rg.at[1]))] as [number, number],
+                        ...(Number.isFinite(Number(rg.min)) ? { min: Math.max(0, Math.round(Number(rg.min))) } : {}),
+                        max: Math.round(Number(rg.max)),
+                      }
+                    : undefined;
                   return {
                     from: o.from, to: o.to,
                     ...(area && Number.isFinite(Number(area.x0)) ? {
                       area: { x0: Math.round(Number(area.x0)), y0: Math.round(Number(area.y0 ?? 0)), x1: Math.round(Number(area.x1)), y1: Math.round(Number(area.y1 ?? 0)) },
                     } : {}),
+                    ...(ring ? { ring } : {}),
                     ...(mod ? { when: { mod } } : {}),
                   };
                 }),

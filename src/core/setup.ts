@@ -1457,6 +1457,7 @@ export function createMatch(
       for (const tb of c.modifier?.terrainBoost ?? []) {
         const earth = earthTiles(state);
         const area = tb.area;
+        const ring = tb.ring;
         const mod = tb.when?.mod;
         let changed = 0;
         for (let i = 0; i < earth.length; i += 1) {
@@ -1466,6 +1467,11 @@ export function createMatch(
           const x = i % width;
           const y = Math.floor(i / width);
           if (area && (x < area.x0 || x > area.x1 || y < area.y0 || y > area.y1)) continue;
+          if (ring) {
+            /* 切比雪夫距离（方圈）：`max(|dx|, |dy|)` 在 [min, max] 之间才改 */
+            const d = Math.max(Math.abs(x - ring.at[0]), Math.abs(y - ring.at[1]));
+            if (d < (ring.min ?? 0) || d > ring.max) continue;
+          }
           if (mod && (((x + 2 * y) % mod[0]) + mod[0]) % mod[0] !== mod[1]) continue;
           earth[i] = { ...tile, terrain: tb.to as Tile['terrain'] };
           changed += 1;
