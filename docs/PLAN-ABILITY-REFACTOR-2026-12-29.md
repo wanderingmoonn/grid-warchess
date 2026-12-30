@@ -808,3 +808,25 @@
 3. 御空/踏空「落地」的写法：击落既然走状态，御空/踏空自己落地（主动选择）仍写 `u.layer` 就好了？还是统一走 `setLayer` helper？切层时要不要连带清 `grounded`？**待定**。
 4. `unit-value.ts` 的飞行价值：`flight` 删后，`ABILITY_VALUE['fly-over']` 0.18 照旧吃，只是 `if (d.flight) v += FLIGHT_VALUE` 那两处要改读能力（避免漏算/重复算）。
 5. 装甲 `layerAir` 两件模块（wingpack/booster）：`hasHoverModule` 现算留不动、还是挂 `fly-over`？`fitsFrame` 的 `groundOnly`/`airOnly` 要改成读能力。**待定**（可沿用现状，只改读法）。
+
+### H. 讨论（2026-12-30 第三轮，用户拍板，代码仍没动）
+
+**用户拍板**：
+1. **美术也在读 `u.layer` 分高度——改的时候必须保住**：`angled-board.ts` 的 `const airborne = layer === 'air'`（`altitude = airborne ? 10 : 0`、`lift = heightAt + (air ? 10 : 0)`）、`combatAnchor`（`layer === 'air' ? 10 : 0`）、`unit-stack.ts` 的 `layerName` 全走 **`unitLayer(state, unit)`**（它优先读实例 `u.layer`，没写就读 `defLayer(def)`）；`board-fallback` 用 `unitLayer` 写 `dataset.layer`；`ui/sfx.ts` 走 `def.layer/flight`。→ **所以「能力 `fly-over` 控制单位到底在哪一层」= `unitLayer()` 读到的必须是能力算出来的层**（`defLayer` 读能力），不能只改兵种表不动 `unitLayer`。
+2. **击落那一刻的碰撞要保留**（血多者活、活的那个扣掉对方血量、平局坠落方死）。
+3. **主动落地就是直接改 `u.layer`**（御空/踏空/腾空照旧写 `u.layer`）。
+4. 其余四项按我倾向来：
+   - **方案 A**：52 个飞行兵改挂 `fly-over` 能力，`layer` 只留 `'underwater'` 与实例层；`airLayer(def)` 只认能力（`def.layer === 'air'` 旧写法当兼容，保留给老存档/编辑器数据）。
+   - **删 `flight` 字段**（v20 迁移消化，`MIGRATED_FIELDS` 登记）。
+   - **击落 = 新核心状态 `spawn-grounded`「击落」**：持续 2 回合（存 2 = 本回合+下一回合，与麻痹同口径）；在 `unitLayer()` 里：`u.status.grounded` 生效时把单位视为 `'ground'`（现算，不写 `u.layer`）；期间御空/踏空/腾空被拒（升空入口判 `grounded`）；**击落瞬间**先做落点碰撞（保留），再贴状态。
+   - `unit-value.ts`：`FLIGHT_VALUE` 两处改读能力（`fly-over` 的 0.18 已计，删掉 `if (d.flight)` 那两处，避免重复算）。
+   - 装甲 `layerAir` 模块：`hasHoverModule` 现算保留；`fitsFrame` 的 `groundOnly`/`airOnly` 改读 `airLayer(def)`（能力口径）；`deviceLayer` 里 `def?.flight` 改 `airLayer(def)`。
+
+**由此确定的改法（开工清单）**：
+- `rules.airLayer(def)`：`hasFlag(def,'airLayer') || def.layer === 'air'`（兼容旧数据）；`defLayer` 据此；`unitLayer(s,u)` 优先级：**实例 `u.layer`** > 装甲 hover 模块 > 击落状态（视为 `'ground'`）> `defLayer(def)`。
+- `rules.crossesWater(def)`：`airLayer(def) || hasFlag(def,'crossesWater')` 不变（`fly` 掠空只带 `crossesWater` 不带 `airLayer`，两状态不并）。
+- 读 `flight` 的 15 处删字段：`expansions.isGroundUnitType`、`height-terrain.airborne`（类型补 abilities）、`placement`、`info.ts`（删飞行那句、由能力 summary 出）、`abilityNames`（能力词条自己会出「飞行」）、`unit-value` 两处、`query` L27、`armor.ts` 两处、`ui/sfx` 两处、`roguelike/run`、`prototypes/era7-units`。
+- 兵种表：52 个兵 `flight: true` + `layer: 'air'` → `abilities: [...,'fly-over']`（空军 `AIRFRAME` 去掉两个字段、由 18 个兵各自挂 `fly-over`；`ab_*` 一个不能漏）。
+- 测试：`test-rules.ts` 里 `flight: true`/`layer: 'air'` 断言改守能力写法；`test('飞行层是类型字段…')` 改成守 `airLayer()` 能力口径；`sacrifice-pool.test` 的 `def.flight === true` 改 `airLayer(def)`；`smoke-dom` / `spiral-road` / `sfx` / `probe` 里的自造兵种补 `abilities: ['fly-over']`。
+- `save-migrate.ts`：v20 迁移补 `flight/layer:'air' → fly-over` 能力；`MIGRATED_FIELDS` 登记 `flight`。
+- 美术确认：`angled-board.ts` 的 `unitLayer` 与 `combatAnchor` 不改，只要 `unitLayer` 对能力化的飞行兵仍返回 `'air'`、对「击落」中的单位返回 `'ground'`（落地后自动不再抬高 10）。
