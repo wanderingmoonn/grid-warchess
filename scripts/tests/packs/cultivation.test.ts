@@ -77,7 +77,7 @@ import { isCultivatorUnit } from '../../../src/core/cultivation/identity.ts';
 import { SKY_STEP_SKILL } from '../../../src/core/cultivation/skills/sky-step.ts';
 import { PALM_THUNDER_SKILL } from '../../../src/core/cultivation/skills/bolt.ts';
 import { CULTIVATION_ABILITIES } from '../../../src/core/cultivation/abilities/index.ts';
-import { CORE_ABILITIES } from '../../../src/core/abilities.ts';
+import { CORE_ABILITIES, hasAbility } from '../../../src/core/abilities.ts';
 import { CULTIVATOR_SKILL_UNLOCKS } from '../../../src/core/cultivation/skills/unlocks.ts';
 import { CULTIVATOR_ABILITY_UNLOCKS } from '../../../src/core/cultivation/abilities/unlocks.ts';
 import { effectHandlerOf, implOf, skillDeclOf } from '../../../src/core/skill-decl.ts';
@@ -688,7 +688,7 @@ export function run() {
     body.custom = { ...body.custom, lifespan: 999 };
     const bodyRank = getRank(body);
     assert.notEqual(
-      realmAtkFor(body),
+      realmAtkFor(body, s.unitTypes[body.type]),
       realmAtkBase(bodyRank),
       '前提：体修的系数该 ≠ 1，否则区分不了裸值和系数值',
     );
@@ -698,8 +698,8 @@ export function run() {
       `体修面板也要印裸值 ${realmAtkBase(bodyRank)}：${bodyLine}`,
     );
     assert.ok(
-      !bodyLine.includes(`攻击 +${realmAtkFor(body)}`),
-      `印成 realmAtkFor(${realmAtkFor(body)}) 就说明乘了系数：${bodyLine}`,
+      !bodyLine.includes(`攻击 +${realmAtkFor(body, s.unitTypes[body.type])}`),
+      `印成 realmAtkFor(${realmAtkFor(body, s.unitTypes[body.type])}) 就说明乘了系数：${bodyLine}`,
     );
   });
 
@@ -863,9 +863,9 @@ export function run() {
 
     addDrill(qi, (cap + 10) * 10); // 攒够 cap+10 点
     const before = getDrill(qi);
-    const d = digestDrill(qi);
+    const d = digestDrill(qi, s.unitTypes[qi.type]);
     assert.equal(d.digest, cap, '这一回合只消化上限那么多');
-    assert.equal(d.gain, Math.floor(cap * drillConvOf(qi)), '普通修士 1:1 转成修为');
+    assert.equal(d.gain, Math.floor(cap * drillConvOf(qi, s.unitTypes[qi.type])), '普通修士 1:1 转成修为');
     assert.equal(getDrill(qi), before - cap, '剩下的留在仓库里');
   });
 
@@ -876,9 +876,9 @@ export function run() {
     const sword = place2(s, 'A', 'sword-cultivator', 6, 5);
     const blood = place2(s, 'A', 'blood-cultivator', 7, 5);
 
-    assert.equal(drillConvOf(qi), 1, '普通修士 1 历练 = 1 修为');
-    assert.equal(drillConvOf(sword), DRILL_CONV_SWORD, '剑修 1 历练 = 2 修为');
-    assert.equal(drillConvOf(blood), DRILL_CONV_BLOOD, '魔修 1 历练 = 0.5 修为');
+    assert.equal(drillConvOf(qi, s.unitTypes[qi.type]), 1, '普通修士 1 历练 = 1 修为');
+    assert.equal(drillConvOf(sword, s.unitTypes[sword.type]), DRILL_CONV_SWORD, '剑修 1 历练 = 2 修为');
+    assert.equal(drillConvOf(blood, s.unitTypes[blood.type]), DRILL_CONV_BLOOD, '魔修 1 历练 = 0.5 修为');
 
     /*
      * 关键是：**仓库和消化上限对三者完全一样**，差别只在换算。
@@ -886,7 +886,7 @@ export function run() {
      */
     for (const u of [qi, sword, blood]) setCultivationExp(u, 0);
     for (const u of [qi, sword, blood]) addDrill(u, 100);
-    const dq = digestDrill(qi), ds = digestDrill(sword), db = digestDrill(blood);
+    const dq = digestDrill(qi, s.unitTypes[qi.type]), ds = digestDrill(sword, s.unitTypes[sword.type]), db = digestDrill(blood, s.unitTypes[blood.type]);
     assert.equal(dq.digest, ds.digest, '三种流派消化掉同样多的历练');
     assert.equal(dq.digest, db.digest, '三种流派消化掉同样多的历练');
     assert.equal(ds.gain, dq.gain * 2, '剑修换出双倍修为');
@@ -966,6 +966,7 @@ export function run() {
 
     const run = (type: string, killsPerTurn: number) => {
       const u = { type, custom: { exp: 0, rank: 0, drillStock: 0 } } as any;
+      const def = CULTIVATION_PACK.units?.find((d) => d.id === type);
       let peak = 0;
       for (let age = 1; age <= 400; age++) {
         const rank = u.custom.rank as number;
@@ -973,8 +974,8 @@ export function run() {
         const dealt = killsPerTurn * FOE_HP;
         addDrill(u, dealt);
         // ② 打坐 + 消化
-        const digest = digestDrill(u);
-        u.custom.exp += getExpGrowth(u) + FIELD_BONUS + digest.gain;
+        const digest = digestDrill(u, def);
+        u.custom.exp += getExpGrowth(u, def) + FIELD_BONUS + digest.gain;
         while (u.custom.rank < 9 && u.custom.exp >= expForRank(u.custom.rank)) u.custom.rank++;
         peak = Math.max(peak, u.custom.rank);
         // 寿元耗尽：超龄 3 年坐化（和 progression.ts 的 AGING_DEATH_AGE 一致）
@@ -1759,7 +1760,7 @@ export function run() {
 
   test('法器：每件都带 artifact 标记与两条公共能力', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
-    const arts = Object.values(s.unitTypes).filter((d) => d.artifact);
+    const arts = Object.values(s.unitTypes).filter((d) => hasAbility(d, 'artifact'));
     assert.equal(arts.length, 4, '应该正好四件法器');
     for (const d of arts) {
       assert.equal(d.campOnly, true, `${d.name} 只能由产兵建筑造`);
@@ -1972,7 +1973,7 @@ export function run() {
 
   test('法器：四件都真的飞在空中层（id 是 fly-over，名字叫「飞行」）', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
-    const arts = Object.values(s.unitTypes).filter((d) => d.artifact);
+    const arts = Object.values(s.unitTypes).filter((d) => hasAbility(d, 'artifact'));
     assert.equal(arts.length, 4, '应该正好四件法器');
     for (const d of arts) {
       // 2026-11-08：法器的"飞"从「掠空」（只掠水）换成「飞行」（空中层）。
@@ -2069,7 +2070,7 @@ export function run() {
     // 真元光环：裸值 → 含光环
     const qi = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(qi, s, expForRank(2)); // rank 3
-    const base = trueDamageOf(qi);
+    const base = trueDamageOf(qi, s.unitTypes[qi.type]);
     const withAura = trueDamageWithMods(base, 0.1);
     assert.equal(withAura, base + Math.max(1, Math.round(base * 0.1)), '真元光环带 +1 保底');
     assert.ok(withAura > base);
@@ -2402,7 +2403,7 @@ export function run() {
 
     // 拉到最后一档（50%）：物理段减半，真元一分不少
     body.hp = Math.round(maxHpOf(s, body) * 0.2);
-    const trueDmg = trueDamageOf(qi);
+    const trueDmg = trueDamageOf(qi, s.unitTypes[qi.type]);
     assert.ok(trueDmg > 0, '这条用例要求对面有真元');
     const physical = Math.max(0, effectiveStats(s, qi).atk - effectiveStats(s, body).armor);
     assert.equal(
@@ -2428,9 +2429,9 @@ export function run() {
     assert.equal(effectiveStats(s, qi).move, 2 + 3, '炼气士照常 +3');
 
     // 真元折半；炼气士与剑修不变
-    assert.equal(trueDamageOf(body), Math.floor(trueDamageForRank(3) / 2));
-    assert.equal(trueDamageOf(qi), trueDamageForRank(3));
-    assert.equal(trueDamageOf(sword), trueDamageForRank(3));
+    assert.equal(trueDamageOf(body, s.unitTypes[body.type]), Math.floor(trueDamageForRank(3) / 2));
+    assert.equal(trueDamageOf(qi, s.unitTypes[qi.type]), trueDamageForRank(3));
+    assert.equal(trueDamageOf(sword, s.unitTypes[sword.type]), trueDamageForRank(3));
 
     // 攻击则更高一档：体修用拳头吃饭
     const bodyAtk = effectiveStats(s, body).atk - s.unitTypes['body-cultivator'].atk;
@@ -2462,7 +2463,7 @@ export function run() {
       '魔修要自带血祭',
     );
     assert.equal(EXP_GROWTH_BLOOD, 1);
-    assert.equal(getExpGrowth(mage), EXP_GROWTH_BLOOD, '魔修打坐固定 1 点');
+    assert.equal(getExpGrowth(mage, s.unitTypes[mage.type]), EXP_GROWTH_BLOOD, '魔修打坐固定 1 点');
   });
 
   test('血祭：一圈之内不分敌我，友军被抽到 1 血为止', () => {
@@ -2581,7 +2582,7 @@ export function run() {
      * 13 × 0.5 = 6（向下取整），而不是 13。
      */
     const before = getExp(mage);
-    const d = digestDrill(mage);
+    const d = digestDrill(mage, s.unitTypes[mage.type]);
     assert.equal(d.gain, Math.floor(d.digest * DRILL_CONV_BLOOD), '魔修只换出一半修为');
     addExp(mage, s, d.gain);
     assert.equal(getExp(mage) - before, d.gain, '入账的就是那半份');
@@ -2590,7 +2591,7 @@ export function run() {
     const qi = place2(s, 'A', 'qi-cultivator', 5, 7);
     setCultivationExp(qi, expForRank(2));
     CULTIVATION_HOOKS.onDealDamage!({ state: s, attacker: qi, defender: foe, damage: 100, splash: false });
-    const dq = digestDrill(qi);
+    const dq = digestDrill(qi, s.unitTypes[qi.type]);
     assert.equal(dq.digest, d.digest, '两者消化掉同样多的历练');
     assert.ok(dq.gain > d.gain, '炼气士换出的修为更多');
   });

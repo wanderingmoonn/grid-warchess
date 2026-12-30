@@ -21,7 +21,7 @@ import {
   TRIALS,
   packsForUnit,
   growthOf,
-  CULTIVATORS,
+  isCultivatorUnit,
   eventById,
   pickEnemyTypes,
   relicById,
@@ -1280,7 +1280,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
       ? node.trial.seniorType && node.trial.enemy.includes(node.trial.seniorType)
         ? node.trial.seniorType
         : [...new Set(node.trial.enemy)]
-            .filter((t) => CULTIVATORS.has(t))
+            .filter((t) => isCultivatorUnit(t))
             .reduce<string | undefined>(
               (best, t) => (!best || costOf(t) > costOf(best) ? t : best),
               undefined,
@@ -1445,7 +1445,7 @@ export function battleFor(run: RunState, node: RoomNode, seed: number): BattleIn
  */
 function pickElder(run: RunState, types: string[]): string | undefined {
   if (run.world !== 'cultivation') return undefined;
-  const cults = types.filter((t) => CULTIVATORS.has(t));
+  const cults = types.filter((t) => isCultivatorUnit(t));
   if (cults.length < 2) return undefined;
   return cults.reduce((best, t) => (costOf(t) > costOf(best) ? t : best), cults[0] as string);
 }

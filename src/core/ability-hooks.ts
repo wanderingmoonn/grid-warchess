@@ -1501,6 +1501,18 @@ export interface AbilityHooks {
   ammo?: number;
   /** 自损：这个数**就是每回合损的血**（只有土墙 1 个兵）。 */
   decays?: number;
+  /** 剑修（修真流派）：打坐经验减半、击杀转化翻倍、普攻 ×0.8（剑气纵横期间 ×1.2）。 */
+  swordCultivator?: boolean;
+  /** 体修（修真流派）：境界加成偏攻击（×1.1），真元/移动/射程 ×0.5。 */
+  bodyCultivator?: boolean;
+  /** 魔修（修真流派）：打坐只给 1 点修为；击杀转化减半。 */
+  bloodCultivator?: boolean;
+  /** 魂修（修真流派）：化灵之后不吃灵体削弱。 */
+  soulCultivator?: boolean;
+  /** 高山灵矿：灵矿每相邻一座高山，额外产出 2 灵石（四方向）。 */
+  mineMountainBonus?: boolean;
+  /** 产地要求：有这条能力的单位造在产兵点边上时，要满足 `def.produceNear` 的邻里条件（数值仍在 `def.produceNear`）。 */
+  produceNear?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

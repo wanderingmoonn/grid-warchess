@@ -36,7 +36,7 @@
 | **6g. 奇想 · ammo** | 能力 `ammo`「弹药」（**奇想能力表**，`hooks.ammo: 6` 写死、`ammoOf(def)` 读）；删除 `UnitTypeDef.ammo` 字段（只有炼金术士 1 个兵、1 个值）；炼金术士挂 `abilities: ['ammo','burn-hit']`；`rules/sandbox/roguelike/musou/draft/info` 改 `ammoOf`；`AbilityApi` + `TrueDamageAddCtx` 加 `ammoOf` 给奇想 `magic.ts` 用（它不能引 ability-registry）；`info.ts` 删弹药手写句；v20 迁移补 `ammo → ammo` 能力并删字段；test-rules 3 处改守能力 | `tsc` 绿；`test:rules` 2093/0；`test:ui` 530/0；规则书 240 条能力（+1） | ✅ **完成**（2026-12-30） |
 | **7. 海军 / 空军** | 见 §六·四 清点：海军 41 兵 + 空军 18 机**机制基本已能力化**（海军 11 条 / 空军 6 条能力全在 `Expansion.abilities`）。这步只剩「可上舰 / 舰载机位」：新增能力 `carrier-capable`（可上舰，挂 4 架飞机）+ `carrier-receiver`（舰载机位，挂 5 艘带甲板的船）；`canBoard` 改查能力（不再写死白名单）；`deckSpecOf` 要求 `carrier-receiver`；`carry-capable` 挂飞机、`carry-receiver` 挂航母；`carry-deck` 的 valueLabel 挪给 `carrier-receiver`；三处 flag 清单补 `carrierCapable`/`carrierDeck`；`refreshStockUnitRules` 给老存档补这两条能力；`build-manual.ts` 白名单句子改能力口径；`test-rules` 白名单用例改守能力写法；规则书 242 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
-| **8. 修真** | 见 §六·六 清点（2026-12-30）：35 兵、**19 条能力已在**；剩余候选 = 身份判定（修士/法器，倾向不做）、流派系数（剑修/体修/魔修/魂修，倾向做能力）、灵矿高山加成、`produceNear`；另有一个 bug（体修误挂 `camp`/`placement`） | 同第 5 步 | 清点完成、**未开工** |
+| **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **9. 黑暗动乱** | 同上 | 同第 5 步 | 未完成 |
 | **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
@@ -256,7 +256,7 @@
 |---|---|---|
 | 奇想 | 见 §六·一 清点 + §六·二 计划（2026-12-30 拍板） | 清点完成、**计划已定、未开工** |
 | 海军 / 空军 | 见 §六·四 清点（2026-12-30）：已完成——能力已基本能力化，上舰白名单改能力（carrier-capable / carrier-receiver）；飞行层挪到 §九（收容包之后）；footprint 是属性不迁 | ✅ 完成（2026-12-30） |
-| 修真 | 见 §六·六 清点（2026-12-30）：35 兵、19 条能力已在；剩身份/流派系数/灵矿加成/produceNear 待拍板；体修误挂 camp/placement | 清点完成、**未开工** |
+| 修真 | 见 §六·六 清点（2026-12-30）：身份/流派/灵矿/produceNear 已能力化（+8 条能力）；体修误挂已修 | ✅ 完成（2026-12-30） |
 | 黑暗动乱 | 待清点 | 未开始 |
 | 收容 | 已按能力化写完，查漏 | 未开始 |
 
@@ -405,7 +405,7 @@
 `canBoard` 改查能力，`deckSpecOf` 要求 `carrier-receiver`；③ ~~`footprint: 2`~~ **已定（2026-12-30）**：
 **是属性，不做成能力**——它就是全仓统一的 `footprint` 字段（收容包海鳗是 3×3，也是同一个字段），面板统一写「占地 N×N」。
 
-### 六·六、修真清点（2026-12-30，**先看方案、未开工**）
+### 六·六、修真清点（2026-12-30，**已定并已做完**）
 
 修真包 **35 个兵**（`src/core/cultivation/units.ts`，6 支修士 + 3 个建造工 + 1 个阵师×3阶 + 14 个建筑 + 4 件法器 + 4 个召唤物）。
 另有 **19 条能力**（`cultivation/abilities/index.ts` 的 `CULTIVATION_ABILITIES`：16 个具名 + 3 个丹药）、**71 门法术**（`skills/` 里 `defineSpellSkill` 的调用数）、
@@ -461,14 +461,24 @@
 但它没有 `produce` / `adjacent` / `buildOn` 数据——这两个能力对它不生效（`isProducer` 查 `produce`，`adjacentRequirementOf` 查 `adjacent`），
 只在面板上多出两个不相关的词条。**待用户定：清掉（改回 `abilities: ['body-ward']`）还是留**。这是全仓唯一一个"能力与数据不匹配"的修真兵种。
 
-#### E. 要用户拍板的
+#### E. 拍板 + 做完（2026-12-30 用户定：**「身份也做」+「其他几个也都做」**）
 
-① **「身份」类**（修士 / 法器）做不做成能力——修真的注释明确说「是身份不是可选机制」（`artifacts.ts` 顶部），我倾向**不做**；
-② **流派系数**（剑修 ×0.8、体修 ×1.1、魔修打坐 1 点、魂修不吃灵体削弱）——现在按 `isXxxCultivatorType(type)` 硬判，
-要不要做成能力数值？我倾向**做成能力**（一条 `sword-cultivator` / `body-cultivator` 能力带系数，读 `hasAbility`）；
-③ **灵矿高山加成**（按 id 判 `UNIT_IDS.SPIRIT_MINE`）要不要做能力；
-④ **`produceNear`**（法器产地门槛，核心字段）要不要顺手改能力（和 `placement` 同一条路）；
-⑤ 体修多挂的 `camp`/`placement` 清不清。
+五项全做：
+
+1. **身份**：新增 `cultivator`「修炼者」能力（6 支修士 + 灵体挂）与 `artifact`「法器」能力（4 件法器挂），
+   `isCultivatorDef` / `isArtifactDef` 改查能力；`CULTIVATOR_IDS` 旧名单已删、`UnitTypeDef.artifact` 字段已删。
+   `identity.ts` 的判定函数改收 `def`（`isSwordCultivatorType` 等从 `type: string` 改 `def: UnitTypeDef`）；
+   靠 `type` 的调用点（`stats.ts` 的 `realmAtkFor / trueDamageOf / moveModifier / RangeModifier / swordMul / drillConvOf`、
+   `getExpGrowth`、`digestDrill`、`blastDamage` / `boltDamage` 等）加 `def?` 参数，调用方传 `state.unitTypes[u.type]`。
+2. **流派**：4 条能力 `cultivator-sword`「剑修」/ `cultivator-body`「体修」/ `cultivator-blood`「魔修」/ `cultivator-soul`「魂修」
+   （id 带 `cultivator-` 前缀，避开与兵种 id 撞名）。魂修灵体化后把 `cultivator-soul` 写进 `extraAbilities`（`isSoulMasterSpirit` 查它）。
+3. **灵矿高山加成**：`mine-mountain-bonus`「高山灵矿」能力；`hooks.ts` 的 `modifyYield` 改 `hasAbility(..., 'mine-mountain-bonus')`。
+4. **`produceNear`**：`produce-near`「产地要求」能力（**放在修真能力表**——「能力各归各家」测试说只有 cultivation 用），
+   `rules.ts` 校验与 `info.ts` 说明都要求 `hasFlag(def, 'produceNear')`。
+5. **体修误挂**：已清（`['cultivator', 'cultivator-body', 'body-ward']`）。
+
+老存档：`refreshStockUnitRules` 按旧名单补 `cultivator` + 流派能力、按 `artifact`/`produceNear` 旧字段补 3 条能力。
+规则书：250 条能力（+8）。验证：tsc 0、test:rules 2093/0、test:ui 530/0。
 
 ---
 

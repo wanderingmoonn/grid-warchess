@@ -3,7 +3,7 @@ import { isNaval } from '../naval.ts';
 import { isExpansionHidden } from '../channel.ts';
 import { EXPANSIONS, enabledExpansionIds, expansionById } from '../expansions.ts';
 import { abilityById, hasFlag } from '../ability-registry.ts';
-import { CULTIVATOR_IDS } from '../cultivation/identity.ts';
+import { isCultivatorDef } from '../cultivation/identity.ts';
 import { unitPower } from '../unit-value.ts';
 import type { UnitTypeDef } from '../types.ts';
 
@@ -219,7 +219,7 @@ const UTILITY_MEMO = new Map<string, boolean>();
 export function isUtilityUnitDef(def: UnitTypeDef): boolean {
   const hit = UTILITY_MEMO.get(def.id);
   if (hit !== undefined) return hit;
-  if (def.category !== 'combat' || hasFlag(def, 'hero') || CULTIVATOR_IDS.has(def.id)) {
+  if (def.category !== 'combat' || hasFlag(def, 'hero') || isCultivatorDef(def)) {
     UTILITY_MEMO.set(def.id, false);
     return false;
   }

@@ -206,7 +206,7 @@ export function describeUnit(
     const on = (def.buildOn ?? []).map((t) => TERRAIN_INFO[t].name).join('或');
     if (on) lines.push(`只能扎在${on}上`);
   }
-  if (def.produceNear) {
+  if (def.produceNear && hasFlag(def, 'produceNear')) {
     // 和选址要求同构：产兵点的每一格连同四邻都算。
     // 多条 spec 之间是**或**（青木剑：相邻森林 或 2 块灵田），
     // 文案由 rules.nearSpecText 出，和规则层的拒绝理由一字不差。

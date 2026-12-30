@@ -1089,19 +1089,8 @@ export interface UnitTypeDef {
    *   · `builds` 清空——它已经不代表任何建造路线了。
    */
   legacy?: boolean;
-  /**
-   * 法器：修士炼出来的器物，不是活人。
-   *
-   * 它身上有两条**所有法器共有**的规则（见 cultivation/artifacts.ts），
-   * 靠这个标记统一开，而不是让每个法器各写一遍能力：
-   *   · 神识外移动力减半、神识内按修士护甲加甲（「器灵」）；
-   *   · 贴着己方修士就缓慢回血（「温养」）。
-   *
-   * 用标记而不是"带某条能力"来判：这两条是**身份**，不是可选机制。
-   * 漏写能力就是"这件法器坏了"，而漏写标记只会让它当场被测试逮住
-   * （cultivation.test 里有一条"每件法器都带这两条能力"）。
-   */
-  artifact?: boolean;
+  // artifact 字段已删除（2026-12-30 能力化）：法器身份改由能力 `artifact`（hooks.artifact）表达，
+  // 判定走 `hasAbility(def, 'artifact')`（artifacts.ts 的 isArtifactDef）。
   /**
    * 产地要求：造这个单位时，**产兵点**附近必须有其中之一。
    *

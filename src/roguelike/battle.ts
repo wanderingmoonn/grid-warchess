@@ -30,7 +30,7 @@ import {
   setCultivationExp,
   totalHpBonusForRank,
 } from '../core/cultivation/progression.ts';
-import { ALL_UNITS, CULTIVATORS, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
+import { ALL_UNITS, isCultivatorUnit, DEFENSE_UNIT_DEFS, growthOf } from './data.ts';
 import { makeRng } from './rng.ts';
 import { unitStatVariant } from '../core/unit-variant.ts';
 
@@ -814,7 +814,7 @@ export function buildBattle(init: BattleInit): GameState {
    */
   const applyRank = (u: Unit, rank: number): void => {
     if (rank <= 0) return;
-    if (!CULTIVATORS.has(baseTypeOf(u.type))) return;
+    if (!isCultivatorUnit(baseTypeOf(u.type))) return;
     setCultivationExp(u, expForRank(Math.max(0, rank - 1)));
     u.maxHpBonus = totalHpBonusForRank(getRank(u));
     u.hp = getMaxHp(s, u);
@@ -837,7 +837,7 @@ export function buildBattle(init: BattleInit): GameState {
        * 按兵种基础血算——表现就是"进了修真线以后所有部队开局都掉一截血"。
        * 修士的 `applyRank` 自己会判身份，玩家这一支是手写流程，所以必须单独判。
        */
-      if (!CULTIVATORS.has(base)) continue;
+      if (!isCultivatorUnit(base)) continue;
       const floorExp = init.rank > 0 ? expForRank(init.rank - 1) : 0;
       const saved = init.cultivation?.[base] ?? 0;
       const exp = Math.max(floorExp, saved);
@@ -894,7 +894,7 @@ export function buildBattle(init: BattleInit): GameState {
     }
     for (const u of foes) {
       if (u === elder) continue;
-      if (!CULTIVATORS.has(baseTypeOf(u.type))) continue;
+      if (!isCultivatorUnit(baseTypeOf(u.type))) continue;
       // 手下比长老低一级
       applyRank(u, init.rank - 1);
     }
@@ -1257,7 +1257,7 @@ export function resultOf(s: GameState, win: boolean): BattleResult {
     g.hp += u.hp;
     g.max += Math.max(1, max);
     agg.set(type, g);
-    if (CULTIVATORS.has(type)) {
+    if (isCultivatorUnit(type)) {
       const exp = (u.custom?.exp as number | undefined) ?? 0;
       cultivation[type] = Math.max(cultivation[type] ?? 0, exp);
     }

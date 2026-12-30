@@ -386,6 +386,23 @@ const CARRIER_BOARDABLE_LEGACY: ReadonlySet<string> = new Set([
   'af_awacs',
 ]);
 
+/** 老存档里的修士（能力化之前的 id 名单；读档时补 `cultivator` 能力用）。 */
+const CULTIVATOR_LEGACY_IDS: ReadonlySet<string> = new Set([
+  'qi-cultivator',
+  'sword-cultivator',
+  'cultivator-spirit',
+  'body-cultivator',
+  'blood-cultivator',
+  'soul-cultivator',
+]);
+/** 老存档里的流派 id → 流派能力 id（读档时补上用）。 */
+const CULTIVATOR_STYLE_LEGACY: ReadonlyMap<string, string> = new Map([
+  ['sword-cultivator', 'cultivator-sword'],
+  ['body-cultivator', 'cultivator-body'],
+  ['blood-cultivator', 'cultivator-blood'],
+  ['soul-cultivator', 'cultivator-soul'],
+]);
+
 /**
  * 旧档里带装备的兵种 id（`militia#g:sword+leather` /
  * `militia~R1#g:sword+leather`）拆回基础兵种 + `Unit.items`。
@@ -850,6 +867,24 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
     if (CARRIER_BOARDABLE_LEGACY.has(id) && !ab.includes('carrier-capable')) {
       patch(id, { abilities: [...ab, 'carrier-capable'] });
     }
+  }
+  /* 2026-12-30 修真身份/流派能力化：老存档的修士没挂 `cultivator`、流派没挂流派能力、
+   * 法器没挂 `artifact` / `produce-near`、灵矿没挂 `mine-mountain-bonus`——按旧名单/旧字段补。
+   * （判定表是旧数据，只用于迁移读档；新档这些能力已经写在兵种表里。） */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; abilities?: string[]; artifact?: boolean; produceNear?: unknown } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    const ab = new Set(d.abilities ?? []);
+    let changed = false;
+    const add = (a: string) => { if (!ab.has(a)) { ab.add(a); changed = true; } };
+    if (CULTIVATOR_LEGACY_IDS.has(id)) add('cultivator');
+    const style = CULTIVATOR_STYLE_LEGACY.get(id);
+    if (style) add(style);
+    if (d.artifact === true) { add('artifact'); add('produce-near'); }
+    if (d.produceNear) add('produce-near');
+    if (id === 'cultivation-spirit-mine') add('mine-mountain-bonus');
+    if (changed) patch(id, { abilities: [...ab] });
   }
   // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
   if (use === 'play') {

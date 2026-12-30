@@ -5,7 +5,7 @@
  * `RunState` 里，这里只负责"显示它、把点击变成对它的修改"。
  */
 import { STRATEGIES, armyText, eventById, relicById, relicDesc, rankOfExp, themeOf, unitDefOf, unitName } from './run.ts';
-import { CULTIVATORS, EVENTS, WORLDS } from './data.ts';
+import { EVENTS, WORLDS, isCultivatorUnit } from './data.ts';
 import {
   PACK_PLANS,
   defaultExtraPacks,
@@ -366,7 +366,7 @@ export function armyRow(r: RunState, entry: ArmyEntry): string {
       : `攻 ${def.atk} · 甲 ${def.armor} · 血 ${def.maxHp} · 射 ${def.range} · 移 ${def.move}`;
   let realm = '';
   let realmLine = '';
-  if (CULTIVATORS.has(entry.type)) {
+  if (isCultivatorUnit(entry.type)) {
     // 修士的境界 = 时代钟给的下限与修出来的取高者（和 `battleFor` 一个口径）
     const base = WORLDS[r.world].rankOf?.(r.clock) ?? 0;
     const exp = r.cultivation[entry.type] ?? 0;

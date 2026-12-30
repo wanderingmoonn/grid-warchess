@@ -35,7 +35,7 @@
  * ⚠️ 红线：本文件不许 import `../units.ts`（见 sky-step.ts 顶部）。
  */
 import type { SkillCtx } from '../../skill-hooks.ts';
-import type { Unit } from '../../types.ts';
+import type { Unit, UnitTypeDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { coversTile, unitsOnBoard, idxOn, tileAtOn } from '../../query.ts';
 import { boardOf, setBoardTile } from '../../board.ts';
@@ -90,8 +90,8 @@ export interface BlastParams extends Record<string, unknown> {
 }
 
 /** 这一发打多少。和族 1 同一套口径，免得两族的面板数对不上 */
-export function blastDamage(p: BlastParams, self: Unit, rank: number): number {
-  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self) * p.trueMul);
+export function blastDamage(p: BlastParams, self: Unit, rank: number, def?: UnitTypeDef | null): number {
+  if (typeof p.trueMul === 'number') return Math.round(trueDamageOf(self, def) * p.trueMul);
   return p.base + p.perRank * Math.max(0, rank);
 }
 
@@ -467,7 +467,7 @@ registerSkill({
       return;
     }
 
-    const dmg = blastDamage(p, self, getRank(self));
+    const dmg = blastDamage(p, self, getRank(self), c.state.unitTypes[self.type]);
     const { total, killed } = strikeAll(
       c,
       cast.victims,
