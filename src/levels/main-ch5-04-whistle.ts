@@ -1,12 +1,13 @@
 /** 5-4　中轴击毁督战车和两翼拆塔分别成组。救人线记录第一座塔和最后一座塔倒下的回合。 */
 import type { LevelDef } from '../core/level.ts';
-import { at, built, place } from './main-ch5-common.ts';
+import { WHISTLE_OBJECTIVE } from '../core/level-objective.ts';
+import { at, built, guard, place } from './main-ch5-common.ts';
 
 export const mainCh5Whistle: LevelDef = {
   id: 'level:main-ch5-ring',
   version: 1,
   name: '第二声汽笛',
-  brief: '击毁中路的督战车，或打掉东西两座号令塔。两种都能取胜。两翼火箭炮先压制近处的重机枪，等中路敌军进入射程。',
+  brief: WHISTLE_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-ring',
     name: '第二声汽笛',
@@ -71,7 +72,8 @@ export const mainCh5Whistle: LevelDef = {
       place('ambulance', 'E7'), place('ambulance', 'R7'),
       place('marshal', 'K6'), place('armoredcar', 'L8', 'siege-chaser'), place('mg', 'L7', 'chaser'),
       place('hmg', 'E10', 'sentry'), place('hmg', 'R10', 'sentry'),
-      place('rifleman', 'G5', 'sentry'), place('rifleman', 'P5', 'sentry'),
+      guard('rifleman', 'G5', 2, { patrolTo: 'F9', post: 'E6', counterTo: 'E11' }),
+      guard('rifleman', 'P5', 2, { patrolTo: 'R9', post: 'R6', counterTo: 'R11' }),
     ],
   },
   onlyGoals: true,
@@ -82,17 +84,17 @@ export const mainCh5Whistle: LevelDef = {
   challenges: [
     {
       id: 'together', title: '一声不差',
-      desc: '让督战车组活下来。在同一个我方回合摧毁 E6、R6 两座号令塔，阻断第二声汽笛。', hint: '同回合拆塔',
+      desc: '在我方同一回合摧毁双塔，保住督战车组。', hint: '同回合拆双塔，救车组',
       check: { kind: 'sameTurnEvents', first: 'first-tower', last: 'silence' },
     },
     {
       id: 'spare', title: '留出担架道',
-      desc: '保住 E7、R7 的两支敌方救护队。塔边不要用有溅射的火箭炮。', hint: '勿伤及两支救护队',
+      desc: '保住 E7、R7 的两支敌方救护队。', hint: '两支救护队存活',
       check: { kind: 'avoidEvent', eventId: 'lost-medics', progress: ['救护队在场', '救护队遇难'] },
     },
     {
       id: 'rush', title: '中路急进',
-      desc: '督战车前移两格，中路多一辆敌方坦克。必须有人接住正面。', hint: '督战车提前，坦克开道',
+      desc: '督战车前移两格，中路增派一辆敌军坦克。', hint: '督战车前移，中路增兵',
       modifier: {
         shiftEnemyUnits: [{ type: 'marshal', dy: 2 }],
         extraEnemyUnits: [place('tank', 'L9', 'siege-chaser')],

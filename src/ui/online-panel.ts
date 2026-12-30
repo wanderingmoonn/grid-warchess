@@ -4,6 +4,7 @@ import type { GameState, PlayerId } from '../core/types.ts';
 import { uiIcon } from './icons.ts';
 import { copyText, showManualCopy } from './clipboard.ts';
 import { inviteLink } from '../net/invite.ts';
+import { rememberedRooms } from '../storage/room-memory.ts';
 import {
   connectRoom,
   createRoom,
@@ -92,12 +93,35 @@ export function openOnlinePanel(host: OnlineHost): void {
 
   const close = () => {
     closed = true;
+    window.removeEventListener('focus', refreshRooms);
     window.clearInterval(timer);
     mask.remove();
   };
 
   // 名字只有一处定义（setup.ts 的默认名），这里不再抄一遍
   const seatName = (seat: PlayerId) => DEFAULT_PLAYER_NAMES[seat];
+
+  const roomList = () => {
+    const heading = (count?: number) => `<div class="field-label room-history-head">
+      <strong>我的房间${count ? ' · ' + count : ''}</strong>
+      <a href="./progress.html" target="_blank" rel="noopener noreferrer">找回旧站房间</a>
+    </div>`;
+    try {
+      const rooms = rememberedRooms(localStorage);
+      if (!rooms.length) return heading() + '<div class="field-hint">本机还没有房间记录。换到 HTTPS 后，可从旧站找回。</div>';
+      return heading(rooms.length) + `<div class="remembered-rooms">${rooms.map(({ code, seat, spectator }) => {
+        const role = spectator ? '观战' : seat ? seatName(seat) : '仅房间号';
+        const action = spectator ? 'rewatch' : seat ? 'rejoin' : 'fill-code';
+        return `<div><strong>${escapeHtml(code)}</strong><span>${escapeHtml(role)}</span>
+          <button type="button" class="btn btn-sm" data-act="${action}" data-code="${escapeHtml(code)}"
+            ${busy ? 'disabled' : ''}>${spectator ? '继续观战' : seat ? '回原席' : '填入号码'}</button></div>`;
+      }).join('')}</div>`;
+    } catch { return heading() + '<div class="field-hint">无法读取本机房间，请检查浏览器存储权限。</div>'; }
+  };
+  const refreshRooms = () => {
+    const list = mask.querySelector('[data-room-list]');
+    if (list && !busy) list.innerHTML = roomList();
+  };
 
   const agoText = (iso: string): string => {
     const t = new Date(iso).getTime();
@@ -127,6 +151,7 @@ export function openOnlinePanel(host: OnlineHost): void {
                 ? `<div class="online-error">${escapeHtml(error)}</div>`
                 : ''
             }
+            <section class="field" data-room-list>${roomList()}</section>
             <section class="field">
               <div class="field-label">把当前这局放到网上</div>
               <div class="field-hint">
@@ -297,7 +322,7 @@ export function openOnlinePanel(host: OnlineHost): void {
     }
   };
 
-  const doJoin = async (watchOnly: boolean) => {
+  const doJoin = async (watchOnly: boolean, originalSeat = false) => {
     const code = normalizeCode(codeInput);
     if (code.length < 4) {
       error = '房间码太短了，再确认一下';
@@ -308,7 +333,12 @@ export function openOnlinePanel(host: OnlineHost): void {
     error = '';
     paint();
     try {
-      const joined = await connectRoom(code, watchOnly, loadSeat(code));
+      const saved = loadSeat(code);
+      if (originalSeat && (!saved?.token || saved.spectator)) {
+        error = '本机原席位记录已更改，请重新核对房间。';
+        return;
+      }
+      const joined = await connectRoom(code, watchOnly, saved);
       if (closed) return;
       if (!joined) {
         error = '没有找到这个房间';
@@ -338,6 +368,17 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (act === 'create-current') void doCreate('current');
     if (act === 'join') void doJoin(false);
     if (act === 'watch') void doJoin(true);
+    if (!busy && (act === 'rejoin' || act === 'rewatch' || act === 'fill-code')) {
+      codeInput = target.closest<HTMLElement>('[data-code]')?.dataset.code ?? '';
+      if (act === 'fill-code') {
+        const input = mask.querySelector<HTMLInputElement>('[data-field="code"]');
+        if (input) {
+          input.value = codeInput;
+          input.focus();
+          input.scrollIntoView?.({ block: 'nearest' });
+        }
+      } else void doJoin(act === 'rewatch', act === 'rejoin');
+    }
     if (act === 'refresh') {
       void host.sync();
       void refresh();
@@ -390,6 +431,7 @@ export function openOnlinePanel(host: OnlineHost): void {
 
   paint();
   document.body.appendChild(mask);
+  if (!joined) window.addEventListener('focus', refreshRooms);
   void runProbe();
 
   if (joined) {

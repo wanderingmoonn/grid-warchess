@@ -4,17 +4,22 @@ import type { GameState, PlayerId } from './types.ts';
 /** 一份任务说明供选关、军情、教学、顶栏和结算共用。 */
 export const FIRST_CAPTURE = '攻破敌城，派陆军进入废墟，点击「重建」占领';
 export const FORD_OBJECTIVE = '消灭全部敌军，并保住我方弓手';
+export const SEVENTH_OBJECTIVE = '击毁 N4、N10 的两辆架线车';
+export const FERRY_OBJECTIVE = '接线房（K6–M7）内须同时有工程师和突击队。任一类全灭即败';
+export const RELIEF_OBJECTIVE = '守住 G12 主城 6 轮。城内停造坦克和火箭炮';
+export const WORKS_OBJECTIVE = '攻破 T8 东城。双方停造火箭炮';
+export const WHISTLE_OBJECTIVE = '守住 K19 主城，击毁督战车或摧毁两座号令塔（E6、R6）';
 
 export function openingObjective(level?: LevelDef | null, me: PlayerId = 'A'): string | undefined {
   const goal = level?.goals?.[0];
   if (!level || !goal || goal.seat !== me) return;
   // 第五章的护送是同时到场，双塔和督战车则是两条胜利路线。分别列举目标会丢掉这些关系。
   switch (level.id) {
-    case 'level:main-ch5-valley': return '击毁 N4、N10 两辆架线车，装甲车可以替火箭炮开视野';
-    case 'level:main-ch5-cross': return '让工程师和突击队各一队同时站在接线房 K6–M7，任一兵种全灭即败';
-    case 'level:main-ch5-watch': return '守住 G12 城六轮，第 3 轮南路来兵，第 5 轮两面夹击。城内停造坦克和火箭炮';
-    case 'level:main-ch5-works': return '攻破 T8 东城。双方停造火箭炮，摧毁配电房可得军费';
-    case 'level:main-ch5-ring': return '守住 K19 城，击毁督战车或摧毁 E6、R6 两座号令塔。拆双塔可救下车组';
+    case 'level:main-ch5-valley': return SEVENTH_OBJECTIVE;
+    case 'level:main-ch5-cross': return FERRY_OBJECTIVE;
+    case 'level:main-ch5-watch': return RELIEF_OBJECTIVE;
+    case 'level:main-ch5-works': return WORKS_OBJECTIVE;
+    case 'level:main-ch5-ring': return WHISTLE_OBJECTIVE;
   }
   if (level.goals?.length !== 1) return;
   if (level.guide === 'basics' && goal.kind === 'takeCity' && goal.capture) return FIRST_CAPTURE;

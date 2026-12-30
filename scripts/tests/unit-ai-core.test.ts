@@ -16,7 +16,8 @@ import { test, assert, stats } from './support.ts';
 import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { validateLevel } from '../../src/core/level.ts';
 import { playerView } from '../../src/core/fog.ts';
-import { abilityApi } from '../../src/core/rules.ts';
+import { abilityApi, applyAction } from '../../src/core/rules.ts';
+import { nextClaimedAction } from '../../src/core/unit-ai-turn.ts';
 import { CORE_UNIT_AI } from '../../src/core/unit-ai-core.ts';
 
 /**
@@ -127,6 +128,25 @@ function describe(claim: { actions: Array<{ type: string; x?: number; y?: number
 
 export function run() {
   console.log('\n核心单兵行为（core:）');
+
+  test('警戒兵待命后，友军在同一回合探出敌人仍能补射', () => {
+    const { s } = scene({ probePos: [5, 8], range: 5, fog: true, foes: [['militia', 10, 8]], foeCity: [13, 13] });
+    const guard = s.units.find(u => u.type === 'probe');
+    const enemy = s.units.find(u => u.owner === 'A');
+    const scout = { ...guard, id: 'scout', x: 5, y: 9 };
+    guard.custom = { unitAiProfile: 'core:sentry', unitAiAutonomy: 1 };
+    s.units.push(scout);
+    assert.equal(nextClaimedAction(s, new Set()), null);
+    const step = applyAction(s, { type: 'MOVE', unitId: scout.id, x: 8, y: 9 }, 'B');
+    assert.ok(step.ok);
+    const shot = nextClaimedAction(step.state, new Set());
+    assert.equal(shot?.type, 'ATTACK');
+    assert.equal(shot.unitId, guard.id);
+    assert.equal(shot.targetId, enemy.id);
+    const hit = applyAction(step.state, shot, 'B');
+    assert.ok(hit.ok);
+    assert.equal(nextClaimedAction(hit.state, new Set()), null);
+  });
 
   test('核心单兵行为均已注册', () => {
     /*

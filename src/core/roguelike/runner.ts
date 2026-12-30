@@ -8,7 +8,9 @@
  */
 
 import type { GameState, PlayerId, Unit, UnitTypeDef } from '../types.ts';
-import { cityTiles } from '../rules.ts';
+import { canStandAt, cityTiles } from '../rules.ts';
+import { distBetweenUnits, earthW, footprintOf, tilesOfUnit } from '../query.ts';
+import { occupiedUnitCells } from './loot-spots.ts';
 import { stowedEntries } from '../stowed-units.ts';
 import { isCultivatorDef, isCultivatorUnit } from '../cultivation/identity.ts';
 import { getExp, totalHpBonusForRank } from '../cultivation/progression.ts';
@@ -82,17 +84,28 @@ export function deployRosterAtCity(state: GameState, roster: readonly RosterUnit
   const city = state.cities.find(c => c.owner === seat && !c.ruined);
   if (!city) return;
   const spots = cityTiles(city);
-  const taken = new Set(state.units.map(u => u.x + ',' + u.y));
+  const width = earthW(state);
+  const taken = occupiedUnitCells(state);
+  for (const c of state.chests ?? []) taken.add(c.y * width + c.x);
   for (const r of roster) {
-    const spot = spots.find(t => !taken.has(t.x + ',' + t.y));
-    if (!spot) break;
-    taken.add(spot.x + ',' + spot.y);
+    const size = footprintOf(state, r.type);
+    const free = ({ x, y }: { x: number; y: number }) =>
+      canStandAt(state, x, y, r.type) &&
+      cityTiles({ x, y, size }).every(p => !taken.has(p.y * width + p.x));
+    // 大机体从右下角起放，锚点可向左上外扩，保证占地仍与城格相交。
+    const offset = size - 1;
+    const anchors = offset === 0 ? spots : cityTiles({
+      x: city.x - offset, y: city.y - offset, size: city.size + offset,
+    }).reverse();
+    const spot = anchors.find(free);
+    if (!spot) continue;
     const bound = bindRosterUnit(state.unitTypes, {
       id: 'u' + state.nextUnitSeq++, type: r.type, owner: seat, x: spot.x, y: spot.y,
       hp: r.hp, kills: 0, moved: false, acted: false,
     }, r, state);
     state.unitTypes = bound.types;
     state.units.push(bound.unit);
+    for (const p of tilesOfUnit(state, bound.unit)) taken.add(p.y * width + p.x);
   }
 }
 
@@ -502,22 +515,18 @@ export function updateActiveRaid(prev: GameState, next: GameState, snap: RunnerS
   return raid;
 }
 
-/** 远征撤离/结算口径：场上与运输机等载具内活着的我方非召唤单位（乘员沿用载具当前坐标） */
-function liveExtractableUnits(state: GameState, seat: PlayerId): Array<{ unit: Unit; x: number; y: number }> {
-  const out: Array<{ unit: Unit; x: number; y: number }> = [];
+/** 乘员跟随载具的实际占地，不能把货舱里机体的尺寸算给载具。 */
+function liveExtractableUnits(state: GameState, seat: PlayerId) {
+  const out: Array<{ unit: Unit; onBoard: Unit }> = [];
   for (const u of state.units) {
     if (u.owner === seat && u.hp > 0 && !isSummonedUnit(state, u)) {
-      out.push({ unit: u, x: u.x, y: u.y });
+      out.push({ unit: u, onBoard: u });
     }
   }
   for (const entry of stowedEntries(state, { includeTimeGap: true })) {
     const u = entry.unit;
     if (u.owner !== seat || u.hp <= 0 || isSummonedUnit(state, u)) continue;
-    out.push({
-      unit: u,
-      x: entry.carrier?.x ?? u.x,
-      y: entry.carrier?.y ?? u.y,
-    });
+    out.push({ unit: u, onBoard: entry.carrier ?? u });
   }
   return out;
 }
@@ -529,11 +538,10 @@ function chestTier(source: string) {
   return null;
 }
 
-/** 城内格子判定：城市占 size×size，直接用规则层的 cityTiles（口径只有一处） */
-function insideCitySet(state: GameState, seat: PlayerId): Set<string> {
+/** 和棋盘相同，机体与城市在同一张图上有重合格才算入城。 */
+function evacuationCityTest(state: GameState, seat: PlayerId) {
   const city = state.cities.find((c) => c.owner === seat && !c.ruined);
-  if (!city) return new Set();
-  return new Set(cityTiles(city).map((t) => `${t.x},${t.y}`));
+  return city && ((u: Unit) => distBetweenUnits(state, u, city) === 0);
 }
 
 /** 玩家单位的"身价"：按招募价估，查不到就按 60 */
@@ -560,7 +568,7 @@ function valueOfUnit(state: GameState, type: string): number {
  */
 export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerCtx): StageResult {
   const defeated = !!state.winner && state.winner !== ctx.playerSeat;
-  const inside = defeated ? new Set<string>() : insideCitySet(state, ctx.playerSeat);
+  const inside = defeated ? undefined : evacuationCityTest(state, ctx.playerSeat);
   const mineEntries = liveExtractableUnits(state, ctx.playerSeat);
   const mine = mineEntries.map((e) => e.unit);
   const { roster, nextSerial } = ensureRosterIdentity(ctx.run.roster, ctx.run.nextSerial);
@@ -641,8 +649,8 @@ export function settleStage(state: GameState, snap: RunnerSnapshot, ctx: RunnerC
 
   const inCity: RosterUnit[] = [];
   const outside: RosterUnit[] = [];
-  for (const { unit: u, x, y } of mineEntries) {
-    if (inside.has(`${x},${y}`)) inCity.push(toRoster(u));
+  for (const { unit: u, onBoard } of mineEntries) {
+    if (inside?.(onBoard)) inCity.push(toRoster(u));
     else outside.push(toRoster(u));
   }
 
@@ -755,19 +763,19 @@ export interface EvacReadiness {
  * 三个门槛没变：在城里、城里没敌人、过了最低回合；无城的关卡退回"清场即可"。
  */
 export function evacReadiness(state: GameState, seat: PlayerId): EvacReadiness {
-  const inside = insideCitySet(state, seat);
+  const inside = evacuationCityTest(state, seat);
   const mine = liveExtractableUnits(state, seat);
-  const carried = mine.filter((e) => inside.has(`${e.x},${e.y}`)).length;
+  const carried = mine.filter(e => inside?.(e.onBoard)).length;
   const lost = mine.length - carried;
   const out = (ok: boolean, reason: string): EvacReadiness => ({ ok, reason, carried, lost });
 
   if (state.turn < MIN_EVAC_TURN) return out(false, `第 ${MIN_EVAC_TURN} 回合起才能撤（现在第 ${state.turn}）`);
-  if (inside.size === 0) {
+  if (!inside) {
     // 没有城的关卡（守城战）：退回"清场即可撤"
     return foesOf(state, seat) === 0 ? out(true, '') : out(false, '先把敌人清空才能撤');
   }
   if (carried === 0) return out(false, '城里没有兵，走回自己的城市才能撤');
-  const foeInside = state.units.some((u) => u.owner !== seat && u.hp > 0 && inside.has(`${u.x},${u.y}`));
+  const foeInside = state.units.some(u => u.owner !== seat && u.hp > 0 && inside(u));
   if (foeInside) return out(false, '城里有敌人，先清掉才能撤');
   return out(true, '');
 }

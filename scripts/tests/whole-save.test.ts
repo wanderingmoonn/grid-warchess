@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { test, assert, stats } from './support.ts';
 import {
   exportWholeSaveCode,
+  inspectProgressExport,
   parseWholeSaveCode,
   readWholeSave,
   loadProgressBackup,
@@ -28,6 +29,8 @@ import { createMatch, DEFAULT_CONFIG } from '../../src/core/setup.ts';
 import { levelById, applyLevelToConfig } from '../../src/core/level.ts';
 import { listSlots, readSlot, resumableLocalSlot, slotAsExportText, slotStorageKey, writeSlotText, SLOTS_META_KEY } from '../../src/storage/save-slots.ts';
 import { ROGUE_PROGRESS_KEY } from '../../src/storage/rogue.ts';
+import { checkedRoomTransfer, rememberedRooms, recoverRooms, seatStorageKey } from '../../src/storage/room-memory.ts';
+import { appChannel } from '../../src/core/channel.ts';
 
 function base(uid: string, serial: number) {
   return parseProfile(JSON.stringify({ ...emptyProfile(), barracks: [{ uid, type: 'militia', hp: 10, serial, cardLv: 0 }] }));
@@ -173,6 +176,71 @@ export function run() {
     target.setItem(ROGUE_PROGRESS_KEY, '{');
     assert.equal(mergeWholeSaveIntoStorage(target, decoded.data).ok, false);
     assert.equal(target.getItem(ROGUE_PROGRESS_KEY), '{');
+  });
+
+  test('旧装备和委托可以迁移，坏记录只能单独留存，导出不改原档', () => {
+    const source = mem();
+    const profile = base('old', 1);
+    profile.stash = ['composite'];
+    profile.barracks[0].gear = ['lance', null, null];
+    const task = profile.contracts.find(c => c.kind === 'procure');
+    task.reward.exp = 10; // v0.9.189 的已发布档
+    task.accepted = true;
+    task.progress = 1;
+    const raw = JSON.stringify({ profile, run: null });
+    source.setItem(ROGUE_PROGRESS_KEY, raw);
+    const old = parseWholeSaveCode(exportWholeSaveCode(readWholeSave(source)));
+    assert.ok(old.ok);
+    assert.deepEqual(old.data.rogue.profile, parseProfile(JSON.stringify(profile)));
+    assert.equal(source.getItem(ROGUE_PROGRESS_KEY), raw);
+    const chapters = markCleared({}, 'saved', { earnedStars: ['done'] });
+    source.setItem(PROGRESS_KEY, JSON.stringify({ ...chapters, broken: { cleared: false } }));
+    source.setItem(ROGUE_PROGRESS_KEY, '{');
+    source.setItem(slotStorageKey(0), 'private');
+    const partial = inspectProgressExport(source);
+    assert.ok(partial.warnings.length);
+    assert.deepEqual(partial.data.progress, chapters);
+    assert.equal(partial.data.rogue, undefined);
+    assert.equal(JSON.parse(partial.original)[ROGUE_PROGRESS_KEY], source.getItem(ROGUE_PROGRESS_KEY));
+    assert.ok(!partial.original.includes('private'));
+    assert.throws(() => readWholeSave(source));
+  });
+
+  test('进度文件只能附带房间号，独立找回可补原席且不覆盖已有席位和存档', () => {
+    const old = mem(), dest = mem();
+    const player = { code: 'ONE123', seat: 'B', token: '11111111-1111-4111-8111-111111111111' };
+    const key = seatStorageKey(player.code);
+    old.setItem(key, JSON.stringify({ ...player, chat: 'private' }));
+    old.setItem(SLOTS_META_KEY, JSON.stringify({ room: { 0: { code: 'ONLY42' }, 1: player } }));
+    old.setItem('warchess-beta::' + key.replace(player.code, 'BETA13'), JSON.stringify(player));
+    const rooms = checkedRoomTransfer(rememberedRooms(old));
+    assert.deepEqual(rooms, [{ code: 'ONLY42' }, player]);
+    assert.equal(checkedRoomTransfer([player, player]), null);
+    const data = readWholeSave(old);
+    assert.equal(data.roomNumbers, undefined);
+    const file = exportWholeSaveCode({ ...data, roomNumbers: {
+      channel: appChannel(), codes: rooms.map(r => r.code), token: player.token,
+    } });
+    const raw = Buffer.from(file.split(':')[1], 'base64url').toString();
+    assert.ok(!raw.includes(player.token) && !raw.includes('private'));
+    const decoded = parseWholeSaveCode(file);
+    assert.ok(decoded.ok && mergeWholeSaveIntoStorage(dest, decoded.data).ok);
+    assert.deepEqual(JSON.parse(dest.getItem(key)), { code: player.code });
+    assert.equal(dest.getItem(WHOLE_SAVE_BACKUP_KEY), null);
+    dest.setItem(slotStorageKey(0), 'local');
+    dest.setItem(SLOTS_META_KEY, 'current');
+    assert.ok(recoverRooms(dest, rooms).ok);
+    assert.deepEqual(JSON.parse(dest.getItem(key)), player);
+    assert.equal(recoverRooms(dest, rooms).added, 0);
+    const other = { ...player, seat: 'A', token: player.token.replaceAll('1', '2') };
+    assert.deepEqual(recoverRooms(dest, [other]).kept, [player.code]);
+    assert.deepEqual(JSON.parse(dest.getItem(key)), player);
+    assert.equal(dest.getItem(slotStorageKey(0)), 'local');
+    assert.equal(dest.getItem(SLOTS_META_KEY), 'current');
+    const full = mem(), put = full.setItem;
+    full.setItem = (k, v) => { if (k === key) throw new Error('quota'); put(k, v); };
+    assert.equal(recoverRooms(full, rooms).ok, false);
+    assert.equal(full.length, 0);
   });
 
   test('只续未结束的本机局，坏槽和房间不阻挡读档，导入失败保留旧局及增量', () => {

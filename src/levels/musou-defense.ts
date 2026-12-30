@@ -1,4 +1,4 @@
-import type { DeployUnit, LevelDef, LevelDo, LevelEvent } from '../core/level.ts';
+import type { DeployUnit, LevelDef, LevelDo, LevelEvent, LevelZone } from '../core/level.ts';
 import type { LevelChallenge } from '../core/level-challenges.ts';
 import type { MusouConfig } from '../core/musou/types.ts';
 import { CONTEMPORARY_BASE_PACK, CONTEMPORARY_WAR } from '../core/contemporary-packs.ts';
@@ -20,21 +20,28 @@ interface Defense extends Pick<LevelDef, 'version' | 'name' | 'brief' | 'units'>
   defenders: string;
   /** 守军的一次性开局金，之后靠击杀进化。 */
   openingGold: number;
+  /** 固定赏金只用于高造价的机械化敌群。省略时按敌军造价结算。 */
+  goldPerKill?: number;
   /** 指定通用树时使用本关的扩展与价格，不注入前三关的守城专属单位。 */
   general?: { expansions: NonNullable<LevelDef['expansions']>; costTable?: MusouConfig['costTable'] };
   deploy: { A: DeployUnit[]; B: DeployUnit[] };
   /** 开局部署算第一波。 */
   waves: [Wave, ...Wave[]];
+  /** 按轮出兵时，即使玩家提前清场、敌方跳过行动，也不改变后续波次。 */
+  clock?: 'round';
   challenges: [LevelChallenge, LevelChallenge, LevelChallenge];
   extraEvents?: LevelEvent[];
   /** 不指定就全歼；指定时只检查敌方，不限制己方的进化路线。 */
   target?: { unitType: string; label: string };
+  /** 护送关要把指定单位保到末波并停在终点，沉没直接失败。 */
+  escort?: { unitType: string; label: string; zone: LevelZone };
 }
 
 /** 共用一城守备、进化和胜负结算。只生成普通关卡数据，存档无需额外逻辑。 */
 export function musouDefense(d: Defense): LevelDef {
   const { x, y, label } = d.city;
   const lastTurn = d.waves[d.waves.length - 1].at;
+  const clock = d.clock ? { clock: d.clock } : {};
   return {
     id: `level:musou-${d.key}`,
     version: d.version,
@@ -57,6 +64,7 @@ export function musouDefense(d: Defense): LevelDef {
     expansions: d.general?.expansions ?? { require: ['pack-contemporary', 'era-arms'] },
     musou: d.general ? {
       evolution: 'general-v1',
+      ...(d.goldPerKill !== undefined ? { goldPerKill: d.goldPerKill } : {}),
       ...(d.general.costTable ? { costTable: d.general.costTable } : {}),
     } : {
       evolution: 'defense-v1',
@@ -85,7 +93,7 @@ export function musouDefense(d: Defense): LevelDef {
     events: [
       ...d.waves.map((wave, i): LevelEvent => ({
         id: `musou-wave-${i + 2}`,
-        when: { kind: 'turn', at: wave.at },
+        when: { kind: 'turn', at: wave.at, ...clock },
         do: [
           { kind: 'log', text: wave.text },
           { kind: 'spawn', owner: 'B', units: wave.units },
@@ -97,12 +105,13 @@ export function musouDefense(d: Defense): LevelDef {
     onlyGoals: true,
     goals: [
       { kind: 'takeCity', seat: 'B', target: 'A', label, group: 1 },
-      // 守军全灭 → A 输（保护目标：`keepTarget`）
-      { kind: 'keepTarget', seat: 'A', label: d.defenders, group: 2 },
-      // 换手时先判胜负再刷兵。末波登场的下一手才允许全歼或斩首胜利。
-      { kind: 'survive', seat: 'A', untilTurn: lastTurn + 1, group: 3 },
-      // 全歼来敌 → A 赢（击杀目标：`killTarget`）
-      { kind: 'killTarget', seat: 'A', ...(d.target ?? { label: '来袭敌军' }), group: 3 },
+      { kind: 'keepTarget', seat: 'A', label: d.defenders, group: 2,
+        ...(d.escort ? { unitType: d.escort.unitType } : {}) },
+      // 换手时先判胜负再刷兵。末波登场的下一手（按轮则是下一轮）才允许胜利。
+      { kind: 'survive', seat: 'A', untilTurn: lastTurn + 1, ...clock, group: 3 },
+      d.escort
+        ? { kind: 'escort', seat: 'A', ...d.escort, group: 3 }
+        : { kind: 'killTarget', seat: 'A', ...(d.target ?? { label: '来袭敌军' }), group: 3 },
     ],
   };
 }

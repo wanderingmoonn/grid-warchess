@@ -129,6 +129,7 @@ import {
   heroBlocked,
   activeSkillsOf,
   maxHpOf,
+  movePower,
   hasQuit,
   incomeOf,
   unitLayer,
@@ -208,7 +209,7 @@ import { clearSeenCards, highlightTiles, markCardSeen, nextUnseenCard, type Stor
 import { earnedChallengeIds } from './core/level-challenges.ts';
 import { musouRecruitsLeft } from './core/musou/rules.ts';
 import { clearedSet, earnedStarsOf, markCleared, readProgress, starGradeOf, writeProgress } from './storage/chapter-progress.ts';
-import { describeIncoming, describeProgressChange, exportWholeSaveCode, loadProgressBackup, mergeWholeSave, mergeWholeSaveIntoStorage, parseWholeSaveCode, readWholeSave } from './storage/whole-save.ts';
+import { openProgressTransfer } from './ui/progress-transfer.ts';
 import { nodeOfLevel, type Chapter, type ChapterNode, clearedLevelIds } from './core/chapter.ts';
 import { CHAPTERS } from './levels/chapters.ts';
 import { fatalBanner } from './ui/fatal-banner.ts';
@@ -245,7 +246,8 @@ import { draftScreenHtml, paintDraftTimer } from './ui/draft-panel.ts';
 import { createRoomChat } from './ui/room-chat.ts';
 import { battleStatusShell, invalidatePanel, renderPanel, setWatchCount, TERRAIN_NAMES, topbarShell, updateBattleStatus, updateTopbar } from './ui/panel.ts';
 import { openModeGuide, removeModeCoach, syncModeCoach } from './ui/mode-guide.ts';
-import { levelGoalDisplay, levelObjectivePoints, rendezvousTiles } from './ui/level-goal-line.ts';
+import { levelGoalDisplay, levelObjectivePoints } from './ui/level-goal-line.ts';
+import { objectiveZones } from './ui/level-zones.ts';
 import { gridLabel } from './core/grid-label.ts';
 import { previousCampaignEvent } from './core/campaign-briefing.ts';
 import { campaignTime } from './core/campaign-time.ts';
@@ -1385,8 +1387,7 @@ function switchSaveSlot(n: number, roomInfo: SlotRoomInfo | null = null): void {
  * 继续某个槽：本机局直接装进棋盘；带房间号的槽先用原席位去「认领」房间。
  *
  *   ① 认领成功（`connectRoom` 拿到服务器最新快照）→ 进房，以服务器为准；
- *   ② 房间没了 / 认领不上（过期、被删、席位令牌失效）→ 提示一句，按槽里
- *      存的那份当本机对局继续，并把房间标记清掉（不然下次还去撞）。
+ *   ② 服务器明确返回房间不存在时才改用本机存档。断网、超时或席位失效时保留原槽。
  *
  * 切槽一律「先写完排队那一局、再换」——`switchSaveSlot` 会做。
  */
@@ -1431,8 +1432,6 @@ async function continueSlot(n: number): Promise<void> {
     toast(`存档槽 ${n} 无法读取（版本不兼容或数据已损坏）`);
     return;
   }
-  if (room) detachRoom();
-  if (replay) exitReplay();
   const roomInfo = info.room;
   if (roomInfo && roomInfo.code) {
     const saved = loadSeat(roomInfo.code);
@@ -1442,9 +1441,15 @@ async function continueSlot(n: number): Promise<void> {
         : roomInfo.spectator
           ? { code: roomInfo.code, seat: 'A' as const, token: '', spectator: true }
           : null;
+    if (!seatHint) {
+      toast(`房间 ${roomInfo.code} 缺少原席位，请到「联机对战 → 我的房间」找回。原槽已保留`);
+      return;
+    }
     try {
       const joined = await connectRoom(roomInfo.code, roomInfo.spectator === true, seatHint);
       if (joined) {
+        if (room) detachRoom();
+        if (replay) exitReplay();
         switchSaveSlot(n, { code: joined.seat.code, seat: joined.seat.seat, ...(joined.seat.spectator ? { spectator: true } : {}) });
         closeTitle?.();
         applyRoom(joined.seat, joined.snapshot);
@@ -1452,12 +1457,15 @@ async function continueSlot(n: number): Promise<void> {
         return;
       }
       toast(`房间 ${roomInfo.code} 已关闭，改用本地存档继续`);
-    } catch {
-      toast(`无法连接房间 ${roomInfo.code}，改用本地存档继续`);
+    } catch (err) {
+      toast(`房间 ${roomInfo.code} 的存档已保留。${err instanceof Error ? err.message : '请稍后重试'}`);
+      return;
     }
     // 房间回不去了：清掉槽上的房间标记，以下按本机对局继续
     rememberSlotRoom(localStorage, n, null);
   }
+  if (room) detachRoom();
+  if (replay) exitReplay();
   switchSaveSlot(n, null);
   closeTitle?.();
   replaceMatchState(stored);
@@ -2452,11 +2460,10 @@ function render(): void {
      * 新手教程的圈 / 剧情卡片的圈，都走这一层（2026-12-05 步 3.8 合的）。
      * 两者不会同时出现：剧情卡是整屏遮罩，开卡的时候教程那套本来就在底下。
      */
+    objectiveZones: activeBoardId === EARTH && state.config.level ? objectiveZones(state, me() ?? 'A') : undefined,
     ...(tutorial.tutorialOn() ? tutorialMarksOf()
       : activeBoardId === EARTH && objectivePin?.state === state
-        ? { tutorialTiles: [objectivePin.index, ...rendezvousTiles(state)] }
-      : activeBoardId === EARTH && state.config.level?.id === 'level:main-ch5-cross'
-        ? { tutorialTiles: rendezvousTiles(state) } : {}),
+        ? { tutorialTiles: [objectivePin.index] } : {}),
   };
   /*
    * 画**当前这一张**图。
@@ -2922,7 +2929,9 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       stars = 0;
     }
   }
-  const objective = openingObjective(state.config.level, seat ?? 'A');
+  // 第五章胜利结语是旁白，章末还内含车长或录音的原话。不要再套上指挥官台词和目标复述。
+  const narration = victory && levelId.startsWith('level:main-ch5-');
+  const objective = narration ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
     chapterTitle: hit?.chapter.title ?? '战役',
@@ -2931,7 +2940,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     victory,
     newlyCleared: victory && lastClearNewlyCleared,
     stars,
-    commander: briefing?.commander ?? '前线指挥部',
+    commander: narration ? undefined : briefing?.commander ?? '前线指挥部',
     portraitSvg: portraitSvgOf(theme),
     epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
@@ -3301,6 +3310,7 @@ function syncMinimap(view: PlayerView): void {
   tacticalMinimap.update({
     view,
     boardId: activeBoardId,
+    objectiveZones: activeBoardId === EARTH && state.config.level ? objectiveZones(state, me() ?? 'A') : undefined,
     selectedUnitId: selectedUnitId(),
     viewport: boardViewport.viewportRect(),
     detailsOpen: !['idle', 'closed'].includes(drawerEl.dataset.context ?? 'idle'),
@@ -3632,12 +3642,7 @@ function refreshSelection(): void {
       siege = [];
       return;
     }
-    reach = selectionReach();
-    targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
-    siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
-    return;
-  }
-  if (unit.owner !== me() || watching()) {
+  } else if (unit.owner !== me() || watching()) {
     reach = [];
     targets = [];
     siege = [];
@@ -3645,8 +3650,10 @@ function refreshSelection(): void {
     return;
   }
   reach = selectionReach();
-  targets = canAttack(unit) ? attackableTargets(state, unit).map((t) => t.id) : [];
-  siege = canAttack(unit) ? siegeTargets(state, unit).map((c) => c.id) : [];
+  const sight = viewNow().confirmedTargets ?? 'cell';
+  targets = canAttack(unit) ? attackableTargets(state, unit, sight).map((t) => t.id) : [];
+  siege = canAttack(unit) ? siegeTargets(state, unit, sight).map((c) => c.id) : [];
+  if (noSeat()) return;
   if (boardOperation.forceMode === 'move' && reach.length === 0) {
     boardOperation.forceMode = null;
   } else if (boardOperation.forceMode === 'attack' && !canAttack(unit)) {
@@ -5706,8 +5713,13 @@ function onlineExploreAt(id: string, x: number, y: number): boolean {
   const unit = state.units.find((candidate) => candidate.id === id);
   if (!unit || unit.owner !== room.seat || boardIdOf(unit) !== activeBoardId || !canMove(unit)) return false;
   const board = boardOf(state, activeBoardId);
-  const cell = y * board.w + x;
-  return board.tiles[cell]?.terrain === 'void' && !roomVisibility[activeBoardId]?.includes(cell);
+  const cell = idxOn(state, activeBoardId, x, y);
+  if (board.tiles[cell]?.terrain !== 'void' || roomVisibility[activeBoardId]?.includes(cell)) return false;
+  // 只尝试移动力范围内的盲探，不推测迷雾下的地形和单位。实际路径由服务端判定。
+  const dx = Math.abs(x - unit.x), dy = Math.abs(y - unit.y);
+  const distance = 'wrap' in board && board.wrap === true
+    ? Math.min(dx, board.w - dx) + Math.min(dy, board.h - dy) : dx + dy;
+  return distance > 0 && distance <= movePower(state, unit);
 }
 
 /**
@@ -6626,7 +6638,6 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     case 'export-save': {
-      /* 整份存档导出（2026-12-16 用户）：章节进度 + 远征搜掠 → 一个 WSA1 码，复制到剪贴板 */
       exportWholeSaveFlow();
       return;
     }
@@ -9932,6 +9943,17 @@ function kickAiIfNeeded(): void {
   if (isAiSide(state, state.current) && !state.winner) void runAiLoop();
 }
 
+function exportWholeSaveFlow(): void {
+  openProgressTransfer('export');
+}
+
+function importWholeSaveFlow(restore = false): void {
+  openProgressTransfer(restore ? 'restore' : 'import', {
+    inRaid: () => !!activeRogueStage(),
+    onSaved: refreshTitlePreview,
+  });
+}
+
 /**
  * 导入对局：把对方发来的一串文本变成当前这局。
  *
@@ -9939,47 +9961,6 @@ function kickAiIfNeeded(): void {
  * 每一槽的「导入…」（粘贴文本或选文件），这个函数留作存档槽导入的实现。
  * 换局要重置哪些东西的清单仍只此一份。
  */
-const PROGRESS_SCOPE = '进度码包含章节通关、星级和远征档案（含已保存的出勤）。\n不含普通棋局、教学断点、联机房间、聊天和设置。单局棋盘请在「存档槽」中导出。';
-
-function exportWholeSaveFlow(): void {
-  try {
-    const data = readWholeSave(localStorage);
-    if (!window.confirm(`${PROGRESS_SCOPE}\n\n本机共 ${describeIncoming(data)}。复制进度码？`)) return;
-    const code = exportWholeSaveCode(data);
-    void copyText(code).then(result => {
-      if (result === 'ok') toast('进度码已复制。另一台设备可在「导入进度」中粘贴。');
-      else showManualCopy(code, '章节和远征进度码');
-    });
-  } catch { toast('本机进度无法完整读取，已停止导出。'); }
-}
-
-function importWholeSaveFlow(restore = false): void {
-  try {
-    const text = restore ? null : window.prompt('粘贴章节和远征进度码（WSA1）。确认前不会写入。');
-    if (!restore && !text) return;
-    const parsed = restore ? null : parseWholeSaveCode(text!);
-    if (parsed && !parsed.ok) { toast(`导入失败，${parsed.reason}`); return; }
-    const incoming = parsed?.ok ? parsed.data : loadProgressBackup(localStorage);
-    if (!incoming) { toast('没有可恢复的导入前备份'); return; }
-    const local = readWholeSave(localStorage);
-    if ((restore || incoming.rogue) && activeRogueStage()) {
-      toast('正在出勤，请回到基地后再调整远征进度。');
-      return;
-    }
-    const after = restore ? incoming : mergeWholeSave(local, incoming);
-    const mode = restore ? '恢复到上次导入前，当前进度将另存为备份。'
-      : '章节取较好成绩。已有基地保留本机装备、委托和出勤，重复兵员只计一次。导入前保留一份本机备份。';
-    if (!window.confirm([PROGRESS_SCOPE, describeProgressChange(local, after), mode,
-      restore ? '确认恢复？' : '确认合并？'].join('\n\n'))) return;
-    const fresh = readWholeSave(localStorage, local.exportedAt);
-    if (JSON.stringify(local) !== JSON.stringify(fresh)) { toast('本机进度刚刚变动，请重新预览。'); return; }
-    const result = mergeWholeSaveIntoStorage(localStorage, incoming, Date.now(), restore);
-    if (!result.ok) { toast(result.reason ?? '进度写入失败'); return; }
-    toast(`已${restore ? '恢复' : '合并'}进度 · ${describeIncoming(result.data)}`);
-    refreshTitlePreview();
-  } catch { toast('读取进度失败，请检查存档内容和本机存储。'); }
-}
-
 function importMatchFlow(): void {
   const text = window.prompt('粘贴对方发来的对局内容：');
   if (!text) return;

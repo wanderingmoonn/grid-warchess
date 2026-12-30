@@ -508,7 +508,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     }
     const isWork = utype(state, unit.type).category === 'building';
     reach = unit.moved || isWork ? [] : [...reachableTiles(state, unit).keys()];
-    targets = unit.acted ? [] : attackableTargets(state, unit).map((u) => u.id);
+    targets = unit.acted ? [] : attackableTargets(state, unit, 'cell').map((u) => u.id);
     sieges = unit.acted ? [] : siegeTargets(state, unit).map((c) => c.id);
   }
 

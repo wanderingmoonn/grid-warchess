@@ -7,6 +7,8 @@ import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
 import { bridgeAt } from '../core/bridges.ts';
 import { paintFloorDrops } from './floor-drop-art.ts';
+import { objectiveEdges } from './level-zones.ts';
+import { paintObjectiveEdge } from './zone-paint.ts';
 import { bridgeDamageRatio, bridgeVisualKind, type BridgeVisualKind } from './bridge-style.ts';
 import { stackRank } from './unit-stack.ts';
 import { cityTiles, maxHpOf, unitLayer, unitInLayerOn } from '../core/rules.ts';
@@ -5528,17 +5530,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const places = new Set(ui.placeable);
     const aim = new Set([...(ui.aimTiles ?? []), ...(ui.skillThreatTiles ?? [])]);
     const tutorial = new Set(ui.tutorialTiles);
+    const borders = ui.objectiveZones?.length && latest
+      ? objectiveEdges(ui.objectiveZones, boardOf(latest.view.state, latest.view.board).w) : undefined;
     const marquee = new Set(ui.marqueeTiles);
     const searched = new Set(ui.searchTiles ?? []);
     const highlighted = new Set([
       ...moves, ...threats, ...places, ...aim, ...tutorial, ...marquee, ...searched, ...(ui.incomeHints?.keys() ?? []),
+      ...(borders?.keys() ?? []),
       ...(ui.heat?.keys() ?? []), ...(ui.heatFlash?.keys() ?? []),
     ]);
     const visible = paintedState?.fog ? new Set(latest?.view.visible) : undefined;
     for (const i of highlighted) {
       const at = cellSurfaces.get(i);
       if (!at) continue;
-      const walk = moves.has(i) ? cityWalkSurfaces.get(i) : undefined;
+      const marks = borders?.get(i);
+      const walk = moves.has(i) || marks ? cityWalkSurfaces.get(i) : undefined;
       const tint = walk ?? at;
       const gold = ui.incomeHints?.get(i)?.gold ?? 0;
       overlay(tint, 12, (ctx) => {
@@ -5553,6 +5559,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (marquee.has(i)) polygon(ctx, tint.points, '#4983c743', '#254d96', 1.8);
         if (searched.has(i)) polygon(ctx, tint.points, '#f3c35933', '#bd760d', 2.4);
         if (tutorial.has(i)) polygon(ctx, tint.points, '#f3c35930', '#bd760d', 2.2);
+        if (marks) for (const mark of marks) paintObjectiveEdge(ctx, tint.points, mark);
         if (gold <= 0) return;
         const [hx, hy] = project(at.x + 0.5, at.y + 0.5, at.z + 0.5);
         ctx.fillStyle = 'rgba(255,248,224,0.92)';
@@ -6099,6 +6106,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         if (blackoutZ !== undefined) {
           const top = paintBlackoutMonolith(targetCtx, x, y, blackoutZ, blackoutAlphas.get(index) ?? 0.98, terrain);
           faces.push({ cell: { x, y }, points: top });
+          // 公开目标可以在未知格的雾面上标出，不读取雾下真实地形。
+          if (ui?.objectiveZones?.length) cellSurfaces.set(index, { order: faces.length - 1, points: top, x, y, z: blackoutZ });
           continue;
         }
 

@@ -14,6 +14,20 @@ export function built(type: string, cell: string): DeployUnit {
   return { ...place(type, cell), built: true };
 }
 
+/** 岗位以出发格为锚。没有指定终点的留守，有终点的在两点间巡逻。 */
+export function guard(type: string, cell: string, radius: number,
+  order: { patrolTo?: string; post?: string; counterTo?: string }): DeployUnit {
+  return {
+    ...place(type, cell, order.patrolTo ? 'patrol' : 'sentry'),
+    aiGuard: {
+      radius,
+      ...(order.patrolTo ? { patrolTo: at(order.patrolTo) } : {}),
+      ...(order.post ? { post: at(order.post) } : {}),
+      ...(order.counterTo ? { counterTo: at(order.counterTo) } : {}),
+    },
+  };
+}
+
 /**
  * 两方、红先。用第几次轮到玩家描述，避免把“回合”误读为双方各动一次。
  *
@@ -25,8 +39,8 @@ export function built(type: string, cell: string): DeployUnit {
 export function deadline(id: string, title: string, round: number): LevelChallenge {
   return {
     id, title,
-    desc: `最迟在第 ${round} 轮我方回合内取胜。`,
-    hint: `第 ${round} 轮内获胜`,
+    desc: `${round} 轮内取胜。`,
+    hint: `${round} 轮内获胜`,
     check: { kind: 'maxRounds', max: round },
   };
 }

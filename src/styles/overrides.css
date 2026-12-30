@@ -4405,6 +4405,14 @@ button.chapter-node.is-done.active {
 
 .objective-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .objective-links .btn { flex: 1 1 auto; min-height: 36px; }
+.tile .objective-edge {
+  position: absolute;
+  inset: 1px;
+  pointer-events: none;
+  text-align: left;
+  font-weight: bold;
+  text-shadow: 0 0 2px #fffbea;
+}
 .main > .tut-card:has([data-tut="ford"]:not([hidden])) .tut-foot {
   grid-column: 1 / -1;
   grid-row: auto;

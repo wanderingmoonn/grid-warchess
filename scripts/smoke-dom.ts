@@ -3742,16 +3742,18 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
   click('[data-act="packs-done"]');
 });
 
-check('开局：装甲时代与聚变时代已隐藏，黑暗动乱自动勾上前置修真', () => {
+check('开局：聚变与黑暗动乱自动补全前置，取消前置时级联关闭', () => {
   click('[data-act="configure-packs"]');
-  assert.equal(doc.querySelector('[data-exp="armor-era7"]'), null, '装甲时代应隐藏');
-  assert.equal(doc.querySelector('[data-exp="armor-era8"]'), null, '聚变时代应隐藏');
   assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;
     box(id).dispatchEvent(new window.Event('change', { bubbles: true }));
   };
+  toggle('armor-era8', true);
+  assert.ok(box('pack-contemporary').checked && box('armor-era7').checked && box('armor-era8').checked);
+  toggle('pack-contemporary', false);
+  assert.ok(!box('armor-era7').checked && !box('armor-era8').checked);
   assert.match(box('dark-turmoil').closest('.expansion-item')!.textContent ?? '', /依赖：修真/);
   toggle('dark-turmoil', true);
   assert.equal(box('cultivation').checked, true);
@@ -14142,13 +14144,14 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     assert.deepEqual([...doc.querySelectorAll('[data-chapter]')].map((el) => el.getAttribute('data-chapter')),
       CHAPTERS.map((c) => c.id));
     const slots = [...chapter().querySelectorAll<HTMLElement>('.chapter-slot')];
-    assert.equal(slots.length, 5);
+    const nodes = CHAPTERS.find((c) => c.id === 'musou')!.nodes;
+    assert.equal(slots.length, nodes.length);
     assert.equal(new Set(slots.map((el) => el.style.top)).size, 1);
     assert.ok(slots.every((el, i) => !i ||
       parseFloat(el.style.left) > parseFloat(slots[i - 1]!.style.left)));
-    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), ['01', '02', '03', '04', '05']);
-    assert.equal(chapter().querySelectorAll('.chapter-wire').length, 4);
-    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, 4);
+    assert.deepEqual(slots.map((s) => s.querySelector('.chapter-node-badge')?.textContent), nodes.map(n => n.num));
+    assert.equal(chapter().querySelectorAll('.chapter-wire').length, nodes.length - 1);
+    assert.equal(chapter().querySelectorAll('.is-locked:not([data-level])').length, nodes.length - 1);
     assert.match(slots[1]!.querySelector<HTMLElement>('.is-locked')!.title, /单枪匹马/);
     assert.equal(doc.querySelectorAll('[data-level^="level:musou-"]').length, 1);
     assert.equal(doc.querySelector('.side-chapter [data-level^="level:musou-"]'), null);
@@ -14165,13 +14168,13 @@ check('无双路线独立成行，旧版跳关记录、星级、折叠位置和�
     }));
     redraw();
     const head = chapter().querySelector('.lvl-fold')!.textContent ?? '';
-    assert.ok(head.includes('1/5 关') && head.includes('★ 1/15'));
+    assert.ok(head.includes(`1/${nodes.length} 关`) && head.includes(`★ 1/${nodes.length * 3}`));
     const done = chapter().querySelector<HTMLElement>('.is-done')!;
     assert.equal(done.dataset.level, fourth);
     assert.equal(done.querySelectorAll('.star.on').length, 1);
     assert.match(done.textContent ?? '', /38 回合/);
     assert.ok(chapter().querySelector('.is-open[data-level="level:musou-dragon-vale"]'));
-    assert.equal(chapter().querySelectorAll('.is-locked').length, 2, '早期缺关不补成绩');
+    assert.equal(chapter().querySelectorAll('.is-locked').length, nodes.length - 3, '仅首关、旧记录和它的下一关可进入');
     const scroll = (id: string) => doc.querySelector<HTMLElement>(`[data-chapter="${id}"] .chapter-scroll`)!;
     scroll('main').scrollLeft = 530;
     scroll('musou').scrollLeft = 173;
@@ -18586,7 +18589,9 @@ await checkAsync('远征营地：二期修真境界展示、聚变前置级联�
   try {
     const d = w.document;
     tab('codex');
-    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+    const catalogSize = () => d.querySelectorAll('.rb-codex .rb-card').length;
+    const initialSize = catalogSize();
+    assert.ok(initialSize > 0);
     tab('stash');
     click('[data-act="recruit"][data-id="sword-cultivator"]');
     tab('deploy');
@@ -18594,19 +18599,18 @@ await checkAsync('远征营地：二期修真境界展示、聚变前置级联�
     // 嵌入模式下扩展在开局面板「扩展配置」页（没有 packs 页签）
     if (d.querySelector('[data-rogue-tab="packs"]')) tab('packs');
     else { click('.rogue-embed [data-act="open-packs"]'); await new Promise((r) => setTimeout(r, 30)); }
-    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era7"]'), null, '装甲时代在远征配置中应隐藏');
-    assert.equal(d.querySelector('[data-act="toggle-pack"][data-id="armor-era8"]'), null, '聚变时代在远征配置中应隐藏');
-    click('[data-act="toggle-pack"][data-id="pack-contemporary"]');
-    assert.deepEqual(saved().profile.expansions, ['cultivation', 'pack-contemporary']);
+    click('[data-act="toggle-pack"][data-id="armor-era8"]');
+    const enabled = new Set(saved().profile.expansions);
+    for (const id of ['cultivation', 'pack-contemporary', 'armor-era7', 'armor-era8']) assert.ok(enabled.has(id), id);
     /* 2026-12-27：弹层关掉后回到远征营地（重绘会重新挂营地） */
     click('[data-act="packs-done"]');
     await new Promise((r) => setTimeout(r, 30));
     tab('deploy');
-    assert.equal(d.querySelectorAll('[data-zone-id]').length, 6);
-    click('[data-zone-id="zone-e6"]');
-    assert.equal(saved().profile.selectedZoneId, 'zone-e6');
+    assert.ok(d.querySelector('[data-zone-id="zone-e7"]'));
+    click('[data-zone-id="zone-e8"]');
+    assert.equal(saved().profile.selectedZoneId, 'zone-e8');
     tab('codex');
-    assert.match(d.querySelector('.rb-codex')!.textContent!, /已收录 0 \/ 38 件/);
+    assert.ok(catalogSize() > initialSize);
   } finally { w.close(); }
 });
 

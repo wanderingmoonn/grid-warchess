@@ -491,7 +491,6 @@ function idleMoveBonus(s: GameState, u: Unit | undefined): number {
 export const ARMOR_ERA7: Expansion = {
   id: 'armor-era7',
   name: '装甲时代',
-  hidden: true,
   blurb: '解锁第七时代：模块化机甲素体、6 槽装配与电网供电。',
   summary:
     '解锁第七时代「装甲时代」：推出「隼」「砧」「炉」三款可定制素体与 6 类插槽模块（主武/副盾/外甲/推进背/系统/外加）。' +
@@ -724,7 +723,6 @@ function freeSpotNear(g: { units: { x: number; y: number }[]; w: number; h: numb
 export const ARMOR_ERA8: Expansion = {
   id: 'armor-era8',
   name: '聚变时代',
-  hidden: true,
   blurb: '解锁第八时代：2×2 重型泰坦、浮空母体与聚变模块。',
   summary:
     '解锁第八时代「聚变时代」：新增「塔」（2×2 重型平台）、「蜂群母体」「猎手」三款终局素体及 24 件高阶模块与聚变基建。' +

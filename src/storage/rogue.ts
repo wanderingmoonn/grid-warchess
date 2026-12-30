@@ -1,5 +1,6 @@
 import { PROFILE_KEY, emptyProfile, parseProfile, type RogueProfile } from '../core/roguelike/profile.ts';
 import { RUN_KEY, parseRun, type RunState } from '../core/roguelike/run-state.ts';
+import { canonicalGearId, isPermitItem } from '../core/roguelike/items.ts';
 
 export const ROGUE_PROGRESS_KEY = 'warchess:rogue:progress:v1';
 export const ROGUE_BACKUP_KEY = 'warchess:rogue:backup:v1';
@@ -47,6 +48,36 @@ function sameFields(input: unknown, clean: unknown): boolean {
     Object.hasOwn(clean, key) && sameFields(value, (clean as Record<string, unknown>)[key]));
 }
 
+// 只在新解析出的副本上迁移已发布的旧格式。物品、委托和出勤仍逐项核对，
+// 不能直接拿容错读档的结果导出，否则坏兵员、坏装备可能无声消失。
+function migrateTransferFields(input: RogueProgress, clean: RogueProgress): void {
+  const { profile, run } = input;
+  const migrateGear = (gear?: (string | null)[]) => {
+    if (!Array.isArray(gear)) return;
+    gear.forEach((id, i) => { if (typeof id === 'string') gear[i] = canonicalGearId(id); });
+  };
+  migrateGear(profile.stash);
+  migrateGear(profile.discoveredItems);
+  for (const list of [profile.barracks, profile.fallen, run?.roster]) {
+    for (const unit of list ?? []) migrateGear(unit.gear);
+  }
+  for (const gear of Object.values(run?.activeRaid?.unitGear ?? {})) migrateGear(gear);
+
+  for (const contract of profile.contracts ?? []) {
+    const current = clean.profile.contracts.find(c => c.id === contract.id && c.kind === contract.kind);
+    if (!current || !contract.reward) continue;
+    if (contract.kind === 'recon' && !contract.minEra && contract.title === '古道侦察')
+      contract.title = current.title;
+    // 旧采购单的三级经验，以及旧版未完成的越档许可，按游戏读档时的同一模板升级。
+    const oldExp = !contract.minEra ? 10 : contract.minEra === 3 ? 25 : 50;
+    if (contract.reward.exp === undefined || (contract.kind === 'procure' && contract.reward.exp === oldExp))
+      contract.reward.exp = current.reward.exp;
+    if (!contract.completed && typeof contract.reward.permit === 'string' &&
+        isPermitItem(contract.reward.permit) && current.reward.permit)
+      contract.reward.permit = current.reward.permit;
+  }
+}
+
 export function checkedRogueProgress(raw: string | null, external = false): RogueProgress | null {
   if (!raw) return null;
   try {
@@ -56,6 +87,7 @@ export function checkedRogueProgress(raw: string | null, external = false): Rogu
     if (!['gold', 'keys', 'bestStage', 'runs', 'clears'].every(k => Number.isSafeInteger(p[k]) && p[k] >= 0)) return null;
     const progress = decode(JSON.stringify(p), JSON.stringify(obj.run));
     if (obj.run !== null && !progress.run) return null;
+    migrateTransferFields(obj, progress);
     // 为旧 WRE2 补齐新增字段后仍逐字段双向校验。
     if (!Object.hasOwn(p, 'raidOrder') && progress.profile.raidOrder) p.raidOrder = progress.profile.raidOrder;
     if (!Object.hasOwn(p, 'contractRefreshes')) p.contractRefreshes = 0;
@@ -69,7 +101,7 @@ export function checkedRogueProgress(raw: string | null, external = false): Rogu
   }
 }
 
-function previousSnapshot(storage: StorageAccess) {
+function previousSnapshot(storage: Pick<Storage, 'getItem'>) {
   const raw = storage.getItem(ROGUE_PROGRESS_KEY);
   if (raw !== null) return checkedRogueProgress(raw);
   const profile = storage.getItem(PROFILE_KEY);
@@ -79,7 +111,7 @@ function previousSnapshot(storage: StorageAccess) {
 }
 
 /** 区分没有远征档与原始数据受损，导入时不能把后者视为空档。 */
-export function rogueForTransfer(storage: StorageAccess): RogueProgress | undefined {
+export function rogueForTransfer(storage: Pick<Storage, 'getItem'>): RogueProgress | undefined {
   const saved = previousSnapshot(storage);
   if (saved) return saved;
   if ([ROGUE_PROGRESS_KEY, PROFILE_KEY, RUN_KEY].some(k => storage.getItem(k) !== null))

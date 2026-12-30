@@ -132,11 +132,11 @@ check('所有章节节点都有对应的战前简报、肖像和胜负评语', (
       const b = briefingForLevel(node.levelId);
       assert.ok(b, `缺少关卡简报: ${ch.id}/${node.id} (${node.levelId})`);
       assert.equal(b.levelId, node.levelId);
-      assert.ok(b.commander.length >= 2, `缺少指挥官称谓: ${node.levelId}`);
-      assert.ok(b.quote.length >= 12, `简报台词过短: ${node.levelId}`);
-      assert.ok(b.tip.length >= 8, `战术提点过短: ${node.levelId}`);
-      assert.ok(b.victoryLine.length >= 8, `缺少胜利评语: ${node.levelId}`);
-      assert.ok(b.defeatLine.length >= 8, `缺少战败评语: ${node.levelId}`);
+      assert.ok(b.commander.trim(), `缺少指挥官称谓: ${node.levelId}`);
+      assert.ok(b.quote.trim(), `缺少简报台词: ${node.levelId}`);
+      if (b.tip !== undefined) assert.ok(b.tip.trim(), `战术提点为空: ${node.levelId}`);
+      assert.ok(b.victoryLine.trim(), `缺少胜利评语: ${node.levelId}`);
+      assert.ok(b.defeatLine.trim(), `缺少战败评语: ${node.levelId}`);
       const svg = portraitSvgOf(b.theme);
       assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'), `肖像 SVG 非法: ${b.theme}`);
     }

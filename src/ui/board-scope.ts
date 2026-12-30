@@ -48,6 +48,7 @@ export function scopeBoardUi(ui: BoardUi, id: BoardId, units: readonly Unit[]): 
     boardArrow: ui.boardArrow,
     incomeHints: mine ? ui.incomeHints : undefined,
     tutorialTiles: [],
+    objectiveZones: undefined,
     tutorialCityId: null,
     tutorialOwnCityId: null,
     /* 搜索高亮按当前图算过：地球那份原样带过去（其他图的会换成该图自己的格号） */

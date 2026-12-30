@@ -16,7 +16,7 @@ export interface CampaignBriefing {
   code: string;
   commander: string;
   quote: string;
-  tip: string;
+  tip?: string;
   victoryLine: string;
   defeatLine: string;
 }
@@ -270,53 +270,50 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '谷口电报 · 5-1',
     commander: '斥候',
-    quote: '沉船的油漂到了岸边。油上有两道新车辙，一道向北，一道向南。架线车在 N4 和 N10！',
-    tip: '火箭炮看五格，能打七格。派装甲车去照亮目标，别急着把炮往前推。',
+    quote: '沉船的油漂上了岸。两道新车辙，一道向北，一道向南。',
     victoryLine: '线穿过河床，在对岸分了岔。一队去找接线房，一队回城换防。',
-    defeatLine: '先让装甲车照亮一辆架线车，炮火集中到它熄火为止。坦克可以帮另一边挡枪。',
+    defeatLine: '炮手只看得见五格，炮弹却能落到第七格。',
   },
   'level:main-ch5-cross': {
     levelId: 'level:main-ch5-cross',
     theme: 'mechanized',
     code: '渡口电报 · 5-2a',
     commander: '队长',
-    quote: '那六格是接线房。突击队认得暗号，工程师才接得上线。谁先到，谁就留在里面等另一个。',
-    tip: '一船坐两队，每轮只能装或卸一队。先装工程师，再接突击队。火箭炮先打 L6 机枪，再打 M7 火枪兵。',
+    quote: '突击队认得暗号，接线得靠工程师。',
+    tip: '每船可载两队，每轮只能装或卸一队。',
     victoryLine: '线路里传来两声汽笛。第一声很远，第二声就在工厂里。',
-    defeatLine: '先清北岸。让突击队先下船，替工程师守住接线房。南岸还有两队替补。',
+    defeatLine: '听筒里只剩下河水声。',
   },
   'level:main-ch5-watch': {
     levelId: 'level:main-ch5-watch',
     theme: 'mechanized',
     code: '换防电报 · 5-2b',
     commander: '斥候',
-    quote: '北边一声笛响，南边隔了两轮才应。第五轮，两边会一起动。守完第六轮，接防的人就到了。',
-    tip: '城里补不了坦克和火箭炮。重机枪可以连射，步枪兵守路口，留出机动队去接南路。',
+    quote: '北路已经交火。第三轮南路来兵，第五轮南北夹击。',
     victoryLine: '接防的守军带来一张停产令。签发的城，就在长桥东头。',
-    defeatLine: '前导车冲得最快。用装甲车和重机枪拖住它，别让南路的臼炮架到城边。',
+    defeatLine: '接防队赶到时，城头已换了旗。',
   },
   'level:main-ch5-works': {
     levelId: 'level:main-ch5-works',
     theme: 'mechanized',
     code: '厂区电报 · 5-3',
     commander: '队长',
-    quote: '他们抢下东城，头一道命令却是让两岸的炮厂都停工。我们手里这门炮，打坏了就没了。',
-    tip: '沿长桥直攻 T8。也可让突击队走两侧厂道，拆掉 Q4 和 Q13 的配电房，每处能取回 180 金。',
+    quote: '他们刚拿下东城，头一道命令竟是停工。',
+    tip: '每摧毁一座配电房，获得 180 金。',
     victoryLine: '停产令底下没有签名，只有两座号令塔的呼号。有人从湖那头指挥。',
-    defeatLine: '先在桥上截住对面的坦克。把火箭炮留在后面，城里的军费够另组突击队。',
+    defeatLine: '长桥那头，厂房的灯一盏盏灭了。',
   },
   'level:main-ch5-ring': {
     levelId: 'level:main-ch5-ring',
     theme: 'mechanized',
     code: '湖区电报 · 5-4',
     commander: '斥候',
-    quote: '头一声汽笛响，车里的人把炮口垂下去了。第二声一响，他们又把炮口抬了起来。',
-    tip: '两翼先打重机枪，回头用火箭炮夹击中路督战车。想救车组，就绕湖拆 E6、R6 的号令塔。',
+    quote: '头一声汽笛，炮口垂了下去。第二声，炮口又抬了起来。',
     victoryLine: '斥候从督战车的残骸里取出一卷录音。“另一边最后一间工厂开起来那天，也响过两声汽笛。别让他们再开……”',
-    defeatLine: '督战车一旦靠近就会猛攻城墙。中路先截开道的车，侧翼的坦克和装甲车要一起出发。',
+    defeatLine: '城门失守了。湖上又响了两声汽笛。',
   },
 
-  /* ── 无双章节（5 关） ── */
+  /* ── 无双章节 ── */
   'level:musou-lone-scout': {
     levelId: 'level:musou-lone-scout',
     theme: 'musou',
@@ -354,18 +351,73 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     commander: '骁骑校尉',
     quote: '石港重兵云集，后段还会有终末波次强攻。前中期稳住血线，留好余地迎战总攻。',
     tip: '为终末波次预留血量与卡位地形，靠高阶连斩迅速清场。',
-    victoryLine: '石港守军全线溃退，前方只剩最后一关龙谷。',
+    victoryLine: '石港守军全线溃退，前方就是龙谷。',
     defeatLine: '中段注意控血与站位，终末波次刷新前先退守易守地形。',
   },
   'level:musou-dragon-vale': {
     levelId: 'level:musou-dragon-vale',
     theme: 'musou',
-    code: '无双终章 · 05',
+    code: '无双战令 · 05',
     commander: '骁骑校尉',
     quote: '龙谷集结了精锐与巨龙。算清每回合进化与技能冷却，在终末波次前站稳阵脚。',
     tip: '合理衔接技能爆发与连斩收割，先清高威胁辅兵再集火巨龙。',
-    victoryLine: '龙谷告捷，无双五关全部通关。',
+    victoryLine: '龙谷告捷。循着山路，就能望见石关。',
     defeatLine: '合理分配每回合赏金与走位，避免在终末波次到来前陷入重围。',
+  },
+  'level:musou-stonefall': {
+    levelId: 'level:musou-stonefall',
+    theme: 'musou',
+    code: '无双战令 · 06',
+    commander: '守关校尉',
+    quote: '山上备了两堆滚石。等他们挤进来。',
+    victoryLine: '石关的尘土散了。山下有盏灯，正等着人来接。',
+    defeatLine: '落石只砸峡道中段。派一人留在城边接应。',
+  },
+  'level:musou-lantern': {
+    levelId: 'level:musou-lantern',
+    theme: 'musou',
+    code: '无双战令 · 07',
+    commander: '渡口船娘',
+    quote: '岸上认钟，海上认灯。天亮以前，别让这盏灯灭了。',
+    victoryLine: '东港亮了。山那边也传来钟声，听着却不对劲。',
+    defeatLine: '护航舰也能去敲钟，灯船可以走南线。',
+  },
+  'level:musou-eclipse': {
+    levelId: 'level:musou-eclipse',
+    theme: 'musou',
+    code: '无双战令 · 08',
+    commander: '守夜人',
+    quote: '北岭有两顶王冠。只落下一顶，钟就会把它唤回去。',
+    victoryLine: '两顶王冠并排躺在草里。这一次，天真的亮了。',
+    defeatLine: '先分头削弱双王，留好两次出手。',
+  },
+
+  'level:musou-drum': {
+    levelId: 'level:musou-drum',
+    theme: 'musou',
+    code: '无双战令 · 09',
+    commander: '破阵校尉',
+    quote: '鼓声一停，我们就从正门走进去。',
+    victoryLine: '最后一面鼓滚下了山坡。江上有人接过鼓槌，敲响船舷。',
+    defeatLine: '撕开盾垒后，留一人看住两侧山道。',
+  },
+  'level:musou-whale': {
+    levelId: 'level:musou-whale',
+    theme: 'musou',
+    code: '无双战令 · 10',
+    commander: '老舵手',
+    quote: '海面上有两条白线。那是锚缆，顺着找。',
+    victoryLine: '白鲸沉到了港底。岸上的铁轨却还在震。',
+    defeatLine: '先选好火船的去路。留下弩兵，岸上的敌人会直扑望潮台。',
+  },
+  'level:musou-steel': {
+    levelId: 'level:musou-steel',
+    theme: 'musou',
+    code: '无双战令 · 11',
+    commander: '南站调度员',
+    quote: '三条轨道，听起来却像同一台机器。',
+    victoryLine: '铁轨终于安静下来。南站亮起了通行的绿灯。',
+    defeatLine: '重壳在中路，炮架在东，炉心在西。拆一层，向下一条路转移火力。',
   },
 
   /* ── 收容章节（2 关） ── */
@@ -450,7 +502,7 @@ export function createCampaignBriefingOverlay(host: HTMLElement): BriefingOverla
         </div>
         <p class="cb-quote">“${esc(briefing.quote)}”</p>
         <div class="cb-foot">
-          <span class="cb-tip">战术提点：${esc(briefing.tip)}</span>
+          ${briefing.tip ? `<span class="cb-tip">战术提点：${esc(briefing.tip)}</span>` : ''}
           <button class="btn btn-sm btn-primary cb-go" type="button" data-briefing="dismiss">受命出征</button>
         </div>
       </div>

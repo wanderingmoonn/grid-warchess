@@ -1,4 +1,5 @@
 import { surfaceTerrain } from '../bridges.ts';
+import { cityTiles } from '../city.ts';
 import { hasFlag } from '../ability-registry.ts';
 import type { LevelDef } from '../level.ts';
 import { nextRandom } from '../rng.ts';
@@ -6,7 +7,7 @@ import type { Chest, GameState, Unit } from '../types.ts';
 import { earthTiles } from '../query.ts';
 import { isCultivatorUnit } from '../cultivation/identity.ts';
 import { expForRank, totalHpBonusForRank } from '../cultivation/progression.ts';
-import { placeChests } from './loot-spots.ts';
+import { occupiedUnitCells, placeChests } from './loot-spots.ts';
 import {
   expeditionPoolForEra,
   garrisonThemesForEra,
@@ -117,6 +118,12 @@ const dist = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const point = ({ x, y }: Point) => ({ x, y });
 const at = (i: number, n: number) => ({ x: i % n, y: Math.floor(i / n) });
 const index = (p: Point, n: number) => p.y * n + p.x;
+
+/** 生成关卡时还没有 GameState。先按方形占地核对边界，再转下标，避免越过右边界串到下一行。 */
+function deploymentCells(p: Point, n: number, size: number): number[] {
+  if (p.x < 0 || p.y < 0 || p.x + size > n || p.y + size > n) return [];
+  return size === 1 ? [index(p, n)] : cityTiles({ ...p, size }).map(t => index(t, n));
+}
 
 export const ZONE_BIOMES = [
   { id: 'woodland', name: '密林伏击' }, { id: 'riverlands', name: '河谷渡口' },
@@ -352,11 +359,8 @@ export function buildZoneLevel(zone: ExtractZone, seed: number, enabledPacks?: r
     const options = open.length ? open : candidates;
     const flank = mutator.id === 'ambush' && i === count - 1;
     const side = scenario.spawnEdge === 'west' || scenario.spawnEdge === 'east' ? 'y' : 'x';
-    const pos = flank ? options.reduce((a, b) => Math.abs(a[side] - n / 2) > Math.abs(b[side] - n / 2) ? a : b)
+    let pos = flank ? options.reduce((a, b) => Math.abs(a[side] - n / 2) > Math.abs(b[side] - n / 2) ? a : b)
       : options[rand(options.length)];
-    reserved.add(index(pos, n));
-    if (patrol) for (const i of route(pos)) reserved.add(i);
-    pool.splice(pool.indexOf(pos), 1);
     const elite = mutator.id === 'elite' && i === count - 1;
     // 外围巡逻使用上一时代作战池，深处哨兵保留本时代主力（且超远程炮兵单图最多 1 台）。
     let types = patrol ? outerGuards : guards;
@@ -365,11 +369,32 @@ export function buildZoneLevel(zone: ExtractZone, seed: number, enabledPacks?: r
       if (filtered.length) types = filtered;
     }
     // 英雄不进常规巡逻，仅在「精锐据点」局势作为战区深处首领出现。
-    const type = elite
+    let type = elite
       ? (theme.heroes.length
         ? theme.heroes[rand(theme.heroes.length)]!
         : effectiveGuards.reduce((a, b) => (resolveUnitDef(a)?.atk ?? 0) >= (resolveUnitDef(b)?.atk ?? 0) ? a : b))
       : types[rand(types.length)]!;
+    // 保持抽兵与抽位置的随机序列。大机体放不下时先在原防区内就近挪位。
+    const size = resolveUnitDef(type)?.footprint ?? 1;
+    if (size > 1) {
+      const fits = (p: Point) => {
+        const cells = deploymentCells(p, n, size);
+        return cells.length > 0 && cells.every(k => !reserved.has(k) && '.fh='.includes(grid[k]));
+      };
+      if (!fits(pos)) {
+        const nearby = options.filter(fits);
+        const alternatives = nearby.length ? nearby : pool.filter(p => ratio(p) >= 0.38 && fits(p));
+        if (alternatives.length) {
+          pos = alternatives.reduce((a, b) => dist(pos, b) < dist(pos, a) ? b : a);
+        } else {
+          // 整个防区无处落脚时用同一兵池的单格守军补位。
+          type = types.find(t => (resolveUnitDef(t)?.footprint ?? 1) === 1) ?? type;
+        }
+      }
+    }
+    for (const cell of deploymentCells(pos, n, resolveUnitDef(type)?.footprint ?? 1)) reserved.add(cell);
+    if (patrol) for (const k of route(pos)) reserved.add(k);
+    pool.splice(pool.indexOf(pos), 1);
     if (!patrol && (resolveUnitDef(type)?.range ?? 1) >= 6) longRangeCount++;
     return { ...pos, type, aiProfile: patrol ? 'core:patrol' : 'core:sentry', aiAutonomy: 1 };
   });
@@ -486,7 +511,8 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
   const n = zone.size;
   const rand = randomIndex(zone, seed ^ Math.imul(waveIndex, 0x9e3779b9));
   const steps = zoneDistances(n, [city], zonePassable(state));
-  const occupied = new Set([...state.units, ...state.chests ?? []].map(p => index(p, n)));
+  const occupied = occupiedUnitCells(state);
+  for (const chest of state.chests ?? []) occupied.add(index(chest, n));
   const candidates = earthTiles(state).flatMap((tile, i) => {
     const p = at(i, n);
     if (tile.terrain !== 'plain' || tile.cityId || occupied.has(i) || !isFinite(steps[i]) || dist(city, p) < 6) return [];
@@ -505,7 +531,9 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
   const outerPool = rawOuter.length ? rawOuter : pool;
   const heroPool = theme.heroes.filter(t => !!state.unitTypes[t]);
   const hasEnemyHero = state.units.some(u => u.owner === 'B' && u.hp > 0 && hasFlag(state.unitTypes[u.type], 'hero'));
-  const spawned = candidates.slice(0, waveIndex < 3 ? 2 : 3).map(({ p }, idx): Unit & { aiAutonomy: number } => {
+  const available = new Set(candidates.map(({ p }) => index(p, n)));
+  const spawned: Unit[] = [];
+  for (let idx = 0; idx < (waveIndex < 3 ? 2 : 3) && available.size; idx++) {
     const useHero = waveIndex >= 3 && idx === 0 && !hasEnemyHero && heroPool.length > 0;
     // 波次强度梯度：第 1 波全员上一时代预警轻骑；第 2 波 1 上一时代 + 1 本时代；第 3 波起全员本时代主力。
     const useOuter = !useHero && (waveIndex === 1 || (waveIndex === 2 && idx === 0));
@@ -514,6 +542,16 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
       ? heroPool[rand(heroPool.length)]!
       : pickPool[rand(waveIndex === 1 && zone.era <= 1 ? Math.ceil(pickPool.length / 2) : pickPool.length)]!;
     const def = state.unitTypes[type]!;
+    // 仍按原边缘评分排序，每派一人就扣除全部占地，后续援军不能叠在「塔」上。
+    let p: Point | undefined;
+    for (const candidate of candidates) {
+      const cells = deploymentCells(candidate.p, n, def.footprint ?? 1);
+      if (!cells.length || !cells.every(k => available.has(k))) continue;
+      for (const k of cells) available.delete(k);
+      p = candidate.p;
+      break;
+    }
+    if (!p) continue;
     const unitAiProfile = def.range > 1 ? 'core:chaser' : 'core:hunter';
     const unit: Unit & { aiAutonomy: number } = {
       ...p, id: 'u' + state.nextUnitSeq++, owner: 'B', type, hp: def.maxHp,
@@ -521,8 +559,8 @@ export function spawnZoneReinforcement(state: GameState, zone: ExtractZone, seed
       custom: { unitAiProfile, unitAiAutonomy: 1, raidWave: waveIndex, raidTarget: point(city) },
     };
     initEnemyCultivatorRealm(state, unit, zone.era, useOuter);
-    return unit;
-  });
+    spawned.push(unit);
+  }
   state.units.push(...spawned);
   return spawned;
 }

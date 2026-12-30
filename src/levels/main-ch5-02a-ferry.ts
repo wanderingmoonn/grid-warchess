@@ -1,6 +1,7 @@
 /** 5-2a　接线房内必须同时留人。两类乘员各有替补，保护目标在货舱中也算存活。 */
 import type { LevelDef } from '../core/level.ts';
-import { built, deadline, place } from './main-ch5-common.ts';
+import { FERRY_OBJECTIVE } from '../core/level-objective.ts';
+import { built, deadline, guard, place } from './main-ch5-common.ts';
 
 const southBridge = { x0: 8, y0: 11, x1: 11, y1: 11 };
 
@@ -8,7 +9,7 @@ export const mainCh5Ferry: LevelDef = {
   id: 'level:main-ch5-cross',
   version: 1,
   name: '末班渡船',
-  brief: '把工程师和突击队送进对岸接线房。可乘船抄近路，水没涨时也能走南桥。',
+  brief: FERRY_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-cross',
     name: '末班渡船',
@@ -53,9 +54,11 @@ export const mainCh5Ferry: LevelDef = {
       place('tank', 'F12'), place('artillery', 'F7'), place('armoredcar', 'G12'),
     ],
     B: [
-      built('pilot_light', 'N8'), place('mg', 'L6', 'sentry'), place('musketeer', 'M7', 'sentry'),
-      place('halberdier', 'N12', 'chaser'), place('rifleman', 'P11', 'sentry'),
-      place('gunboat', 'N16', 'kiter'),
+      built('pilot_light', 'N8'), place('mg', 'L6', 'sentry'),
+      guard('musketeer', 'M7', 2, { patrolTo: 'L7', post: 'N8', counterTo: 'J7' }),
+      guard('halberdier', 'N12', 3, { patrolTo: 'L12' }),
+      guard('rifleman', 'P11', 2, { patrolTo: 'M10', post: 'N8', counterTo: 'K8' }),
+      guard('gunboat', 'N16', 3, { patrolTo: 'K13' }),
     ],
   },
   onlyGoals: true,
@@ -68,19 +71,19 @@ export const mainCh5Ferry: LevelDef = {
   challenges: [
     {
       id: 'flood', title: '桥下涨水',
-      desc: '开局南桥被冲走，不能搭新桥。靠渡船过河，渡船全失便会退水，退水会丢这颗星。',
-      hint: '南桥断，靠渡船过河',
+      desc: '南桥已断，禁止架桥。渡船全失则退水，挑战失败。',
+      hint: '至少保住一艘渡船',
       modifier: { banUnits: ['bridge', 'bridge2', 'bridge3'] },
       check: { kind: 'avoidEvent', eventId: 'low-tide', progress: ['未等退水', '已等退水'] },
     },
     {
       id: 'lamp', title: '留盏归灯',
-      desc: '保住对岸 N8 的敌方引航灯。它仍会开火，当心火箭炮溅射。', hint: '保留 N8 引航灯',
+      desc: '保住 N8 的敌方引航灯。它仍会开火。', hint: '保留 N8 引航灯',
       check: { kind: 'avoidEvent', eventId: 'lamp-out', progress: ['灯亮', '灯灭'] },
     },
     {
       ...deadline('last-trip', '只走一班', 4),
-      desc: '调走南边的渡船。最迟在第 4 轮我方回合内完成会合。',
+      desc: '南侧渡船调离，4 轮内会合。',
       hint: '仅一船 · 第 4 轮内',
       modifier: { removePlayerUnits: [{ type: 'ferry' }] },
     },
@@ -100,7 +103,7 @@ export const mainCh5Ferry: LevelDef = {
       when: { all: [{ kind: 'challenge', id: 'flood' }, { kind: 'noUnits', owner: 'A', type: 'ferry' }] },
       do: [
         { kind: 'terrain', zone: southBridge, to: 'shallow' },
-        { kind: 'card', title: '水退了', text: '南桥的桥墩露出来了。沿第 12 行的浅流过河，仍可完成其余目标。' },
+        { kind: 'card', title: '水退了', text: '第 12 行已可涉水。本局仅「桥下涨水」挑战失效。' },
       ],
     },
     {
