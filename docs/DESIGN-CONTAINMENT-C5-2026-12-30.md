@@ -206,11 +206,12 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
 - 20×16 守城关：A 城西南 (2,12)、B 城东北 (16,2)，各 6 兵（照 C-4：坦克/重机枪/突击队/装甲车 + 强击机/活塞战斗机；敌人 5 兵），初始时代 5。
 - `expansions.require: ['halving', 'air', 'pack-contemporary']`（只开半衰期一条世界规则子条目；它会带回收容包本体），`forbid: ['dawn-time','normal','death-end']`。
 - 胜利：`survive` 30 轮（`C05A_SURVIVE_ROUNDS`）；负：城破/全灭。
-- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ 精兵少损（`maxLosses` 6）/ **俭以持家**（新判据 `goldMax`，`C05A_SAVE_MAX = 100` 金——半衰期下攒钱会被砍半）。
+- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ **痛击来敌**（`killWindow` 8/3：任意 4 轮内击杀 3 个敌军）/ **俭以持家**（新判据 `goldMax`，`C05A_SAVE_MAX = 100` 金——半衰期下攒钱会被砍半）。
+  - 2026-12-31 用户：「这些能造兵的守城关不适合用这个『精兵少损』词条，换一个」→ 第二颗星从 `maxLosses 6` 换成 `killWindow`（AI 每局都能打出 4 轮 5~7 杀，有区分度、不钉阵亡数）。
 - 章节分叉：C-4 `next: ['containment-5a','containment-5b']`；C-5a `requires: ['containment-4'] at (4,0)`；C-5b 占位节点 `levelId: ''` `requires: ['containment-4'] at (4,1)`。之后 C-6 汇合写 `requiresAny: ['containment-5a','containment-5b']`（打任意一条就能到后面）。
   - 占位节点：`nodeState` 永远 locked；`validateLevel` 的 `require` 里不能同时写包和子条目（所以 require 只写 `halving`）。
   - `gateAttr`/规则书校验容忍占位节点：关卡 id 按编号对上占位节点（`level:containment-05b-dawntime` → `containment-5b`）。
-- 模拟（5 种子，AI 对 AI）：普通 4 胜 1 负（30 轮守住）；三星里「精兵少损 ≤6」明显太紧（AI 每局损 14~31），数值待实机调。
+- 模拟（5 种子，AI 对 AI）：普通 4 胜 1 负（30 轮守住）；三星：「痛击来敌」5/5 过、「城防过半」3/5、「俭以持家」4/5；数值待实机调。
 
 ### 8.2 世界规则子条目「也是明牌」→ 和规则书一起变黑块
 - 根因：世界规则四条（半衰期/破晓之时/常态/死亡终结）在开局面板里是显形勾选框（名字+summary），而规则书里它们的补充规则是锁着的（`manualNotes` 标 `<!-- unlock: -->`）。

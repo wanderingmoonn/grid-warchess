@@ -207,6 +207,22 @@ export function run() {
     assert.ok(count(after, 'containment-5b') > 0, 'C-5b 破晓之时仍锁着（没通）');
   });
 
+  test('规则书物品表：通 C-3 前万能药瓶整行锁住（含槽位/生效列）；通 C-3 才放出来', () => {
+    const row = (doc: Document) => doc.querySelector('tr.item-table tr, tr[data-item="omnipotent-potion"]');
+    const before = openManual(pageHtml, []);
+    assert.ok(row(before)?.classList.contains('is-locked'), '没通 C-3：物品表里万能药瓶那一行整行锁着');
+    assert.equal(row(before)?.textContent?.includes('主动生效') ?? false, false, '锁着的行不露「主动生效」');
+    const after = openManual(pageHtml, ['containment-3']);
+    assert.ok(!row(after)?.classList.contains('is-locked'), '通了 C-3：万能药瓶那一行放出来');
+    assert.ok(row(after)?.textContent?.includes('主动生效'), '放出来后看得到槽位/生效');
+    /* 槽位/生效两列不换行（加宽/nowrap 的 CSS 在规则书里） */
+    for (const doc of [before, after]) {
+      const th = [...doc.querySelectorAll('table.item-table thead th')].map((t) => t.textContent?.trim());
+      assert.deepEqual(th, ['名称', '槽位', '生效', '说明']);
+    }
+    assert.ok(pageHtml.includes('table.item-table th:nth-child(2)'), '物品表有槽位列宽/不换行样式');
+  });
+
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {
     const d = openManual(pageHtml, ['containment-1', 'containment-2']);
     const text = d.body.textContent ?? '';

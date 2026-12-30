@@ -238,7 +238,7 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   assert.equal(chals.length, 3, '三颗星');
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
   assert.ok(chals.some((c) => c.check?.kind === 'holdHalfWall'), '一颗星：城防过半');
-  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：精兵少损');
+  assert.ok(chals.some((c) => c.check?.kind === 'killWindow'), '一颗星：痛击来敌（killWindow）');
   assert.ok(chals.some((c) => c.check?.kind === 'goldMax'), '一颗星：俭以持家（goldMax）');
   /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
   const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);

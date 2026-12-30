@@ -21,7 +21,8 @@
  *
  * ── 困难三星（2026-12-30；标题一律 4 字）──────────────────────────
  *   ① 城防过半：守下时城池全程损血不超过一半（`holdHalfWall`）；
- *   ② 精兵少损：守下时我方阵亡单位不超过 6 个（`maxLosses`）；
+ *   ② 痛击来敌：任意 4 轮内击杀 3 个敌军（`killWindow` 8/3）——守城关在用钱造兵的节奏里
+ *      打出一次反击（原来这颗是「精兵少损」，能不停造兵的守城关里 AI 一局损几十个，不适用）；
  *   ③ 俭以持家：守下时手里攒下的钱不超过 `C05A_SAVE_MAX` 金（`goldMax`，新判据）——
  *      半衰期下还在攒钱的人，钱会被砍没。
  */
@@ -128,10 +129,10 @@ export const containment05aHalving: LevelDef = {
       check: { kind: 'holdHalfWall' },
     },
     {
-      id: 'c05a-loss',
-      title: '精兵少损',
-      desc: '守下时我方阵亡单位不超过 6 个',
-      check: { kind: 'maxLosses', max: 6 },
+      id: 'c05a-kill',
+      title: '痛击来敌',
+      desc: '同一局里 4 轮内击杀 3 个敌军',
+      check: { kind: 'killWindow', count: 3, withinTurns: 8 },
     },
     {
       id: 'c05a-save',

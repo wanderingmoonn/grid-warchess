@@ -233,6 +233,11 @@
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -2324,186 +2329,186 @@
       
       <h4>装备类（36 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody><tr data-item="sword">
       <td class="name">铁剑</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+3 · 攻+3</td>
     </tr><tr data-item="hand_axe">
       <td class="name">手斧</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+3(+12%) · 攻+3(+12%)</td>
     </tr><tr data-item="sling">
       <td class="name">投石索</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+2(+8%) · 视+1 · 攻+2(+8%) · 视+1</td>
     </tr><tr data-item="spear">
       <td class="name">长矛</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+5(+14%) · 攻+5(+14%)</td>
     </tr><tr data-item="war_bow">
       <td class="name">战弓</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+4(+12%) · 射+1 · 攻+4(+12%) · 射+1</td>
     </tr><tr data-item="halberd">
       <td class="name">钩镰戟</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+6(+15%) · 甲+2 · 攻+6(+15%) · 甲+2</td>
     </tr><tr data-item="musket">
       <td class="name">线膛枪</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+9(+20%) · 射+1 · 攻+9(+20%) · 射+1</td>
     </tr><tr data-item="lance_gear">
       <td class="name">骑枪</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+10(+26%) · 血+16 · 攻+10(+26%) · 血+16</td>
     </tr><tr data-item="carbine">
       <td class="name">连发卡宾</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+14(+28%) · 射+1 · 视+1 · 攻+14(+28%) · 射+1 · 视+1</td>
     </tr><tr data-item="howitzer_sight">
       <td class="name">榴弹炮栓</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+18(+36%) · 甲+3 · 攻+18(+36%) · 甲+3</td>
     </tr><tr data-item="rail_barrel">
       <td class="name">精工主炮管</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+22(+40%) · 甲+5 · 射+1 · 攻+22(+40%) · 甲+5 · 射+1</td>
     </tr><tr data-item="sovereign_blade">
       <td class="name">帝王战戟</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+26(+48%) · 甲+6 · 血+45 · 攻+26(+48%) · 甲+6 · 血+45</td>
     </tr><tr data-item="leather">
       <td class="name">皮甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+2 · 血+4 · 甲+2 · 血+4</td>
     </tr><tr data-item="buckler">
       <td class="name">圆木盾</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+3(+10%) · 甲+3(+10%)</td>
     </tr><tr data-item="padded_coat">
       <td class="name">棉甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+2 · 血+8(+12%) · 甲+2 · 血+8(+12%)</td>
     </tr><tr data-item="mail">
       <td class="name">锁甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+4 · 血+8(+15%) · 甲+4 · 血+8(+15%)</td>
     </tr><tr data-item="tower_shield">
       <td class="name">塔盾</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+5(+15%) · 血+12 · 甲+5(+15%) · 血+12</td>
     </tr><tr data-item="plate">
       <td class="name">板甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+7 · 血+14(+24%) · 甲+7 · 血+14(+24%)</td>
     </tr><tr data-item="brigandine">
       <td class="name">镶铁轻甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+5 · 血+14(+20%) · 视+1 · 甲+5 · 血+14(+20%) · 视+1</td>
     </tr><tr data-item="cuirass">
       <td class="name">胸甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+14% · 甲+6(+15%) · 血+18 · 攻+14% · 甲+6(+15%) · 血+18</td>
     </tr><tr data-item="composite_gear">
       <td class="name">复合装甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+10(+22%) · 血+32(+30%) · 甲+10(+22%) · 血+32(+30%)</td>
     </tr><tr data-item="reactive_plate">
       <td class="name">反应装甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+20% · 甲+11(+25%) · 血+28(+22%) · 攻+20% · 甲+11(+25%) · 血+28(+22%)</td>
     </tr><tr data-item="aegis_plate">
       <td class="name">统帅圣盾甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+14(+30%) · 血+50(+38%) · 视+1 · 甲+14(+30%) · 血+50(+38%) · 视+1</td>
     </tr><tr data-item="titan_bulwark">
       <td class="name">泰坦壁垒甲</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+18(+38%) · 血+65(+45%) · 甲+18(+38%) · 血+65(+45%)</td>
     </tr><tr data-item="ration">
       <td class="name">干粮</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">血+6(+10%) · 视+1 · 血+6(+10%) · 视+1</td>
     </tr><tr data-item="binocular">
       <td class="name">望远镜</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">视+2 · 视+2</td>
     </tr><tr data-item="whetstone">
       <td class="name">磨刀石</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+2(+10%) · 血+4 · 攻+2(+10%) · 血+4</td>
     </tr><tr data-item="medkit">
       <td class="name">急救包</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">血+14(+20%) · 血+14(+20%)</td>
     </tr><tr data-item="scope">
       <td class="name">瞄准镜</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+10% · 射+1 · 视+1 · 攻+10% · 射+1 · 视+1</td>
     </tr><tr data-item="compass">
       <td class="name">战地罗盘</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+14% · 血+14(+16%) · 视+2 · 攻+14% · 血+14(+16%) · 视+2</td>
     </tr><tr data-item="ammo_pouch">
       <td class="name">穿甲弹匣</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+6(+20%) · 射+1 · 攻+6(+20%) · 射+1</td>
     </tr><tr data-item="field_radio">
       <td class="name">战术电台</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+6(+22%) · 射+1 · 视+2 · 攻+6(+22%) · 射+1 · 视+2</td>
     </tr><tr data-item="trauma_kit">
       <td class="name">战地手术箱</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">甲+4 · 血+35(+35%) · 甲+4 · 血+35(+35%)</td>
     </tr><tr data-item="laser_rangefinder">
       <td class="name">测距仪</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+25% · 射+1 · 视+3 · 攻+25% · 射+1 · 视+3</td>
     </tr><tr data-item="war_banner">
       <td class="name">远征战旗</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+30% · 甲+6(+20%) · 血+45(+32%) · 视+2 · 攻+30% · 甲+6(+20%) · 血+45(+32%) · 视+2</td>
     </tr><tr data-item="command_seal">
       <td class="name">战区统帅令</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+12(+32%) · 甲+8(+25%) · 血+50(+35%) · 射+1 · 视+2 · 攻+12(+32%) · 甲+8(+25%) · 血+50(+35%) · 射+1 · 视+2</td>
     </tr></tbody>
       </table>

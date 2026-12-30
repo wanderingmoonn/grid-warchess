@@ -30,7 +30,7 @@ import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf, ruleOnIds } from '../src/core/expansions.ts';
-import { type ManualGate, type ManualUnlocks, takeUnlockMark } from '../src/core/manual-lock.ts';
+import { type ManualGate, type ManualUnlocks, takeUnlockMark, itemManualGate } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -1510,6 +1510,11 @@ const MANUAL_CSS = `
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -1876,6 +1881,11 @@ const GATE_SCRIPT = `
     var parent = el.parentNode;
     while (tpl.content.firstChild) parent.insertBefore(tpl.content.firstChild, el);
     parent.removeChild(el);
+  }
+  /* 整行锁（规则书物品表）：.m-gate 都解开了 → 把 <tr class="is-locked"> 的标记去掉 */
+  var lockedRows = document.querySelectorAll('tr.is-locked');
+  for (var r = 0; r < lockedRows.length; r++) {
+    if (!lockedRows[r].querySelector('.m-gate')) lockedRows[r].classList.remove('is-locked');
   }
   /*
    * 词条锁：dt 是名字（原文就在 data-orig 里，转义过无所谓），dd 的原文藏在
@@ -3503,17 +3513,35 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
     const needsCond = !!d.useProblem || !!abilityById(d.ability ?? '')?.hooks?.canUse;
     const note = [needsCond ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
       .filter(Boolean).join(' · ');
+    const slot = MANUAL_SLOT_NAMES[d.slot] ?? d.slot;
+    const active = d.activate === 'active' ? '主动生效' : '被动生效';
+    const desc = `${[mods, d.summary].filter(Boolean).join(' · ')}${note ? `（${note}）` : ''}`;
+    /*
+     * 物品行的锁（2026-12-31 用户：「物品表……也没有'锁住'」）：
+     * 这个物品所属扩展的 `manualNotes` 里有 `## <物品名> <!-- unlock: … -->` 且没通关
+     * → 整行都涂黑（名字/槽位/生效/说明），开发版不涂黑。
+     */
+    const gate = lockState.forceOpen ? undefined : itemManualGate(d, new Set());
+    if (gate) {
+      const cell = (html: string) => `<td>${lockHtml(gate, html)}</td>`;
+      return `<tr data-item="${esc(d.id)}" class="is-locked">
+      <td class="name">${esc(d.name)}</td>
+      ${cell(esc(slot))}
+      ${cell(esc(active))}
+      <td class="traits">${lockHtml(gate, esc(desc))}</td>
+    </tr>`;
+    }
     return `<tr data-item="${esc(d.id)}">
       <td class="name">${esc(d.name)}</td>
-      <td>${esc(MANUAL_SLOT_NAMES[d.slot] ?? d.slot)}</td>
-      <td>${d.activate === 'active' ? '主动生效' : '被动生效'}</td>
-      <td class="traits">${esc([mods, d.summary].filter(Boolean).join(' · '))}${note ? `（${esc(note)}）` : ''}</td>
+      <td class="nowrap">${esc(slot)}</td>
+      <td class="nowrap">${esc(active)}</td>
+      <td class="traits">${esc(desc)}</td>
     </tr>`;
   };
   const table = (title: string, list: ItemDef[]): string => (list.length === 0 ? '' : `
       <h4>${title}（${list.length} 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody>${list.map(row).join('')}</tbody>
       </table>`);
   return `${table('装备类', equip)}${table('丹药 / 藏书 / 法器', rest)}`;

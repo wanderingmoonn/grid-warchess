@@ -233,6 +233,11 @@
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -500,56 +505,56 @@
       
       <h4>丹药 / 藏书 / 法器（10 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody><tr data-item="omnipotent-potion">
       <td class="name">万能药瓶</td>
-      <td>收容物</td>
-      <td>主动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">可以反复使用：清除身上所有负面状态，并把生命回满。（需条件）</td>
     </tr><tr data-item="sharpest-baguette">
       <td class="name">世界上最锋利的法棍</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">装备上后，持有者的近战攻击（相邻格子，含同格）完全无视任何减伤——凡是会让伤害变小的修正都不生效。</td>
     </tr><tr data-item="sweet-air-candy">
       <td class="name">甜味空气糖</td>
-      <td>收容物</td>
-      <td>主动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">吃下后获得“生物力场”。（需条件 · 用后消失）</td>
     </tr><tr data-item="possession-mask">
       <td class="name">占据面具</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">落在地上时，吸引 2 格内的单位靠近并戴上面具：戴上面具的单位改属「占据面具」阵营、只听自己的单兵 AI（视野翻倍、追视野内血量最少的敌人），每回合开始被「腐烂」侵蚀（损失 10% 最大生命、无视护甲）。</td>
     </tr><tr data-item="toaster">
       <td class="name">烤面包机</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">带着一个半径 3 格的光环：每个单位的回合开始时，光环内的单位被贴 2 层「我是一个烤面包机」（层数 = 剩余回合数）；层数超过 10 时，这个单位改属「烤面包机」阵营，只会随机乱走、不攻击。</td>
     </tr><tr data-item="absolute-repulse-power-armor">
       <td class="name">绝对排斥动力装甲</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">无效化所有作用到穿戴者身上的影响。</td>
     </tr><tr data-item="personal-reality-anchor">
       <td class="name">单兵现实稳定锚</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">携带后获得一个半径 1 格的光环：光环内所有「异常影响」被无效化（初始现实稳定度 90，可提升）——普通攻击、普通状态等照常，比它更强的异常不受影响。</td>
     </tr><tr data-item="bouncy-ball">
       <td class="name">弹力球</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">落在地上会变成一个「弹力球」单位：每回合朝一个方向直线运动（速度就是它的移动力，基础 2 格，除高山 / 台地 / 单位 / 城市外所有地形每步消耗 1，斜向一步 2），撞到东西会镜面反射并让速度翻倍（每回合最多 3 次，越跑越快），撞击单位或城市造成速度²的物理伤害。相邻的任何单位都能把它拾取进背包；持有它的单位可以朝某个方向把它扔出去。</td>
     </tr><tr data-item="dossier">
       <td class="name">资料卷</td>
-      <td>收容物</td>
-      <td>被动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">持有者每 3 回合可以使用一次「翻阅」：随机把一只**未进场**的收容物召唤到场上（落点由那只收容物自己声明，做法同螺旋路的放出）。不占槽、不消耗。</td>
     </tr><tr data-item="death-heart">
       <td class="name">心脏</td>
-      <td>收容物</td>
-      <td>主动生效</td>
+      <td class="nowrap">收容物</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">从别人身上夺来的心脏。使用后直接销毁，没有其他效果。（用后消失）</td>
     </tr></tbody>
       </table>

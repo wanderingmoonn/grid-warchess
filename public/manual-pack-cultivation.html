@@ -233,6 +233,11 @@
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -1175,446 +1180,446 @@
       
       <h4 id="r-32">装备类（2 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody><tr data-item="spirit_sword">
       <td class="name">青霜飞剑</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+16(+30%) · 射+1 · 视+1 · 攻+16(+30%) · 射+1 · 视+1</td>
     </tr><tr data-item="jade_talisman">
       <td class="name">九霄护心玉</td>
-      <td>装备</td>
-      <td>被动生效</td>
+      <td class="nowrap">装备</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">攻+24% · 甲+7(+22%) · 血+48(+36%) · 视+2 · 攻+24% · 甲+7(+22%) · 血+48(+36%) · 视+2</td>
     </tr></tbody>
       </table>
       <h4 id="r-33">丹药 / 藏书 / 法器（85 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody><tr data-item="healing-pill">
       <td class="name">回春丹</td>
-      <td>丹药</td>
-      <td>主动生效</td>
+      <td class="nowrap">丹药</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">回复 12% 生命上限（至少 15 点）（需条件 · 用后消失 · 对手不可见）</td>
     </tr><tr data-item="spirit-pill">
       <td class="name">聚灵丹</td>
-      <td>丹药</td>
-      <td>主动生效</td>
+      <td class="nowrap">丹药</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">立刻回复 40 点灵力（需条件 · 用后消失 · 对手不可见）</td>
     </tr><tr data-item="ward-pill">
       <td class="name">护体丹</td>
-      <td>丹药</td>
-      <td>主动生效</td>
+      <td class="nowrap">丹药</td>
+      <td class="nowrap">主动生效</td>
       <td class="traits">护甲 +25%，持续 2 回合（需条件 · 用后消失 · 对手不可见）</td>
     </tr><tr data-item="book:palm-thunder">
       <td class="name">《掌心雷》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「掌心雷」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:spirit-breath">
       <td class="name">《吐纳术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「吐纳术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:gang-wind">
       <td class="name">《罡风》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「罡风」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:mie-shen-qiang">
       <td class="name">《灭神枪》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「灭神枪」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yuan-ci-shen-guang">
       <td class="name">《元磁神光》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「元磁神光」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wu-lei-zheng-fa">
       <td class="name">《五雷正法》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「五雷正法」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ru-lai-shen-zhang">
       <td class="name">《如来神掌》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「如来神掌」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:hou-tu-zhen-yue">
       <td class="name">《厚土镇岳》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「厚土镇岳」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:bai-li-du-zhang">
       <td class="name">《百里毒瘴》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「百里毒瘴」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yi-shan-tian-hai">
       <td class="name">《移山填海》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「移山填海」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhai-xing-na-yue">
       <td class="name">《摘星拿月》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「摘星拿月」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yan">
       <td class="name">《焱》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「焱」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yao">
       <td class="name">《垚》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「垚」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xin">
       <td class="name">《鑫》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「鑫」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:miao">
       <td class="name">《淼》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「淼」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:sen">
       <td class="name">《森》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「森」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:shi-fang-huo-hai">
       <td class="name">《十方火海》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「十方火海」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wan-ren-dao-shan">
       <td class="name">《万仞刀山》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「万仞刀山」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:shan-he-chi-ling">
       <td class="name">《山河敕令》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「山河敕令」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:chun-feng-hua-yu">
       <td class="name">《春风化雨》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「春风化雨」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ling-mu-shu">
       <td class="name">《灵目术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「灵目术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ti-shu">
       <td class="name">《体术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「体术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tian-mo-jie-ti">
       <td class="name">《天魔解体大法》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「天魔解体大法」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yu-feng-shu">
       <td class="name">《御风术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「御风术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xiao-wuxing-sheng">
       <td class="name">《小五行相生》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「小五行相生」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xiao-wuxing-ke">
       <td class="name">《小五行相克》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「小五行相克」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wuxing-sheng">
       <td class="name">《五行相生》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「五行相生」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wuxing-ke">
       <td class="name">《五行相克》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「五行相克」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:you-que-wuxing">
       <td class="name">《有缺五行》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「有缺五行」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wu-que-wuxing">
       <td class="name">《无缺五行》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「无缺五行」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wuxing-zhen-jie">
       <td class="name">《五行真解》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「五行真解」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tian-yu-bu-qu">
       <td class="name">《天予不取》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「天予不取」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:lian-hua">
       <td class="name">《炼化》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「炼化」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:su-yin-guo">
       <td class="name">《溯因果》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「溯因果」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:lian-ling">
       <td class="name">《炼灵》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「炼灵」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xing-wan-li">
       <td class="name">《行万里》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「行万里」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:qian-yin-shu">
       <td class="name">《牵引术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「牵引术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:fu-zhi-dao">
       <td class="name">《缚之道》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「缚之道」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ju-hun-suo-ming">
       <td class="name">《拘魂索命》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「拘魂索命」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:hu-ti-ling-guang">
       <td class="name">《护体灵光》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「护体灵光」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhu-jiao-guang-huan">
       <td class="name">《主角光环》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「主角光环」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ti-si-zhuan-sheng">
       <td class="name">《替死转生》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「替死转生」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wang-chuan-ni-liu">
       <td class="name">《忘川逆流》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「忘川逆流」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:sa-dou-cheng-bing">
       <td class="name">《撒豆成兵》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「撒豆成兵」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ti-jie-ling-shen">
       <td class="name">《替劫灵身》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「替劫灵身」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:hua-shen-fen-shen">
       <td class="name">《化身分神》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「化身分神」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhong-miao-zhi-men">
       <td class="name">《众妙之门》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「众妙之门」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:hun-deng">
       <td class="name">《魂灯》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「魂灯」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tai-zhong-zhi-mi">
       <td class="name">《胎中之谜》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「胎中之谜」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xin-mo-zhong-dao">
       <td class="name">《心魔种道》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「心魔种道」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xue-mai-qin-shi">
       <td class="name">《血脉侵蚀》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「血脉侵蚀」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:feng-du-gui-yu">
       <td class="name">《酆都鬼蜮》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「酆都鬼蜮」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:dao-hua-mo-ran">
       <td class="name">《道化魔染》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「道化魔染」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:dao-san-qian">
       <td class="name">《大道三千》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「大道三千」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yi-yuan-fu-shi">
       <td class="name">《一元复始》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「一元复始」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhu-xie-bi-yi">
       <td class="name">《诸邪辟易》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「诸邪辟易」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:wan-zu-zhi-jie">
       <td class="name">《万族之劫》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「万族之劫」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:po-sui-xu-kong">
       <td class="name">《破碎虚空》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「破碎虚空」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:qiong-ji">
       <td class="name">《穷极》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「穷极」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tian-xia-jie-bai">
       <td class="name">《天下皆白》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「天下皆白」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ping-deng-tu-teng">
       <td class="name">《平等图腾》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「平等图腾」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:jue-di-tian-tong">
       <td class="name">《绝地天通》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「绝地天通」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:fa-xiang-tian-di">
       <td class="name">《法相天地》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「法相天地」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhan-xian-fei-dao">
       <td class="name">《斩仙飞刀》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「斩仙飞刀」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ding-tou-qi-jian-shu">
       <td class="name">《钉头七箭书》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「钉头七箭书」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:hu-ming-luo-ma-shu">
       <td class="name">《呼名落马术》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「呼名落马术」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:zhang-guan-li-dai">
       <td class="name">《张冠李戴》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「张冠李戴」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yi-ke-jin-dan">
       <td class="name">《一颗金丹》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「一颗金丹」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:suo-di-cheng-cun">
       <td class="name">《缩地成寸》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「缩地成寸」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tian-wai-fei-xian">
       <td class="name">《天外飞仙》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「天外飞仙」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:cang-qiang-deng-jie">
       <td class="name">《苍蜣登阶》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「苍蜣登阶」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xu-kong-fang-zhu">
       <td class="name">《虚空放逐》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「虚空放逐」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:ming-tian-da-meng">
       <td class="name">《冥天大梦》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「冥天大梦」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:lan-ke-qi-ju">
       <td class="name">《烂柯棋局》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「烂柯棋局」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:tian-yan-si-jiu">
       <td class="name">《天衍四九》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「天衍四九」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:bu-zhou-shan-duan">
       <td class="name">《不周山断》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「不周山断」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:yi-qi-yu-jian">
       <td class="name">《以气御剑》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「以气御剑」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="book:xu-wu-sheng-dao">
       <td class="name">《虚无生道》</td>
-      <td>藏书</td>
-      <td>被动生效</td>
+      <td class="nowrap">藏书</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">藏书记载法术「虚无生道」：带在身上即可学会；放在藏经阁里供修士研读。</td>
     </tr><tr data-item="artifact-wood">
       <td class="name">青木剑</td>
-      <td>识海</td>
-      <td>被动生效</td>
+      <td class="nowrap">识海</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">飞剑：跑得快、打得远，血薄甲薄。收进识海可随身携带。</td>
     </tr><tr data-item="artifact-stone">
       <td class="name">玄石印</td>
-      <td>识海</td>
-      <td>被动生效</td>
+      <td class="nowrap">识海</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">印：站得住、打得近，一下能扫到旁边的人。收进识海可随身携带。</td>
     </tr><tr data-item="artifact-water">
       <td class="name">寒水镜</td>
-      <td>识海</td>
-      <td>被动生效</td>
+      <td class="nowrap">识海</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">镜：远程控制，冻慢一片。收进识海可随身携带。</td>
     </tr><tr data-item="artifact-fire">
       <td class="name">赤炎珠</td>
-      <td>识海</td>
-      <td>被动生效</td>
+      <td class="nowrap">识海</td>
+      <td class="nowrap">被动生效</td>
       <td class="traits">珠：远程溅射 + 熔甲。收进识海可随身携带。</td>
     </tr></tbody>
       </table>

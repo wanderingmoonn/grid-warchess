@@ -169,6 +169,43 @@ export function subRuleManualLocked(
 }
 
 /**
+ * 规则书「物品表」里的一行（一个物品 id）现在是不是**锁着**的（2026-12-31 用户：
+ * 「物品表……也没有'锁住'」）。
+ *
+ * 判据 = 这个物品所属的扩展（`owner`）的 `manualNotes` 里有**提到这个物品名**的小节
+ * （`## 现实稳定锚` 也管「单兵现实稳定锚」这种子物品），而且这一节的解锁标记没通关
+ * → 这一行整行涂黑（名字/槽位/生效/说明全黑）。
+ * 没被任何带标记小节提到、或提到的是永远显示的小节（核心 34 件装备、死心等）→ 不锁。
+ * `cleared` 是已通关的关卡 id 集合（空集 = 一关没通；含 `'*'` 视为全开）。
+ */
+export function itemManualGate(
+  item: { id: string; name: string; owner?: string },
+  cleared: ReadonlySet<string>,
+): ManualGate | undefined {
+  const owner = EXPANSIONS.find((e) => e.id === item.owner);
+  /* 一条 manualNotes 行 → 它属于哪一节（`## 标题` 开新节，其余行跟着最近的小节标题） */
+  const notes = owner?.manualNotes ?? [];
+  let sectionGate: ManualGate | undefined;
+  const hit: ManualGate[] = [];
+  for (const raw of notes) {
+    const { text, gate } = takeUnlockMark(raw);
+    const t = text.trim();
+    if (/^##\s+/.test(t)) {
+      sectionGate = gate;
+      const title = t.replace(/^##\s+/, '');
+      if (gate !== undefined && (item.name === title || item.name.includes(title) || title.includes(item.name))) {
+        hit.push(gate);
+      }
+    } else if (sectionGate !== undefined && t.includes(item.name)) {
+      hit.push(sectionGate);
+    }
+  }
+  if (hit.length === 0) return undefined;
+  if (cleared.has('*')) return undefined;
+  return hit.some((g) => manualGateOpen(g, cleared)) ? undefined : hit[0];
+}
+
+/**
  * 一个机制词条（词条键 = `ab-<能力 id>` 或通用词条键）现在是不是**锁着**的
  * （2026-12-30 用户：「统一做成规则书和游戏 UI 同时显示或者不显示」）。
  *
