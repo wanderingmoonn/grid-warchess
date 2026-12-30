@@ -1,7 +1,7 @@
 /** 5-2b　守住中央城六轮。开局的坦克是现役车，禁造只限新车。两棚失守只影响困难。 */
 import type { LevelDef } from '../core/level.ts';
 import { RELIEF_OBJECTIVE } from '../core/level-objective.ts';
-import { arrival, at, built, place } from './main-ch5-common.ts';
+import { arrival, at, built, guard, place } from './main-ch5-common.ts';
 
 export const mainCh5Relief: LevelDef = {
   id: 'level:main-ch5-watch',
@@ -107,7 +107,7 @@ export const mainCh5Relief: LevelDef = {
     },
     arrival('south', 3, '南路扬尘，装甲车正向北冲。', [
       place('armoredcar', 'I21', 'siege-chaser'), place('armoredcar', 'K20', 'chaser'),
-      place('mg', 'H20', 'chaser'), place('mortar', 'J21', 'siege-chaser'),
+      guard('mg', 'H20', 3, { patrolTo: 'J17' }), place('mortar', 'J21', 'siege-chaser'),
     ]),
     arrival('both', 5, '最后两轮，南北的汽笛同时响了。', [
       place('tank', 'D1', 'siege-chaser'), place('rifleman', 'F3', 'chaser'),

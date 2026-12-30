@@ -2,7 +2,7 @@
 import { eraDef } from '../core/config.ts';
 import type { LevelDef } from '../core/level.ts';
 import { WORKS_OBJECTIVE } from '../core/level-objective.ts';
-import { at, built, place } from './main-ch5-common.ts';
+import { at, built, guard, place } from './main-ch5-common.ts';
 
 const startEra = 5;
 
@@ -55,9 +55,12 @@ export const mainCh5Works: LevelDef = {
     ],
     B: [
       built('switch_room', 'Q4'), built('switch_room', 'Q13'),
-      place('mg', 'O4', 'sentry'), place('rifleman', 'O13', 'sentry'),
-      place('tank', 'Q8', 'chaser'), place('mg', 'S9', 'sentry'),
-      place('artillery', 'V8', 'sentry'), place('halberdier', 'S5', 'chaser'),
+      guard('mg', 'O4', 2, { patrolTo: 'M4', post: 'Q4', counterTo: 'L4' }),
+      guard('rifleman', 'O13', 2, { patrolTo: 'M13', post: 'Q13', counterTo: 'L13' }),
+      place('tank', 'Q8', 'siege-chaser'),
+      guard('mg', 'S9', 2, { patrolTo: 'P8', post: 'Q13', counterTo: 'N8' }),
+      guard('artillery', 'V8', 2, { patrolTo: 'S8' }),
+      guard('halberdier', 'S5', 3, { patrolTo: 'Q5', post: 'Q4', counterTo: 'N4' }),
     ],
   },
   goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'all', label: '东城' }],

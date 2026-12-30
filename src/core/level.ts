@@ -124,6 +124,13 @@ export interface DeployUnit {
    * 校验会拦这种写法。
    */
   aiAutonomy?: number;
+  /** 警戒半径以开局格为锚。可选巡逻终点、受援的固定据点及其失守后的反扑点。 */
+  aiGuard?: {
+    radius: number;
+    patrolTo?: Pick<MapPoint, 'x' | 'y'>;
+    post?: Pick<MapPoint, 'x' | 'y'>;
+    counterTo?: Pick<MapPoint, 'x' | 'y'>;
+  };
   /**
    * 这个兵开局就带着的物品：一串物品 id（`ItemDef.id`），
    * 例如 `['sword', 'leather']`——落到单位时写进 `Unit.items`（`slot` 取物品定义的 slot、
@@ -3379,6 +3386,28 @@ function normUnits(
     } else if (u.aiAutonomy !== undefined) {
       errors.push(`${label}里的「${type}」(@${x},${y}) 只写了 aiAutonomy 没写 aiProfile：这个覆盖没有意义`);
       continue;
+    }
+    if (u.aiGuard !== undefined) {
+      const plan = u.aiGuard;
+      const invalid = () => errors.push(`${label}里的「${type}」(@${x},${y}) 警戒指令无效，请检查行为、半径和据点坐标`);
+      if (!plan || !Number.isInteger(plan.radius) || plan.radius < 0 ||
+          (unit.aiProfile !== 'core:sentry' && unit.aiProfile !== 'core:patrol') ||
+          (plan.patrolTo !== undefined && unit.aiProfile !== 'core:patrol') ||
+          (plan.counterTo !== undefined && !plan.post)) {
+        invalid();
+        continue;
+      }
+      unit.aiGuard = { radius: plan.radius };
+      for (const field of ['patrolTo', 'post', 'counterTo'] as const) {
+        const pt = plan[field];
+        if (pt === undefined) continue;
+        if (!pt || !Number.isInteger(pt.x) || !Number.isInteger(pt.y) ||
+            pt.x < 0 || pt.y < 0 || pt.x >= map.w || pt.y >= map.h) {
+          invalid();
+          break;
+        }
+        unit.aiGuard[field] = { x: pt.x, y: pt.y };
+      }
     }
     units.push(unit);
   }

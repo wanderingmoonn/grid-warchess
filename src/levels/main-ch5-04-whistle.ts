@@ -1,7 +1,7 @@
 /** 5-4　中轴击毁督战车和两翼拆塔分别成组。救人线记录第一座塔和最后一座塔倒下的回合。 */
 import type { LevelDef } from '../core/level.ts';
 import { WHISTLE_OBJECTIVE } from '../core/level-objective.ts';
-import { at, built, place } from './main-ch5-common.ts';
+import { at, built, guard, place } from './main-ch5-common.ts';
 
 export const mainCh5Whistle: LevelDef = {
   id: 'level:main-ch5-ring',
@@ -72,7 +72,8 @@ export const mainCh5Whistle: LevelDef = {
       place('ambulance', 'E7'), place('ambulance', 'R7'),
       place('marshal', 'K6'), place('armoredcar', 'L8', 'siege-chaser'), place('mg', 'L7', 'chaser'),
       place('hmg', 'E10', 'sentry'), place('hmg', 'R10', 'sentry'),
-      place('rifleman', 'G5', 'sentry'), place('rifleman', 'P5', 'sentry'),
+      guard('rifleman', 'G5', 2, { patrolTo: 'F9', post: 'E6', counterTo: 'E11' }),
+      guard('rifleman', 'P5', 2, { patrolTo: 'R9', post: 'R6', counterTo: 'R11' }),
     ],
   },
   onlyGoals: true,

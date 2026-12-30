@@ -1,7 +1,7 @@
 /** 5-1　两辆架线车离各自的火箭炮恰好七格。困难保留西侧南北转场的走廊。 */
 import type { LevelDef } from '../core/level.ts';
 import { SEVENTH_OBJECTIVE } from '../core/level-objective.ts';
-import { deadline, place } from './main-ch5-common.ts';
+import { deadline, guard, place } from './main-ch5-common.ts';
 
 export const mainCh5Seventh: LevelDef = {
   id: 'level:main-ch5-valley',
@@ -48,9 +48,10 @@ export const mainCh5Seventh: LevelDef = {
     ],
     B: [
       place('line_truck', 'N4'), place('line_truck', 'N10'),
-      place('mg', 'L3', 'sentry'), place('rifleman', 'L11', 'sentry'),
+      place('mg', 'L3', 'sentry'),
+      guard('rifleman', 'L11', 2, { patrolTo: 'K10', post: 'N10', counterTo: 'J10' }),
       place('halberdier', 'K5', 'chaser'), place('halberdier', 'K9', 'chaser'),
-      place('armoredcar', 'R11', 'chaser'),
+      guard('armoredcar', 'R11', 3, { patrolTo: 'N11', post: 'N10', counterTo: 'J10' }),
     ],
   },
   goals: [{ kind: 'killTarget', seat: 'A', unitType: 'line_truck', label: '架线车' }],

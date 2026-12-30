@@ -51,7 +51,7 @@ export function makeDeployedUnit(
   def: UnitTypeDef,
   deployment: Omit<DeployUnit, 'type'> & Pick<Unit, 'custom'>,
 ): Unit {
-  const { x, y, aiProfile, aiAutonomy } = deployment;
+  const { x, y, aiProfile, aiAutonomy, aiGuard } = deployment;
   const unit: Unit = {
     id: `u${ids.nextUnitSeq++}`,
     type: def.id,
@@ -63,9 +63,13 @@ export function makeDeployedUnit(
     moved: false,
     acted: false,
     ...(deployment.built ? { buildLeft: 0, buildDone: 0, buildNeed: 0 } : {}),
-    ...(aiProfile
-      ? { custom: { ...deployment.custom, unitAiProfile: aiProfile, unitAiAutonomy: aiAutonomy } }
-      : {}),
+    ...(aiProfile ? { custom: {
+      ...deployment.custom, unitAiProfile: aiProfile, unitAiAutonomy: aiAutonomy,
+      ...(aiGuard ? { aiHome: { x, y }, aiLeash: aiGuard.radius } : {}),
+      ...(aiGuard?.patrolTo ? { aiPatrolTo: aiGuard.patrolTo } : {}),
+      ...(aiGuard?.post ? { aiPost: aiGuard.post } : {}),
+      ...(aiGuard?.counterTo ? { aiCounterTo: aiGuard.counterTo } : {}),
+    } } : {}),
   };
   const list = deployment.items;
   if (list && list.length > 0) {

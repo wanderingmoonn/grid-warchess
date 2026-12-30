@@ -1,7 +1,7 @@
 /** 5-2a　接线房内必须同时留人。两类乘员各有替补，保护目标在货舱中也算存活。 */
 import type { LevelDef } from '../core/level.ts';
 import { FERRY_OBJECTIVE } from '../core/level-objective.ts';
-import { built, deadline, place } from './main-ch5-common.ts';
+import { built, deadline, guard, place } from './main-ch5-common.ts';
 
 const southBridge = { x0: 8, y0: 11, x1: 11, y1: 11 };
 
@@ -54,9 +54,11 @@ export const mainCh5Ferry: LevelDef = {
       place('tank', 'F12'), place('artillery', 'F7'), place('armoredcar', 'G12'),
     ],
     B: [
-      built('pilot_light', 'N8'), place('mg', 'L6', 'sentry'), place('musketeer', 'M7', 'sentry'),
-      place('halberdier', 'N12', 'chaser'), place('rifleman', 'P11', 'sentry'),
-      place('gunboat', 'N16', 'kiter'),
+      built('pilot_light', 'N8'), place('mg', 'L6', 'sentry'),
+      guard('musketeer', 'M7', 2, { patrolTo: 'L7', post: 'N8', counterTo: 'J7' }),
+      guard('halberdier', 'N12', 3, { patrolTo: 'L12' }),
+      guard('rifleman', 'P11', 2, { patrolTo: 'M10', post: 'N8', counterTo: 'K8' }),
+      guard('gunboat', 'N16', 3, { patrolTo: 'K13' }),
     ],
   },
   onlyGoals: true,
