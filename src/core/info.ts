@@ -191,7 +191,7 @@ export function describeUnit(
    */
   // 2026-12-30 能力化：「英雄」改由能力 summary 出（悬停能力词条可见），解锁金由 valueLabel 现算。
   if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
-  if (def.decays) lines.push(`每回合自损 ${def.decays} 点生命。`);
+  // 2026-12-30 能力化（奇想 6f）：「自损」改由能力 decays 的 summary 出；这里不再手写。
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。

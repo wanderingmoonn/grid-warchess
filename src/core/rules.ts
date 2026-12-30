@@ -615,7 +615,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -11644,7 +11644,8 @@ function tickStatuses(s: GameState, p: PlayerId): void {
 function decayUnits(s: GameState, p: PlayerId): void {
   const applyDecay = (u: Unit): void => {
     if (u.owner !== p || u.hp <= 0) return;
-    const d = utype(s, u.type).decays ?? 0;
+    const ud = utype(s, u.type);
+    const d = hasFlag(ud, 'decays') ? (ud.decays ?? 0) : 0;
     if (d <= 0) return;
     // 自损也是"扣血"，但它不是受伤（没人打它）：走 attrition，不转移、不触发钩子
     hurtUnit(s, u, d, { attrition: true });

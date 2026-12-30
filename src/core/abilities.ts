@@ -483,6 +483,22 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { obstacle: true },
   },
+  /*
+   * 自损（2026-12-30 兵种机制能力化 · 奇想 6f）：
+   * 以前是兵种表上的 `decays: 5` 字段（只有土墙 1 个兵用）。
+   * 每回合损血改由这条能力表达；`def.decays` 数值仍是能力参数。
+   */
+  {
+    id: 'decays',
+    name: '自损',
+    summary: '每回合自己损失生命。',
+    group: 'defense',
+    valueLabel: (def) => {
+      const n = def.decays ?? 0;
+      return n > 0 ? `每回合 ${n} 点` : null;
+    },
+    hooks: { decays: true },
+  },
 ];
 
 /** 这个兵种有没有某个能力 */

@@ -1494,6 +1494,8 @@ export interface AbilityHooks {
   fuse?: boolean;
   /** 阻挡（2026-12-30 能力化 · 奇想 6e）：有这条能力的单位是墙——自己人也过不去（以前 `obstacle: true`）。 */
   obstacle?: boolean;
+  /** 自损（2026-12-30 能力化 · 奇想 6f）：有这条能力的单位每回合损失生命（数值在 `def.decays`）。 */
+  decays?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），
