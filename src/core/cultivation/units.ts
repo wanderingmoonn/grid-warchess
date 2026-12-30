@@ -190,7 +190,8 @@ export const SERVANT: UnitTypeDef = {
   range: 1,
   vision: 2,
   builds: [UNIT_IDS.SPIRIT_FIELD, UNIT_IDS.SPIRIT_TOWER, UNIT_IDS.FORGE_1],
-  buildPower: 10,
+  abilities: ['builder'],
+  builderPower: { power: 10, sitesPerTurn: 1, radius: 2 },
 };
 export const DEACON: UnitTypeDef = {
   id: UNIT_IDS.DEACON,
@@ -216,7 +217,8 @@ export const DEACON: UnitTypeDef = {
     UNIT_IDS.SILENT_PAVILION,
     UNIT_IDS.ALCHEMY_FURNACE,
   ],
-  buildPower: 18,
+  abilities: ['builder'],
+  builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
 };
 
 /**
@@ -253,7 +255,8 @@ export const STEWARD: UnitTypeDef = {
     UNIT_IDS.SILENT_PAVILION,
     UNIT_IDS.ALCHEMY_FURNACE,
   ],
-  buildPower: 24,
+  abilities: ['builder'],
+  builderPower: { power: 24, sitesPerTurn: 1, radius: 2 },
 };
 
 /** 灵矿每相邻一座高山，额外产出多少灵石（钩子在 hooks.ts，规则书要引用） */
@@ -754,7 +757,8 @@ export const FORMATION_MASTER: UnitTypeDef = {
   range: 1,
   vision: 2,
   builds: [UNIT_IDS.KILL_FORMATION],
-  buildPower: 10,
+  abilities: ['builder'],
+  builderPower: { power: 10, sitesPerTurn: 1, radius: 2 },
 };
 
 export const FORMATION_MASTER_2: UnitTypeDef = {
@@ -773,7 +777,8 @@ export const FORMATION_MASTER_2: UnitTypeDef = {
   vision: 3,
   // 大阵师：杀伐 / 封印 / 守御。守御阵是他这一代才有的东西（阵要有人守才立得住）
   builds: [UNIT_IDS.KILL_FORMATION, UNIT_IDS.SEAL_FORMATION, UNIT_IDS.GUARD_FORMATION],
-  buildPower: 14,
+  abilities: ['builder'],
+  builderPower: { power: 14, sitesPerTurn: 1, radius: 2 },
 };
 
 export const FORMATION_MASTER_3: UnitTypeDef = {
@@ -796,7 +801,8 @@ export const FORMATION_MASTER_3: UnitTypeDef = {
     UNIT_IDS.GUARD_FORMATION,
     UNIT_IDS.TELEPORT_FORMATION,
   ],
-  buildPower: 18,
+  abilities: ['builder'],
+  builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
 };
 
 export const KILL_FORMATION: UnitTypeDef = {

@@ -373,6 +373,20 @@ export const CORE_ABILITIES: AbilityDef[] = [
     group: 'support',
     hooks: { terrainIncome: true },
   },
+  /**
+   * 建造：有这条能力的单位是建造单位（2026-12-30 建筑系统重构——借光环机制）。
+   *
+   * 三个数字挂在 `hooks.buildPower` 上：每回合每座 +N 点、每回合能新建几座、光环半径。
+   * 会盖哪些仍由兵种表的 `builds` 白名单决定。
+   */
+  {
+    id: 'builder',
+    name: '建造',
+    summary: '能建造建筑；自己回合末给建造光环范围内的工地加进度。',
+    group: 'support',
+    /* 数字是占位（每个工人在兵种表里各自覆写）：`hooks.buildPower = { power, sitesPerTurn, radius }` */
+    hooks: { buildPower: { power: 8, sitesPerTurn: 1, radius: 2 } },
+  },
   /** 军营 / 选址要求：数值与清单仍留在 `def.produce` / `def.adjacent` / `def.buildOn`（能力参数）。 */
   {
     id: 'camp',

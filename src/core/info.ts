@@ -7,8 +7,8 @@
 
 // 能力表是"核心 + 各扩展贡献"合并出来的，所以从这里查，而不是某个文件里的一张表。
 import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } from './campaign-economy.ts';
-import { CONFIG, UNIT_TYPES, buildCostOf, buildPowerOf, eraDef } from './config.ts';
-import { hasFlag } from './ability-registry.ts';
+import { CONFIG, UNIT_TYPES, buildCostOf, eraDef } from './config.ts';
+import { hasFlag, buildPowerSpecOf } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
 import { adjacentRequirementText, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
@@ -215,8 +215,14 @@ export function describeUnit(
     lines.push(`建造点数 ${cost}`);
   }
   if ((def.builds ?? []).length > 0) {
+    const bp = buildPowerSpecOf(def);
+    const power = bp?.power ?? 8;
+    const radius = bp?.radius ?? 2;
+    const sites = bp?.sitesPerTurn ?? 1;
     lines.push(
-      `施工能力 ${buildPowerOf(def)}：每回合投入工地的建造点数。`,
+      `施工能力 ${power}：自己回合末，${radius < 0 ? '全图' : `${radius} 格内`}每座工地 +${power} 点建造点数` +
+        (sites < 0 ? '；不占回合、可连续立工地' : sites > 1 ? `；每回合能新建 ${sites} 座工地` : '') +
+        '。',
     );
   }
   if ((def.footprint ?? 1) > 1) {

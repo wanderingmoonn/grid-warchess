@@ -31,7 +31,6 @@ import {
   UNIT_TYPES,
   ORDER_UPGRADE,
   buildCostOf,
-  buildPowerOf,
   eraDef,
 } from '../core/config.ts';
 import { canPay, costLabel, resOf, resourceById, resourceName, resourceShort } from '../core/resources.ts';
@@ -75,7 +74,7 @@ import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type Un
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
 import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf, isItemDrop } from '../core/item-actions.ts';
-import { abilityById, applyBaseStatModifiers, hasFlag, hatchSpecOf } from '../core/ability-registry.ts';
+import { abilityById, applyBaseStatModifiers, hasFlag, hatchSpecOf, buildPowerSpecOf } from '../core/ability-registry.ts';
 import { hidesTerrainInFog } from '../core/blackout.ts';
 import { canUseType, eraWindowOk, upgradeUnlocks } from '../core/draft.ts';
 import { PACK_ALL, packLabel, packOk, packRow, ERA_ALL, eraChipRow, eraLabel, eraOk } from './packs.ts';
@@ -90,6 +89,7 @@ import {
 } from '../core/info.ts';
 import {
   airLayer,
+  buildAuraRateOn,
   underwaterLayer,
   attacksLeftOf,
   attacksPerTurn,
@@ -722,26 +722,22 @@ function panelFold(key: string, title: string, body: string, forceOpen = false, 
  * 两种都该读作「0 金」（2026-11-21，用户报的是关卡模式那张截图）。
  */
 /**
- * 工地那一行状态文字（2026-12-05）。
+ * 工地那一行状态文字（2026-12-05；2026-12-30 改光环口径）。
  *
- * 原来只写「施工中 · 无法行动」——**玩家看不出还差多少**。
- * 第三课整节都在讲"要 2 回合"，界面上却不给进度，等于讲了不给看。
- *
- * 三个数从单位上直接读（`rules.ts` 的 `advanceConstruction` 就是往这三个上写）：
- *   · `buildDone` 已经投入的点数
- *   · `buildNeed` 总共要多少
- *   · `buildRate` 每个自己回合自动到账多少
- *
- * 用点数而不是回合数：`buildRate` 取决于建它的工兵（老兵带新兵会更快），
- * 换算成"还剩几回合"会在换工兵之后骗人。点数加一句"每回合 +N"就够读了。
+ * 三个数：
+ *   · `buildDone` 已经投入的点数；`buildNeed` 总共要多少（工地自己身上）；
+ *   · 每回合到账 = **此刻罩着这座工地的建造光环之和**（`buildAuraRateOn` 现算，
+ *     不在工地上存了——2026-12-30 建筑系统重构，删了 `buildRate`）。
+ * 没光环罩着 → 0（工地停摆，进度不涨）。
  */
-function constructionLine(u: Unit): string {
+function constructionLine(s: GameState, u: Unit): string {
   const done = u.buildDone ?? 0;
   const need = u.buildNeed ?? 0;
   if (need <= 0) return '施工中 · 无法行动';
-  const rate = Math.max(1, u.buildRate ?? 1);
+  const rate = buildAuraRateOn(s, u);
   const left = Math.max(0, need - done);
-  // 还差几回合：向上取整。这是给玩家看的估算，真正的账在每个回合开始时结
+  if (rate <= 0) return `施工中 ${done}/${need} · 没有工人光环覆盖，暂时停摆`;
+  // 还差几回合：向上取整。这是给玩家看的估算，真正的账在每个回合末结
   const turns = Math.ceil(left / rate);
   return `施工中 ${done}/${need} · 每回合 +${rate}，还要 ${turns} 回合`;
 }
@@ -1977,12 +1973,15 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                        : '工事') + (siteNeed ? ` · ${siteNeed}` : '');
              const mods: string[] = [];
              const need = buildCostOf(b);
-             const power = buildPowerOf(def);
+             const bp = buildPowerSpecOf(def);
+             const power = bp?.power ?? 8;
              mods.push(
                need <= power
                  ? `建造 ${need} 点 · 当回合完工`
                  : `建造 ${need} 点 · 施工 ${Math.ceil(need / power)} 回合`,
              );
+             if (bp && bp.sitesPerTurn < 0) mods.push('不占回合');
+             else if (bp && bp.sitesPerTurn > 1) mods.push(`每回合可立 ${bp.sitesPerTurn} 座`);
              if ((b.footprint ?? 1) > 1) mods.push(`占 ${b.footprint}×${b.footprint}`);
              if (b.garrison) mods.push('可驻军');
              const tagLine = (mods.length > 0 ? `${tag} · ${mods.join(' · ')}` : tag)
@@ -2005,7 +2004,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   } else if (mine) {
     if (s.winner) status.push('对局已结束');
     else if (!myTurn) status.push('等待本方回合');
-    else if (underConstruction(selectedUnit)) status.push(constructionLine(selectedUnit));
+    else if (underConstruction(selectedUnit)) status.push(constructionLine(s, selectedUnit));
     else {
       status.push(readyToMove ? '可移动' : selectedUnit.moved ? '移动已用' : '不可移动');
       if (readyToAttack) {

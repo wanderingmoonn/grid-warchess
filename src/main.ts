@@ -13152,7 +13152,7 @@ if (typeof __APP_CHANNEL__ === 'string' && __APP_CHANNEL__ === 'beta') {
         if (!underConstruction(u)) return '该单位当前不在建造中';
         delete u.buildDone;
         delete u.buildNeed;
-        delete u.buildRate;
+        delete (u as unknown as { buildRate?: number }).buildRate;
         delete u.buildLeft;
         u.hp = maxHpOf(state, u);
         commitBetaMutation();

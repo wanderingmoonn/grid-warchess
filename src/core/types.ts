@@ -948,13 +948,14 @@ export interface UnitTypeDef {
    */
   buildCost?: number;
   /**
-   * 建造能力：这个单位每回合能往工地上投多少建造点数。
+   * 建造能力的三个数（2026-12-30 建筑系统重构）：
+   *   · `power`        每回合给自己建造光环半径内的每座工地加多少点；
+   *   · `sitesPerTurn` 每回合最多能新建几座工地（`-1` = 不占回合、可连立，原 `buildsFree`）；
+   *   · `radius`       建造光环半径（格，`-1` = 全图）。
    *
-   * 只对带 `builds` 的单位有意义，缺省 8。同一座塔：
-   *   建造 16 点 → 奴隶（8）两回合、劳工（18）一回合。
-   * 所以"换个更强的工兵"在棋盘上是有回报的，而不是只换个图标。
+   * 和 `builds` 配套：带 `builder` 能力的单位才有意义；不写 = 默认 `{ power: 8, sitesPerTurn: 1, radius: 2 }`。
    */
-  buildPower?: number;
+  builderPower?: { power: number; sitesPerTurn: number; radius: number };
   /* ── 「装甲时代」的素体字段（全可选，见 core/armor.ts） ─────────────── */
   /** 这是一台装甲素体（模块只能装在它身上） */
   armorFrame?: boolean;
@@ -1003,16 +1004,8 @@ export interface UnitTypeDef {
    * 而"整站"这件事和站有多大无关（站可以扩到 9×9，也可以只有 5×5）。
    */
   buildRange?: number;
-  /**
-   * 建造**不占回合**：造完还能接着造、接着走。
-   *
-   * 2026-12-02 为空间站核心舱加的。它是"不动的工人"——`move: 0`，
-   * 本来就无处可去，用一回合换一座舱段等于把整个站的建造速度砍一半；
-   * 而扩建甲板那个技能本来就能一回合连铺好几格，两者手感必须一致。
-   *
-   * 普通工程队不要写它：一回合修三座塔会把"工兵是稀缺资源"这件事抹掉。
-   */
-  buildsFree?: boolean;
+  /* `buildsFree` 字段已删（2026-12-30）：融合成能力 `builder` 的 `sitesPerTurn: -1`
+   * （= 不占回合、可连立；原空间站核心舱）。 */
   /**
    * 载具：这个兵种自己就是一个容器（渡船、运输舰、运输机、航母、两栖舰……）。
    *
@@ -1354,19 +1347,13 @@ export interface Unit extends BoardPiece {
   buildDone?: number;
   /** 工地目标：这个工地总共要多少点（动工那一刻从兵种表抄下来的） */
   buildNeed?: number;
-  /**
-   * 这个工地每回合自动到账的建造点数（= 参与施工的工兵能力之和）。
-   *
-   * 记在工地上而不是"每次去扫附近有没有工兵"：工兵建完就走是常态
-   * （他还要去下一个工地），把进度绑在人的站位上，会让"走开"变成一种隐形惩罚，
-   * 而玩家看不到任何提示。两个工兵一起修，就是两次 BUILD 叠在同一个工地上，
-   * rate 相加、立刻各投一次——这是"协作"最直白的表达。
-   */
-  buildRate?: number;
+  /* `buildRate` 字段已删（2026-12-30 建筑系统重构·光环方案）：每回合到账不再存工地，
+   * 改成**回合末**由工人的建造光环现算（`builder` 能力 → `hooks.buildPower` / `def.builderPower`；
+   * `rules.buildAuraRateOn`）。老档里还带 `buildRate` 数字的走 `advanceConstruction` 旧法兜底。 */
   /**
    * 旧版的"还差几个回合"。
    *
-   * 新存档不再写它（改用 buildDone/buildNeed/buildRate），但旧存档里还有，
+   * 新存档不再写它（改用 buildDone/buildNeed），但旧存档里还有，
    * 读到就按 1 点/回合继续推进，不至于让一局打到一半的存档卡在工地上。
    */
   buildLeft?: number;

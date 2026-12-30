@@ -62,7 +62,6 @@ import {
   UNIT_TYPES,
   WATER_TERRAINS,
   buildCostOf,
-  buildPowerOf,
   eraDef,
   nextUpgradeCost,
 } from '../src/core/config.ts';
@@ -312,7 +311,8 @@ import {
   rechargeQuote,
 } from '../src/core/armor.ts';
 import { ARMOR_FUSION_BLAST, ARMOR_LANCE_DAMAGE, ARMOR_MINE_DAMAGE } from '../src/core/armor-expansion.ts';
-import { ammoLeftOf, cloneState, setAmmoLeft } from '../src/core/rules.ts';
+import { ammoLeftOf, cloneState, setAmmoLeft, buildAuraRateOn } from '../src/core/rules.ts';
+import { buildPowerValueOf } from '../src/core/ability-registry.ts';
 import { enterMemoScope, exitMemoScope } from '../src/core/memo.ts';
 import {
   grantTempAbility,
@@ -8166,7 +8166,7 @@ test('旧档倒计时和点数制完工各自在本图铺桥，拆桥只恢复�
   moonBridge.board = 'moon';
   moonBridge.buildDone = 0;
   moonBridge.buildNeed = 1;
-  moonBridge.buildRate = 1;
+  (moonBridge as unknown as { buildRate?: number }).buildRate = 1;
   const earthOld = idx(s, 5, 6);
   const earthTwin = idx(s, 8, 6);
   s.tiles[earthOld].terrain = 'water';
@@ -11236,6 +11236,7 @@ test('桥能沿着已经铺好的桥面往河心接，但不能斜着接', () =>
     const u = s.units.find((k) => k.type === 'laborer');
     assert.ok(u);
     u.acted = false; // 每个动作之间手工清标记，这段测的是距离判定不是行动经济
+    delete (u.custom ?? {})['build:newSites']; // 配额也清掉（测的是距离，不是每回合能立几座）
     const r = applyAction(s, { type: 'BUILD', unitId: u.id, unitType: 'bridge', x, y });
     if (r.ok) {
       const n = r.state;
@@ -14215,7 +14216,7 @@ test('建材建筑按代分工兵：劳工只有砖窑，建筑队三样全会',
 test('箭塔：两回合施工，工地开不了火', () => {
   const s = fresh({ expansionIds: ['city-works'], godMode: true });
   const tower = s.unitTypes.tower!;
-  const laborerPower = buildPowerOf(s.unitTypes.laborer!);
+  const laborerPower = buildPowerValueOf(s.unitTypes.laborer!);
   assert.ok(
     buildCostOf(tower) > laborerPower,
     `塔一回合修不完：${buildCostOf(tower)} 点 vs 奴隶 ${laborerPower} 点`,
@@ -14393,7 +14394,7 @@ test('建造点数：建筑难度从造价派生，工兵能力逐代递增', ()
   // 工兵：越晚的时代投得越快，而且每一代都要有提升——
   // 没提升的话"换工兵"就只是换个外观，建造点数这套东西也就白搭了
   const chain = ['laborer', 'miller', 'engineer', 'foreman', 'crew'];
-  const powers = chain.map((id) => buildPowerOf(s.unitTypes[id]!));
+  const powers = chain.map((id) => buildPowerValueOf(s.unitTypes[id]!));
   for (let i = 1; i < powers.length; i++) {
     assert.ok(powers[i]! > powers[i - 1]!, `${chain[i]} 该比 ${chain[i - 1]} 投得快：${powers.join('/')}`);
   }
@@ -14411,8 +14412,8 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
 
   const s = mk();
   const need = buildCostOf(s.unitTypes.granary!);
-  const weak = buildPowerOf(s.unitTypes.laborer!);
-  const strong = buildPowerOf(s.unitTypes.crew!);
+  const weak = buildPowerValueOf(s.unitTypes.laborer!);
+  const strong = buildPowerValueOf(s.unitTypes.crew!);
   assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 粮仓(${need}) ≤ ${strong}`);
 
   // 弱工兵：这一下只够落一块工地
@@ -14433,26 +14434,27 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的粮仓，应该当回合完工`);
 });
 
-test('建造点数：两个工兵同回合能叠加，工期减半', () => {
+test('建造光环：两个工兵的光环罩同一座工地，每回合各加各的（合力）', () => {
   const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
   s.players.A.gold = 9999;
   s.players.A.res = { food: 9999, material: 9999 };
   for (const [x, y] of [[4, 5], [5, 5], [6, 5], [7, 5]]) s.tiles[y * s.w + x]!.terrain = 'plain';
 
   const first = place2(s, 'A', 'laborer', 5, 5);
-  const second = place2(s, 'A', 'laborer', 7, 5);
-  const power = buildPowerOf(s.unitTypes.laborer!);
+  const power = buildPowerValueOf(s.unitTypes.laborer!);
 
+  // 第一个工兵立一座工地（投 8 点，箭塔要 16 点 → 还在建）
   const r1 = applyAction(s, { type: 'BUILD', unitId: first.id, unitType: 'tower', x: 6, y: 5 });
   assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-  const rateAfterOne = r1.state.units.find((u) => u.type === 'tower')!.buildRate;
+  const site = r1.state.units.find((u) => u.type === 'tower')!;
+  assert.equal(site.buildDone, power, '动工投进去的点数');
+  assert.equal(buildAuraRateOn(r1.state, site), power, '一个工人在光环内 → 每回合 +power');
 
-  // 第二个工兵接着投同一块工地
-  const r2 = applyAction(r1.state, { type: 'BUILD', unitId: second.id, unitType: 'tower', x: 6, y: 5 });
-  assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-  const site = r2.state.units.find((u) => u.type === 'tower')!;
-  assert.equal(site.buildRate, rateAfterOne! + power, '两个人的能力要相加，之后每回合一起到账');
-  assert.equal(site.buildDone, power * 2, '同一回合投进去的点数也要累加');
+  // 第二个工兵走到同一光环范围（不是同格也能罩到）→ 工地每回合到账变成两份之和
+  const s2 = r1.state;
+  const second = place2(s2, 'A', 'laborer', 7, 5);
+  assert.ok(buildAuraRateOn(s2, site) > power, '第二个工兵的光环也罩着这座工地 → 到账变多');
+  void second;
 });
 
 test('2×2 兵营：四格全占、贴边打得到、覆盖格放不下别人', () => {
@@ -29650,14 +29652,16 @@ test('兵种表：机制字段只许走能力——兵种定义里不许再出�
     'id', 'artId', 'artScale', 'name', 'short', 'era', 'rogueOwner', 'category', 'cost', 'costRes', 'ap',
     'move', 'atk', 'armor', 'maxHp', 'range', 'splash', 'burst', 'vision', 'income', 'yield',
     'goldGrowth', 'yieldByTerrain', 'cityEraUnlocks', 'abilities', 'requiresPack', 'splashLine',
-    'layer', 'bio', 'footprint', 'garrison', 'buildRange', 'buildsFree', 'summonedOnly', 'campOnly',
+    'layer', 'bio', 'footprint', 'garrison', 'buildRange', 'summonedOnly', 'campOnly',
     'legacy', 'aiAutonomy', 'aiProfile', 'seat', 'traits', 'summon', 'skills',
     // 扩展包沙盒 / 模块化 / 网格（不是机制开关）
     'armorFrame', 'slots', 'draw', 'chassis', 'ramAtk', 'armorPower',
     // 本轮明确不迁：基础属性 / 另有重构计划 / 数值参数
-    'incomeByTerrain', 'carry', 'builds', 'buildCost', 'buildPower', 'buildOn', 'adjacent', 'produce',
+    'incomeByTerrain', 'carry', 'builds', 'buildCost', 'buildOn', 'adjacent', 'produce',
     // 能力 `produce-near`「产地要求」的数值参数（开关在能力：hasFlag(def,'produceNear')）
     'produceNear',
+    // 建造能力三个数（2026-12-30 建筑系统重构：BuilderPower）
+    'builderPower',
   ]);
   const offenders: string[] = [];
   const check = (label: string, defs: readonly UnitTypeDef[]) => {

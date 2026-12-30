@@ -1288,6 +1288,21 @@ export interface BaseStatModifier {
 }
 
 /** 一条能力能挂的全部钩子。没实现的部分留空即可。 */
+/**
+ * 「建造」能力（`builder`）的三个数字（2026-12-30 建筑系统重构——借光环机制）。
+ *
+ *   · `power`        每回合给自己的建造光环范围内的**每座**工地加多少建造点数；
+ *   · `sitesPerTurn` 每回合最多能**新建**几座工地（`-1` = 不占回合、可连立，原 `buildsFree`）；
+ *   · `radius`       建造光环半径（格）；`-1` = 全图。
+ *
+ * 数字写在钩子里（每个工人可以不同），`builds` 白名单仍留在兵种表上当「会盖哪些」。
+ */
+export interface BuildPowerHooks {
+  power: number;
+  sitesPerTurn: number;
+  radius: number;
+}
+
 export interface AbilityHooks {
   /** 只取兵种天赋。移动力在地形环境之后、扣除已走步数之前计算。 */
   baseStats?: Partial<Record<BaseStatKey, BaseStatModifier>>;
@@ -1513,6 +1528,10 @@ export interface AbilityHooks {
   mineMountainBonus?: boolean;
   /** 产地要求：有这条能力的单位造在产兵点边上时，要满足 `def.produceNear` 的邻里条件（数值仍在 `def.produceNear`）。 */
   produceNear?: boolean;
+  /** 建造：有这条能力的单位是建造单位（三个数字在 `BuildPowerHooks`，兵种表里各自覆写）。 */
+  buildPower?: BuildPowerHooks;
+  /** 建造标志（布尔，给 `hasFlag(def,'builder')` 三处清单用）。 */
+  builder?: boolean;
   /**
    * 「状态施加前」的裁决（信息深度，2026-12-19 用户定）。见 `DiffStatusEffectFn` /
    * `StatusApplyGateCtx`。返回 true = 否决这次施加，false = 放行（压过一般免疫），

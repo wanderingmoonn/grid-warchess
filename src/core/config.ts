@@ -464,7 +464,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower'],
-    buildPower: 8,
+    abilities: ['builder'],
+    builderPower: { power: 8, sitesPerTurn: 1, radius: 2 },
   },
   tower: {
     id: 'tower',
@@ -608,7 +609,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon'],
-    buildPower: 12,
+    abilities: ['builder'],
+    builderPower: { power: 12, sitesPerTurn: 1, radius: 2 },
   },
   keep: {
     id: 'keep',
@@ -798,7 +800,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork'],
-    buildPower: 18,
+    abilities: ['builder'],
+    builderPower: { power: 18, sitesPerTurn: 1, radius: 2 },
   },
   battery: {
     id: 'battery',
@@ -921,7 +924,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork', 'fortress', 'arsenal', 'camp4', 'ind_wire', 'ind_concrete', 'ind_pillbox', 'ind_steelworks'],
-    buildPower: 24,
+    abilities: ['builder'],
+    builderPower: { power: 24, sitesPerTurn: 1, radius: 2 },
   },
   fortress: {
     id: 'fortress',
@@ -1056,7 +1060,8 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     range: 1,
     vision: 2,
     builds: ['tower', 'mill', 'bridge', 'camp', 'anc_palisade', 'anc_rammed_wall', 'anc_watchtower', 'keep', 'watermill', 'camp2', 'med_wall', 'med_donjon', 'battery', 'factory', 'bridge2', 'camp3', 'gp_bastion', 'gp_chevaux', 'gp_earthwork', 'fortress', 'arsenal', 'camp4', 'ind_wire', 'ind_concrete', 'ind_pillbox', 'ind_steelworks', 'bunker', 'industrialpark', 'bridge3', 'camp5', 'mod_concretewall', 'mod_dragonsteeth', 'mod_mgbunker'],
-    buildPower: 32,
+    abilities: ['builder'],
+    builderPower: { power: 32, sitesPerTurn: 1, radius: 2 },
   },
   bunker: {
     id: 'bunker',
@@ -1379,8 +1384,14 @@ export function buildCostOf(def: UnitTypeDef): number {
   return Math.max(6, Math.round((def.cost ?? 0) / 6));
 }
 
-/** 这个建造单位每回合能投多少点（缺省 8：能让大多数派生难度的建筑两回合成型） */
+/**
+ * 这个建造单位每回合能投多少点（缺省 8：能让大多数派生难度的建筑两回合成型）。
+ *
+ * 2026-12-30 建筑系统重构：数字在 `def.builderPower`（`{ power, sitesPerTurn, radius }`）；
+ * 这里读它的 `power`。规则层/面板/说明用 `buildPowerSpecOf`（ability-registry）取整组。
+ */
 export function buildPowerOf(def: UnitTypeDef): number {
-  if (typeof def.buildPower === 'number') return Math.max(1, Math.round(def.buildPower));
+  const bp = def.builderPower;
+  if (bp && typeof bp.power === 'number') return Math.max(1, Math.round(bp.power));
   return 8;
 }

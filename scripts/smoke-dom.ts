@@ -60,6 +60,7 @@ import {
   refreshMemory,
   unitsOf,
   unitYieldAt,
+  buildAuraRateOn,
 } from '../src/core/rules.ts';
 import { addItem } from '../src/core/items.ts';
 import { battleStatusShell, detailCardHtml, renderPanel, topbarShell, updateBattleStatus, updateTopbar } from '../src/ui/panel.ts';
@@ -12605,7 +12606,7 @@ check('造建筑教学：造工兵 → 动工 8/16 → 下一回合建成 → �
   assert.ok(site, '动工之后场上应该出现一座箭塔（工地）');
   assert.equal(site!.buildDone, 8, '动工那一下投 8 点');
   assert.equal(site!.buildNeed, 16, '箭塔要 16 点');
-  assert.equal(site!.buildRate, 8, '每回合到账 8 点');
+  assert.equal(buildAuraRateOn(s, site!), 8, '工人在光环内 → 每回合到账 8 点（光环现算，不存 buildRate）');
   assert.equal(site!.hp, 30, '工地就已经是 30 血了（它是个真单位）');
 
   // ③ 过一个自己的回合：点数到账，塔建成

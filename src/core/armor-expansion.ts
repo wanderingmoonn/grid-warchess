@@ -172,7 +172,8 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 60,
     range: 1,
     vision: 2,
-    buildPower: 60,
+    abilities: ['builder'],
+    builderPower: { power: 60, sitesPerTurn: 1, radius: 2 },
     // 两代的建筑都写在它身上：第 8 代不再另出一个建造单位（设计稿 6.4）
     builds: ['armor_dock', 'armor_coal', 'armor_fusion', 'armor_yard', 'armor_cmd'],
     cityEraUnlocks: ['armor_fusion', 'armor_yard', 'armor_cmd'],

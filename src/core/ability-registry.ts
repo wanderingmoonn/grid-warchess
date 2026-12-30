@@ -177,7 +177,7 @@ export function terrainArmorOf(def: UnitTypeDef | undefined, extra?: string[]): 
 /** 有没有哪条能力带了这个布尔标记 */
 export function hasFlag(
   def: UnitTypeDef | undefined | null,
-  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear',
+  flag: 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear' | 'builder',
   extra?: string[],
 ): boolean {
   return hooksFor(def ?? undefined, extra).some((h) => h[flag] === true);
@@ -197,6 +197,26 @@ export function fuseSpecOf(def: UnitTypeDef | undefined | null): { into: string 
     if (h.fuse) return h.fuse;
   }
   return null;
+}
+
+/** 建造：能力 `builder` 的 `hooks.buildPower = { power, sitesPerTurn, radius }`；没有返回 null。 */
+export function buildPowerSpecOf(
+  def: UnitTypeDef | undefined,
+  extra?: string[],
+): { power: number; sitesPerTurn: number; radius: number } | null {
+  /* 兵种自己的数字优先（每个工人不同）；没有就用能力 `builder` 的默认钩子。 */
+  if (def?.builderPower) return def.builderPower;
+  for (const h of hooksFor(def ?? undefined, extra)) {
+    if (h.buildPower) return h.buildPower;
+  }
+  return null;
+}
+
+/** 建造能力里的 `power`（每回合每座工地 +N）：`buildPowerOf` 的能力口径版（取整、至少 1）。 */
+export function buildPowerValueOf(def: UnitTypeDef | undefined): number {
+  const bp = buildPowerSpecOf(def);
+  if (bp && typeof bp.power === 'number') return Math.max(1, Math.round(bp.power));
+  return 8;
 }
 
 /** 弹药：能力 `ammo` 钩子里的数就是弹药上限；没有返回 0。 */

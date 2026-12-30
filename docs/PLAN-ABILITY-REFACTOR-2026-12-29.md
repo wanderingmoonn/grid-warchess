@@ -939,3 +939,25 @@
 - `types.ts`：`buildRate` 字段注释改/删；新增 `sitesPerTurn`/`buildAuraRadius`（如果放字段）
 - `panel.ts` 进度行文案；`info.ts` 施工能力/光环说明；`tutorial.ts` 第三课（奴隶 8 点/箭塔 16 点两回合，光环口径下一样成立）
 - 测试：`test-rules.ts` 14402-14456（两个工兵同回合叠加）改成「光环口径」；others 见 §十二 C
+
+### 四、用户拍板（2026-12-30 第三轮，按此开工）
+
+- **每回合能立几个工地 = 新建几座**（`sitesPerTurn`，续建不存在了）；**`buildsFree` 融合进来**——用 `sitesPerTurn: -1` 表示「不占回合、可连立」（原核心舱的法子），`buildsFree` 字段随之删掉（或只留旧档兼容）。
+- **删 `buildRate`**；**不再有续建**（删掉 `doBuild` 的 `site` 分支，工人只立新工地；进度全由光环给）。
+- **光环半径单独一个数**（不跟 `buildRange` 混）；现在一律 2；`-1` 可表示全图（同 `buildRange` 写法；核心舱是否全图看数据——它本来就 `buildRange:-1`）。
+- **没光环覆盖的工地保持工地状态**（停摆不消失、不清进度）。
+- 其余按我倾向（§十二·二·二 里的建议）：`buildDone/buildNeed` 保留、`buildRate` 删；旧档走 `buildRate` 兜底；AI 先不动；`builder` 能力 + `hooks.buildPower` 数字钩子；`sitesPerTurn` 记账放 `u.custom`。
+
+### 五、落地记录（2026-12-30，代码已改）
+
+按用户拍板实现，**建造光环**：
+- **能力 `builder`「建造」**（`abilities.ts` 核心能力表 257 条 +1；`hooks: { buildPower: { power, sitesPerTurn, radius } }` 占位默认值）+ 布尔钩子 `builder: true`；`AbilityHooks.buildPower?: BuildPowerHooks`；三处清单补 `builder`（`ability-registry.hasFlag`、`rules.FlagName`、`statuses.grantsFlags`）；`ability-registry.buildPowerSpecOf(def, extra)`（**先读 `def.builderPower`，没有才回退能力默认钩子**）+ `buildPowerValueOf(def)`。
+- **兵种表**：14 个工人（本体 5：奴隶 8/磨坊主 12/工程师 18/工头 24/建筑队 32；现代 2：工程兵 36/工程兵团 40；修真 6：仆役 10/执事 18/管事 24/阵师 10/阵师2 14/阵师3 18；装甲 1：工程师 60；空间站核心舱 60）挂 `abilities: ['builder']` + `builderPower: { power, sitesPerTurn: 1, radius: 2 }`（核心舱 `sitesPerTurn: -1` = 不占回合可连立，原 `buildsFree`）。**删字段**：`buildPower`、`buildsFree`。白名单测试去掉这两个、加 `builderPower`（数值参数，同 `carry`/`produce`）。
+- **规则层**（`rules.ts`）：
+  - `doBuild`：**删续建分支**（不再有「第二个工人往同一工地投」）；开头取 `buildPowerSpecOf`，`sitesPerTurn: -1` 不占回合；`sitesPerTurn >= 1` 每回合最多新建 N 座（记 `builder.custom['build:newSites'] = { turn, count }`，`s.turn` 口径）；动工投 `power` 点、不够落工地（只写 `buildDone/buildNeed`，**不再写 `buildRate`**）。
+  - **`applyBuildAuras(s, prevPlayer)`**：`doEndTurn` 里在 `onTurnEnd` 能力钩子之后、切人之前——每个带 `builder` 的活工人给自己光环半径内（同图、同阵营、`coversAuraRadius` 曼哈顿按占地覆盖格；`radius < 0` 全图）的每座在建工地 +`power`，够了 `finishBuild`。工兵死了/走远自然不涨。
+  - `buildAuraRateOn(s, site)`（新导出，面板/`buildProgress` 用，现算罩着的光环之和）；`buildProgress` 的 `rate` 改现算（没光环 → 0、`turnsLeft: Infinity`）；`advanceConstruction` 改成**旧档兜底**（工地还带 `buildRate` 数字 → 老法加；`buildLeft` → 每回合 −1）。
+  - `types.ts`：`Unit.buildRate` 删（留注释）、`UnitTypeDef.builderPower` 加；`buildLeft` 留作旧档。
+- **面板/说明**：`panel.ts` 施工行改「每回合 +N（光环现算）／没有工人光环覆盖，暂时停摆」；可建造按钮 power 走 `buildPowerSpecOf`、显示「不占回合 / 每回合可立 N 座」；`info.ts` 施工能力句改光环口径；`config.buildPowerOf` 读 `builderPower`（旧引用兼容）。
+- **测试**：`test-rules` 14437 把「两个工兵同回合叠加」改成「两个工兵的光环罩同一座工地 → `buildAuraRateOn` 变两份」（合力）；桥链测试手工清 `build:newSites` 配额；`smoke-dom` 工地断言 `buildRate` → `buildAuraRateOn` = 8；老档 `moonBridge.buildRate = 1` 用 `as unknown` 写（走旧法兜底）。
+- **验证**：tsc 0；`test:rules` 2094/0；`test:ui` 530/0；`npm run manual`（能力 257 条）；手测：活工兵回合末 +8 / 死工兵工地不动 / 两工人光环 16 / 同回合第二座被拒「每回合只能新建 1 座工地」/ 核心舱 `sitesPerTurn:-1`。

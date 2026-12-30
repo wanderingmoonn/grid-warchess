@@ -84,6 +84,7 @@ import {
   applyBaseStatModifiers,
   canBeHealed,
   hasAbilityIn,
+  buildPowerSpecOf,
   decayAmountOf,
   ammoOf,
   hasFlag,
@@ -104,7 +105,6 @@ import {
   ORDER_UPGRADE,
   type EraDef,
   buildCostOf,
-  buildPowerOf,
   eraDef,
 } from './config.ts';
 import {
@@ -618,7 +618,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear' | 'builder';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -2201,15 +2201,47 @@ export interface BuildProgress {
 export function buildProgress(s: GameState, u: Unit): BuildProgress {
   const need = u.buildNeed ?? 0;
   const done = Math.min(u.buildDone ?? 0, need);
-  const rate = Math.max(1, u.buildRate ?? buildPowerOf(utype(s, u.type)));
+  /* 每回合到账 = 罩着这座工地的所有建造光环之和（2026-12-30 光环方案，现算；没光环 = 0）。 */
+  const rate = buildAuraRateOn(s, u);
   const left = Math.max(0, need - done);
   return {
     done,
     need,
     rate,
-    turnsLeft: left === 0 ? 0 : Math.max(1, Math.ceil(left / rate)),
+    turnsLeft: left === 0 ? 0 : rate > 0 ? Math.max(1, Math.ceil(left / rate)) : Infinity,
     ratio: need > 0 ? done / need : 1,
   };
+}
+
+/**
+ * 一座工地的「建造光环」每回合能收到多少点（2026-12-30 建筑系统重构）。
+ *
+ * 同图、同阵营、带能力 `builder` 的活单位，如果它的光环半径罩得到工地，就把它那份
+ * `power` 加进来。半径 `-1` = 全图。多个工人罩同一座 → 相加（= 合力）。
+ * 没光环覆盖 → 0（工地停摆，进度不涨）。
+ */
+export function buildAuraRateOn(s: GameState, site: Unit): number {
+  let total = 0;
+  for (const w of s.units) {
+    if (w.hp <= 0 || w === site) continue;
+    if (w.owner !== site.owner) continue;
+    if (boardIdOf(w) !== boardIdOf(site)) continue;
+    const bp = buildPowerSpecOf(utype(s, w.type));
+    if (!bp || bp.power <= 0) continue;
+    if (!coversAuraRadius(s, w, site, bp.radius)) continue;
+    total += bp.power;
+  }
+  return total;
+}
+
+/** 工人的建造光环是否罩得到工地（曼哈顿距离，按占地覆盖格；半径 -1 = 全图） */
+function coversAuraRadius(s: GameState, worker: Unit, target: Unit, radius: number): boolean {
+  if (radius < 0) return true;
+  const n = footprintOf(s, target);
+  // 工人在目标覆盖格上的最近距离（同格也算 0）
+  const dx = Math.max(target.x - worker.x, 0, worker.x - (target.x + n - 1));
+  const dy = Math.max(target.y - worker.y, 0, worker.y - (target.y + n - 1));
+  return dx + dy <= radius;
 }
 
 /**
@@ -7331,16 +7363,25 @@ function finishBuild(s: GameState, u: Unit): void {
  * 和"换个更强的工兵"在同一座塔上会读出不同的工期——这才是工兵差异的落点。
  */
 function advanceConstruction(s: GameState, p: PlayerId): void {
+  /*
+   * 2026-12-30 建筑系统重构（光环方案）：
+   *   · 新档的工地点数**不再在回合开始按工地自身 rate 涨**——改由工人的建造光环在
+   *     **自己回合末**（`onTurnEnd` 能力钩子，见 `builder` 能力 → `hooks.buildPower`）往
+   *     半径内每个工地加 `power`；工兵死了光环没了，工地自然停摆。
+   *   · 这里只剩旧存档的兜底：老档工地还带 `buildRate`（数字）→ 按老法加；
+   *     更老的只有 `buildLeft`（回合数）→ 每回合 −1。
+   */
   for (const u of s.units) {
     if (u.owner !== p) continue;
     if (!underConstruction(u)) continue;
     if ((u.buildNeed ?? 0) > 0) {
-      const rate = Math.max(1, u.buildRate ?? buildPowerOf(utype(s, u.type)));
-      u.buildDone = (u.buildDone ?? 0) + rate;
+      const legacyRate = (u as unknown as { buildRate?: number }).buildRate;
+      if (typeof legacyRate !== 'number') continue;
+      u.buildDone = (u.buildDone ?? 0) + Math.max(1, legacyRate);
       if ((u.buildDone ?? 0) >= (u.buildNeed ?? 0)) {
         delete u.buildDone;
         delete u.buildNeed;
-        delete u.buildRate;
+        delete (u as unknown as { buildRate?: number }).buildRate;
         finishBuild(s, u);
         pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
@@ -7352,6 +7393,33 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
       delete u.buildLeft;
       finishBuild(s, u);
       pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
+    }
+  }
+}
+
+/**
+ * 建造光环到账（2026-12-30）：`prevPlayer` 的每个带 `builder` 能力的活工人，
+ * 给自己光环半径内（同图、同阵营）的每座在建工地加 `power` 点；够了就当场建成。
+ *
+ * 施工中的判定都走 `underConstruction`（同别处一条口径）。
+ */
+function applyBuildAuras(s: GameState, p: PlayerId): void {
+  for (const w of [...s.units]) {
+    if (w.owner !== p || w.hp <= 0) continue;
+    const bp = buildPowerSpecOf(utype(s, w.type));
+    if (!bp || bp.power <= 0) continue;
+    for (const u of s.units) {
+      if (u === w || u.owner !== p || u.hp <= 0) continue;
+      if (!underConstruction(u)) continue;
+      if (boardIdOf(u) !== boardIdOf(w)) continue;
+      if (!coversAuraRadius(s, w, u, bp.radius)) continue;
+      u.buildDone = (u.buildDone ?? 0) + bp.power;
+      if ((u.buildDone ?? 0) >= (u.buildNeed ?? 0)) {
+        delete u.buildDone;
+        delete u.buildNeed;
+        finishBuild(s, u);
+        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
+      }
     }
   }
 }
@@ -10003,11 +10071,18 @@ function doBuild(
   const builder = unitById(s, unitId);
   if (!builder) return { ok: false, reason: '建造者不存在' };
   if (builder.owner !== s.current) return { ok: false, reason: '这不是你的单位' };
+  const builderDef = utype(s, builder.type);
+  if (!builderDef.builds || builderDef.builds.length === 0) {
+    return { ok: false, reason: `${builderDef.name} 不是建造单位` };
+  }
+  const bp = buildPowerSpecOf(builderDef);
+  /* `sitesPerTurn: -1` = 不占回合、可连立（原 `buildsFree`，空间站核心舱）。 */
+  const freeSites = bp?.sitesPerTurn === -1;
   /*
-   * "已经行动过"这条闸对**不占回合的工人**（`buildsFree`，空间站核心舱）不生效：
+   * "已经行动过"这条闸对**不占回合的工人**（`sitesPerTurn: -1`）不生效：
    * 它一回合就是拿来连造好几座的，被自己第一座挡住就没法用了。
    */
-  if (builder.acted && utype(s, builder.type).buildsFree !== true) {
+  if (builder.acted && !freeSites) {
     return { ok: false, reason: '该单位本回合已经行动过' };
   }
   /*
@@ -10016,12 +10091,17 @@ function doBuild(
    */
   const st = boardStateOf(s, builder);
 
-  const builderDef = utype(s, builder.type);
-  if (!builderDef.builds || builderDef.builds.length === 0) {
-    return { ok: false, reason: `${builderDef.name} 不是建造单位` };
-  }
   if (!builderDef.builds.includes(unitTypeId)) {
     return { ok: false, reason: `${builderDef.name} 不会建造这个` };
+  }
+  /* 每回合能**新建**几座工地（2026-12-30 建筑系统重构）：默认 1；-1 = 不限（不占回合）。 */
+  if (!freeSites) {
+    const quota = Math.max(1, bp?.sitesPerTurn ?? 1);
+    const built = builder.custom?.['build:newSites'] as { turn?: number; count?: number } | undefined;
+    const used = built && built.turn === s.turn ? built.count ?? 0 : 0;
+    if (used >= quota) {
+      return { ok: false, reason: `${builderDef.name} 每回合只能新建 ${quota} 座工地` };
+    }
   }
 
   const def = s.unitTypes[unitTypeId];
@@ -10057,43 +10137,7 @@ function doBuild(
     };
   }
 
-  // 续建：目标格上是自家的同型工地。
-  //
-  // 两个工兵一起修一座塔，就是把两次 BUILD 叠在同一个工地上：rate 相加、
-  // 各自当场再投一次。这比"建造者必须一直站在旁边"好——工兵建完就走是常态，
-  // 把进度绑在人的站位上，"走开"就成了一个玩家看不见的惩罚。
-  const site = st.units.find(
-    (u) =>
-      u.type === def.id &&
-      u.owner === s.current &&
-      underConstruction(u) &&
-      coversTile(st, u, x, y),
-  );
-  if (site) {
-    const power = buildPowerOf(builderDef);
-    site.buildRate = (site.buildRate ?? 0) + power;
-    site.buildDone = (site.buildDone ?? 0) + power;
-    builder.moved = true;
-    builder.acted = true;
-    const need = site.buildNeed ?? 0;
-    if ((site.buildDone ?? 0) >= need) {
-      // 最后一把力：当场成型（桥这时候才真正通车）
-      delete site.buildDone;
-      delete site.buildNeed;
-      delete site.buildRate;
-      layUnitBridge(s, site);
-      for (const e of activeExpansions(s)) e.hooks.onUnitBuilt?.({ state: s, unit: site });
-      pushLog(s, s.current, `${builderDef.name} 接手 ${def.name} 的工地，当场完工`);
-    } else {
-      pushLog(
-        s,
-        s.current,
-        `${builderDef.name} 加入 ${def.name} 的工地（${site.buildDone}/${need}，此后每回合 +${site.buildRate}）`,
-      );
-    }
-    return { ok: true, state: s };
-  }
-
+  /* 2026-12-30 建筑系统重构：**不再有续建**——工人只立新工地，进度全由建造光环在回合末给。 */
   const problem = buildSiteError(st, def, builder, x, y);
   if (problem) return { ok: false, reason: problem };
 
@@ -10107,9 +10151,9 @@ function doBuild(
   payRes(s.players[s.current], price);
 
   // 建造点数：动工那一刻把工兵的能力投进去。投够了当回合就成型，
-  // 投不够就先落一个工地，之后每回合自动到账 buildRate（= 这个工兵的能力）。
+  // 投不够就先落一个工地，之后每回合末由**工人的建造光环**给半径内的工地上进度。
   const need = buildCostOf(def);
-  const power = buildPowerOf(builderDef);
+  const power = Math.max(0, Math.round(bp?.power ?? 0));
   const done = Math.min(power, need);
   const unfinished = done < need;
 
@@ -10123,10 +10167,16 @@ function doBuild(
     kills: 0,
     moved: true,
     acted: true,
-    ...(unfinished ? { buildDone: done, buildNeed: need, buildRate: power } : {}),
+    ...(unfinished ? { buildDone: done, buildNeed: need } : {}),
     // 在月球上盖的就留在月球上（地球建筑没有这个字段 = 缺省地球）
     ...(boardIdOf(builder) === EARTH ? {} : { board: boardIdOf(builder) }),
   });
+  /* 记一笔本回合新建了几座（每回合配额 `sitesPerTurn`）。 */
+  if (!freeSites) {
+    const prev = builder.custom?.['build:newSites'] as { turn?: number; count?: number } | undefined;
+    const count = prev && prev.turn === s.turn ? (prev.count ?? 0) + 1 : 1;
+    builder.custom = { ...(builder.custom ?? {}), 'build:newSites': { turn: s.turn, count } };
+  }
 
   // 桥建成才把那一格换成桥面：工地桥不许提前通车（船也要先绕）
   if (isBridgeDef(def) && !unfinished) {
@@ -10135,22 +10185,14 @@ function doBuild(
   }
 
   /*
-   * 建造要占掉这个单位的整回合——除非它是"不占回合的工人"（`buildsFree`）。
-   *
-   * 见 `buildsFree` 的说明：空间站核心舱要用它，因为它 `move: 0`、
-   * 没有别的动作可做，一次建造换掉整个回合只会让造站慢一倍。
+   * 建造要占掉这个单位的整回合——除非它是"不占回合的工人"（`sitesPerTurn: -1`，
+   * 原 `buildsFree`：空间站核心舱 `move: 0`，一回合要连造好几座）。
    */
-  if (!builderDef.buildsFree) {
+  if (!freeSites) {
     builder.moved = true;
     builder.acted = true;
   } else {
-    /*
-     * 不占回合的工人也不该被"这一回合已经行动过"挡住。
-     *
-     * 空间站核心舱入轨时带 `acted: true`（新兵当回合不能动），原来还靠
-     * `moved/acted` 限制"一座舱段一次"；现在它一回合能连造好几座，
-     * 那道闸必须放开，否则刚发射上来的那座站什么也造不了。
-     */
+    /* 不占回合的工人也不该被"这一回合已经行动过"挡住（新入轨带 acted:true）。 */
     builder.moved = false;
     builder.acted = false;
   }
@@ -11928,6 +11970,16 @@ function doEndTurn(s: GameState): ActionResult {
     });
   }
   if (activeExpansions(s).some((e) => e.hooks.onTurnEnd)) sweepDead(s);
+
+  /*
+   * 建造光环（2026-12-30 建筑系统重构）：**自己回合末**，每个带 `builder` 能力的活工人
+   * 给**自己光环半径内**（同图、同阵营）的每座工地加 `power` 点建造点数。
+   *   · 工兵死了/走远 → 他的光环不覆盖了，工地自然停摆（不再「人死力留」）；
+   *   · 一个工人罩着多座 → 每座都加（效率翻倍，用户已接受）；
+   *   · 多个工人罩同一座 → 各加各的（= 合力）。
+   * 放在 onTurnEnd 能力钩子之后、切人之前（这里 `s.current` 还是 `prevPlayer`）。
+   */
+  applyBuildAuras(s, prevPlayer);
 
   // 回合开始的伤害类结算：先中毒/灼烧，再自损。
   // 必须在下面算"休整"之前——被毒死的人不该还在名单里等着回血。

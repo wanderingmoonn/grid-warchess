@@ -1053,7 +1053,6 @@ export const STATION_CORE: UnitTypeDef = {
    *   · 最贵的攻击型机械臂（103）要两回合。
    * 这正好是用户要的"1~2 回合建好"，而且保留了"大件更费工"的梯度。
    */
-  buildPower: 60,
   /*
    * 只剩两个技能（2026-12-02 用户定）。
    *
@@ -1065,8 +1064,9 @@ export const STATION_CORE: UnitTypeDef = {
    * 留下的两个是真的"选点"：扩建甲板（能连铺）和轨道观测（要选观测点）。
    */
   buildRange: -1,
-  // 一回合能连造好几座：见 `buildsFree` 的说明
-  buildsFree: true,
+  // 一回合能连造好几座：`builder` 的 sitesPerTurn = -1（原 `buildsFree`）
+  abilities: ['builder'],
+  builderPower: { power: 60, sitesPerTurn: -1, radius: 2 },
   builds: [
     STATION_SOLAR_ID,
     STATION_LIFE_ID,
