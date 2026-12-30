@@ -15,7 +15,7 @@
 > 上帝模式重构（普通战役 + 能力开关）→ `PLAN-GOD-REFACTOR-2026-12-14.md`；
 > 地形重构（R1，已做完）→ `PLAN-TERRAIN-REFACTOR-2026-12-20.md`；
 > 世界规则重构（R2，已做完）→ `PLAN-WORLD-RULE-REFACTOR-2026-12-20.md`；
-> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；无兵种收容物（R4）→ `PLAN-CONTAINMENT-R4-2026-12-21.md`（进度表 §一）；**2026-12-23 交接 → `HANDOVER-CONTAINMENT-2026-12-23.md`**（地形类 + 物品类共 4 只都做完了——螺旋路 / 献祭池 / 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）；**冲突清点已清完**（A/B/C/D 四类见 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`）；**新一批 3 只收容物第一版已实现**（烤面包机 / 绝对排斥动力装甲 / 现实稳定锚）+ 弹力球 / 资料卷 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`；**物品能力化**（`ItemDef.ability` + `onEquip`/`onUnequip`/`onUse`/`canUse` → `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）；**R4 D 世界规则型收容物已全部做完**（半衰期 / 破晓之时 / 常态 / 死亡终结，2026-12-24~25 → `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`）；**R4 F 步验收探针已清、G 步 ci 过**；下一步：R4 E 能力型收容物（待作者定内容）；**R4 E 能力型收容物已全部做完（2026-12-25，幸运儿/勺子/渡劫者）→ `PLAN-CONTAINMENT-R4-2026-12-21.md` §九**；**下一棒（新窗口）=「异空间」类收容物 → 讨论稿 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md` · 交接 `PLAN-CONTAINMENT-R4-2026-12-21.md` §十**；`test:rules` 1977 项全过。
+> 物品层重构（R3，已做完，A~K 全绿）→ `PLAN-ITEM-REFACTOR-2026-12-20.md`；**兵种机制能力化（已做完，2026-12-30 收尾）→ `PLAN-ABILITY-REFACTOR-2026-12-29.md`（规矩见 `AGENTS.md` 五·四）**；无兵种收容物（R4）→ `PLAN-CONTAINMENT-R4-2026-12-21.md`（进度表 §一）；**2026-12-23 交接 → `HANDOVER-CONTAINMENT-2026-12-23.md`**（地形类 + 物品类共 4 只都做完了——螺旋路 / 献祭池 / 万能药瓶 / 法棍 / 甜味空气糖 / 占据面具）；**冲突清点已清完**（A/B/C/D 四类见 `docs/TODO-CONTAINMENT-RULE-CONFLICTS-2026-12-23.md`）；**新一批 3 只收容物第一版已实现**（烤面包机 / 绝对排斥动力装甲 / 现实稳定锚）+ 弹力球 / 资料卷 → `docs/DESIGN-CONTAINMENT-BATCH2-2026-12-23.md`；**物品能力化**（`ItemDef.ability` + `onEquip`/`onUnequip`/`onUse`/`canUse` → `PLAN-ITEM-ABILITY-REFACTOR-2026-12-23.md`）；**R4 D 世界规则型收容物已全部做完**（半衰期 / 破晓之时 / 常态 / 死亡终结，2026-12-24~25 → `DESIGN-CONTAINMENT-WORLD-RULES-2026-12-24.md`）；**R4 F 步验收探针已清、G 步 ci 过**；下一步：R4 E 能力型收容物（待作者定内容）；**R4 E 能力型收容物已全部做完（2026-12-25，幸运儿/勺子/渡劫者）→ `PLAN-CONTAINMENT-R4-2026-12-21.md` §九**；**下一棒（新窗口）=「异空间」类收容物 → 讨论稿 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md` · 交接 `PLAN-CONTAINMENT-R4-2026-12-21.md` §十**；`test:rules` 1977 项全过。
 
 ---
 
@@ -57,6 +57,8 @@
       │
       ▼
   ★ 下一棒：初见玩家试玩和两台实体设备实测（见 PLAYTEST-2026-12-26.md）
+      │  （兵种机制能力化已收尾 2026-12-30 → docs/PLAN-ABILITY-REFACTOR-2026-12-29.md 进度表/§十三；
+      │    建筑系统重构第一轮「建造光环」已做完，余下见该文档 §十二·二）
       │
       │  写关卡时会碰到两个常备工具：
       │    · 事件系统能写什么 → docs/EVENTS-CAPABILITY.md

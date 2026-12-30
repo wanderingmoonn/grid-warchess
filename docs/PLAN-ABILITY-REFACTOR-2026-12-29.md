@@ -40,8 +40,8 @@
 | **9. 黑暗动乱** | 见 §六·七 清点 + 拍板（2026-12-30）：身份类已能力化——新增 4 条身份能力 `corpse-emperor`「尸骸仙帝」/ `slumber-site`「沉眠地」/ `not-devourable`「不可吞噬」/ `heir-kin`「裔系」；`isEmperor` / `inSlumber` / `isDevourBanned` / `isWard` 改查能力；顺手修 `isWard` 的 `heir-` 前缀失效（现在按能力）；AI 相关不补词条 | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **10. 收容** | 见 §六·八：① 两座门补挂身份能力 `death-gate-door`「死境之门」/ `death-gate-spawn`「生门」；② 收割者补挂 `reaper-trail`；③ 孽蜥/蜡像锁血/瘦长鬼影/稳定锚/恐怖老人/海鳗/鸡人/死境之门 按 `type` 判的全改查能力（函数签名加 `state`，调用点同步）；④ 15 条没写 infoDepth 保持不写；规则书 256 条能力（+2） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`、身份能力、环红线、不迁清单）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | ✅ **完成**（2026-12-30：`AGENTS.md` 五·四节；`test-rules.ts` 新增「兵种表：机制字段只许走能力」测试——白名单 46 字段，白名单只减不增；`__city__` 伪兵种清掉旧字段 `weak/resist/bridges`；`test:rules` 2094/0） |
-| **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | 未完成 |
-| **13. 建筑系统重构** | 用户 2026-12-30 定的下一棒：建筑（城/军营/工事/造船设施…）相关机制整理成一套——`builds` / `buildPower` / `buildCost` / `buildOn` / `produce` 等「建造」相关字段与规则**另有重构计划**（用户原话：建造点数和建造能力相关我单独有重构计划；见 §二·6「水军不是不做，是放后面」同批记的口径）。**2026-12-30 已清点问题（§十二）：合力建造不、工人死了工地继续涨等 7 条，待用户讨论方案** | 待用户给方案 | 未开始（已清点，待讨论） |
+| **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | ✅ **完成**（2026-12-30：合并 origin/main 后 `npm run ci` 退出码 0；注释清理、文档整理、走 PR 合入 main） |
+| **13. 建筑系统重构** | 用户 2026-12-30 定的下一棒：建筑（城/军营/工事/造船设施…）相关机制整理成一套——`builds` / `buildPower` / `buildCost` / `buildOn` / `produce` 等「建造」相关字段与规则**另有重构计划**。**2026-12-30 第一轮已做完「建造光环」**（§十二·二 五）：能力 `builder` + `builderPower{power,sitesPerTurn,radius}`（14 个工人挂上，核心舱 `sitesPerTurn:-1`）；删 `buildRate`/`buildPower`/`buildsFree`、不再续建；回合末由工人光环给半径内每座工地上进度（工兵死了不涨）；面板/说明改光环口径 | 同第 5 步 | ✅ **第一轮完成**（2026-12-30，`95ded64f`）；余下字段（`builds`/`buildCost`/`buildOn`/`adjacent`/`produce`）待后续 |
 | **14. 海军相关（先查有没有做过）** | 用户 2026-12-30 问「海军相关我不记得有没有做了要查一下」——查证结果：**能力化这条线里海军做完了**——5e `domain` 水军能力化（`naval-surface`/`naval-underwater`，50 个水军兵种挂能力、125+ 处 `domain==='water'` 改 `isNaval`，2026-12-29）；第 7 步海军 41 兵 + 空军 18 机机制基本已能力化 + 可上舰/舰载机位（`carrier-capable`/`carrier-receiver`，2026-12-30）；飞行层 7·五 也收了（`fly-over`，2026-12-30）；§六·四 C 的包级规则（封锁/港口抢修/甲板整备/深水地形/钻井平台停产）明确不算兵种机制、不动。**没有剩的坑**——若用户指的是「海军相关的另一件重构」（比如舰船/水域规则本身），需要用户说清是哪一样 | 查证完成（结论：能力化里已做完，无遗留） | ✅ 已查（2026-12-30） |
 
 > 规则：重构期规矩见 `AGENTS.md` 二·五；测试只盯规则不钉文案（二·二）；
@@ -961,3 +961,25 @@
 - **面板/说明**：`panel.ts` 施工行改「每回合 +N（光环现算）／没有工人光环覆盖，暂时停摆」；可建造按钮 power 走 `buildPowerSpecOf`、显示「不占回合 / 每回合可立 N 座」；`info.ts` 施工能力句改光环口径；`config.buildPowerOf` 读 `builderPower`（旧引用兼容）。
 - **测试**：`test-rules` 14437 把「两个工兵同回合叠加」改成「两个工兵的光环罩同一座工地 → `buildAuraRateOn` 变两份」（合力）；桥链测试手工清 `build:newSites` 配额；`smoke-dom` 工地断言 `buildRate` → `buildAuraRateOn` = 8；老档 `moonBridge.buildRate = 1` 用 `as unknown` 写（走旧法兜底）。
 - **验证**：tsc 0；`test:rules` 2094/0；`test:ui` 530/0；`npm run manual`（能力 257 条）；手测：活工兵回合末 +8 / 死工兵工地不动 / 两工人光环 16 / 同回合第二座被拒「每回合只能新建 1 座工地」/ 核心舱 `sitesPerTurn:-1`。
+
+---
+
+## 十三、收尾记录（2026-12-30 晚）
+
+**这次能力化线（2026-12-29 立，12-30 收尾）做完的东西**，一眼能查：
+
+| 批次 | 结论 | 位置 |
+|---|---|---|
+| 本体（0~5e） | `blocksVision`→`blocks-vision`、`autoAttack`→`reaction-shot`、`carry`→`carry-hold`/`carry-deck`、`incomeByTerrain`→`terrain-income`、`produce/adjacent/buildOn`→`camp`/`placement`、`bridges`→`bridge`、`domain`→`naval-surface`/`naval-underwater` | 进度表 2~5e；§三~§五 |
+| 奇想（6a~6g） | `hero`→`hero`、`unlockCost`→沙盒 `unitStats`、`summon` 说明、`hatch`→`hatch`、`splitInto`→沙盒 + `mergeInto`→`fuse`、`obstacle`→`obstacle`、`decays`→`decays`、`ammo`→`ammo` | 进度表 6a~6g；§六·一~六·三 |
+| 海军/空军（7、7·五） | `carrier-capable`/`carrier-receiver`；飞行层 52 兵挂 `fly-over`、删 `flight`、击落改修真状态 `grounded` | §六·四、§九·二 |
+| 修真（8） | 身份/流派/灵矿/产地要求 8 条能力 | §六·六 |
+| 黑暗动乱（9） | 4 条身份能力（`corpse-emperor`/`slumber-site`/`not-devourable`/`heir-kin`） | §六·七 |
+| 收容（10） | 两座门身份能力 + 按 type 判改查能力 | §六·八 |
+| 规矩 + 护栏（11） | `AGENTS.md` 五·四「机制能力化」；`test-rules` 兵种表字段白名单测试 | §十一 |
+| 建筑·建造光环（13 第一轮） | `builder` 能力 + `builderPower` 三个数；光环回合末到账；删 `buildRate`/`buildPower`/`buildsFree` | §十二·二 |
+| 界面（顺带） | 军营就是普通单位（三页签），产兵/筛选/搜索挪到「动作」页，去掉「打开脚下的军营」按钮 | `.workbuddy/memory/2026-12-30.md` |
+
+**收尾动作**：清掉剩余过时注释（界面层 `flight: true` 的旧说法等）；合并 `origin/main`（v0.9.269）；`npm run ci` 一轮退出码 0；走 PR 合入 main。
+
+**以后加机制**：照 `AGENTS.md` 五·四（先写能力、开关=能力数值留字段、三处清单、说明由能力出、身份能力、环红线、不迁清单、白名单护栏）。
