@@ -4893,12 +4893,21 @@ function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | nu
     return null;
   }
   const list = stackAt(coords.x, coords.y);
-  if (list.length === 0) {
+  const key = coords.y * earthW(state) + coords.x;
+  const ids = list.map((u) => u.id);
+  /*
+   * 这一格**地上有没有物品**（`item:<id>` 的掉落）。
+   * 2026-12-30 用户：物品掉在城里时点不到——循环点同一格要能翻到"地形"去看地上的物品。
+   * 所以循环列表的尾巴再挂一个「地形」项（排在单位、城市之后）。
+   */
+  const hasDrops = (state.drops ?? []).some(
+    (d) => d.x === coords.x && d.y === coords.y && (d.board ?? 'earth') === activeBoardId &&
+      (d.fromType.startsWith('item:') || (state.lootOwner !== undefined && d.fromType !== 'key')),
+  );
+  if (list.length === 0 && !hasDrops) {
     boardOperation.pickState = null;
     return null;
   }
-  const key = coords.y * earthW(state) + coords.x;
-  const ids = list.map((u) => u.id);
 
   if (preferTarget) {
     const hit = list.find((u) => targets.includes(u.id));
@@ -4912,14 +4921,22 @@ function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | nu
    * 2026-12-16 用户：城市 4 格全被占（驻军/建筑）时，**多次点同一格要能点到城市**。
    *
    * 原来这一格上有单位 → 这里只会翻单位、永远翻不到城。
-   * 现在循环列表 = 单位们 +（该格属于"4 格全占的城"时）**城市**（放在最后）；
-   * 连点会依次翻完所有单位，再翻到城市。`cyclePick` 在 ui/unit-stack.ts 里。
+   * 现在循环列表 = 单位们 +（该格属于"4 格全占的城"时）**城市** +（地上有物品时）**地形**；
+   * 连点会依次翻完所有单位，再翻到城市、再到地形。`cyclePick` 在 ui/unit-stack.ts 里。
    */
   const cityHere = coords.cityOccupied ? coords.cityId ?? null : null;
-  if (cityHere) {
-    const res = cyclePick(boardOperation.pickState, key, ids, cityHere);
+  if (cityHere || hasDrops) {
+    const res = cyclePick(boardOperation.pickState, key, ids, cityHere, hasDrops);
     boardOperation.pickState = res.next;
-    return res.picked === 'city' ? null : res.picked;
+    if (res.picked === 'city') return null;
+    if (res.picked === 'tile') {
+      // 翻到「地形」：这里只返回 null（表示"这一下没选中单位"）。
+      // 调用点（onBoardClick 第 5 步）会认出 pickState 停在地形项上（pickStoppedOnTile），
+      // 跳过 `if (city) selectCity`，直接选中这一格；pickState 原样留着，
+      // 下次点击继续往下翻（回到第一个单位）。
+      return null;
+    }
+    return res.picked;
   }
 
   if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
@@ -5668,8 +5685,28 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     selectCity(city.id);
     return;
   }
-  if (city) {
+  /*
+   * 2026-12-30 用户：这一格地上有物品时，连点同一格要能翻到「地形」。
+   * pickUnitId 翻到「地形」时返回 null（调用点走不到 selectUnit），如果这里直接
+   * `if (city) selectCity` 就会把城打开——空城格永远轮不到地形。
+   * 判据：pickState 正停在这一格且最后一项是地形项（`tile:`）。
+   */
+  const pickStoppedOnTile =
+    boardOperation.pickState != null &&
+    boardOperation.pickState.key === coords.y * earthW(state) + coords.x &&
+    boardOperation.pickState.ids[boardOperation.pickState.index]?.startsWith('tile:') === true;
+  if (city && !pickStoppedOnTile) {
     selectCity(city.id);
+    return;
+  }
+  if (pickStoppedOnTile) {
+    // 直接落到「选中这一格」分支（面板显示地形卡 + 地上的物品）；别走 city 那条。
+    // pickState 不动（下次点击接着往下翻，回到第一个单位）。
+    const keepPick = boardOperation.pickState;
+    clearSelection();
+    boardOperation.pickState = keepPick;
+    selection = { kind: 'tile', x: coords.x, y: coords.y };
+    render();
     return;
   }
 
@@ -5703,7 +5740,12 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   // 6) 点空地 → 看看这块地是什么
+  // 2026-12-30：这一轮循环可能刚翻到「地形」（pickState 正停在地形项上）——
+  // clearSelection() 会把 pickState 清掉，下次点击又从第一个单位开始、永远翻不到地形。
+  // 所以这里记住这一格；下次点到同一格时把循环接着往下翻（见 onBoardClick 开头）。
+  const prevPick = boardOperation.pickState;
   clearSelection();
+  if (prevPick && prevPick.key === coords.y * earthW(state) + coords.x) boardOperation.pickState = prevPick;
   selection = { kind: 'tile', x: coords.x, y: coords.y };
   render();
 }

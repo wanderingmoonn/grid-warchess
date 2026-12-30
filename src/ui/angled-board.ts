@@ -164,6 +164,34 @@ export function cityCellsDrawnInFog(
   return cells;
 }
 
+/**
+ * 城格上的地面物品（2026-12-30 用户：「城市美术永远在地形美术之上的最底层」）。
+ *
+ * 斜俯视棋盘里的先后是：地形/格子（含地面物品）→ 城体 → 城内驻军 → 城外单位 → 前景。
+ * 所以物品掉进城里会被城体压住看不见；用户在城里连点同一格要能翻到「地形」看到它，
+ * 眼睛也得看得到。这里挑出**城格上有落在地上的物品**的格子，渲染时在城市层之后再画一遍
+ * （放在城体与驻军之上、城外单位之下）。
+ */
+export function cityDropCells(
+  state: GameState,
+  cities: Iterable<City>,
+  board: string,
+): Map<number, { x: number; y: number; here: Array<{ fromType: string; left?: number }>; hasKey: boolean }> {
+  const out = new Map<number, { x: number; y: number; here: Array<{ fromType: string; left?: number }>; hasKey: boolean }>();
+  if (!state.drops || state.drops.length === 0) return out;
+  const w = state.w;
+  const lootOn = state.lootOwner !== undefined;
+  for (const city of cities) {
+    for (const t of cityTiles(city)) {
+      const onTile = state.drops.filter((d) => d.x === t.x && d.y === t.y && (d.board ?? 'earth') === board);
+      const here = onTile.filter((d) => d.fromType.startsWith('item:') || (lootOn && d.fromType !== 'key'));
+      const hasKey = lootOn && onTile.some((d) => d.fromType === 'key');
+      if (here.length > 0 || hasKey) out.set(t.y * w + t.x, { x: t.x, y: t.y, here, hasKey });
+    }
+  }
+  return out;
+}
+
 export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = true, progressive = false } = {}) {
   const win = canvas.ownerDocument.defaultView;
   if (typeof win?.CanvasRenderingContext2D !== 'function' || typeof win.Path2D !== 'function') return null;
@@ -4819,6 +4847,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       staticCanvas.width, staticCanvas.height, unitArtRevision,
       grid.w, grid.h, cam.yaw, cam.tilt, cam.topDown, state.fog, view.terrainHidden, sceneCache?.idle, ui?.me, waterGridInStatic,
       ground, state.cities, [...view.rememberedCities], state.marks, state.drops, state.chests, state.mineSites,
+      // 城格上的地面物品（城市层之后重画的那一层）也要进签名：捡走/新掉进去都要重建静态层
+      cityDropCells(state, state.cities, view.board),
       garrison.map((unit) => [unit, state.unitTypes[unit.type], inMotion(unit.id)]),
       ui?.boardView ? [...ui.boardView] : null,
       ui?.boardGlyph ? [...ui.boardGlyph] : null,
@@ -5991,6 +6021,13 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     }
     orderedCells.sort((a, b) => b.distSq - a.distSq);
 
+    /*
+     * 城格上的地面物品（2026-12-30 用户）：「城市美术永远在地形美术之上的最底层」。
+     * 这些格子里的物品在上面已经画过一次（被城体压住），这里在城市层之后再画一遍，
+     * 让城里掉的东西看得见（城体与驻军之上、城外单位之下）。
+     */
+    const cityDrops = cityDropCells(state, cities.values(), view.board);
+
     const idleFrames = new Map<AngledUnitOutline, IdleFrames>();
     const drawUnit = (unit: Unit): void => {
       // 血核的轮廓会随时间缩放。静态层只能登记命中面，首次合成和后续帧均在前景画一次，避免残影。
@@ -6414,6 +6451,21 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           );
           for (const unit of garrisonUnits) {
             drawUnit(unit);
+          }
+          /*
+           * 2026-12-30 用户：「城市美术永远在地形美术之上的最底层」——城格上的地面物品在格子里
+           * 先被城体压住了，所以这里补画一遍：同一格如果有落在地上的物品，画在城体（和城内驻军）
+           * 之上，免得物品掉进城里就彻底看不见（面板点不到、循环点同一格也翻不到）。
+           * 只画这一格**本来的地形层**（`elevation` 已取 terrain 的高度，不是城的抬升）。
+           */
+          for (const ct of cityTiles(city)) {
+            if (dark) continue;
+            const drop = cityDrops.get(ct.y * grid.w + ct.x);
+            if (!drop) continue;
+            const [lx, ly] = project(ct.x + 0.5, ct.y + 0.5, elevation + 0.34);
+            const cell = Math.max(10, Math.hypot(project(ct.x + 1, ct.y, elevation)[0] - project(ct.x, ct.y, elevation)[0],
+              project(ct.x + 1, ct.y, elevation)[1] - project(ct.x, ct.y, elevation)[1]));
+            paintFloorDrops(targetCtx, lx, ly, cell, drop.here, { hasKey: drop.hasKey });
           }
         }
       }

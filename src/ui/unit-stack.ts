@@ -56,13 +56,19 @@ export function cyclePick(
   key: number,
   unitIds: readonly string[],
   cityId: string | null,
-): { picked: string | 'city' | null; next: PickCycle | null } {
-  const ids = cityId ? [...unitIds, 'city:' + cityId] : [...unitIds];
+  /** 这一格有没有**落在地上的物品**（2026-12-30 用户：物品掉在城里时点不到，循环点同一格要能翻到"地形"看到地上的物品）。 */
+  hasDrops = false,
+): { picked: string | 'city' | 'tile' | null; next: PickCycle | null } {
+  // 顺序：单位们 → 城市（这座城 4 格全占时）→ 地形（这一格地上有物品时，排在最后）。
+  // `tile:` 是"地形"标记：main 收到它就走选中格子那条路（面板会显示「地上的物品」）。
+  const ids = [...unitIds];
+  if (cityId) ids.push('city:' + cityId);
+  if (hasDrops) ids.push('tile:' + key);
   if (ids.length === 0) return { picked: null, next: null };
   const sameList =
     prev !== null && prev.key === key && prev.ids.length === ids.length && ids.every((id, i) => id === prev.ids[i]);
   const index = sameList ? (prev!.index + 1) % ids.length : 0;
   const hit = ids[index]!;
-  const picked = hit.startsWith('city:') ? ('city' as const) : hit;
+  const picked = hit.startsWith('city:') ? ('city' as const) : hit.startsWith('tile:') ? ('tile' as const) : hit;
   return { picked, next: { key, ids, index } };
 }

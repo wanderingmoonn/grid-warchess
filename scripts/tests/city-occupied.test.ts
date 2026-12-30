@@ -56,6 +56,22 @@ export function run() {
     }
     assert.deepEqual(picks, ['u1', 'u2', 'u1'], '没有城市参与时只翻单位');
   });
+
+  test('一格地上有物品时：连点同一格会翻到「地形」（排在单位、城市之后）', () => {
+    // 2026-12-30 用户：物品掉在城里时点不到，循环点同一格要能翻到「地形」看地上的物品
+    let prev: any = null;
+    const picks: Array<string | 'city' | 'tile' | null> = [];
+    for (let k = 0; k < 8; k += 1) {
+      const r = cyclePick(prev, 9, ['u1', 'u2'], 'city:1', true);
+      prev = r.next;
+      picks.push(r.picked);
+    }
+    assert.deepEqual(
+      picks,
+      ['u1', 'u2', 'city', 'tile', 'u1', 'u2', 'city', 'tile'],
+      '连点同一格：单位 → 单位 → 城市 → 地形 → 循环',
+    );
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

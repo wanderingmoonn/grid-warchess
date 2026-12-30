@@ -23,7 +23,7 @@
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮（首稿） */
-export const C03_SURVIVE_ROUNDS = 18;
+export const C03_SURVIVE_ROUNDS = 30;
 
 /** 糖 / 药瓶摆的格子（城外西南角的两格，玩家开局就能捡） */
 export const C03_DROPS = {

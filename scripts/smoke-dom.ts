@@ -4950,6 +4950,40 @@ check('普通对局点格子：面板里显示地上的物品；只有单位站�
   }
 });
 
+check('地面物品掉在城格上：连点同一格能翻到「地形」，面板里能看到地上的物品', () => {
+  /* 2026-12-30 用户：物品掉在城里时玩家根本看不到（城格命中给了城市/单位）——
+     循环点同一格要能翻到「地形」看到地上的物品。 */
+  const st = godArena(8411);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 8, 8);
+  const cityA = {
+    id: 'c1', owner: 'A', x: 2, y: 2, size: 2, era: 1, hp: 100, maxHp: 100, armor: 2, name: '城',
+  };
+  st.cities.push(cityA as never);
+  for (let y = 2; y < 4; y += 1) {
+    for (let x = 2; x < 4; x += 1) {
+      st.tiles[y * st.w + x] = { terrain: 'city', cityId: 'c1' } as never;
+    }
+  }
+  st.drops = [{ x: 2, y: 2, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st.lootOwner = undefined;
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tile = d.querySelector<HTMLElement>('.tile[data-x="2"][data-y="2"]');
+    assert.ok(tile, '城格渲染出来了');
+    let sawDrops = false;
+    for (let k = 0; k < 8 && !sawDrops; k += 1) {
+      tile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      if ((d.querySelector('#side')?.textContent ?? '').includes('地上的物品')) sawDrops = true;
+    }
+    assert.ok(sawDrops, '连点城格能翻到「地形」，面板里显示地上的物品');
+    assert.ok(d.querySelector('.unit-floor-drops .unit-floor-drop'), '城格上的地面物品有覆盖层（画在城市之上，不被城块压住）');
+  } finally {
+    w.close();
+  }
+});
+
 check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模式同一套操作）', () => {
   clickOwnCity('A');
   assert.ok(
