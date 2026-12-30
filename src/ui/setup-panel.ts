@@ -84,6 +84,8 @@ import {
   type StarGrade,
 } from '../storage/chapter-progress.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
+import { clearedLevelIds } from '../core/chapter.ts';
+import { subRuleManualLocked } from '../core/manual-lock.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
@@ -1428,6 +1430,25 @@ export function openSetupPanel(
        * 2026-12-24 起**包和子条目各是各的**：勾上父卡只开包本体（包自己的兵种/钩子/规则），
        * 子条目不会跟着亮；要开哪条子条目就单独勾那条（`expansionIds` 写它的 id）。
        */
+      /*
+       * 规则书还锁着的子条目（世界规则型收容物，如半衰期 / 破晓之时/常态/死亡终结）：
+       * 2026-12-30 用户——「世界规则类也是明牌的，要和规则书一起变成黑色方块」。
+       * 判据和规则书同源（`subRuleManualLocked`：子条目 `manualNotes` 里写了 `<!-- unlock: … -->`
+       * 且关卡没通 → 锁）；没写标记的子条目（tactics 的 12 条等）永远照常显示。
+       * 锁着 = 名字/说明都换成黑块（`<i class="m-black">`），而且**不能勾**。
+       * 通关记录读 localStorage（和面板/百科同一份）；拿不到就当一关没通（宁可多锁）。
+       */
+      let clearedForUi: ReadonlySet<string> = new Set();
+      try {
+        clearedForUi = clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage)));
+      } catch {
+        clearedForUi = new Set();
+      }
+      const maskedWords = (text: string): string => {
+        let out = '';
+        for (const ch of text) out += /[\p{L}\p{N}]/u.test(ch) ? '<i class="m-black" aria-hidden="true"></i>' : '<span class="m-blank-gap"> </span>';
+        return out;
+      };
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
         /* 测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
@@ -1460,6 +1481,8 @@ export function openSetupPanel(
               const rOn = rRequire || subChecked(r.id);
               /* 包被必须开/禁用时，子条目归包管、不能改；自己身上有 require/forbid 也锁 */
               const rLocked = lock !== '' || rRequire || rForbid;
+              /* 规则书还锁着（没通关）→ 明牌也变黑块，不能勾（2026-12-30 用户） */
+              const rHidden = subRuleManualLocked(r, clearedForUi);
               const rTag = rRequire
                 ? '<span class="expansion-req">这一关必须开</span>'
                 : rForbid
@@ -1467,6 +1490,12 @@ export function openSetupPanel(
                   : warned.has(r.id)
                     ? '<span class="expansion-req is-warn">这一关会变难</span>'
                     : '';
+              if (rHidden) {
+                return `<div class="expansion-subitem is-redacted" aria-label="未解锁">
+                  <i class="m-black" aria-hidden="true"></i>
+                  <span><b>${maskedWords(`${r.name} ${r.blurb ?? r.summary ?? ''}`)}</b></span>
+                </div>`;
+              }
               return `<label class="expansion-subitem ${rOn ? 'on' : ''} ${rLocked ? 'is-locked' : ''}">
                 <input type="checkbox" data-exp="${r.id}" data-subrule="${e.id}" ${rOn ? 'checked' : ''} ${rLocked ? 'disabled' : ''} />
                 <span><b>${r.name}</b> <span class="expansion-subnote">${r.blurb ?? r.summary ?? ''}</span>${rTag}</span>

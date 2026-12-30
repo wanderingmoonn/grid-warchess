@@ -52,6 +52,16 @@ export const HALVING_RULE: Expansion = {
       halvingOnIncomeSettled({ state, player });
     },
   },
+  /*
+   * 规则书「补充规则」：以前没有（规则书只印了 summary），2026-12-30 加了。
+   * 标题行带 `<!-- unlock: level:containment-05a-halving -->` —— 通关 C-5a 才放出；
+   * 开局面板里那条子勾选框也靠这个标记变黑块（`subRuleManualLocked`）。
+   */
+  manualNotes: [
+    '## 半衰期 <!-- unlock: level:containment-05a-halving -->',
+    '**资源减半**：每个阵营在自己的回合开始、收入结算之后，这个阵营的所有资源减半（向下取整；1 减半就是 0）。 <!-- unlock: level:containment-05a-halving -->',
+    '**现实稳定光环**：半衰期的能力会逐格检索这一方每座活着的城的格子——只要有一格没被光环压住就照常生效，所有格子都被压住时，半衰期对这一方不生效。 <!-- unlock: level:containment-05a-halving -->',
+  ],
 };
 
 export { halvingVetoByAnchor, isHalvingVetoed, halvingOnIncomeSettled } from './hooks.ts';

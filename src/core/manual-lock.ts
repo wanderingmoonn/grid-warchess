@@ -131,6 +131,44 @@ export function manualGateOpen(gate: ManualGate | undefined, cleared: ReadonlySe
 }
 
 /**
+ * 一条 `manualNotes` 末尾的 `<!-- unlock: 关卡 -->` 标记 → `{ text, gate }`。
+ *
+ * 规则书生成器（`build-manual.ts`）和 UI 侧（`subRuleManualLocked`）共用这一份，
+ * 免得两边各写一套解析、日后标记语法一改就对不上。
+ * 空标记（`<!-- unlock: -->`）= 永远锁着（`gate = []`）；没有标记 = 不锁（`gate = undefined`）。
+ */
+export function takeUnlockMark(raw: string): { text: string; gate: ManualGate | undefined } {
+  const m = /<!--\s*unlock\s*:([^>]*)-->/.exec(raw);
+  if (!m) return { text: raw, gate: undefined };
+  const ids = (m[1] ?? '')
+    .split('|')
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
+  return { text: raw.replace(m[0], '').replace(/\s+$/, ''), gate: ids };
+}
+
+/**
+ * 某条子条目现在是不是**锁着**的（开局面板里那串子勾选框用；2026-12-30 用户：
+ * 「世界规则类也是明牌的…要和规则书一起变成黑色方块」）。
+ *
+ * 判据 = 这条子条目在自己的 `manualNotes` 里**写了**解锁标记、而且还没满足条件。
+ * 没写标记（`tactics` 的 12 条等）→ 永远不锁，照常显示。
+ * 标记语法和规则书生成器同源（`build-manual.ts` 的 `takeMark`）：
+ *   `## 半衰期 <!-- unlock: level:containment-05a-halving -->`
+ */
+export function subRuleManualLocked(
+  r: { id: string; manualNotes?: readonly string[] },
+  cleared: ReadonlySet<string>,
+): boolean {
+  const gates = (r.manualNotes ?? [])
+    .map((n) => takeUnlockMark(n).gate)
+    .filter((g): g is ManualGate => g !== undefined);
+  if (gates.length === 0) return false;
+  if (cleared.has('*')) return false;
+  return !gates.some((g) => manualGateOpen(g, cleared));
+}
+
+/**
  * 一个机制词条（词条键 = `ab-<能力 id>` 或通用词条键）现在是不是**锁着**的
  * （2026-12-30 用户：「统一做成规则书和游戏 UI 同时显示或者不显示」）。
  *

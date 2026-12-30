@@ -957,6 +957,28 @@
   font-size: var(--fs-xs);
 }
 
+/* 规则书还锁着的子条目（世界规则型收容物）：整行黑块，不能勾（2026-12-30 用户） */
+.expansion-subitem.is-redacted {
+  cursor: default;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.expansion-subitem.is-redacted:hover {
+  background: transparent;
+}
+.expansion-subitem.is-redacted .m-black {
+  margin-top: 4px;
+  flex: 0 0 auto;
+}
+.expansion-subitem.is-redacted b {
+  font-weight: 400;
+  line-height: 1;
+}
+.m-blank-gap {
+  display: inline-block;
+  width: 0.3em;
+}
+
 .expansion-body .expansion-req {
   display: inline-block;
   margin-top: 3px;

@@ -38,4 +38,12 @@ export const DEATH_END_RULE: Expansion = {
     /* 「身后事」这个负面状态走信息深度（66），不吃兵种等级免疫 */
     classTierBypass: (c) => c.status === AFTERLIFE_STATUS || c.sourceAbility === DEATH_END_ABILITY,
   },
+  /*
+   * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：
+   * 标题行带 `<!-- unlock: -->` → 通关对应关卡才放出（关卡还没写，先锁着）。
+   */
+  manualNotes: [
+    '## 死亡终结 <!-- unlock: -->',
+    '**死亡终结**：任何单位生命值变成 0 时不会死去（建筑和城市不受影响），而是获得永恒负面状态「身后事」：每个单位自己的回合开始时积累 10×n² 点疯癫度（n 为死后时间，从 0 开始），视野 +⌈疯癫度^(1/10)⌉；疯癫度超过最大生命时陷入疯狂、转为「死者」阵营（随机移动、随机攻击）。 <!-- unlock: -->',
+  ],
 };

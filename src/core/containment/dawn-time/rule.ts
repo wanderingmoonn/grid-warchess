@@ -69,4 +69,15 @@ export const DAWN_TIME_RULE: Expansion = {
       c.api.adoptContainmentSeat(c.state, c.unit, DAWN_TIME_SEAT_NAME, DAWN_TIME_SEAT_KEY, DAWN_TIME_SEAT_COLOR);
     },
   },
+  /*
+   * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：
+   * 标题行带 `<!-- unlock: level:containment-05b-dawntime -->` → 通关 C-5b 才放出（目前 C-5b 还没做）。
+   */
+  manualNotes: [
+    '## 破晓之时 <!-- unlock: level:containment-05b-dawntime -->',
+    '**破晓之光**：每个阵营自己的回合开始时，脚下不和城市（非废墟）或建筑重合的单位受到最大生命 50% 的无视护甲伤害。 <!-- unlock: level:containment-05b-dawntime -->',
+    '**凝胶团块**：因此死亡的单位原地变成「凝胶团块」（破晓之时阵营），它会去拆建筑和城市。 <!-- unlock: level:containment-05b-dawntime -->',
+    '**破晓的呼唤**：破晓之时阵营的回合开始时，在随机陆地生成 1 只凝胶团块。 <!-- unlock: level:containment-05b-dawntime -->',
+    '**破晓的同化**：凝胶团块击杀的非建筑单位会变成新的凝胶团块。 <!-- unlock: level:containment-05b-dawntime -->',
+  ],
 };

@@ -30,7 +30,7 @@ import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf, ruleOnIds } from '../src/core/expansions.ts';
-import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
+import { type ManualGate, type ManualUnlocks, takeUnlockMark } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -592,10 +592,9 @@ const lockState: ManualLockState = {
  * `gateAttr()` 换成节点 id。
  */
 function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
-  const m = /<!--\s*unlock\s*:([^>]*)-->/.exec(src);
-  if (!m) return { text: src, gate: undefined };
-  const gate = m[1]!.split('|').map((x) => x.trim()).filter(Boolean);
-  return { text: src.replace(m[0], '').replace(/\s+$/, ''), gate };
+  /* 解析本身在 `manual-lock.ts`（`takeUnlockMark`）——开局面板锁子条目（`subRuleManualLocked`）
+   * 也要用同一份，两边各写一套迟早对不上。 */
+  return takeUnlockMark(src);
 }
 
 
@@ -3070,6 +3069,19 @@ const SMALL_NOTES: Record<string, string> = {
         E 不够就走不动，够打一次就不给第二次。</p>`,
 };
 
+/**
+ * 一条子条目在规则书里的解锁条件：从它自己的 `manualNotes` 里取 `<!-- unlock: … -->`。
+ * 没写标记 → undefined（不锁，像 tactics 的 12 条那样照常显示）。
+ * 写了多条取第一条（子条目的所有行本来就是同一把锁）。
+ */
+function subRuleNoteGate(r: Exp): ManualGate | undefined {
+  for (const n of r.manualNotes ?? []) {
+    const g = takeMark(n).gate;
+    if (g) return g;
+  }
+  return undefined;
+}
+
 function smallSection(e: Exp, num: number): string {
   /*
    * 2026-12-20 R2 / B 步：包带子条目（`Expansion.subRules`，如 tactics 的 12 条）时，
@@ -3077,12 +3089,21 @@ function smallSection(e: Exp, num: number): string {
    */
   const subsHtml = (e.subRules ?? [])
     .map(
-      (r) => `
+      (r) => {
+        /* 子条目的引言（名字 / summary）也要按它的 manualNotes 解锁标记锁：
+         * 世界规则型收容物（半衰期等）在规则书里是黑块，不能在这露出名字和一句话。
+         * 判据和 `manual-lock.ts` 的 `subRuleManualLocked` 同一把尺子：
+         * 子条目在 manualNotes 里写了 `<!-- unlock: … -->` 且没通关 → 整块涂黑。 */
+        const gate = subRuleNoteGate(r);
+        const head = gate ? lockHtml(gate, esc(r.name)) : esc(r.name);
+        const sum = gate ? lockHtml(gate, rich(r.summary)) : rich(r.summary);
+        return `
       <div class="subrule" id="exp-${esc(r.id)}">
-        <h3>${esc(r.name)}</h3>
-        <p>${rich(r.summary)}</p>
+        <h3>${head}</h3>
+        <p>${sum}</p>
 ${SMALL_NOTES[r.id] ? '        ' + SMALL_NOTES[r.id] : ''}
-      </div>`,
+      </div>`;
+      },
     )
     .join('');
   return `
@@ -3587,10 +3608,22 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
    * 每条一个小标题（h4，跟包自己的 `## 标题` 同一套 `headingBody` / `noteBody`、
    * 同一套 `<!-- unlock: … -->` 标记）；不带 `manualNotes` 的子条目不出任何东西。
    */
+  /*
+   * 2026-12-30 用户：世界规则类也是明牌——子条目的**引言（名字+summary）**也要按同一个
+   * 解锁标记锁；锁着的子条目只出黑块（名字、引言都是黑块），manualNotes 的每一行也带标记。 */
+  const lockedSubIntro = (e.subRules ?? [])
+    .filter((r) => (r.manualNotes ?? []).length > 0)
+    .map((r) => {
+      const gate = subRuleNoteGate(r);
+      const nameHtml = gate ? lockHtml(gate, esc(r.name)) : esc(r.name);
+      const sumHtml = gate ? lockHtml(gate, rich(r.summary)) : rich(r.summary);
+      return `<h4>${nameHtml}</h4><p>${sumHtml}</p>`;
+    })
+    .join('');
   const subNotesHtml = (e.subRules ?? [])
     .map((r) => subRuleNotesHtml(r))
     .join('');
-  const allNotesHtml = `${notesHtml}${subNotesHtml}`;
+  const allNotesHtml = `${notesHtml}${lockedSubIntro}${subNotesHtml}`;
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
@@ -4815,11 +4848,14 @@ for (const { b, html } of rendered) {
  * --------------------------------------------------------------------------- */
 /* 旧的 notes 键表已不再使用：解锁条件写在 manualNotes 行尾的 `<!-- unlock: … -->` 标记里 */
 for (const e of EXPANSIONS) {
-  for (const raw of e.manualNotes ?? []) {
-    const { gate } = takeMark(raw);
-    for (const lv of gate ?? []) {
-      if (!nodeOfLevel(CHAPTERS, lv)) {
-        throw new Error(`${e.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+  /* 子条目（世界规则型收容物）自己的 manualNotes 也有解锁标记（如半衰期 → C-5a），一起校验 */
+  for (const r of [e, ...(e.subRules ?? [])]) {
+    for (const raw of r.manualNotes ?? []) {
+      const { gate } = takeMark(raw);
+      for (const lv of gate ?? []) {
+        if (!nodeOfLevel(CHAPTERS, lv)) {
+          throw new Error(`${r.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+        }
       }
     }
   }
