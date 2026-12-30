@@ -38,7 +38,7 @@
 | **7·五、飞行层（`flight` + `layer: 'air'`）** | 全仓 52 个飞行兵都没挂能力 `fly-over`（能力早存在、`hooks.airLayer` 也早就有）。把 `flight: true` / `layer: 'air'` 换成挂 `fly-over`（能力化）。**用户 2026-12-30 定：牵涉面很广（其他扩展包也有飞行），放到收容包后面一起做（§九）** | 同第 5 步 | 未完成 |
 | **8. 修真** | 见 §六·六：身份/流派/灵矿/`produceNear` 全部能力化（2026-12-30 用户拍板）——`cultivator`「修炼者」+ `artifact`「法器」+ 4 条流派能力 `cultivator-sword/body/blood/soul` + `mine-mountain-bonus`「高山灵矿」+ `produce-near`「产地要求」；身份判定从 id 名单改查能力；流派系数函数加 `def` 参数；修了体修误挂 `camp`/`placement`；老存档补能力（`refreshStockUnitRules`）；规则书 250 条能力（+8） | 同第 5 步 | ✅ **完成**（2026-12-30） |
 | **9. 黑暗动乱** | 见 §六·七 清点 + 拍板（2026-12-30）：身份类已能力化——新增 4 条身份能力 `corpse-emperor`「尸骸仙帝」/ `slumber-site`「沉眠地」/ `not-devourable`「不可吞噬」/ `heir-kin`「裔系」；`isEmperor` / `inSlumber` / `isDevourBanned` / `isWard` 改查能力；顺手修 `isWard` 的 `heir-` 前缀失效（现在按能力）；AI 相关不补词条 | 同第 5 步 | ✅ **完成**（2026-12-30） |
-| **10. 收容** | 收容包 README 的总原则已经要求「所有机制用能力」——查一遍还有什么按 id 判/写死在字段上的，收尾 | 收容包内 `grep` 不到按兵种 id 判机制的规则 | 未完成 |
+| **10. 收容** | 见 §六·八 清点（2026-12-30）：收容包 29 文件夹 / 173 文件 / 17456 行、15 兵 71 能力 10 物品 3 空间 4 地形 4 子规则；**大面已能力化**（README 总原则就是所有机制用能力）；剩：① 9 组按 `type` 判（孽蜥/蜡像锁血/瘦长鬼影/现实稳定锚/恐怖老人/海鳗/死境之门/鸡人，能力都已存在只是没按能力判）② **收割者漏挂 `reaper-trail`**（能力定义了、没挂上兵种）③ 15 条已挂能力没写 `infoDepth` | 同第 5 步 | 清点完成、**未开工** |
 | **11. 定规矩 + 护栏** | `AGENTS.md` 加一节「机制能力化」（新机制必须先写能力、兵种表不许再加机制字段、说明文字不许写进 `describeUnit`）；加一条白名单测试：兵种表出现未登记的机制字段就红（白名单随迁移只减不增） | 规矩写进 AGENTS.md；白名单测试在 `test:rules` 里跑、迁移完只剩「不迁」那几个 | 未完成 |
 | **12. 收尾** | `docs/ROADMAP.md` 指这一棒；清点表回填最终状态；`npm run ci` 一轮退出码 0 | `npm run ci` exit 0 | 未完成 |
 
@@ -258,7 +258,7 @@
 | 海军 / 空军 | 见 §六·四 清点（2026-12-30）：已完成——能力已基本能力化，上舰白名单改能力（carrier-capable / carrier-receiver）；飞行层挪到 §九（收容包之后）；footprint 是属性不迁 | ✅ 完成（2026-12-30） |
 | 修真 | 见 §六·六 清点（2026-12-30）：身份/流派/灵矿/produceNear 已能力化（+8 条能力）；体修误挂已修 | ✅ 完成（2026-12-30） |
 | 黑暗动乱 | 见 §六·七（2026-12-30）：身份类已能力化（4 条新能力），`isWard` 前缀 bug 已修；AI 相关不补词条 | ✅ 完成（2026-12-30） |
-| 收容 | 已按能力化写完，查漏 | 未开始 |
+| 收容 | 见 §六·八 清点（2026-12-30）：大面已能力化；剩按 type 判的 9 组 + 收割者漏挂能力 + 15 条没写 infoDepth | 清点完成、**未开工** |
 
 ### 六·一、奇想清点（2026-12-30，**先看方案、未开工**）
 
@@ -554,7 +554,90 @@
 - **9 个 `flight`/`layer: 'air'` 兵**跟着 §九 飞行层一起做。
 
 规则书：254 条能力（+4）。验证：tsc 0、test:rules 2093/0、test:ui 530/0。
-（`npm run probe:dark-turmoil` 有 4 项失败，改动前后**完全一样**——是存量问题：衰败用例里 `s.fog=false` 的建局让对局 1 回合就判完，不是这次改出来的。）
+
+**2026-12-30 晚补：探针 4 项失败已修**（`probe-dark-turmoil` → **全部通过**）。四项都是探针自己的建局/口径问题，不是规则坏：
+① `arena()` 只给 A 摆兵 → 默认胜负「清光敌方单位」第一次 `END_TURN` 就判 A 赢 → 给 B 也摆一个兵；
+② 衰败老死用例同样补 - B 的兵；
+③ 勾魂用例 victim 放 (10,13)、离暗影最深处 (10,10) 3 格，militia 移动力 2 够不着 → 放 (10,11)；且勾魂在「被拉单位自己回合开始」结算（2026-12-22 改的），用例要 `endTurnOf(…, 'B')` 而不是 `'A'`；
+④ 裔系撤离期按 `seatTurn` 算（2026-12-18 C7），用例还在比 `turn` → 改比 `seatTurn.B`。
+
+---
+
+### 六·八、收容物清点（2026-12-30，**先看方案、未开工**）
+
+收容包 `src/core/containment/`：**29 个文件夹**（27 只收容物 + `common/` + `dawn-time`/`halving`/`normal`/`death-end` 4 条子规则）、
+**173 个 ts 文件、17456 行**。装配清单在 `containment/index.ts` 的 `CONTAINMENT_MODULES`（26 个模块）+ `CONTAINMENT_SUB_RULES`（4 条世界规则）。
+
+**包的口径本来就是「所有机制都用能力」**（README 顶部总原则：信息深度裁决挂在能力上，机制不挂能力就没法比深度）。
+逐项清点后：**大面已经做到**，剩的是「一些地方还在按兵种 id 判」+「收割者没挂能力」+「15 条能力没写 infoDepth」这几个漏网。
+
+#### A. 收容包贡献了什么（数量）
+
+| 形态 | 数量 | 说明 |
+|---|---|---|
+| 兵种 `units` | **15** | 雕像 / 增殖蜡像 / 恐怖老人 / 不灭孽蜥 / 否决人类 / 卵 / 瘦长鬼影 / 巨型海鳗 / **收割者** / 现实稳定锚 / 可移动锚 / 弹力球 / 死境之门 / 生门 / 黑色人影 |
+| 能力 `abilities` | **71** | 其中 61 条挂到了某个形态（单位 38 / 地形 4 / 物品 10），**19 条没挂到任何形态**（见 C） |
+| 物品 `items` | 10 | 万能药瓶 / 法棍 / 空气糖 / 占据面具 / 烤面包机 / 动力装甲 / 单兵锚 / 弹力球 / 资料卷 / 死亡心脏 |
+| 异空间 `spaces` | 3 | 曲速泡 / 死境之门 / 无限空间 |
+| 地形 `terrainDefs` | 4 | 螺旋路 / 献祭池 / 死境巢 / 无限出口 |
+| 世界规则 `subRules` | 4 | 半衰期 / 破晓之时 / 常态 / 死亡终结 |
+| 状态 `statuses` | 8 | 占位 / 蜡化 / 石化 / 衰朽 / 面具腐烂 / 烤面包机 / 渡劫 / 心脏缺失 |
+
+#### B. 已经做成能力的（**大面是对的**）
+
+- 单位型 13 只里 **11 只** 的机制都挂在能力上（雕像 5 条、蜡像 4 条、恐怖老人 7 条、海鳗 5 条、弹力球 5 条、瘦长鬼影 4 条、否决人类 3 条、卵 3 条、黑色人影 2 条、孽蜥 1 条、现实稳定锚 1 条）。
+- 地形/物品/能力型也都走能力（`ItemDef.ability` 指到能力；地形 `abilities` + `mount:'terrain'`；能力型的幸运儿/勺子/渡劫者/曲速泡…都有能力）。
+- 信息深度比较统一住 `common/info-depth.ts`（`depthGate` / `killGate` / `statusRemoveGate` / `damageReduceGate`）——**别在别处再写第二份**。
+
+#### C. 还在按兵种 id 硬判的（**真正的候选**）
+
+包内 `type === X` 的判定共 **64 处**（按文件：`lizard/hooks.ts` 9、`index.ts` 7、`death-gate/gate.ts` 5、`slender/hooks.ts` 3、`reality-anchor/aura.ts` 3、`eel/auras.ts` 3 …）。
+**其中大部分是「找这一类单位」（`state.units.filter(u => u.type === EEL)`）——和前面几批一样，属于「从场上挑出某只收容物」，不算机制。**
+真正像「身份开关」的可拆 4 组：
+
+| # | 机制 | 现在怎么写 | 候选能力 |
+|---|---|---|---|
+| 1 | **孽蜥的 8 个系数**（护甲/攻击/移动/射程/视野/段数/溅射/减伤） | `lizard/hooks.ts` 里 9 处 `xxx.type === LIZARD` 才应用 `adaptOf()` | `lizard-adapt` 能力已经在（`lizard-adapt`），只是**按 id 判而不是按能力判**——把 `=== LIZARD` 换成查能力即可 |
+| 2 | **蜡像锁血** | `wax/index.ts` `absorbDamageDepth: (c) => c.victim.type === WAX ? WAX_LOCK_DEPTH : 0` | 按 `wax-ward` 能力判（能力已在） |
+| 3 | **瘦长鬼影不死之身** | `slender/hooks.ts` 同样 `victim.type === SLENDER ? SLENDER_LOCK_DEPTH : 0` | 按 `slender-immortal` 能力判（能力已在） |
+| 4 | **现实稳定锚两形态** | `reality-anchor/aura.ts` `if (u.type === REALITY_ANCHOR) return ANCHOR_AURA_RADIUS; if (u.type === REALITY_ANCHOR_CART) …` | 两形态各有能力（`reality-anchor-aura` / `reality-anchor-cart-aura`）——按能力判 |
+| 5 | **恐怖老人**（`elder/*.ts` 5 处） | `u.type !== 'horror-elder'` 判它在不在口袋次元、衰朽给谁等 | 可换成「是不是恐怖老人」能力（它已有 7 条能力） |
+| 6 | **海鳗**（`eel/auras.ts` 3 处） | `u.type === EEL` 找海鳗算恐惧/记忆光环 | 同上（海鳗有 5 条能力） |
+| 7 | **死境之门/生门/黑色人影**（`death-gate/gate.ts` 5 处） | `u.type === DEATH_GATE_DOOR / DEATH_GATE_SPAWN / BLACK_FIGURE` | 这三只没能力（见 D）→ 要么给能力、要么维持 |
+| 8 | **鸡人/卵**（`chicken/eggs.ts` 2 处） | `u.type === CHICKEN \|\| u.type === CHICKEN_EGG` | 按能力判 |
+| 9 | **`index.ts` 的 `onUnitSpawned`**（7 处） | 按 `u.type` 给雕像/蜡像补美术、给海鳗跑 `EEL_MODULE.hooks.onUnitSpawned`、给锚归阵营 | **不是机制**（是装配车间派发），倾向不动 |
+| 10 | **`dawn-time/hooks.ts` 的 `GEL`** | `victim.type === GEL` | 子规则里的特殊单位，倾向不动 |
+
+#### D. 2 个兵种**一条能力都没有**
+
+| 兵种 | 现状 | 候选 |
+|---|---|---|
+| **收割者 `reaper`** | `abilities` 没写（`REAPER_DEF` 只有数值 + `traits['containment:anomaly']`），**但「收割者的足迹」能力 `reaper-trail` 定义好了却没人挂**（`abilities.ts` 定义了、`SACRIFICE_POOL_ABILITIES` 收了，但兵种 `abilities` 数组是空的）；`hooks.ts` 的 `reaperTrail()` 按 `unit.type !== REAPER` 判 | **把 `reaper-trail` 挂回收割者**（1 行）+ `reaperTrail` 改查能力——这是**明显漏挂** |
+| **死境之门 `death-gate-door` / 生门 `death-gate-spawn`** | 两座建筑「门」没有能力（机制在 `death-gate/gate.ts` 的 hooks 里按 `type` 判） | 要不要给门能力，**待定** |
+
+#### E. 15 条**已挂但没写 `infoDepth`** 的能力（README 要求「每个能力都要写 infoDepth，哪怕 0」）
+
+`statue-leap` 掠过 / `wax-proliferate` 增殖 / `elder-return` 回归 / `chicken-lay` 产卵 / `chicken-hatch` 孵化 / `chicken-leave-egg` 留卵 /
+`chicken-egg-regen` 卵壳回血 / `slender-gaze` 记恨 / `slender-stride` 步影随形 / `slender-escalate` 愈杀愈强 / `eel-amphibious` 两栖 /
+`eel-regenerate` 超速恢复 / `possession-mask-wearer` 占据 / `bouncy-ball-holder` 弹力球持有者 / `bouncy-ball-pickable` 可拾取
+（**注**：没写 = 0，等于「最浅」——它们要是不参与深度裁决（比如纯移动/成长类）也许是有意的，**待定**）。
+
+另 19 条「没挂到任何形态」的能力：`lizard-counter-*`（4 条，给孽蜥**反弹/抵抗**用的，可能在代码里直接调）、`reaper-trail`（见 D，漏挂）、
+`possession-mask-convert/pull`、`lucky/spoon/tribulation/warp-bubble/infinite-*`、`death-gate-*`——**大多是能力型收容物/异空间的「进场能力」，由 `onAbilityEnteredFromOutside` 自动登记**，不是孤儿，别乱删。
+
+#### F. 不是兵种机制的（这轮不动）
+
+- 包级钩子（`CONTAINMENT.hooks` 40 多个键）：`onTurnStart`（各收容物的光环/凝视/衰败结算）、`absorbDamage`、`modifyArmor`、`onUnitStep`、`onUnitEnteredFromOutside` 等。
+- 单兵 AI（`unitAi` 22 个 profile）、`manualNotes`、`manualUnlocks`。
+- 信息深度裁决本身（`common/info-depth.ts`）、异空间边界/周期（`Board.wrap`）、席位（`UnitTypeDef.seat`）。
+
+#### G. 要用户拍板的
+
+① **C 表 1~8**（按 id 判的收容物）：换成查能力（能力都已存在、只是没按能力判）——**我倾向做**，但这是「改判据不新增能力」的活，要不要和前面的能力化一起做？
+② **D 表：收割者漏挂 `reaper-trail`** —— **建议马上补**（1 行；副作用极小）。
+③ **死境之门/生门要不要给能力** —— 待定（它们是建筑、机制在 hooks 里）。
+④ **E 表 15 条没写 infoDepth 的** —— 要不要补成 0（明确写 0 而不是省略）？还是「纯移动/成长类本来就不参与深度」保持不写？
+⑤ **别的不动**：`index.ts` 的 `onUnitSpawned` 派发（不是机制）、`type ===` 的「找这一类单位」用法、AI / manualNotes / 包级钩子。
 
 ---
 
