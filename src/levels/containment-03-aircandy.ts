@@ -1,5 +1,5 @@
 /**
- * 收容扩展 · 第 3 关「甜味空气糖」（2026-12-30 首稿）。
+ * 收容扩展 · 第 3 关「异次元入侵」（2026-12-30 首稿；原名「甜味空气糖」）。
  *
  * ── 场景 ────────────────────────────────────────────────────────
  * 玩家守城。奇想包开着，但玩家造不了任何奇想兵（`banUnits` = 奇想包全部兵种），
@@ -9,7 +9,7 @@
  *   1. 收容物是「超模」的：糖（吃了以后射程/视野/移动/攻击次数/护甲翻倍 + 减伤）
  *      和药瓶（不占行动、无限次清负面 + 回满血）；
  *   2. 不好好利用就会输：普通兵扛不住带负面状态的奇想兵；
- *   3. 用了就能赢：守到第 N 轮。
+ *   3. 用了就能赢：守到第 N 轮（或打掉陨石坑中心的传送石碑，提前赢）。
  *
  * ── 地图（21×19，陨石坑）──────────────────────────────────────────
  *   玩家城在西南 (0,15)；奇想敌人从东北角的**陨石坑**里刷出来——
@@ -17,7 +17,9 @@
  *   中间是开阔地 + 零散丘陵/森林，距离够远，刷兵不会直接刷在脸上。
  *
  * ── 胜负 ─────────────────────────────────────────────────────────
- *   胜：`survive`（守到 `SURVIVE_ROUNDS` 轮，轮数不写死在关里时按 15 轮先试）。
+ *   胜：守到第 `C03_SURVIVE_ROUNDS` 轮（`survive`），或提前打掉坑心的「传送石碑」
+ *      （`killTarget`）——两个目标组间任选其一。
+ *   困难第 3 星「直捣黄龙」：只能靠打碑赢（守够轮数不算）。
  *   负：城被攻破、或玩家全灭（普通判负，onlyGoals 只关「我能赢」不关「我会输」）。
  */
 import type { LevelDef } from '../core/level.ts';
@@ -74,14 +76,33 @@ export const C03_PORTAL_STONE = 'portal-stone';
 /** 石碑摆的格子（坑心 (17,4)，坑底谷地中央） */
 export const C03_PORTAL_STONE_AT = { x: 17, y: 4 } as const;
 
+/**
+ * 石碑的「守卫」（2026-12-30 用户）：蹲在坑里、视野广的远程奇想兵，
+ * 挂单兵 AI `core:sentry`（守点警戒：在警戒圈内就近拦截、开枪，圈外归位）。
+ *
+ * 选兵标准：奇想包里**射程 ≥4、视野 ≥6**、而且这一关真能进场的兵
+ * （圣剑勇者/邪龙王那批第六代英雄要「信息化」包才进场，本关没开，不能选）——
+ *   · 精灵弓手  elf-archer    射 5 / 视 7 / 攻 22 / 血 30 / 移 3（便宜、看得远）
+ *   · 精灵女王  elf-queen     射 6 / 视 6 / 攻 36 / 血 105 / 移 4
+ *   · 魔龙      magic-dragon  射 4 / 视 8 / 攻 34 / 血 150 / 移 5
+ * 站位贴着石碑一圈（都在坑底/台地上，不挡坑心格）。
+ * `aiAutonomy: 1` = 完全交给单兵 AI；`aiGuard.radius` = 警戒圈半径（以站位为圆心）：
+ * 在这个圈 + 射程内看到敌人就开枪，圈里的敌人逼近就挪过去，圈外一律不追。
+ */
+export const C03_GUARDS = [
+  { type: 'elf-archer', x: 19, y: 6, radius: 4 },
+  { type: 'elf-queen', x: 15, y: 6, radius: 4 },
+  { type: 'magic-dragon', x: 19, y: 3, radius: 4 },
+] as const;
+
 export const containment03AirCandy: LevelDef = {
   id: 'level:containment-03-aircandy',
   version: 1,
-  name: '甜味空气糖',
+  name: '异次元入侵',
   brief: '异次元的敌人正在入侵，但是近期却有报告说我们收集到了2个奇怪的物品。',
   map: {
     id: 'levelmap:containment-03-aircandy',
-    name: '甜味空气糖',
+    name: '异次元入侵',
     source: 'builtin',
     w: 21,
     h: 19,
@@ -154,6 +175,15 @@ export const containment03AirCandy: LevelDef = {
     B: [],
     C: [
       { type: C03_PORTAL_STONE, x: C03_PORTAL_STONE_AT.x, y: C03_PORTAL_STONE_AT.y },
+      /* 石碑的守卫：视野广的远程奇想兵，挂单兵 AI 守点警戒（见 C03_GUARDS） */
+      ...C03_GUARDS.map((g) => ({
+        type: g.type,
+        x: g.x,
+        y: g.y,
+        aiProfile: 'core:sentry',
+        aiAutonomy: 1,
+        aiGuard: { radius: g.radius },
+      })),
       { type: 'curser', x: 18, y: 3 },
       { type: 'necromancer', x: 18, y: 4 },
       { type: 'gargoyle', x: 16, y: 3 },
@@ -323,7 +353,7 @@ export const containment03AirCandy: LevelDef = {
     },
     {
       id: 'c03-clear',
-      title: '只能打碑',
+      title: '直捣黄龙',
       desc: '守到第 30 轮不算赢：必须打掉陨石坑中心的「传送石碑」；满 30 轮后敌人会无穷增援',
       modifier: { forbidSurvive: true },
       check: { kind: 'maxRounds', max: 29 },

@@ -191,7 +191,9 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
     const leaves = firedLeaves(ev.when);
     refGraph.set(
       ev.id,
-      leaves.map((l) => l.id),
+      /* 自引用（事件在自己的条件里写 `fired(自己, times: 1)`）是 `repeat` 事件的
+       * 「只做一次」模板（见 level.ts 自引用说明），不是「互相等待」，不参与找环。 */
+      leaves.map((l) => l.id).filter((id) => id !== ev.id),
     );
     for (const leaf of leaves) {
       if (!eventIds.has(leaf.id)) {
