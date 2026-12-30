@@ -248,7 +248,7 @@ import type { MapPoint } from './fixed-maps.ts';
 import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
-import { rawUnitStat, unitStatKeys } from './unit-stats.ts';
+import { rawUnitStat, unitStatKeys, numUnitStat } from './unit-stats.ts';
 import { canSeeTileOn, inVisionRange, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
 import { wrapDelta } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
@@ -4574,7 +4574,7 @@ export function recruitPriceOf(
 ): { price: ResourceCost; unlockFee: number; total: ResourceCost; gold: number } {
   const price = recruitResCost(s, player, def, source);
   const needUnlock = hasFlag(def, 'hero') && !revivalType(s, player, def.id) && !(s.unlocked?.[player] ?? []).includes(def.id);
-  const unlockFee = needUnlock ? Math.max(0, def.unlockCost ?? 0) : 0;
+  const unlockFee = needUnlock ? Math.max(0, numUnitStat(def, 'unlockCost')) : 0;
   const total: ResourceCost = { ...price };
   if (unlockFee > 0) total[GOLD] = (total[GOLD] ?? 0) + unlockFee;
   return { price, unlockFee, total, gold: total[GOLD] ?? 0 };

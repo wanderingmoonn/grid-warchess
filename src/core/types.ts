@@ -1080,11 +1080,10 @@ export interface UnitTypeDef {
    *
    * 以后再要"每个兵一个数"，走 `unitStats`，**别再往这里加字段**。
    */
-  // hero 字段已删除（2026-12-30 兵种机制能力化 · 奇想第 1 项）：
-  // 「英雄」改由能力 `hero`（`hooks.hero`）表达，统一用 `hasFlag(def, 'hero')` 查；
-  // 解锁金数值仍留在 `def.unlockCost`（能力参数），由能力的 valueLabel 现算。
-  /** 首次招募的解锁费（只在挂了「英雄」能力上有意义） */
-  unlockCost?: number;
+  // hero 字段已删除（2026-12-30）：能力 `hero`（`hooks.hero`），统一用 `hasFlag(def, 'hero')` 查；
+  // unlockCost 字段也已删除（2026-12-30 · 奇想对核心的污染清理）：是奇想包的东西 →
+  // 走扩展沙盒 `Expansion.unitStats`（奇想声明 `unlockCost` 键），存 `def.traits['fantasy-core:unlockCost']`，
+  // 核心用 `numUnitStat(def, 'unlockCost')` 读。
   /**
    * 弹药：每局最多能攻击几次。用完还能打，只是魔法段归零、射程掉到 1。
    *
@@ -1172,13 +1171,9 @@ export interface UnitTypeDef {
    * （顺带更正一条老注释：它并**没有**"被手动技能取代"——
    *  `packs.ts` 里那条 `effect: 'cycle'` 的技能就是读它干活的。）
    */
-  /**
-   * 阵亡时分裂成两只这个兵种（史莱姆）。配「分裂」能力用。
-   *
-   * 「裂殖」技能也读它，只是裂成四只（牢大 → 大史莱姆）：
-   * 两处都是"裂成这个兵种"，差别只在数量和触发方式，所以共用一个字段。
-   */
-  splitInto?: string;
+  // splitInto 字段已删除（2026-12-30 · 奇想对核心的污染清理）：是奇想包的东西 →
+  // 走扩展沙盒 `Expansion.unitStats`（奇想声明 `splitInto` 键），存 `def.traits['fantasy-core:splitInto']`，
+  // 核心用 `rawUnitStat(def, 'splitInto')` 读。
   // mergeInto 字段已删除（2026-12-30 复查 · 奇想 6d）：只有大史莱姆 1 个兵、1 个值
   // （slime-boss），数值写进能力 `fuse` 的钩子里（`fuseSpecOf(def)`）。
   /**

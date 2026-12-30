@@ -11,6 +11,7 @@
  */
 
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { numUnitStat, rawUnitStat } from '../src/core/unit-stats.ts';
 import { terrainNameOf } from '../src/core/terrain-defs.ts';
 import { TERRAIN_INFO } from '../src/core/info.ts';
 import { join } from 'node:path';
@@ -1148,10 +1149,11 @@ function fantasyTraits(u: UnitTypeDef): string {
     parts.push(ref('summon', `召唤 ${what} ${u.summon.every}回合×${u.summon.max}`));
   }
   if (u.ammo) parts.push(ref('ammo', `弹药 ${u.ammo}`));
-  if (hasFlag(u, 'hero')) parts.push(ref('hero', `英雄${u.unlockCost ? ` 解锁 ${u.unlockCost}` : ''}`));
+  if (hasFlag(u, 'hero')) { const uc = numUnitStat(u, 'unlockCost'); parts.push(ref('hero', `英雄${uc ? ` 解锁 ${uc}` : ''}`)); }
   if (u.summonedOnly) parts.push(ref('summoned-only'));
   if (hasFlag(u, 'decays')) parts.push(ref('decay', `自损 5/回合`));
-  if (u.splitInto) parts.push(ref('split', `死后分裂 ${FANTASY_NAMES.get(u.splitInto) ?? u.splitInto}`));
+  const sp = rawUnitStat(u, 'splitInto') as string | undefined;
+  if (sp) parts.push(ref('split', `死后分裂 ${FANTASY_NAMES.get(sp) ?? sp}`));
   return parts.length > 0 ? parts.join(' · ') : '—';
 }
 

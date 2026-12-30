@@ -5,6 +5,7 @@ import {
   underConstruction, unitIncome, unitLayer, utype,
 } from './rules.ts';
 import { CONFIG } from './config.ts';
+import { numUnitStat } from './unit-stats.ts';
 import { aiActionKey } from './ai-meta.ts';
 import { bridgeAt } from './bridges.ts';
 import { magicAtkOfDef } from './magic-fields.ts';
@@ -198,7 +199,7 @@ export function economicYield(def: UnitTypeDef): number {
 
 export function unitValue(s: GameState, unit: Unit): number {
   const def = utype(s, unit.type);
-  return Math.max(20, def.cost + (hasFlag(def, 'hero') ? (def.unlockCost ?? 0) * 0.4 : 0) + economicYield(def) * 5);
+  return Math.max(20, def.cost + (hasFlag(def, 'hero') ? numUnitStat(def, 'unlockCost') * 0.4 : 0) + economicYield(def) * 5);
 }
 
 export interface Exposure { damage: number; count: number; lethal: boolean; lethalBy?: string[] }

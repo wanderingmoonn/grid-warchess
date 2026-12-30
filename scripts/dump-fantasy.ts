@@ -6,6 +6,7 @@
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { rawUnitStat } from '../src/core/unit-stats.ts';
 import { TERRAIN_DEFS } from '../src/core/terrain-defs.ts';
 
 import { abilityById, allAbilities, hatchSpecOf, fuseSpecOf } from '../src/core/ability-registry.ts';
@@ -46,7 +47,7 @@ const packs = [FANTASY].map((p) => ({
         ? `${names.get(u.summon.type) ?? u.summon.type}`
         : `随机（${(u.summon.random ?? []).map((id) => names.get(id) ?? id).join(' / ')}）`
       : '',
-    splitText: u.splitInto ? (names.get(u.splitInto) ?? u.splitInto) : '',
+    splitText: (rawUnitStat(u, 'splitInto') as string | undefined) ? (names.get(rawUnitStat(u, 'splitInto') as string) ?? rawUnitStat(u, 'splitInto')) : '',
     /**
      * 下面三个和 summonText 同理：存货里存的是 id，表里要的是名字。
      *

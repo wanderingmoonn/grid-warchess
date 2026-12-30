@@ -11,6 +11,7 @@
  */
 
 import { earthW, earthH, earthTiles } from '../core/query.ts';
+import { numUnitStat } from '../core/unit-stats.ts';
 import { isNaval } from '../core/naval.ts';
 import { UNIT_TYPES, eraDef, isPseudoUnit } from '../core/config.ts';
 import { buildListOf } from '../core/build-list.ts';
@@ -385,7 +386,7 @@ function pickedCard(def: UnitTypeDef, index: number): string {
   for (const [id, n] of Object.entries(def.costRes ?? {})) {
     if (typeof n === 'number' && n > 0) costBits.push(`${n} ${resourceName(id as ResourceId)}`);
   }
-  if (hasFlag(def, 'hero') && def.unlockCost) costBits.push(`解锁 ${def.unlockCost} 金`);
+  if (hasFlag(def, 'hero') && numUnitStat(def, 'unlockCost') > 0) costBits.push(`解锁 ${numUnitStat(def, 'unlockCost')} 金`);
 
   return `<article class="draft-pick">
     <header class="dp-head">

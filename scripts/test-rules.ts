@@ -13,6 +13,7 @@
 // @ts-nocheck
 
 import { bridgeAt as bridgeFacilityAt, layUnitBridge, removeUnitBridge, surfaceTerrain } from '../src/core/bridges.ts';
+import { numUnitStat, rawUnitStat } from '../src/core/unit-stats.ts';
 import { isNaval } from '../src/core/naval.ts';
 
 import assert from 'node:assert/strict';
@@ -3287,7 +3288,7 @@ test('每个奇想兵种都带至少一条机制，不是纯数值兵', () => {
         !!u.ammo ||
         hasFlag(u, 'hero') ||
         decayAmountOf(u) > 0 ||
-        !!u.splitInto ||
+        rawUnitStat(u, 'splitInto') !== undefined ||
         (Object.keys(weakOfDef(u)).length > 0);
       assert.ok(mech, `${u.name} 只是一组数值，没有带任何机制`);
     }
@@ -3300,7 +3301,7 @@ test('英雄包装十二个英雄，外加跟班的召唤物', () => {
   const heroes = units.filter((u) => hasFlag(u, 'hero'));
   assert.equal(heroes.length, 12);
   for (const u of heroes) {
-    assert.ok((u.unlockCost ?? 0) > 0, `${u.name} 应该有解锁费`);
+    assert.ok(numUnitStat(u, 'unlockCost') > 0, `${u.name} 应该有解锁费`);
     assert.ok((u.skills ?? []).length > 0, `${u.name} 是英雄，得有一个主动技能`);
   }
   // 跟班的召唤物：大史莱姆（牢大的碎片）、魔龙卵与魔龙（邪龙王那条链）。
@@ -5713,7 +5714,7 @@ test('英雄：同方场上只能一个，解锁费只收第一次', () => {
   s.players.A.gold = 2000;
   const city = citiesOf(s, 'A')[0]!;
   const price = s.unitTypes['dwarf-king']!.cost;
-  const fee = s.unitTypes['dwarf-king']!.unlockCost!;
+  const fee = numUnitStat(s.unitTypes['dwarf-king']!, 'unlockCost');
 
   const r1 = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'dwarf-king' });
   assert.ok(r1.ok);
@@ -12381,7 +12382,7 @@ test('英雄的价格口径：第一次含解锁费，解锁之后不再收', ()
   const s = heroPost();
   const def = s.unitTypes['dwarf-king']!;
   const base = recruitCost(s, 'A', def);
-  const fee = def.unlockCost ?? 0;
+  const fee = numUnitStat(def, 'unlockCost');
   assert.ok(fee > 0, '这一条要求英雄真有解锁费');
 
   const q = recruitPriceOf(s, 'A', def);
@@ -12405,7 +12406,7 @@ test('AI 在指挥官模式下也按含解锁费的价格判断买不买得起',
   const s = heroPost({ commanderMode: true, aiAlly: true });
   const def = s.unitTypes['dwarf-king']!;
   const base = recruitCost(s, 'A', def);
-  const fee = def.unlockCost ?? 0;
+  const fee = numUnitStat(def, 'unlockCost');
 
   // 只够兵价：AI 不该把这一格排成"造英雄"（它会白跑一趟）
   s.players.A.gold = base;
@@ -13655,7 +13656,7 @@ test('至尊法师加强：攻 0 / 护甲 10 / 射程 6 / 视野 9 / 魔攻 36�
   assert.equal(def.range, 6, '射程 5 → 6');
   assert.equal(def.vision, 9, '视野 8 → 9');
   assert.equal(def.cost, 640, '价格 590 → 640');
-  assert.equal(def.unlockCost, 350, '解锁 300 → 350');
+  assert.equal(numUnitStat(def, 'unlockCost'), 350, '解锁 300 → 350');
 
   const s = arena(fresh({ expansionIds: FANTASY, godMode: true }));
   const mage = place2(s, 'A', 'archmage', 6, 6);

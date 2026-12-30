@@ -25,6 +25,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { rawUnitStat } from '../src/core/unit-stats.ts';
 import path from 'node:path';
 
 import { DEFAULT_CONFIG, createMatch } from '../src/core/setup.ts';
@@ -459,7 +460,7 @@ for (const [id, d] of Object.entries(defs)) {
   const outs = [
     ...(d.summon?.type ? [d.summon.type] : []),
     ...(d.summon?.random ?? []),
-    ...(d.splitInto ? [d.splitInto] : []),
+    ...(rawUnitStat(d, 'splitInto') ? [rawUnitStat(d, 'splitInto') as string] : []),
     ...(hatchSpecOf(d) ? [hatchSpecOf(d)!.into] : []),
     ...(fuseSpecOf(d) ? [fuseSpecOf(d)!.into] : []),
   ];

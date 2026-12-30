@@ -1,6 +1,7 @@
 import { DIRS } from '../ability-hooks.ts';
 import { hasAbility } from '../abilities.ts';
 import { resistOfDef, weakOfDef } from '../magic-fields.ts';
+import { rawUnitStat } from '../unit-stats.ts';
 import { addCustomPlus, elementMul, magicOf } from './magic.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { boardIdOf } from '../board.ts';
@@ -316,7 +317,7 @@ addSkillPart('dragon-egg', 'run', (c) => {
 });
 addSkillPart('mitosis', 'run', (c) => {
   const def = c.api.utype(c.state, c.self.type);
-  const kid = def.splitInto;
+  const kid = rawUnitStat(def, 'splitInto') as string | undefined;
   if (!kid || !c.state.unitTypes[kid]) {
     c.result.ok = false;
     c.result.reason = '这个单位没有可裂出的形态';

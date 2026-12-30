@@ -46,6 +46,7 @@ import {
 } from '../ability-hooks.ts';
 import type { AbilityApi } from '../ability-hooks.ts';
 import { cycleOfDef, elementOfDef, elementOfUnitIn, setUnitElementNow } from '../magic-fields.ts';
+import { numUnitStat, rawUnitStat } from '../unit-stats.ts';
 import { amplifyMagic, fantasyExtraTrueDamage, magicAtkOfUnitNow, magicResOfUnitNow } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
@@ -939,7 +940,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     summary: '同一方场上只能有一个；首次招募要付一笔解锁金（付过一次后永久开放）。',
     group: 'support',
     valueLabel: (def) => {
-      const n = def.unlockCost ?? 0;
+      const n = numUnitStat(def, 'unlockCost');
       return n > 0 ? `解锁 ${n} 金` : null;
     },
     hooks: { hero: true },
@@ -966,7 +967,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     hooks: {
       onDeath: (c) => {
         const def = c.api.utype(c.state, c.victim.type);
-        const kid = def.splitInto ?? 'slimelet';
+        const kid = (rawUnitStat(def, 'splitInto') as string | undefined) ?? 'slimelet';
         let born = 0;
         for (let k = 0; k < 2; k += 1) {
           // 落点按死者那张图找：月球上死掉的史莱姆，小史莱姆也该在月球上，
@@ -1909,8 +1910,8 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 2,
       abilities: ['split'],
-      splitInto: 'slimelet',
       traits: {
+        'fantasy-core:splitInto': 'slimelet',
         'fantasy-core:weak': { fire: 2 }
       },
     },
@@ -2765,7 +2766,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 6,
 
-    unlockCost: 180,
+    traits: { 'fantasy-core:unlockCost': 180 },
     abilities: ['hero', 'forest-walk', 'woodland', 'elf-shot'],
     skills: [
       {
@@ -2803,7 +2804,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 3,
 
-    unlockCost: 80,
+    traits: { 'fantasy-core:unlockCost': 80 },
     abilities: ['hero', 'shield-wall'],
     skills: [
       {
@@ -2838,7 +2839,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
 
-    unlockCost: 150,
+    traits: { 'fantasy-core:unlockCost': 150 },
     abilities: ['hero', 'aura-armor', 'shield-wall'],
     skills: [
       {
@@ -2893,11 +2894,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 2,
     vision: 7,
     traits: {
+      'fantasy-core:unlockCost': 220,
       'fantasy-core:magicAtk': 10,
       'fantasy-core:element': 'fire'
     },
 
-    unlockCost: 220,
     flight: true,
     layer: 'air',
     abilities: ['hero', 'rebirth'],
@@ -2936,6 +2937,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 6,
     vision: 9,
     traits: {
+      'fantasy-core:unlockCost': 350,
       'fantasy-core:magicAtk': 36,
       'fantasy-core:magicRes': 14,
       'fantasy-core:element': 'fire',
@@ -2946,7 +2948,6 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 对轰的时候不能比对面脆。
     splash: 2,
 
-    unlockCost: 350,
     // 属性不再只是"这一回合上什么状态"，而是四种形态：
     // 火/水继续压状态，自然变成自愈，暗变成纯粹的伤害放大（见 element-mastery）。
     // 「同源护壁」是这次加的：火属性的至尊法师被火打只吃一半——
@@ -2981,12 +2982,12 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 7,
     traits: {
+      'fantasy-core:unlockCost': 250,
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
     },
 
-    unlockCost: 250,
     flight: true,
     layer: 'air',
     abilities: ['hero', 'heal-aura'],
@@ -3025,7 +3026,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 视野 5 → 7：刺客要挑"从哪边绕过去"，看不清两格外的援兵就挑不了
     vision: 7,
 
-    unlockCost: 180,
+    traits: { 'fantasy-core:unlockCost': 180 },
     abilities: ['hero', 'kill-rush', 'armor-pierce', 'first-strike'],
     skills: [
       {
@@ -3065,14 +3066,14 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 2,
     vision: 4,
 
-    unlockCost: 200,
     abilities: ['hero'],
     traits: {
+      'fantasy-core:splitInto': 'slime-giant',
+      'fantasy-core:unlockCost': 200,
       'fantasy-core:weak': { fire: 1.5 }
     },
     // 和「分裂」能力共用这一个字段：牢大没有 split 能力，所以阵亡时不会自动裂；
     // 「裂殖」技能读它来决定裂成什么（见 rules 的 castSkill）。
-    splitInto: 'slime-giant',
     skills: [
       {
         id: 'mitosis',
@@ -3148,12 +3149,12 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 3,
     vision: 4,
     traits: {
+      'fantasy-core:unlockCost': 160,
       'fantasy-core:magicAtk': 14,
       'fantasy-core:magicRes': 3,
       'fantasy-core:element': 'dark'
     },
 
-    unlockCost: 160,
     abilities: ['hero', 'element-ward'],
     skills: [
       {
@@ -3193,11 +3194,11 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     traits: {
+      'fantasy-core:unlockCost': 220,
       'fantasy-core:magicRes': 5,
       'fantasy-core:element': 'light'
     },
 
-    unlockCost: 220,
     abilities: ['hero', 'shield-wall'],
     skills: [
       {
@@ -3245,6 +3246,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     range: 4,
     vision: 8,
     traits: {
+      'fantasy-core:unlockCost': 260,
       'fantasy-core:magicAtk': 12,
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
@@ -3252,7 +3254,6 @@ const HERO_UNITS: UnitTypeDef[] = [
     splash: 1,
     splashLine: true,
 
-    unlockCost: 260,
     requiresPack: 'pack-contemporary',
     abilities: ['hero', 'shield-wall'],
     skills: [
@@ -3293,6 +3294,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     // 视野 12：它落在哪儿，方圆十二格就该是它的疆域——陨卵的射程同步对齐为 12。
     vision: 12,
     traits: {
+      'fantasy-core:unlockCost': 350,
       'fantasy-core:magicAtk': 30,
       'fantasy-core:magicRes': 12,
       'fantasy-core:element': 'dark',
@@ -3306,7 +3308,6 @@ const HERO_UNITS: UnitTypeDef[] = [
 
     // 300 → 350（2026-11-10）：上一轮刚给它加过射程和陨卵的选点自由，
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
-    unlockCost: 350,
     abilities: ['hero'],
     requiresPack: 'pack-contemporary',
     skills: [
@@ -3959,7 +3960,7 @@ export const FANTASY: Expansion = {
      * `cycle` = "这个兵能切哪几种属性"（至尊法师的转属性）。
      * 它也是魔法概念，同样不该是 `UnitTypeDef` 的具名字段。
      */
-    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle'],
+    keys: ['magicAtk', 'magicRes', 'element', 'weak', 'resist', 'cycle', 'unlockCost', 'splitInto'],
     get: (def, key) => def.traits?.[`fantasy-core:${key}`],
     /* 写回：`customUnits` 的老数据修正要用（核心不自己拼键名） */
     set: (def, key, value) => ({

@@ -294,6 +294,19 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
   if (!types) return;
   for (const def of Object.values(types)) {
     if (!def) continue;
+    /* 2026-12-30（奇想对核心的污染清理）：unlockCost / splitInto 两个奇想字段搬进 traits（走 unitStats 沙盒）。
+     * 放在 continue 之前——只带 splitInto 的兵（slime-boss）不会被上面的「有机制 flag」筛掉。 */
+    {
+      const l2 = def as unknown as { unlockCost?: number; splitInto?: string; traits?: Record<string, unknown> };
+      if (l2.unlockCost !== undefined || l2.splitInto !== undefined) {
+        const traits = { ...(l2.traits ?? {}) };
+        if (l2.unlockCost !== undefined) traits['fantasy-core:unlockCost'] = l2.unlockCost;
+        if (l2.splitInto !== undefined) traits['fantasy-core:splitInto'] = l2.splitInto;
+        (def as unknown as { traits?: Record<string, unknown> }).traits = traits;
+        delete l2.unlockCost;
+        delete l2.splitInto;
+      }
+    }
     const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string; hero?: boolean; hatch?: unknown; mergeInto?: unknown; obstacle?: boolean; decays?: unknown };
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;

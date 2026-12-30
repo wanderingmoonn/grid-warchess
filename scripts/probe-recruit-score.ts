@@ -9,6 +9,7 @@
  *   npm run probe:score
  */
 import { createMatch } from '../src/core/setup.ts';
+import { numUnitStat } from '../src/core/unit-stats.ts';
 import { hasFlag } from '../src/core/ability-registry.ts';
 import { isNaval } from '../src/core/naval.ts';
 import { applyAction } from '../src/core/rules.ts';
@@ -57,7 +58,7 @@ for (const d of Object.values(s.unitTypes) as any[]) {
   if (raider) score += 7;
   const support = (d.abilities ?? []).some((a: string) => ['aura-command','aura-armor','fear'].includes(a));
   if (support) score += 5;
-  if (hasFlag(d, 'hero') && gold >= price + (d.unlockCost ?? 0) + 120) score += 14;
+  if (hasFlag(d, 'hero') && gold >= price + numUnitStat(d, 'unlockCost') + 120) score += 14;
   if (land.length < 4 && price <= 80) score += 8;
   score -= Math.min(38, combat.length * 1.6);
   score -= (srcEra - d.era) * 11;

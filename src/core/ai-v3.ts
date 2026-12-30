@@ -1,4 +1,5 @@
 import { aiNoise } from './rng.ts';
+import { numUnitStat } from './unit-stats.ts';
 import { isNaval } from './naval.ts';
 import { fieldOrders, needsFieldMission, type FieldOrders } from './ai-field.ts';
 import { combinedAction, type Offer } from './ai-combined-arms.ts';
@@ -690,7 +691,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
         .filter((d) => hasFlag(d, 'hero') && d.category === 'combat' && d.era <= era)
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0] ?? null);
   const heroReach = heroCost
-    ? clamp01((gold + inc * 6) / Math.max(1, (heroCost.cost ?? 0) + (heroCost.unlockCost ?? 0)))
+    ? clamp01((gold + inc * 6) / Math.max(1, (heroCost.cost ?? 0) + numUnitStat(heroCost, 'unlockCost')))
     : 0;
   const payoff = Math.max(eraReach, heroReach);
 
@@ -870,7 +871,7 @@ export function aiMood(s: GameState, traits: AiTraits = aiTraits(s)): AiMood {
     !heroOwned && Object.values(s.unitTypes).some(d => {
       if (!hasFlag(d, 'hero') || d.category !== 'combat' || d.era > fallback.era || d.era < fallback.era-1) return false;
       const price = recruitResCost(s,me,d);
-      const unlock = (s.unlocked?.[me] ?? []).includes(d.id) ? 0 : (d.unlockCost ?? 0);
+      const unlock = (s.unlocked?.[me] ?? []).includes(d.id) ? 0 : numUnitStat(d, 'unlockCost');
       return canFund({ ...price, gold: (price.gold ?? 0) + unlock });
     })
   );
@@ -7309,7 +7310,7 @@ function buildPlan(
         .sort((a, b) => (a.cost ?? 0) - (b.cost ?? 0))[0];
   const heroCost = heroDef
     ? recruitCost(s, me, heroDef) +
-      ((s.unlocked?.[me] ?? []).includes(heroDef.id) ? 0 : (heroDef.unlockCost ?? 0))
+      ((s.unlocked?.[me] ?? []).includes(heroDef.id) ? 0 : numUnitStat(heroDef, 'unlockCost'))
     : 0;
 
   const eraCosts = myCities
