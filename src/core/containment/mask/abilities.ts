@@ -94,7 +94,7 @@ export const MASK_CONVERT_ABILITY_DEF: AbilityDef = {
   id: MASK_CONVERT_ABILITY,
   name: '占据 · 换阵营',
   group: 'support',
-  summary: '戴上面具时把单位改成「占据面具」阵营（心智扭曲；信息深度 234）。',
+  summary: '戴上面具时把单位改成「占据面具」阵营（心智扭曲）。',
   infoDepth: MASK_CONVERT_DEPTH,
 };
 
@@ -106,6 +106,6 @@ export const MASK_PULL_ABILITY_DEF: AbilityDef = {
   id: MASK_PULL_ABILITY,
   name: '占据 · 吸引',
   group: 'support',
-  summary: '把半径 2 格内的单位拉向地上的面具（心智扭曲；信息深度 35）。',
+  summary: '把半径 2 格内的单位拉向地上的面具（心智扭曲）。',
   infoDepth: MASK_PULL_DEPTH,
 };

@@ -116,7 +116,7 @@ export const NEST_SETTLE_ABILITY_DEF: AbilityDef = {
 export const MAKE_DOOR_ABILITY_DEF: AbilityDef = {
   id: ABILITY_MAKE_DOOR,
   name: '死境之门·制造',
-  summary: '在地球上生成死境之门、在死境里生成生门时参与「生成单位前」的信息深度裁决（深度 77）：被现实稳定光环覆盖的地方生不出来。',
+  summary: '在地球上生成死境之门、在死境里生成生门时会被现实稳定光环挡住：光环覆盖的地方生不出来。',
   group: 'support',
   infoDepth: DEATH_GATE_DEPTH,
 };
@@ -129,7 +129,7 @@ export const MAKE_DOOR_ABILITY_DEF: AbilityDef = {
 export const TELEPORT_ABILITY_DEF: AbilityDef = {
   id: ABILITY_TELEPORT,
   name: '死境之门·传送',
-  summary: '被死境之门 / 生门传送时参与「位移前」的信息深度裁决（深度 77）：与空间抗性、现实稳定光环冲突。',
+  summary: '被死境之门 / 生门传送时会被挡下：与空间抗性、现实稳定光环冲突。',
   group: 'move',
   infoDepth: DEATH_GATE_DEPTH,
 };

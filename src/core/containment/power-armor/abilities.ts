@@ -31,8 +31,8 @@ export const POWER_ARMOR_ABILITY_DEF: AbilityDef = {
   id: POWER_ARMOR_ABILITY,
   name: '异常排斥',
   summary:
-    '凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）都先做信息深度裁决：' +
-    `比它浅的（信息深度 < ${POWER_ARMOR_DEPTH}，含没有来源的普通影响）全部无效化。` +
+    '凡是作用到穿戴者身上的影响（普通攻击、法术、状态、位移、心智、即死……）都先做一次优先级比较：' +
+    '比它弱的（含没有来源的普通影响）全部无效化。' +
     '中毒、腐烂这类内生损耗不在此列。穿戴者带「隐形」：出手才显形，下次自己回合开始恢复。',
   group: 'defense',
   infoDepth: POWER_ARMOR_DEPTH,

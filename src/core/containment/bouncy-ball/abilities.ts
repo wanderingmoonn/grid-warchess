@@ -42,7 +42,7 @@ import {
 export const BOUNCY_INDESTRUCTIBLE_ABILITY_DEF: AbilityDef = {
   id: BOUNCY_INDESTRUCTIBLE_ABILITY,
   name: '坚不可摧',
-  summary: '完全不掉血：任何伤害对弹力球都无效。信息深度 102。',
+  summary: '完全不掉血：任何伤害对弹力球都无效。',
   group: 'defense',
   infoDepth: BOUNCY_INDESTRUCTIBLE_DEPTH,
 };
@@ -51,7 +51,7 @@ export const BOUNCY_INDESTRUCTIBLE_ABILITY_DEF: AbilityDef = {
 export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
   id: BOUNCY_SWIFT_ABILITY,
   name: '神速',
-  summary: '弹力球的移动力 = 它的速度（基础 2，每撞一次 ×2 越跑越快）；除高山/台地/单位/城市外，所有地形直角消耗 1、斜向消耗 2。信息深度 99。',
+  summary: '弹力球的移动力 = 它的速度（基础 2，每撞一次 ×2 越跑越快）；除高山/台地/单位/城市外，所有地形直角消耗 1、斜向消耗 2。',
   group: 'support',
   infoDepth: BOUNCY_SWIFT_DEPTH,
   hooks: {
@@ -80,7 +80,7 @@ export const BOUNCY_SWIFT_ABILITY_DEF: AbilityDef = {
 export const BOUNCY_ELASTIC_ABILITY_DEF: AbilityDef = {
   id: BOUNCY_ELASTIC_ABILITY,
   name: '异常弹性',
-  summary: '每撞一次速度翻倍（每回合最多 3 次）；撞到单位或城市造成速度²的物理伤害；撞击后镜面反射并带随机扰动。信息深度 99。',
+  summary: '每撞一次速度翻倍（每回合最多 3 次）；撞到单位或城市造成速度²的物理伤害；撞击后镜面反射并带随机扰动。',
   group: 'attack',
   infoDepth: BOUNCY_ELASTIC_DEPTH,
 };
@@ -108,7 +108,7 @@ export function isBouncyBallUnit(u: { type?: string } | undefined): boolean {
 export const BOUNCY_IMPACT_ABILITY_DEF: AbilityDef = {
   id: BOUNCY_IMPACT_ABILITY,
   name: '撞击伤害',
-  summary: '弹力球直线运动时撞到单位或城市，造成速度²的物理伤害（忽略护甲）。撞击本身不是异常（信息深度 0）；异常来自反常加速（异常弹性 99）。',
+  summary: '弹力球直线运动时撞到单位或城市，造成速度²的物理伤害（忽略护甲）。撞击本身不是异常；异常来自反常加速（异常弹性）。',
   group: 'attack',
   infoDepth: BOUNCY_IMPACT_DEPTH,
 };

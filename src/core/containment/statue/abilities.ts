@@ -34,7 +34,7 @@ const STATUE_GAZE_ABILITY: AbilityDef = {
   id: STATUE_GAZE,
   name: '被凝视',
   summary:
-    '被任何敌方单位的视野罩住时，这回合不能移动、不能攻击、不能反击（信息深度 30）。',
+    '被任何敌方单位的视野罩住时，这回合不能移动、不能攻击、不能反击。',
   group: 'move',
   infoDepth: 30,
 };

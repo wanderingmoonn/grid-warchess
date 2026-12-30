@@ -49,7 +49,7 @@ export const SACRIFICE_POOL_ABILITY_DEF: AbilityDef = {
 export const SACRIFICE_POOL_ANOMALY_FIELD_DEF: AbilityDef = anomalyFieldDef(
   SACRIFICE_POOL_ANOMALY_FIELD,
   '异常场',
-  '这块地形不会被别的机制改掉：要改它的那条能力，信息深度必须比 100 更深。',
+  '这块地形不会被别的机制改掉：只有远比它更强的能力才能改动它。',
   SACRIFICE_POOL_ANOMALY_DEPTH,
 );
 

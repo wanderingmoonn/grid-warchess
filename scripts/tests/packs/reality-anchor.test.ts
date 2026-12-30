@@ -244,7 +244,7 @@ export function run() {
     assert.equal(back.type, REALITY_ANCHOR, '变回建筑');
   });
 
-  test('提高信息深度：花 5×n 金 +5（n=提高前深度），可一回合多次；装车后深度不变', () => {
+  test('提高现实稳定度：花 5×n 金 +5（n=提高前稳定度），可一回合多次；装车后稳定度不变', () => {
     const s = flat();
     s.players.A.gold = 100000;
     const a = placeAnchor(s, 'A', 8, 8);
