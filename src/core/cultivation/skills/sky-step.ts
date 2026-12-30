@@ -16,6 +16,7 @@ import type { AbilityApi } from '../../ability-hooks.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { isCultivatorUnit } from '../identity.ts';
 import { getRank } from '../progression.ts';
+import { GROUNDED_STATUS } from '../spell-statuses.ts';
 
 /** 御空需要的最低境界（规则书里那个"几级解锁"就是它） */
 export const SKY_STEP_RANK = 2;
@@ -33,6 +34,8 @@ export const SKY_STEP_SKILL: SkillDef = {
 
 function canSkyStep(s: GameState, u: Unit, api: AbilityApi): string | null {
   if (!isCultivatorUnit(s, u)) return '只有修士才能御空';
+  // 被击落的状态在身：飞不起来（要等它到期；主动落地不受影响）
+  if ((u.status?.[GROUNDED_STATUS] ?? 0) > 0) return '被击落，暂时飞不起来';
   if (getRank(u) < SKY_STEP_RANK) return `境界不足（需要 ${SKY_STEP_RANK} 级）`;
   if ((u.custom?.skyStepTurn as number) === s.turn) return '御空每回合只能一次';
   if (api.movePower(s, u) <= 0) return '剩余移动力不足';

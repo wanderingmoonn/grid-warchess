@@ -307,7 +307,17 @@ export function migrateLegacyUnitMechanics(s: GameState): void {
         delete l2.splitInto;
       }
     }
-    const legacy = def as unknown as { blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string; hero?: boolean; hatch?: unknown; mergeInto?: unknown; obstacle?: boolean; decays?: unknown; ammo?: unknown };
+    const legacy = def as unknown as { flight?: boolean; layer?: string; blocksVision?: boolean; autoAttack?: boolean; carry?: { hold?: unknown; deck?: unknown }; incomeByTerrain?: unknown; produce?: unknown; adjacent?: unknown; buildOn?: unknown; bridges?: boolean; domain?: string; hero?: boolean; hatch?: unknown; mergeInto?: unknown; obstacle?: boolean; decays?: unknown; ammo?: unknown };
+    /* 2026-12-30 飞行层能力化：`flight: true` / `layer: 'air'` → 能力 fly-over；删 flight 字段。
+     * `layer: 'underwater'`（潜艇）保留不动。 `layer: 'air'` 在 airLayer() 里仍兼容，但老档改成能力口径。 */
+    const hasFlight = legacy.flight === true || legacy.layer === 'air';
+    if (hasFlight) {
+      const abf = new Set(def.abilities ?? []);
+      abf.add('fly-over');
+      def.abilities = [...abf];
+      delete (def as unknown as { flight?: boolean }).flight;
+    }
+    if (legacy.layer === 'air') delete (def as unknown as { layer?: string }).layer;
     const hasBlocks = legacy.blocksVision === true;
     const hasAuto = legacy.autoAttack === true;
     const hasCarryHold = !!legacy.carry?.hold;
@@ -770,6 +780,7 @@ export const MIGRATED_FIELDS: readonly string[] = [
   'overheatTurn',
   'ammoLeft',
   /* 兵种机制能力化（2026-12-29 v20）：兵种表旧字段 → 能力；核心不许再读这两个字段 */
+  'flight',
   'blocksVision',
   'autoAttack',
   'bridges',
@@ -867,6 +878,18 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
     if (CARRIER_BOARDABLE_LEGACY.has(id) && !ab.includes('carrier-capable')) {
       patch(id, { abilities: [...ab, 'carrier-capable'] });
     }
+  }
+  /* 2026-12-30 飞行层能力化：老存档里写着 `flight: true`/`layer: 'air'`（或内置的飞行兵种）
+   * 没有 `fly-over` 能力——补上（`airLayer()` 虽然兼容 layer:'air'，但新口径一律按能力）。
+   * 判据：def 带 flight 或 layer:'air' 或 abilities 里已有能力者不动。 */
+  for (const [id, def] of Object.entries(s.unitTypes)) {
+    const d = def as { id?: string; abilities?: string[]; flight?: boolean; layer?: string } | undefined;
+    if (!d || d.id !== id) continue;
+    if (use === 'replay' || s.config?.level?.units?.[id]) continue;
+    if (d.flight !== true && d.layer !== 'air') continue;
+    const ab = d.abilities ?? [];
+    if (ab.includes('fly-over')) continue;
+    patch(id, { abilities: [...ab, 'fly-over'] });
   }
   /* 2026-12-30 修真身份/流派能力化：老存档的修士没挂 `cultivator`、流派没挂流派能力、
    * 法器没挂 `artifact` / `produce-near`、灵矿没挂 `mine-mountain-bonus`——按旧名单/旧字段补。

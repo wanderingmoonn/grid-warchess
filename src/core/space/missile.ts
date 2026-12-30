@@ -90,11 +90,9 @@ export const MISSILE_CLUSTER: UnitTypeDef = {
   vision: 5,
   burst: 3,
   splash:2,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile', 'camp', 'placement'],
+  abilities: ['missile', 'camp', 'placement', 'fly-over'],
 };
 
 export const MISSILE_CRUISE: UnitTypeDef = {
@@ -111,11 +109,9 @@ export const MISSILE_CRUISE: UnitTypeDef = {
   range: 7,
   vision: 7,
   splash:1,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 export const MISSILE_BALLISTIC: UnitTypeDef = {
@@ -131,12 +127,10 @@ export const MISSILE_BALLISTIC: UnitTypeDef = {
   maxHp: 45,
   range: 2,
   vision: 5,
-  layer: 'air',
-  flight: true,
   bio: false,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 export const MISSILE_INTERCEPT: UnitTypeDef = {
@@ -153,11 +147,9 @@ export const MISSILE_INTERCEPT: UnitTypeDef = {
   range: 10,
   vision: 4,
   burst: 3,
-  layer: 'air',
-  flight: true,
   campOnly: true,
   requiresPack: MISSILE_REQUIRES_PACK,
-  abilities: ['missile'],
+  abilities: ['missile', 'fly-over'],
 };
 
 /** 所有导弹兵种（发射井的白名单、测试、界面都从这里取，别再手抄一遍） */

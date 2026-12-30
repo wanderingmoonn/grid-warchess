@@ -45,11 +45,9 @@ export const SPIRIT_CULTIVATOR: UnitTypeDef = {
   maxHp: 1,
   range: 1,
   vision: 3,
-  layer: 'air',
-  flight: true, 
   summonedOnly: true,
   traits: { 'cultivation:trueDamage': 0 },
-  abilities: ['cultivator'],
+  abilities: ['cultivator', 'fly-over'],
   skills: [SPIRIT_REBIRTH_SKILL],
 };
 export const CULTIVATOR: UnitTypeDef = {

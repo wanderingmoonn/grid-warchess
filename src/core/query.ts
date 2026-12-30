@@ -24,7 +24,8 @@ import { visionSourceSees } from './sight.ts';
 /** 补给对象按舰种和当前层级判定。水上建筑不算舰艇，潜艇即使现形也仍由潜母维修。 */
 export function isSurfaceShip(s: GameState, unit: Unit): boolean {
   const d = s.unitTypes[unit.type];
-  return unit.hp > 0 && isNaval(d) && d.category !== 'building' && !d.flight &&
+  return unit.hp > 0 && isNaval(d) && d.category !== 'building' && d.layer !== 'air' &&
+    !d.abilities?.includes('fly-over') &&
     (unit.layer ?? d.layer ?? 'ground') === 'ground' &&
     !d.abilities?.includes('nv-submerge') && !unit.extraAbilities?.includes('nv-submerge');
 }

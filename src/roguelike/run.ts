@@ -104,7 +104,7 @@ export const isHeroUnit = (id: string): boolean => isHero(id);
 const heroUnlockOf = (id: string): number => (hasFlag(CATALOG[id], 'hero') ? numUnitStat(CATALOG[id], 'unlockCost') : 0);
 /** 一个兵的"自身费用"：造价 +（英雄的）解锁费 */
 const valueOf = (id: string): number => costOf(id) + heroUnlockOf(id);
-const isAirUnit = (id: string): boolean => CATALOG[id]?.layer === 'air' || CATALOG[id]?.flight === true;
+const isAirUnit = (id: string): boolean => CATALOG[id]?.layer === 'air' || (CATALOG[id]?.abilities ?? []).includes('fly-over');
 const armyHasHero = (army: ArmyEntry[]): boolean => army.some((a) => isHero(a.type));
 
 /**

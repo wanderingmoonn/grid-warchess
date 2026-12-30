@@ -2261,7 +2261,7 @@ export const VETERAN_CITY_HEAL = 0.08;
  */
 export function isGroundUnitType(def: UnitTypeDef | undefined): boolean {
   if (!def) return false;
-  if ((def.layer && def.layer !== 'ground') || def.flight === true) return false;
+  if (def.layer && def.layer !== 'ground') return false;
   if ((def.abilities ?? []).includes('fly-over')) return false;
   return !isNaval(def);
 }

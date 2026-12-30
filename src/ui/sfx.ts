@@ -721,7 +721,7 @@ export function classifyMoveSfx(
   }
 
   // 1. 建筑/墙体/固定工事（如反坦克拒马、炮台、夯土城墙）默认不走飞行/水军
-  if (def?.category === 'building' && !isNaval(def) && def?.layer !== 'air' && !def?.flight) {
+  if (def?.category === 'building' && !isNaval(def) && def?.layer !== 'air' && !def?.abilities?.includes('fly-over')) {
     return (def?.era ?? 1) >= 7 ? 'mech' : 'foot';
   }
 
@@ -737,7 +737,7 @@ export function classifyMoveSfx(
   // 3. 空中/飞行单位（词边界匹配，避免 combat-engineer / battery 撞 bat、dragonsteeth 撞 dragon）
   if (
     def?.layer === 'air' ||
-    def?.flight === true ||
+    (def?.abilities ?? []).includes('fly-over') ||
     id.startsWith('af_') ||
     id.startsWith('missile-') ||
     has(

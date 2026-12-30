@@ -2551,21 +2551,15 @@ function cloneActionState(s: GameState): GameState {
  */
 export function airLayer(def: UnitTypeDef): boolean {
   /*
-   * 三条判据，其实是同一件事的三种写法：
-   *   · `layer: 'air'` —— 现在所有飞行单位都写这个；
-   *   · `flight: true` —— 早先只有"能过水"这一个字段，没有层这个概念；
-   *   · 能力钩子 `airLayer` —— 「飞行」（id `fly-over`）和兵种编辑器捏出来的旧数据。
+   * 两条判据：
+   *   · 能力钩子 `airLayer` —— 「飞行」（id `fly-over`，hooks: { crossesWater: true, airLayer: true }）。
+   *     所有飞行兵种都挂它（2026-12-30 能力化）。
+   *   · `layer === 'air'` —— 旧写法兼容：老存档 / 兵种编辑器捏出来的旧数据里
+   *     兵种表还写着这个字段，照旧当空中层。
    *
-   * `flight` 这一条是后补的，补它是因为**两个字段各说各话**会长出真 bug：
-   * 只写 `flight: true`、忘写 `layer: 'air'` 的单位会变成"能飞过河、
-   * 却是地面层"的怪胎——它会占地面格、被地面近战按普通单位打、
-   * 面板上还标着"飞行"。数据里目前一个都没有（见 test-rules 的守卫用例），
-   * 但只要规则允许这种状态存在，下一个人就会写出来。
-   *
-   * 所以现在：**会飞就是空中层**。想表达"能过水但仍在地面"（蜘蛛骑士那一跃），
-   * 只能用能力（`leap` / `fly` 的 crossesWater 钩子），不能用 `flight` 字段。
+   * 「掠空」（`fly`，只带 crossesWater、不带 airLayer）是另一种状态：能过水但在地面层。
    */
-  return def.layer === 'air' || def.flight === true || hasFlag(def, 'airLayer');
+  return hasFlag(def, 'airLayer') || def.layer === 'air';
 }
 
 /** 静态占格层。水域通行仍由 domain 决定。 */
@@ -2578,6 +2572,10 @@ export function underwaterLayer(def: UnitTypeDef): boolean {
 }
 
 export function unitLayer(s: GameState, u: Unit): UnitLayer {
+  /* 击落状态最优先：生效期间把飞行单位按到地上（修真包「击落」负面影响，状态键 `grounded`）。
+   * 放在实例层之前——被击落的单位即使之前被御空写过 `u.layer='air'` 也要按到地上。 */
+  if ((u.status?.['grounded'] ?? 0) > 0) return 'ground';
+  /* 实例层（御空/踏空/腾空/主动落地/海鳗）——美术也读这里定高度 */
   if (u.layer) return u.layer;
   if (modulesOf(u).length > 0 && hasHoverModule(s, u)) return 'air';
   return defLayer(utype(s, u.type));
@@ -3576,8 +3574,7 @@ function statusGrantsFlag(s: GameState, u: Unit, flag: FlagName): boolean {
  * （"蜘蛛能过河，但 AI 算不出它能过河"）。
  */
 export function crossesWater(def: UnitTypeDef): boolean {
-  // 空中层当然过水；其余的看能力（跳跃、旧版「飞行」）。
-  // `flight` 字段不再单独出现在这里——它已经是空中层了（见 airLayer）。
+  // 空中层（`fly-over` 带 airLayer）当然过水；「掠空」（`fly`）靠自己的 crossesWater 钩子。
   return airLayer(def) || hasFlag(def, 'crossesWater');
 }
 

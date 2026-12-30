@@ -354,6 +354,7 @@ import {
   distToCity,
   distBetweenUnits,
   airLayer,
+  crossesWater,
   effectiveRange,
   effectiveRangeAgainst,
   eggSpots,
@@ -3671,8 +3672,9 @@ test('奇想平衡：魔龙卵变硬、邪龙王视野 12 且飞行、陨卵半�
 
   const dragon = s.unitTypes['evil-dragon-king']!;
   assert.equal(dragon.vision, 12, '邪龙王视野 12（和陨卵半径对齐）');
-  assert.equal(dragon.layer, 'air', '邪龙王在空中层');
-  assert.equal(dragon.flight, true, '飞行要能掠水，flight 与 layer 一起写');
+  assert.ok(airLayer(dragon), '邪龙王在空中层（能力 fly-over）');
+  assert.ok((dragon.abilities ?? []).includes('fly-over'), '邪龙王挂飞行能力');
+  assert.equal(crossesWater(dragon), true, '飞行要能掠水');
   const skill = (dragon.skills ?? []).find((k) => k.id === 'dragon-egg');
   assert.equal(skill?.radius, 12, '陨卵半径 12（和视野对齐）');
 
@@ -13756,10 +13758,10 @@ function testType(s: GameState, id: string, extra: Partial<UnitTypeDef>): UnitTy
   return def;
 }
 
-test('飞行层是类型字段：air 能和地面同格，flight 能停在水上', () => {
+test('飞行能力（fly-over）：空中层能和地面同格，掠水能停在水上', () => {
   const s = arena(fresh({ godMode: true }));
-  testType(s, 'test-hawk', { layer: 'air', flight: true });
-  testType(s, 'test-gull', { flight: true });
+  testType(s, 'test-hawk', { abilities: ['fly-over'] });
+  testType(s, 'test-gull', { abilities: ['fly-over'] });
 
   // 找一格水：飞行单位应当能"栖息"在水面上，而不是只能绕过去
   const wi = s.tiles.findIndex((t) => t.terrain === 'water');
@@ -13771,7 +13773,7 @@ test('飞行层是类型字段：air 能和地面同格，flight 能停在水上
 
   const hawk = place2(s, 'A', 'test-hawk', 6, 6);
   stackOn(s, 'B', 'militia', 6, 6);
-  assert.equal(isAirborne(s, hawk), true, 'layer: air 就是空中层');
+  assert.equal(isAirborne(s, hawk), true, '挂着 fly-over 就是空中层');
   assert.ok(
     s.units.some((u) => u.type === 'militia' && u.x === 6 && u.y === 6),
     '地面单位可以和空中单位叠在同一格',
@@ -20643,8 +20645,9 @@ test('空军：两包都注册上，18 个兵种全在空气层', () => {
   assert.equal(planes.length, 18, `空军应该有 18 个兵种，现在 ${planes.length} 个`);
 
   for (const u of planes) {
-    assert.equal(u.layer, 'air', `${u.name} 应该待在空中层`);
-    assert.equal(u.flight, true, `${u.name} 应该能掠水，否则它飞不过一条河`);
+    assert.equal(airLayer(u), true, `${u.name} 应该待在空中层（fly-over）`);
+    assert.ok((u.abilities ?? []).includes('fly-over'), `${u.name} 应该挂飞行能力`);
+    assert.equal(crossesWater(u), true, `${u.name} 应该能掠水，否则它飞不过一条河`);
     assert.ok(u.era >= 4 && u.era <= 6, `${u.name} 的时代 ${u.era} 越界`);
     assert.equal(u.short.length, 1, `${u.name} 的图标应该是一个字`);
     assert.ok(u.cost > 0 && u.maxHp > 0, `${u.name} 的数值不合法`);
@@ -20696,7 +20699,7 @@ test('制空：战斗机打空中目标，比打同血同甲的地面目标更�
   }
   const fighter = place(s, 'A', 'af_fighter', 5, 5);
   // 同血同甲的"地面版轰炸机"：只差一个层字段，别的都一样
-  s.unitTypes['probe_ground'] = { ...s.unitTypes['af_heavy_bomber']!, layer: undefined, flight: false };
+  s.unitTypes['probe_ground'] = { ...s.unitTypes['af_heavy_bomber']!, abilities: (s.unitTypes['af_heavy_bomber']!.abilities ?? []).filter((a) => a !== 'fly-over') };
   const bomberAir = place(s, 'B', 'af_heavy_bomber', 5, 6);
   const bomberGround = place(s, 'B', 'probe_ground', 6, 5);
 
@@ -20760,9 +20763,10 @@ test('对地/反舰：两条加成各管一层，不会串味', () => {
     putTerrain(s, x!, y!, 'plain');
   }
   const base = s.unitTypes['af_heavy_bomber']!;
-  s.unitTypes['probe_air'] = { ...base, layer: 'air', flight: true };
-  s.unitTypes['probe_land'] = { ...base, layer: undefined, flight: false };
-  s.unitTypes['probe_ship'] = { ...base, layer: undefined, flight: false, abilities: [...(base.abilities ?? []), 'naval-surface'] };
+  const baseNoFly = (base.abilities ?? []).filter((a) => a !== 'fly-over');
+  s.unitTypes['probe_air'] = { ...base };
+  s.unitTypes['probe_land'] = { ...base, abilities: [...baseNoFly] };
+  s.unitTypes['probe_ship'] = { ...base, abilities: [...baseNoFly, 'naval-surface'] };
 
   // 强击机只有「对地攻击」：打地面层更疼，打空中层没有加成
   const striker = place(s, 'A', 'af_sturmovik', 5, 5);
@@ -25923,8 +25927,8 @@ test('数值调整（2026-11-07）：炼金术士升 4 代加价、龙骑兵升 
   assert.equal(drg.atk, 26, '攻击不变');
   assert.equal(drg.maxHp, 58, '生命不变');
   assert.equal(drg.armor, 6, '护甲不变');
-  assert.deepEqual(drg.abilities, ['charge'], '冲锋不变');
-  assert.equal(drg.flight, true, '还是飞行');
+  assert.ok((drg.abilities ?? []).includes('charge'), '冲锋不变');
+  assert.ok((drg.abilities ?? []).includes('fly-over'), '还是飞行');
   assert.equal(drg.splash, 1, '还是溅射');
 
   // 弩兵：只加攻击，价格不动 → 2026-11-28 又降了 2 金（82 → 80）
@@ -27492,7 +27496,7 @@ test('时代 8：只有「聚变时代」能抬到第八级，且它要「装甲
   const s = fresh({ expansionIds: [...ARMOR_EXPANSIONS, 'armor-era8'] });
   assert.ok(s.unitTypes['armor_tower'], '「塔」应该在兵种表里');
   assert.equal(s.unitTypes['armor_tower']!.footprint, 2, '塔占 2×2');
-  assert.equal(s.unitTypes['armor_hunter']!.layer, 'air', '猎手是空中单位');
+  assert.equal(airLayer(s.unitTypes['armor_hunter']!), true, '猎手是空中单位（fly-over）');
 });
 
 test('超载协议：自己是供电源，一条模块就换来额外发电额度', () => {

@@ -110,7 +110,7 @@ export function canStandTerrain(s: GameState, typeId: string, terrain: Terrain):
     if (h.crossesWater) flags.add('crossesWater');
     if (h.airLayer) flags.add('airLayer');
   }
-  if (def.layer === 'air' || def.flight === true) flags.add('airLayer');
+  if (def.layer === 'air') flags.add('airLayer');
   if (isNaval(def)) return terrainNavigable(terrain);
   if (terrainPassable(terrain)) return true;
   if (flags.has('amphibious') || flags.has('terrainPhase')) return true;

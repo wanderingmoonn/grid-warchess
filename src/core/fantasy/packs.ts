@@ -185,8 +185,7 @@ export const SUMMONED_UNITS: UnitTypeDef[] = [
     range: 1,
     vision: 4,
     summonedOnly: true,
-    flight: true,
-    layer: 'air',
+    abilities: ['fly-over'],
   },
   {
     id: 'phantom',
@@ -1641,8 +1640,7 @@ const KNIGHTS: Expansion = {
       maxHp: 44,
       range: 1,
       vision: 6,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     // 龙骑兵：飞行 + 冲锋 + 溅射。三条机制叠在一个兵上，所以面板压得低。
     //
@@ -1666,9 +1664,7 @@ const KNIGHTS: Expansion = {
       range: 1,
       vision: 6,
       splash: 1,
-      flight: true,
-      layer: 'air',
-      abilities: ['charge'],
+      abilities: ['charge', 'fly-over'],
     },
     // 炼金术士：六发。前三发改变战场，后三发是余量，打光就退回近战。
     //
@@ -1869,8 +1865,7 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 5,
       burst: 3,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     {
       id: 'centaur',
@@ -2020,9 +2015,7 @@ const BEASTS: Expansion = {
       traits: {
         'fantasy-core:magicRes': 3
       },
-      flight: true,
-      layer: 'air',
-      abilities: ['berserk'],
+      abilities: ['berserk', 'fly-over'],
     },
     {
       id: 'harpy',
@@ -2037,8 +2030,7 @@ const BEASTS: Expansion = {
       maxHp: 24,
       range: 2,
       vision: 6,
-      flight: true,
-      layer: 'air',
+      abilities: ['fly-over'],
     },
     // ── 4 级 ──────────────────────────────────────────────────────────────
     {
@@ -2089,9 +2081,7 @@ const BEASTS: Expansion = {
       maxHp: 92,
       range: 1,
       vision: 6,
-      flight: true,
-      layer: 'air',
-      abilities: ['siege-master'],
+      abilities: ['siege-master', 'fly-over'],
     },
     // 石巨人：荒兽 5 代超重型陆地肉盾——520 血、13 甲 4 魔抗、2 速、36 中攻近战。
     // 它不靠爆发秒人，也不靠机动绕后，靠的是一座"走得慢但几乎推不倒的活体山岩"死死卡住关键通道：
@@ -2549,9 +2539,7 @@ const ARCANE: Expansion = {
       maxHp: 42,
       range: 1,
       vision: 5,
-      flight: true,
-      layer: 'air',
-      abilities: ['knockback'],
+      abilities: ['knockback', 'fly-over'],
     },
     // 幽灵：穿行 + 5 魔抗。堵枪眼对它无效；怕光，天使和圣骑士能治它。
     {
@@ -2647,9 +2635,7 @@ const ARCANE: Expansion = {
       maxHp: 56,
       range: 1,
       vision: 5,
-      flight: true,
-      layer: 'air',
-      abilities: ['lifesteal'],
+      abilities: ['lifesteal', 'fly-over'],
       traits: {
         'fantasy-core:weak': { fire: 2, light: 2 }
       },
@@ -2689,9 +2675,7 @@ const ARCANE: Expansion = {
         'fantasy-core:magicAtk': 10,
         'fantasy-core:element': 'fire'
       },
-      flight: true,
-      layer: 'air',
-      abilities: ['kamikaze', 'summoner'],
+      abilities: ['kamikaze', 'summoner', 'fly-over'],
       summon: { type: 'imp', every: 3, max: 2 },
     },
     // ── 被召唤的（不进产线、不占编制） ────────────────────────────────────
@@ -2893,10 +2877,7 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicAtk': 10,
       'fantasy-core:element': 'fire'
     },
-
-    flight: true,
-    layer: 'air',
-    abilities: ['hero', 'rebirth'],
+    abilities: ['hero', 'rebirth', 'fly-over'],
     skills: [
       {
         id: 'dive',
@@ -2982,10 +2963,7 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:magicRes': 6,
       'fantasy-core:element': 'light'
     },
-
-    flight: true,
-    layer: 'air',
-    abilities: ['hero', 'heal-aura'],
+    abilities: ['hero', 'heal-aura', 'fly-over'],
     skills: [
       {
         id: 'descend',
@@ -3298,12 +3276,9 @@ const HERO_UNITS: UnitTypeDef[] = [
     },
     // 飞行：它飞在王座之上，不和地面单位抢格子（见 layer 的说明）。
     // 代价是地形护甲对它不再生效——这是空中层本来就有的交易。
-    flight: true,
-    layer: 'air',
-
     // 300 → 350（2026-11-10）：上一轮刚给它加过射程和陨卵的选点自由，
     // 解锁门槛跟着挪一档，免得它成为"最便宜的大杀器"。
-    abilities: ['hero'],
+    abilities: ['hero', 'fly-over'],
     requiresPack: 'pack-contemporary',
     skills: [
       {
@@ -3376,9 +3351,8 @@ const HERO_UNITS: UnitTypeDef[] = [
       'fantasy-core:weak': { light: 2 },
       'fantasy-core:resist': { fire: 0.5, water: 0.5, earth: 0.5, wind: 0.5 }
     },
-    flight: true,
-    layer: 'air',
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 

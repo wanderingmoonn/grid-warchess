@@ -830,3 +830,12 @@
 - 测试：`test-rules.ts` 里 `flight: true`/`layer: 'air'` 断言改守能力写法；`test('飞行层是类型字段…')` 改成守 `airLayer()` 能力口径；`sacrifice-pool.test` 的 `def.flight === true` 改 `airLayer(def)`；`smoke-dom` / `spiral-road` / `sfx` / `probe` 里的自造兵种补 `abilities: ['fly-over']`。
 - `save-migrate.ts`：v20 迁移补 `flight/layer:'air' → fly-over` 能力；`MIGRATED_FIELDS` 登记 `flight`。
 - 美术确认：`angled-board.ts` 的 `unitLayer` 与 `combatAnchor` 不改，只要 `unitLayer` 对能力化的飞行兵仍返回 `'air'`、对「击落」中的单位返回 `'ground'`（落地后自动不再抬高 10）。
+
+### I. 改动落地记录（2026-12-30，代码已改）
+
+- **击落改为修真状态**（用户：击落只有修真有，不要核心状态）：`cultivation/spell-statuses.ts` 新增 `grounded`「击落」（debuff，tier 2，from cultivation，order 280）；`rules.unitLayer()` 最优先认 `u.status.grounded` 视为 `'ground'`（排在实例层之前）；`height-terrain.airborne()` 同步；`blast.ts` 的 `knockDown()` 把 `victim.layer='ground'` 改为 `c.api.putStatus(s, victim, GROUNDED_STATUS, 2, c.self, 'grounded')`（**落点碰撞原样保留**）；升空入口拒：御空 `sky-step`、踏空 `air-candy-sky-step`、腾空 `bone-airborne`（被击落期间不腾空）。核心不含任何击落常量/函数，只知道状态键字面量。
+- **airLayer**：`hasFlag(def,'airLayer') || def.layer === 'air'`（能力优先、旧字段兼容）；`crossesWater` 不变（`fly` 掠空只带 crossesWater）。52 个飞行兵改挂 `fly-over`：空军（`AIRFRAME = { abilities: ['fly-over'] as string[] }` 并入各机）、奇想 14、黑暗动乱 9、导弹 4、装甲 4、现代 1、灵体 1、收割者 1；`flight` 字段删除，`layer: 'air'` 保留给旧数据兼容、`layer:'underwater'` 不动。
+- **读 flight 的 15 处**改能力口径（`expansions.isGroundUnitType`、`height-terrain.airborne`、`placement`、`info.ts` 删飞行手写句、`abilityNames`、`unit-value` 删 FLIGHT_VALUE 重复计、`query`、`armor` 两处、`ui/sfx`、`roguelike/run`、`prototypes/era7-units`）；`ui/angled-board` 不改（读 `unitLayer` 自动对）。
+- **迁移**：v20 加 `flight:true / layer:'air'` → `fly-over` 并删字段；`MIGRATED_FIELDS` 登记 `flight`；`refreshStockUnitRules` 给老档补。
+- **测试/规则书**：`test-rules` 改守能力写法（飞行层测试、空军 18、制空/对地探针、邪龙王、龙骑、猎手）；`cultivation.test` 厚土镇岳改守状态；`sacrifice-pool`、`spiral-road`、`smoke-dom`（2 处）、`sfx` 改守能力；`npm run manual` 重生（规则书能力 256 条 + 击落状态）。
+- **验证**：tsc 0、`test:rules` 2093/0、`test:ui` 530/0、黑暗动乱探针全过、sfx 12/0。

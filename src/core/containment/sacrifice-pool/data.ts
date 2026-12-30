@@ -86,13 +86,11 @@ export const REAPER_DEF: UnitTypeDef = {
   vision: 11,
   /* 收割者改成飞行单位（空中层），这样它走过献祭池时天然不受「献祭池吞地面单位」
    * 影响——不用再特判「收割者豁免」；同时它还是会把走过的地形变成献祭池。 */
-  layer: 'air',
-  flight: true,
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: REAPER_AI_PROFILE_ID,
   seat: {},
   traits: { 'containment:anomaly': 'sacrifice-pool' },
   /* 「收割者的足迹」：走过的地形变献祭池（能力在 abilities.ts 定义、hooks.ts 的 onUnitStep 结算） */
-  abilities: [REAPER_TRAIL_ABILITY],
+  abilities: [REAPER_TRAIL_ABILITY, 'fly-over'],
 };

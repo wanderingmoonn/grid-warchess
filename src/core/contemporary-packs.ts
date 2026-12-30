@@ -449,9 +449,8 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 32,
     range: 7,
     vision: 9,
-    flight: true,
-    layer: 'air',
     bio: false,
+    abilities: ['fly-over'],
   },
 
   // ---- 海军 ----

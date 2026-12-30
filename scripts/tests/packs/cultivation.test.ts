@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { pathToFileURL } from 'node:url';
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange } from '../../../src/core/rules.ts';
+import { applyAction, effectiveStats, movePower, maxHpOf, computeDamage, activeSkillsOf, unitYield, idx, abilityApi, produceAt, citiesOf, reachableTiles, recruitResCost, airLayer, canStandAt, canStrike, strikeDistance, visionOf, attacksPerTurn, effectiveRange, unitLayer, isAirborne } from '../../../src/core/rules.ts';
 import { distBetweenUnits } from '../../../src/core/query.ts';
 import { cultivationRank, getAgingYears, setCultivationExp } from '../../../src/core/cultivation-packs.ts';
 import { SPIRIT_STONE } from '../../../src/core/cultivation/resources.ts';
@@ -3223,7 +3223,7 @@ export function run() {
     assert.equal(byId(r.state, diagonal.id).hp, 500, '曼哈顿距离之外的人不该被罩住');
   });
 
-  test('厚土镇岳：击落改 layer；落点有人就比血量，多者活、少者死', () => {
+  test('厚土镇岳：击落贴「击落」状态（视为地面层）；落点有人就比血量，多者活、少者死', () => {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(5));
@@ -3250,11 +3250,17 @@ export function run() {
     assert.ok(r.ok, r.ok ? '' : r.reason);
 
     const fallen = byId(r.state, flyer.id);
-    assert.equal(fallen.layer, 'ground', '被击落：layer 改成地面');
+    assert.ok((fallen.status?.grounded ?? 0) > 0, '被击落：贴「击落」状态');
+    assert.equal(unitLayer(r.state, fallen), 'ground', '击落状态把它按到地面层');
     assert.ok(!r.state.units.some((u) => u.id === ground.id), '血少的被砸死');
     // 双方各吃一发 dmg，落地时活的那个再扣掉死者的剩余血量
     assert.equal(fallen.hp, 300 - dmg - (200 - dmg), '活着的那个人要扣掉死者的血量');
     assert.ok(isRooted(fallen), '厚土镇岳还要定住活着的人');
+    // 击落是暂时的负面状态：状态在时把单位按在地面层（不算空中），且叠格按地面算
+    assert.equal(isAirborne(r.state, fallen), false, '被击落期间不算空中（按到地面层）');
+    assert.equal(unitLayer(r.state, fallen), 'ground', '按到地面层');
+    // 状态消失（到期被删）后恢复原本的层
+    assert.ok((fallen.status?.grounded ?? 0) > 0, '状态确实在身上');
   });
 
   test('移山填海：击退 + 范围内地形化为平原', () => {

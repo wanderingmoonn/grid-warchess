@@ -99,8 +99,9 @@ export function hasAbilityIn(def: UnitTypeDef | undefined, id: string, extra?: s
 export function abilityNames(def: UnitTypeDef): string[] {
   const ids = def.abilities ?? [];
   const names = ids.map((id) => abilityById(id)?.name ?? id);
+  /* 旧数据兼容：兵种表还写着 `layer: 'air'` 的（老存档/编辑器捏的）补一个「飞行」标签。
+   * `fly-over` 现在都是能力 id（会自己出名字），`flight` 字段已删。 */
   if (def.layer === 'air' && !ids.includes('fly-over')) names.unshift('飞行');
-  else if (def.flight === true && !ids.includes('fly') && !ids.includes('fly-over')) names.unshift('飞行');
   return names;
 }
 

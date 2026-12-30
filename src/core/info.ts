@@ -137,10 +137,6 @@ export function describeUnit(
     if (description) lines.push(description);
   }
 
-  if (def.layer === 'air' || def.flight === true) {
-    lines.push(
-      '飞行：可飞越或停在水面，森林与丘陵按 1 步计，与地面单位互不占格；地面打空中射程 −1，且不受河防影响。');
-  }
   // ── 奇想兵种包的机制 ──────────────────────────────────────────────────
   const weakEntries = Object.entries(weakOfDef(def)) as Array<[Element, number]>;
   if (weakEntries.length > 0) {

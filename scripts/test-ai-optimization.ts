@@ -679,13 +679,13 @@ test('骚扰复利：能反复上门的兵才有溢价，走不快的没有',()=
   const s = arena();
   const mk = (id: string, over: Record<string, unknown>) => ({ ...s.unitTypes[id]!, ...over });
   // 龙骑兵（移 5 + 飞行 + 溅射）应该有明显溢价
-  const dragoon = s.unitTypes['dragoon-rider'] ?? mk('militia', { move: 5, flight: true, layer: 'air', atk: 26, maxHp: 58, armor: 6, splash: 1, cost: 265 });
+  const dragoon = s.unitTypes['dragoon-rider'] ?? mk('militia', { move: 5, abilities: ['fly-over'], atk: 26, maxHp: 58, armor: 6, splash: 1, cost: 265 });
   const premium = raidPremium(dragoon as never, NEUTRAL_CONTEXT);
   assert.ok(premium > 0.05, `龙骑兵的骚扰溢价只有 ${(premium*100).toFixed(1)}%，几乎等于没算`);
   // 不能动的民兵没有
   assert.equal(raidPremium(s.unitTypes['militia']!, NEUTRAL_CONTEXT), 0, '移 1 的民兵不该有骚扰溢价');
   // 脆皮快兵即使够得着，溢价也该明显更低
-  const glass = mk('militia', { move: 6, flight: true, layer: 'air', atk: 15, maxHp: 24, armor: 1, cost: 120 });
+  const glass = mk('militia', { move: 6, abilities: ['fly-over'], atk: 15, maxHp: 24, armor: 1, cost: 120 });
   assert.ok(raidPremium(glass as never, NEUTRAL_CONTEXT) < premium, '脆皮飞行兵的溢价不该高于龙骑兵');
 });
 

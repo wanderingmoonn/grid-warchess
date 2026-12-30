@@ -213,8 +213,6 @@ const EMPEROR_DEF: UnitTypeDef = {
   burst: 5,
   splash: 2,
   // 黑暗的源头：它自己就在空中、投下 8 格暗影
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   /*
    * 2026-11-19 作者给的全套词条——"作为黑暗的源头，不能只有白板"。
@@ -226,8 +224,7 @@ const EMPEROR_DEF: UnitTypeDef = {
   // 他会自己决定什么时候回沉眠地（没有 profile 的话只会一路往西，永不回头）
   aiAutonomy: 0.35,
   aiProfile: 'emperor-cycle',
-  abilities: [
-    'corpse-emperor',
+  abilities: ['corpse-emperor',
     'swift-aging',
     'emperor-cycle',
     'blood-clot',
@@ -241,8 +238,7 @@ const EMPEROR_DEF: UnitTypeDef = {
     'blood-grow',
     'bone-transmute',
     'dark-source',
-    'lineage-well',
-  ],
+    'lineage-well', 'fly-over'],
   skills: [
     SHADOW_STEP_SKILL,
     {
@@ -788,12 +784,10 @@ const SHADE_DEF: UnitTypeDef = {
   range: 2,
   vision: 6,
   burst: 3,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'shade-spread',
-  abilities: ['shadow-possess', 'dull-wit', 'decay-4' ],
+  abilities: ['shadow-possess', 'dull-wit', 'decay-4', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 4, 'dark-turmoil:shadow': 2 },
 };
@@ -819,13 +813,11 @@ const SHADOW_LORD_DEF: UnitTypeDef = {
   range: 4,
   vision: 8,
   burst: 2,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'shadow-lord-kite',
   // 影主也带「暗影侵蚀」：它自己打死的也要站起来
-  abilities: ['shadow-spawn', 'shadow-possess', 'dull-wit'],
+  abilities: ['shadow-spawn', 'shadow-possess', 'dull-wit', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 15, 'dark-turmoil:shadow': 8 },
 };
@@ -1950,7 +1942,10 @@ const BONE_AIRBORNE: AbilityDef = {
       {
         stage: 0,
         apply: (c) => {
+          /* 被击落（`grounded` 状态）在身：飞不起来——跳过「打了就腾空」那一步，
+           * 下面的落地判定（脚下有地面单位就继续飘着）照旧。状态到期后自然恢复。 */
           if (c.self.acted) {
+            if ((c.self.status?.grounded ?? 0) > 0) return;
             if (c.self.layer !== 'air') {
               c.self.layer = 'air';
               c.state.log.push({ turn: c.state.turn, player: c.self.owner, text: '它打了这一下，随即腾空。' });
@@ -2396,13 +2391,11 @@ const BLACK_LOCUST_DEF: UnitTypeDef = {
   vision: 4,
   burst: 3,
   // 飞着：结茧要求"脚下是空地"，所以它必须能在空中层
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   // 半径 0 = 只有脚下那一格算暗影领域
   aiAutonomy: 1,
   aiProfile: 'locust-swarm',
-  abilities: ['blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit'],
+  abilities: ['blood-siphon', 'locust-breed', 'locust-cocoon', 'dull-wit', 'fly-over'],
   traits: { 'dark-turmoil:erosion': 3, 'dark-turmoil:shadow': 0 },
 };
 
@@ -2442,13 +2435,11 @@ const UNNAMABLE_DEF: UnitTypeDef = {
   maxHp: 60,
   range: 3,
   vision: 7,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 1,
   aiProfile: 'unnamable-stalk',
   // 2026-11-19：它自己也是"黑暗的产物"，所以自己也带「黑暗之源」
-  abilities: ['unnamable-formless', 'shadow-breath', 'dull-wit', 'dark-source'],
+  abilities: ['unnamable-formless', 'shadow-breath', 'dull-wit', 'dark-source', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 10, 'dark-turmoil:shadow': 6 },
 };
@@ -2713,12 +2704,10 @@ const SHADOW_GUARD_DEF: UnitTypeDef = {
   range: 3,
   vision: 6,
   burst: 2,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 0.45,
   aiProfile: 'shadow-guard-raid',
-  abilities: ['break-lineage', 'leave-food', 'shadow-drive'],
+  abilities: ['break-lineage', 'leave-food', 'shadow-drive', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:shadow': 4 },
 };
@@ -3024,12 +3013,10 @@ const SOUL_HOOKER_DEF: UnitTypeDef = {
   maxHp: 80,
   range: 3,
   vision: 7,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 0.35,
   aiProfile: 'soul-hooker-lurk',
-  abilities: ['break-lineage', 'leave-food', 'shadow-stalk', 'soul-hook'],
+  abilities: ['break-lineage', 'leave-food', 'shadow-stalk', 'soul-hook', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:shadow': 5 },
 };
@@ -3574,19 +3561,15 @@ const OFFSPRING_DEF: UnitTypeDef = {
   maxHp: 180,
   range: 4,
   vision: 8,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 0.25,
   aiProfile: 'heir-order',
-  abilities: [
-    'break-lineage',
+  abilities: ['break-lineage',
     'leave-food',
     'heir-withdraw',
     'scorn-city',
     'heir-summon-offspring',
-    'heir-kin',
-  ],
+    'heir-kin', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 20, 'dark-turmoil:shadow': 1 },
 };
@@ -3895,13 +3878,11 @@ const MORTAL_IMMORTAL_DEF: UnitTypeDef = {
   vision: 9,
   burst: 4,
   splash: 2,
-  flight: true,
-  layer: 'air',
   summonedOnly: true,
   aiAutonomy: 0.6,
   aiProfile: 'mortal-immortal-harvest',
   // 2026-11-19 作者给的一套：飞、跳、化血、暗影侵蚀、断传承、痴愚
-  abilities: ['swift-aging', 'blood-clot', 'shadow-possess', 'break-lineage', 'dull-wit'],
+  abilities: ['swift-aging', 'blood-clot', 'shadow-possess', 'break-lineage', 'dull-wit', 'fly-over'],
   skills: [SHADOW_STEP_SKILL],
   traits: { 'dark-turmoil:erosion': 50, 'dark-turmoil:shadow': 3 },
 };

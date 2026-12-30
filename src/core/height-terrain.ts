@@ -32,6 +32,7 @@
  */
 
 import type { Terrain } from './types.ts';
+import { hasAbility } from './abilities.ts';
 import { terrainDefView, terrainHeightOf, terrainVisionOf } from './terrain-defs.ts';
 import { buildContour, HEIGHT_MAP_TERRAIN } from './height-mapgen.ts';
 export { HEIGHT_MAP_TERRAIN };
@@ -43,13 +44,18 @@ export { HEIGHT_MAP_TERRAIN };
  * 判据和 rules 的 `airLayer` 一致（类型字段优先，老数据的能力标记兜底）——
  * 两处写法的差别只允许是"一个也没有"。
  */
-function airborne(s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
-                  unit: { type: string; layer?: string } | undefined | null): boolean {
+function airborne(
+  s: { unitTypes: Record<string, { layer?: string; abilities?: string[]; flight?: boolean }> },
+  unit: { type: string; layer?: string; status?: Record<string, number | undefined> } | undefined | null,
+): boolean {
   if (!unit) return false;
+  // 击落状态最优先：按到地上（状态键与 rules.GROUNDED_STATUS 同一个字符串）
+  if ((unit.status?.grounded ?? 0) > 0) return false;
   if (unit.layer) return unit.layer === 'air';
   const def = s.unitTypes[unit.type];
   if (!def) return false;
-  return def.layer === 'air' || def.flight === true;
+  // 能力口径：`fly-over`（hooks.airLayer）；`layer === 'air'` / `flight` 是旧数据兼容
+  return hasAbility(def as never, 'fly-over') || def.layer === 'air';
 }
 
 
@@ -344,8 +350,8 @@ export function visionHeightAdjust(here: Terrain | null, base: number): number {
 
 /** 这个单位是不是在**空中层**（判据与 `rules.airLayer` 同源） */
 export function isAirborneUnit(
-  s: { unitTypes: Record<string, { layer?: string; flight?: boolean }> },
-  unit: { type: string; layer?: string } | undefined | null,
+  s: { unitTypes: Record<string, { layer?: string; abilities?: string[]; flight?: boolean }> },
+  unit: { type: string; layer?: string; status?: Record<string, number | undefined> } | undefined | null,
 ): boolean {
   return airborne(s, unit);
 }

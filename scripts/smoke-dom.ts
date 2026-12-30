@@ -9858,7 +9858,7 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
   const spot = freeBlock(st, 2, 2);
 
   const flyerDef = Object.values(st.unitTypes).find(
-    (def) => def.category !== 'building' && (def.layer === 'air' || def.flight === true),
+    (def) => def.category !== 'building' && (def.layer === 'air' || (def.abilities ?? []).includes('fly-over')),
   );
   assert.ok(flyerDef, '扩展里应该有飞行兵种');
 
@@ -17240,10 +17240,10 @@ check('新版 UI 鼠标交锋：点目标直接开火（2026-11-22 回撤确认�
     fresh.close();
   }
 });
-check('兵种标识：兼容旧飞行字段，保留经济、建造与海军定位', () => {
+check('兵种标识：飞行能力出空中标识，保留经济、建造与海军定位', () => {
   const def = UNIT_TYPES.militia!;
   assert.equal(unitRole({ ...def, layer: 'air' }), 'air');
-  assert.equal(unitRole({ ...def, flight: true }), 'air');
+  assert.equal(unitRole({ ...def, abilities: ['fly-over'] }), 'air');
   assert.equal(unitRole({ ...def, abilities: ['naval-surface'] }), 'naval');
   assert.equal(unitRole({ ...def, range: 3 }), 'ranged');
   assert.equal(unitRole({ ...def, category: 'economy' }), 'economy');

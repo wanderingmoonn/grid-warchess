@@ -41,7 +41,7 @@ import { coversTile, unitsOnBoard, idxOn, tileAtOn } from '../../query.ts';
 import { boardOf, setBoardTile } from '../../board.ts';
 import { getRank } from '../progression.ts';
 import { trueDamageOf } from '../stats.ts';
-import { stunFor, rootFor, timedStatusFor } from '../spell-statuses.ts';
+import { stunFor, rootFor, timedStatusFor, GROUNDED_STATUS } from '../spell-statuses.ts';
 import { placeField } from './field.ts';
 import {
   blastCoords,
@@ -393,7 +393,15 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
   if (!c.api.isAirborne(c.state, victim)) return;
   const s = c.state;
   const vName = c.api.utype(s, victim.type).name;
-  victim.layer = 'ground';
+  /*
+   * 击落 = 贴一条**负面状态**「击落」（持续 2 回合：本回合 + 下一回合，存 2 与麻痹同口径）：
+   *   · 状态在的期间，核心 `unitLayer()` 把这台当 **ground** 层（和地面单位叠格、
+   *     地面近战够得着、美术也不再抬高 10）；
+   *   · 期间「御空 / 踏空 / 腾空」都升不上去（各自入口判 `GROUNDED_STATUS`）；
+   *   · 到期自然恢复飞行。
+   * 不再直接写 `victim.layer = 'ground'`——那是永久的，击落该是暂时的。
+   */
+  c.api.putStatus(s, victim, GROUNDED_STATUS, 2, c.self, 'grounded');
 
   const ground = s.units.find(
     (o) =>

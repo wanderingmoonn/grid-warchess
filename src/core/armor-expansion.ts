@@ -192,9 +192,8 @@ export const ARMOR_UNITS: UnitTypeDef[] = [
     maxHp: 42,
     range: 4,
     vision: 5,
-    layer: 'air',
-    flight: true,
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 
@@ -240,13 +239,12 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 490,
     range: 1,
     vision: 6,
-    layer: 'air',
-    flight: true,
     armorFrame: true,
     draw: 30,
     ramAtk: 48,
     slots: { main: 0, sub: 1, plate: 1, pack: 1, system: 1, device: 3 },
     chassis: 'hover',
+    abilities: ['fly-over'],
   },
   {
     id: 'armor_hunter',
@@ -261,13 +259,12 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 430,
     range: 1,
     vision: 7,
-    layer: 'air',
-    flight: true,
     armorFrame: true,
     draw: 26,
     ramAtk: 56,
     slots: { main: 1, sub: 2, plate: 1, pack: 1, system: 1, device: 2 },
     chassis: 'hover',
+    abilities: ['fly-over'],
   },
 
   // ── 建筑（3 座） ─────────────────────────────────────────────────────
@@ -364,9 +361,8 @@ export const ARMOR8_UNITS: UnitTypeDef[] = [
     maxHp: 76,
     range: 5,
     vision: 6,
-    layer: 'air',
-    flight: true,
     summonedOnly: true,
+    abilities: ['fly-over'],
   },
 ];
 

@@ -81,7 +81,7 @@ check('六类行军机动方式分类准确（步/骑/机/海/空/修真）', ()
   assert.equal(classifyMoveSfx('knight', UNIT_TYPES.knight), 'hoof');
   assert.equal(classifyMoveSfx('tank', UNIT_TYPES.tank), 'mech');
   assert.equal(classifyMoveSfx('frigate', { abilities: ['naval-surface'] }), 'water');
-  assert.equal(classifyMoveSfx('fighter', { layer: 'air', flight: true }), 'air');
+  assert.equal(classifyMoveSfx('fighter', { abilities: ['fly-over'] }), 'air');
   assert.equal(classifyMoveSfx('sword-cultivator', { era: 2 }), 'qi');
 });
 
