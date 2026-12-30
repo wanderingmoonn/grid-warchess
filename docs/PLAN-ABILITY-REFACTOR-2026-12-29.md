@@ -781,3 +781,30 @@
 5. **装甲 `layerAir` 模块（2 件）** 要不要也走 `fly-over` 能力（现在是 `hasHoverModule` 现算）——用户上次说「不需要做成能力」的是 **2×2/3×3 占地（`footprint`）**，这条没定。
 
 **验收（照旧）**：`tsc` 绿、`test:rules` 全绿、`npm run manual` 同步、行为逐字一致（空中层可同格、掠水、林丘 1 步、地面打空中 +1 格）。
+
+### G. 讨论（2026-12-30 第二轮，用户定 + 待定）
+
+**用户已定**：
+- **掠空（`fly`）和飞行（`fly-over`）是两种状态，不能统一**。
+- **`layer` 字段保留**（`'underwater'` 还要用它；它是「占格层」这个一等字段）。
+- **击落应该做成一个负面状态**（把单位按到地上），而不是在技能里直接改 `u.layer`。
+
+**"`flight` 是干嘛用的？"——清点结论：它已经名不副实，没有独立用处**
+
+| 名义意思（`types.ts` 注释 / 2026-10-27 引入时） | 现在的实际行为 |
+|---|---|
+| 「掠水：可以掠过水面、能停在水上，林丘按 1 步计」；注释原话："和 layer 分开：一只鹰是会飞+在空中，热气球只是在空中却不飞得快" | ① `rules.airLayer(def)` = `layer==='air' \|\| flight===true \|\| hasFlag(airLayer)` → **写了 `flight: true` 就进空中层**，连 `layer: 'air'` 都不必写（有专门用例 `test-gull`）；② `rules.crossesWater(def)` = `airLayer(def) \|\| hasFlag(crossesWater)` → **空中层自动掠水**，`flight` 在这一条里根本没被单独读；③ 其余 14 处读 `d.flight`（`expansions.isGroundUnitType`、`height-terrain.airborne`、`placement`、`info`、`abilityNames`、`unit-value` 两处、`query`、`armor` 两处、`ui/sfx`、`roguelike/run`、`prototypes`）全都是 `layer==='air' \|\| flight` 的**冗余同义词**；④ 全仓**没有任何一个兵**只写 `flight: true` 而不写 `layer: 'air'`，也没有（除测试里的 `flight: false` 探针外）写 `flight: false` 的。 |
+
+→ 结论：**`flight` 现在是 `layer: 'air'` 的影子**。它想表达的"掠水/林丘 1 步"那半边，其实由 `crossesWater` 钩子（`fly` 掠空、`fly-over` 飞行都带）承担；它想表达的"飞"那半边，`fly-over` 能力已经带了 `airLayer: true`。**建议删掉 `flight` 字段**（和 `hero`/`decays` 一样在 v20 迁移里消化，`MIGRATED_FIELDS` 登记）。
+
+**待定（接着谈）**：
+1. `layer` 保留后，`layer === 'air'` 这个静态身份还写不写？两种做法：
+   - **A（推荐，用户「layer 保留」+ 能力化）**：52 个飞行兵的兵种表改成挂能力 `fly-over`（hooks 带 `airLayer: true, crossesWater: true`），`layer` 只留 `'underwater'`（潜艇）和**运行时实例层**（御空/踏空/击落/海鳗写的 `u.layer`）；`airLayer(def)` 只认能力，`defLayer` 读能力。`def.layer === 'air'` 的旧写法在 `airLayer` 里可以保留为兼容（老存档/编辑器数据）。
+   - **B**：`layer: 'air'` 继续当空中层的静态写法（一层两写），能力 `fly-over` 只做"掠水/林丘 1 步"。这回到今天之前的老路，能力化收益只剩标签展示。
+2. **击落状态**：新增核心状态（名字暂「击落」，`id: 'grounded'`），**持续 2 回合**（本回合 + 下一回合，和「麻痹」同样 +1 的存法），效果两层：
+   - ① **按到地上**：`unitLayer(s,u)` 在 `u.status.grounded` 生效时把单位视为 `'ground'`（类似 `hasHoverModule` 现算，不写死 `u.layer`）；掉下来的瞬间做一次落点判定——脚下有地面单位按现状「血多者活」（**活的那个扣掉对方血量**）的碰撞要不要保留？**待用户定**；
+   - ② **飞不起来**：状态期间「御空 / 踏空 / 腾空」被拒（升空入口判 `grounded`），到期后自然恢复飞行。
+   - 原先 `knockDown()` 里的 `victim.layer = 'ground'` 改成 `putStatus(victim, 'grounded', 2)`；`blast.ts` 的其余逻辑（击退先算、再击落）不变。
+3. 御空/踏空「落地」的写法：击落既然走状态，御空/踏空自己落地（主动选择）仍写 `u.layer` 就好了？还是统一走 `setLayer` helper？切层时要不要连带清 `grounded`？**待定**。
+4. `unit-value.ts` 的飞行价值：`flight` 删后，`ABILITY_VALUE['fly-over']` 0.18 照旧吃，只是 `if (d.flight) v += FLIGHT_VALUE` 那两处要改读能力（避免漏算/重复算）。
+5. 装甲 `layerAir` 两件模块（wingpack/booster）：`hasHoverModule` 现算留不动、还是挂 `fly-over`？`fitsFrame` 的 `groundOnly`/`airOnly` 要改成读能力。**待定**（可沿用现状，只改读法）。
