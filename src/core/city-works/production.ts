@@ -27,39 +27,41 @@ export const CRUCIBLE_ID = 'crucible';
 /** 采矿场（旧采石场改） */
 export const MINING_SITE_ID = 'quarry';
 
-/* ── 能力化（用户 20:55 定）：速度 n / 产能 m% 各做一条能力 ── */
+/* ── 能力化（用户 20:55 / 21:08 定）：速度 n / 产能 m 各做一条能力 ──
+ *
+ * 照黑暗动乱「衰败 N」的做法：**能力名里带数值**——胶囊上直接显示「速度 5」「产能 0」，
+ * 不用 hover 才知道数。不同的 (n, m) 是不同的能力 id（`smelt-speed-5` / `smelt-bonus-0`）。
+ */
 
-export const SMELT_SPEED_ABILITY_ID = 'smelt-speed';
-export const SMELT_BONUS_ABILITY_ID = 'smelt-bonus';
+export const SMELT_SPEED_PREFIX = 'smelt-speed-';
+export const SMELT_BONUS_PREFIX = 'smelt-bonus-';
 /** 数值放在兵种 `traits` 沙盒里（能力化规矩：开关走能力，数值留数据） */
 export const SMELT_SPEED_TRAIT = 'city-works:smeltSpeed';
 export const SMELT_BONUS_TRAIT = 'city-works:smeltBonusPct';
 
-export const SMELT_SPEED_ABILITY: AbilityDef = {
-  id: SMELT_SPEED_ABILITY_ID,
-  name: '冶炼速度',
-  summary: '每回合按这个次数投料：速度 n 表示每回合投 n 份配方。',
-  group: 'support',
-  valueLabel: (def) => {
-    const n = smeltSpeedOf(def);
-    return n > 0 ? `每回合 ${n} 次投料` : null;
-  },
-};
+/** 生成一条「速度 n」能力（名字直接写数值） */
+export function smeltSpeedAbility(n: number): AbilityDef {
+  return {
+    id: `${SMELT_SPEED_PREFIX}${n}`,
+    name: `速度 ${n}`,
+    summary: `每回合投 ${n} 次料：速度 ${n} 就是每回合投 ${n} 份配方。`,
+    group: 'support',
+  };
+}
 
-export const SMELT_BONUS_ABILITY: AbilityDef = {
-  id: SMELT_BONUS_ABILITY_ID,
-  name: '冶炼产能',
-  summary: '每回合的产出按百分比加成：产出 = ⌈投料次数 × (1 + 产能%)⌉ × 配方产出。',
-  group: 'support',
-  valueLabel: (def) => {
-    const m = smeltBonusOf(def);
-    return `产能 +${m}%`;
-  },
-};
+/** 生成一条「产能 m」能力（名字直接写数值） */
+export function smeltBonusAbility(m: number): AbilityDef {
+  return {
+    id: `${SMELT_BONUS_PREFIX}${m}`,
+    name: `产能 ${m}`,
+    summary: `每回合产出按 +${m}% 加成：产出 = ⌈配方产出 × 速度 × (1 + ${m}%)⌉。`,
+    group: 'support',
+  };
+}
 
-/** 这个兵种是不是冶炼设施（挂了「冶炼速度」能力） */
+/** 这个兵种是不是冶炼设施（挂了「速度 n」能力） */
 export function isSmelter(def: UnitTypeDef | undefined): boolean {
-  return !!def?.abilities?.includes(SMELT_SPEED_ABILITY_ID);
+  return !!def?.abilities?.some((id) => id.startsWith(SMELT_SPEED_PREFIX));
 }
 
 /** 读设备的冶炼速度 n（traits 沙盒） */
@@ -73,6 +75,11 @@ export function smeltBonusOf(def: UnitTypeDef | undefined): number {
   const m = Number(def?.traits?.[SMELT_BONUS_TRAIT]);
   return Number.isFinite(m) ? m : 0;
 }
+
+/** 青铜冶炼：速度（每回合投料次数） */
+export const CRUCIBLE_SPEED = 5;
+/** 青铜冶炼：产能（百分比，青铜时代先不管 → 0） */
+export const CRUCIBLE_BONUS = 0;
 
 /** 青铜时代冶炼设施：坩埚炉。 */
 export const CRUCIBLE_DEF: UnitTypeDef = {
@@ -89,17 +96,27 @@ export const CRUCIBLE_DEF: UnitTypeDef = {
   maxHp: 40,
   range: 0,
   vision: 3,
-  abilities: [SMELT_SPEED_ABILITY_ID, SMELT_BONUS_ABILITY_ID],
+  abilities: [smeltSpeedAbilityId(CRUCIBLE_SPEED), smeltBonusAbilityId(CRUCIBLE_BONUS)],
   traits: {
-    [SMELT_SPEED_TRAIT]: 5,
-    [SMELT_BONUS_TRAIT]: 0,
+    [SMELT_SPEED_TRAIT]: CRUCIBLE_SPEED,
+    [SMELT_BONUS_TRAIT]: CRUCIBLE_BONUS,
   },
 };
 
-/** 青铜冶炼：速度（每回合投料次数） */
-export const CRUCIBLE_SPEED = 5;
-/** 青铜冶炼：产能（百分比，青铜时代先不管 → 0） */
-export const CRUCIBLE_BONUS = 0;
+/** 速度 n 的能力 id（照「衰败 N」的做法，名字里带数值） */
+export function smeltSpeedAbilityId(n: number): string {
+  return `${SMELT_SPEED_PREFIX}${n}`;
+}
+/** 产能 m 的能力 id */
+export function smeltBonusAbilityId(m: number): string {
+  return `${SMELT_BONUS_PREFIX}${m}`;
+}
+
+/** 本包注册的能力清单（目前只有青铜这一档：速度 5 / 产能 0） */
+export const CITY_WORKS_ABILITIES: AbilityDef[] = [
+  smeltSpeedAbility(CRUCIBLE_SPEED),
+  smeltBonusAbility(CRUCIBLE_BONUS),
+];
 
 /** 这个单位是不是坩埚炉 */
 export function isCrucible(u: { type: string }): boolean {

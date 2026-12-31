@@ -41,8 +41,7 @@ import {
   settleCrucibles,
   BRONZE_RECIPES,
   setCrucibleRecipe,
-  SMELT_SPEED_ABILITY,
-  SMELT_BONUS_ABILITY,
+  CITY_WORKS_ABILITIES,
   smeltSpeedOf,
   smeltBonusOf,
   smeltTurnOutput,
@@ -425,8 +424,8 @@ export const CITY_WORKS: Expansion = {
   // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局。
   // 中间产物（金属矿石等）也要注册——C 步的扣料（坩埚炉）要用。
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
-  // 冶炼设备的两条能力（2026-12-31 20:55）：速度 n / 产能 m% 各一条
-  abilities: [SMELT_SPEED_ABILITY, SMELT_BONUS_ABILITY],
+  // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
+  abilities: CITY_WORKS_ABILITIES,
   units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF],
   hooks: {
     /*
@@ -505,22 +504,23 @@ export const CITY_WORKS: Expansion = {
         return out;
       }
 
-      // 经济单位：全折。产出落到哪种资源只看脚下
+      // 经济单位：**折一部分、留一部分金**（2026-12-31 21:08 用户：以前也没有完全折掉，
+      // 现在一点金币都没有根本没法玩）。照旧版 60/40：折 60% 成粮/材，留 40% 金币。
       const res = econResAt(def, terrain);
       // 城市里的经济单位原样收金币：那是"城里做买卖"，不是种地
       if (res === 'gold') return yields;
 
-      const out: ResourceCost = { ...yields, gold: 0 };
+      const converted = Math.max(1, Math.round(gold * 0.6));
+      const out: ResourceCost = { ...yields, gold: gold - converted };
       if (res === 'mixed') {
         // 牧民：一半口粮、一半皮毛细料；奇数时多出的那一点给材料（牲畜身上能用的更多）
-        const food = Math.floor(gold / 2);
+        const food = Math.floor(converted / 2);
         out.food = (out.food ?? 0) + food;
-        out.material = (out.material ?? 0) + (gold - food);
+        out.material = (out.material ?? 0) + (converted - food);
       } else {
-        out[res] = (out[res] ?? 0) + gold;
+        out[res] = (out[res] ?? 0) + converted;
       }
-      // ── 青铜时代生产线（2026-12-31 C 步；20:55 改）：金币照旧折掉（上面已经折了），
-      //    再按 **gold 的比例** 加出 木头 / 金属矿石（不是固定值）
+      // ── 青铜时代生产线（2026-12-31 C 步；20:55 改）：按 **gold 的比例** 加出 木头 / 金属矿石
       addTerrainProduction(def, terrain, gold, out);
       return out;
     },

@@ -339,6 +339,20 @@
 
 **落地状态**：已改完（`production.ts` + `legacy/city-works.ts`）；`tsc` 绿、rules 2178 ok、ui 533 ok。
 
+### 7.1·五、2026-12-31 21:08 改版（两处）
+
+**1. 金币不是完全折掉**（用户原话：「金不是完全折掉，以前也没有完全折掉，现在一点金币都没有了根本完全没法玩」）
+- 恢复旧版 60/40：**折 60% 成粮/材，留 40% 金币**（`converted = gold × 0.6`，`out.gold = gold - converted`）。
+- 之前 11-10 改的「全折（gold=0）」撤销。
+
+**2. 能力名直接带数值**（用户原话：「能不能直接显示成"速度n""产能m"，nm 就是当前数值，黑暗动乱的"衰败n"貌似能这样显示」）
+- 照「衰败 N」的做法：能力**名字里带数值**——面板胶囊直接显示「**速度 5**」「**产能 0**」。
+- 能力 id 带数字：`smelt-speed-5` / `smelt-bonus-0`；工厂 `smeltSpeedAbility(n)` / `smeltBonusAbility(m)`；
+  `isSmelter` 按 `abilities` 里有没有 `smelt-speed-` 前缀判；`Expansion.abilities = CITY_WORKS_ABILITIES`。
+- 数值真源仍在兵种 `traits` 沙盒（`city-works:smeltSpeed` / `city-works:smeltBonusPct`）。
+
+**落地状态**：已改完；`tsc` 绿、rules 2178 ok、ui 533 ok。
+
 ### 7.2 产量给多少（「超模」的「模」） —— ✅ 已定：**回本速度 ×2**
 
 - **2026-12-31 19:19 用户定**（§二·六 第 20 条）：「产量就按照同时代的 2 倍，这里 2 倍就是说
