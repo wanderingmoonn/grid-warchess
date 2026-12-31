@@ -10,7 +10,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/containment-manual.test.ts`
  */
 import { test, assert, stats } from '../support.ts';
-import { manualGateOpen } from '../../../src/core/manual-lock.ts';
+import { manualGateOpen, takeUnlockMark } from '../../../src/core/manual-lock.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import { CONTAINMENT_TERM_GATES } from '../../../src/core/containment/manual-unlocks.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
@@ -209,6 +209,30 @@ export function run() {
     const afterB = openManual(pageHtml, ['containment-4', 'containment-5b']);
     assert.equal(count(afterB, 'containment-5b'), 0, '通了 C-5b 破晓之时解锁');
     assert.equal((afterB.body.textContent ?? '').includes('凝胶团块'), true, '通了 C-5b 看得到破晓之时规则');
+  });
+
+  test('通 C-5b 放出破晓之时的全部词条（子条目四条能力 + 补充规则）；没通 C-5b 一条都不显示', () => {
+    const lv5b = 'level:containment-05b-dawntime';
+    const dawn = CONTAINMENT.subRules?.find((r) => r.id === 'dawn-time');
+    assert.ok(dawn && (dawn.abilities ?? []).length > 0, '破晓之时子条目带能力词条');
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    for (const a of dawn!.abilities ?? []) {
+      const g = terms[`ab-${a.id}`];
+      assert.ok(g && g.length > 0, `「${a.id}」有解锁条件（不是永远显示）`);
+      assert.equal(manualGateOpen(g, new Set([lv5b])), true, `通 C-5b 后「${a.id}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-5b「${a.id}」仍锁着`);
+    }
+    /* 补充规则（manualNotes）：以生成好的页面为准——通 C-5b 后破晓之时整节全文显示，没通时一句都不露 */
+    const hasRule = (doc: Document) => (doc.body.textContent ?? '').includes('凝胶团块击杀的非建筑单位');
+    assert.equal(hasRule(openManual(pageHtml, [])), false, '没通 C-5b 不露破晓之时补充规则');
+    assert.equal(hasRule(openManual(pageHtml, ['containment-5b'])), true, '通 C-5b 破晓之时补充规则全文显示');
+    /* 子条目那几条的标记必须指向 C-5b（不能是永远锁、也不能是别的关） */
+    for (const raw of dawn!.manualNotes ?? []) {
+      const { gate } = takeUnlockMark(raw);
+      assert.ok(gate && gate.length > 0, `子条目「${raw.slice(0, 16)}…」应带解锁标记`);
+      assert.equal(manualGateOpen(gate, new Set([lv5b])), true, '通 C-5b 子条目这一条放出来');
+      assert.equal(manualGateOpen(gate, new Set()), false, '没通 C-5b 仍锁着');
+    }
   });
 
   test('规则书物品表：通 C-3 前万能药瓶整行锁住（含槽位/生效列）；通 C-3 才放出来', () => {

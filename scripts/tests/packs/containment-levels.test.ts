@@ -228,7 +228,7 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   assert.equal(node5b.num, 'C-5b');
   assert.ok(node5a.requires?.includes('containment-4'), 'C-5a 的前置是 C-4');
   assert.ok(node5b.requires?.includes('containment-4'), 'C-5b 的前置是 C-4（显式写，不然会被串成一条链）');
-  assert.equal(node5b.levelId, 'level:containment-05b-dawntime', 'C-5b 破晓之时第一版已挂上关卡');
+  assert.equal(node5b.levelId, 'level:containment-05b-dawntime', 'C-5b 破晓之时已挂上关卡');
   /* 关卡本身：开半衰期、两席、守 30 轮、三星 */
   const req = lv.expansions?.require ?? [];
   assert.ok(req.includes('halving'), '必须开半衰期子条目');
