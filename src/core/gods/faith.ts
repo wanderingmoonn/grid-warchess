@@ -6,7 +6,7 @@ import { distBetweenUnits, sameTeam, underConstruction } from '../query.ts';
 import { hasOwnedUnitMatching } from '../stowed-units.ts';
 import type { BoardUnit, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../types.ts';
 import {
-  ASCENDED, CONFUSION, DIVINE, MIRROR_LIMIT, FORGE_TURNS, GATE, HEAVEN, PANTHEON, PRAYER, SHRINE, SOLDIER_NEED,
+  ASCENDED, CONFUSION, DIVINE, MIRROR_LIMIT, CHIMERA_TURNS, GATE, HEAVEN, PANTHEON, PRAYER, SHRINE, SOLDIER_NEED,
   SUMMON, TEMPLE, TEMPLES, TREASURY, TREASURY_LIMIT, signOf, type PatronKey,
 } from './data.ts';
 
@@ -126,19 +126,19 @@ export function visibleRites(s: GameState, p: PlayerId): Record<string, unknown>
   if (s.units.some(u => u.owner === p && owns(s, u, TREASURY))) out[TRIBUTE] = { [p]: treasuryIncome(s, p) };
   return out;
 }
-export const FORGE_AGE = GATE + ':forge-turns';
+export const CHIMERA_AGE = GATE + ':forge-turns';
 export function overtime(s: GameState, source: ProduceSource): boolean {
   const site = siteOf(source);
   if (book(s)?.sites[siteKey(source)]?.used) return false;
-  return activeGods(s).some((g) => g.owner === site.owner && owns(s, g, signOf('forge')) &&
-    Number(g.custom?.[FORGE_AGE] ?? 0) < FORGE_TURNS && near(s, site, g, radiusOf('forge')));
+  return activeGods(s).some((g) => g.owner === site.owner && owns(s, g, signOf('chimera')) &&
+    Number(g.custom?.[CHIMERA_AGE] ?? 0) < CHIMERA_TURNS && near(s, site, g, radiusOf('chimera')));
 }
 export const productionBlocked: NonNullable<ExpansionHooks['produceBlocked']> = ({ state: s, source, target }) => {
   const owner = siteOf(source).owner;
   if (!owner) return null;
   if (source.kind === 'camp' && (source.camp.status?.[CONFUSION] ?? 0) > 0 ||
     source.kind === 'city' && (s.custom?.[FOG_CITIES] as CityLocks | undefined)?.[source.city.id] === owner) {
-    return '受纷争影响，本轮无法生产';
+    return '混乱中，本轮无法生产';
   }
   const count = book(s)?.sites[siteKey(source)]?.count ?? 0;
   if (count >= MIRROR_LIMIT && blockedByMirror(s, owner) && !overtime(s, source)) return '烟镜压制，本据点本轮已达产量上限';

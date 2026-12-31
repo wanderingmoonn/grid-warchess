@@ -49,7 +49,7 @@ export const recordSoul: NonNullable<ExpansionHooks['onUnitKilled']> = ({ state:
   const def = s.unitTypes[victim.type];
   if (!def || !ordinary(s, victim) || hasAbility(def, 'hero') || def.cost <= 0 || def.armorFrame) return;
   for (const g of activeGods(s)) {
-    const key = owns(s, g, signOf('anubis')) ? 'anubis' : owns(s, g, signOf('yomi')) ? 'yomi' : null;
+    const key = owns(s, g, signOf('zonbi')) ? 'zonbi' : owns(s, g, signOf('yomi')) ? 'yomi' : null;
     if (!key || !near(s, g, victim, radiusOf(key))) continue;
     const ally = sameTeam(s, victim.owner, g.owner);
     if ((key === 'yomi' && ally) || (!ally && !unitInView(s, g.owner, victim))) continue;
@@ -79,7 +79,7 @@ function offers(s: GameState, actor: Unit): Offer[] {
   const send = owns(s, actor, SEND);
   const ascend = owns(s, actor, ASCEND);
   const recruit = owns(s, actor, signOf('yomi'));
-  if (!send && !ascend && !recruit && !owns(s, actor, signOf('anubis'))) return [];
+  if (!send && !ascend && !recruit && !owns(s, actor, signOf('zonbi'))) return [];
   const result: Offer[] = [];
   const wallet = s.players[owner];
   const wait = gateUseSpent(s, actor) || actor.bornTurn === s.turn;
@@ -154,7 +154,7 @@ function offers(s: GameState, actor: Unit): Offer[] {
         (api) => {
           const rec = fallen(s, r);
           if (!rec) return '这名亡者已经归队';
-          const born = api.spawnNear(s, to, d.id, actor, recruit ? signOf('yomi') : signOf('anubis'));
+          const born = api.spawnNear(s, to, d.id, actor, recruit ? signOf('yomi') : signOf('zonbi'));
           if (!born) return '神明身边没有可用的落点';
           delete born.summoned;
           born.hp = Math.ceil(api.maxHpOf(s, born) / 2);

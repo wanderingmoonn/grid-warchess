@@ -15,14 +15,14 @@ const silver = '#d7e8e5';
 const jade = '#43b99f';
 const black = '#24232d';
 const robes: Record<Figure, Pigment> = {
-  agni: ['#ffd154', '#df4b1f', '#842529'],
+  uriel: ['#fff4b6', '#f0ac51', '#943c28'],
   odin: ['#dfe4dc', '#486081', '#293347'],
   medicine: ['#ffcf5c', '#c5722c', '#813e2a'],
-  eris: ['#ec89b2', '#9e3069', '#391d4d'],
-  forge: ['#f0ae65', '#a6562f', '#513638'],
+  cthulhu: ['#9cd9be', '#328075', '#1c3849'],
+  chimera: ['#ffca6a', '#c47a33', '#703728'],
   nephthys: ['#eff7db', '#3c998d', '#173452'],
   houtu: ['#cfe687', '#44885d', '#275352'],
-  anubis: ['#63c3c1', '#294c68', '#191f34'],
+  zonbi: ['#d9bc90', '#884971', '#39314b'],
   mirror: ['#e7b755', '#426673', '#201c2f'],
   proserpina: ['#f56577', '#882546', '#422441'],
   yomi: ['#cebded', '#9262aa', '#32264b'],
@@ -66,9 +66,9 @@ function studio(c: Canvas) {
 }
 type Studio = ReturnType<typeof studio>;
 
-/** 背景大轮廓优先，翅膀、日轮、炉火与羽冠的外缘比脸更易在缩图里辨认。 */
+/** 背景大轮廓优先，翅膀、日轮、弯角与羽冠的外缘比脸更易在缩图里辨认。 */
 function mantle(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: TeamClothPalette) {
-  const { part, disk, line, flame } = art;
+  const { part, disk, line } = art;
   const [lit, mid, dark] = colors;
   if (key === 'nephthys') {
     for (const dx of [-1, 1]) {
@@ -88,13 +88,25 @@ function mantle(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: TeamClo
       line(gold, .6, 0, -6, 0, -10);
       c.restore();
     }
-  } else if (key === 'agni') {
-    for (const [x, y] of [[-7, -9], [-5, -15], [0, -21], [5, -14]]) flame(x, y);
+  } else if (key === 'uriel') {
+    for (const dx of [-1, 1]) {
+      c.save(); c.scale(dx, 1);
+      part('#c2cdd4', 2.5, -11.7, 6.3, -20.5, 11.6, -24, 13.4, -27.5, 13.7, -18.6, 11, -12.4, 6.8, -7.5);
+      for (let j = 0; j < 4; j++) {
+        const x = 12.9 - j * .49;
+        const y = -26.7 + j * 3.5;
+        part(j % 2 ? '#e2ede9' : '#fffbed', 3.3, -12.4 + j, 6.3, -18.7 + j * 2, x - 1.7, y + 2.8, x, y, x - .1, y + 4.5, 8, -13.2 + j);
+      }
+      line('#f9d884', .87, 5.7, -14.4, 9.1, -18.6);
+      c.restore();
+    }
+    disk(-.5, -25.8, 6.6, 2.15, '', brass, 1.8);
+    disk(-.5, -25.8, 6.5, 2.12, '', gleam, .93);
   } else if (key === 'medicine' || key === 'vishnu' || key === 'houtu') {
     disk(-.8, -17.3, 9.3, 9.4, key === 'houtu' ? '#81ad77' : '#f5c559', brass, .9);
     disk(-.8, -17.3, 8, 8.2, '', gleam, .75);
     disk(-.8, -17.3, 6.4, 6.6, key === 'medicine' ? '#f3e289' : dark, brass);
-  } else if (key === 'eris' || key === 'yomi') {
+  } else if (key === 'yomi') {
     part(dark, -2, -20, -8, -17, -6, -15, -13, -12, -9, -10, -12, -5, -6, -6, -7, -2, 2, -9);
     line(lit, .7, -5, -14, -10, -12);
     line(mid, 1.1, -4, -11, -8, -7);
@@ -114,22 +126,30 @@ function mantle(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: TeamClo
 function headdress(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: TeamClothPalette) {
   const { part, disk, line, gem } = art;
   const [lit, mid, dark] = colors;
-  if (key === 'anubis') {
-    part(black, -5, -26.4, -1.6, -22.4, 1.5, -22, 3.6, -28, 4, -21, 4.5, -19, 8, -18,
-      7.4, -16.4, 2, -15.9, 1, -13, -4, -15, -4.1, -21);
-    line('#b58577', .85, -3.8, -24, -2.4, -21.3);
-    line('#49678a', 1, -3.3, -18.3, -2.8, -15.7);
-    line(gold, .9, 1, -19.2, 2.6, -19.5);
-    line(black, 1.4, 7, -18, 7.8, -18);
-    for (let i = 0; i < 3; i++) line(i === 1 ? jade : gold, .85, -3.7, -15 + i, 2, -14 + i);
+  if (key === 'zonbi') {
+    // 裹头布、青色魂火和缝线在小尺寸下仍能认出，避免借用埃及葬仪器物。
+    part('#587264', -4.4, -22, 3.7, -21.8, 4.3, -17, 3, -16.4, 2.7, -13.5, -1.5, -14, -3.8, -16);
+    part('#97ac7d', -2.8, -21, 2.9, -20.6, 3.5, -17.4, 1.6, -16, .5, -15.6, -1.9, -16.4);
+    for (const x of [-.8, 2.4]) {
+      disk(x, -18.1, 1.25, 1.15, '#172429');
+      disk(x + .18, -18.14, .58, .54, '#acffc8', '');
+    }
+    line('#17352c', .72, -.9, -15.8, 2, -15.3);
+    for (let i = 0; i < 3; i++) line('#284837', .42, i - .5, -16.1, i - .5, -15);
+    part(dark, -3.8, -22, -6.8, -20.3, -9.4, -15, -6.1, -16.2, -5.4, -14.6, -2.5, -19);
+    part(mid, -4.3, -18.7, -4.6, -22.6, -1.7, -25.1, 3, -24, 4.6, -20.4, 1.6, -19.2);
+    part(lit, -4.3, -21, 3.7, -22.7, 4.6, -20.4, -4.1, -19.2);
+    line('#faedb9', .65, -3.5, -20.8, 2.4, -21.6);
+    gem(-2.7, -20.3, 1.75, '#34c69e');
+    for (let i = -3; i <= 3; i++) disk(i, -11.2 - .17 * i * i, .69, .7, i % 2 ? '#e9d8a1' : '#935142');
     return;
   }
-  const pale = key === 'yomi' || key === 'eris' || key === 'proserpina';
+  const pale = key === 'yomi' || key === 'proserpina' || key === 'uriel';
   const skin = key === 'vishnu' || key === 'medicine' ? '#78a7ce' : key === 'mirror' ? '#98674d'
-    : pale ? '#f6d8c1' : key === 'agni' || key === 'forge' ? '#cb7848' : '#e3a976';
-  const hair = key === 'odin' ? silver : key === 'agni' ? '#9b2915' : key === 'prayer' ? '#8c7c68' : black;
+    : pale ? '#f6d8c1' : '#e3a976';
+  const hair = key === 'odin' ? silver : key === 'uriel' ? '#bb662d' : key === 'prayer' ? '#8c7c68' : black;
   const helm = key === 'nuada' || key === 'celestial';
-  const beard = key === 'odin' || key === 'forge' || key === 'agni';
+  const beard = key === 'odin';
   const long = pale || key === 'houtu' || key === 'nephthys';
   disk(-.35, -18.8, 4.6, 4.7, hair);
   if (long) part(hair, -3.8, -20, 3.8, -20, 5, -11, 1.4, -13.8, -5.5, -11.1);
@@ -159,10 +179,10 @@ function headdress(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: Team
     part(jade, -2.5, -22.5, -2.5, -26, 2.2, -26, 2.2, -22.5);
     part(gold, -2, -26, -4.2, -28.3, 4, -28.3, 2, -26);
     gem(.5, -21.6, 1.6, '#ab3831');
-  } else if (key === 'forge') {
-    part('#65504b', -4.8, -21, -4.2, -24, 2.8, -24.9, 4.1, -21.1);
-    line(brass, 1.75, -4.1, -21, 4, -21.4);
-    for (const x of [-.2, 2.8]) disk(x, -20.8, 1.42, 1.2, gold, ink, .6);
+  } else if (key === 'uriel') {
+    line(brass, 1.75, -4.3, -21.4, 3.7, -21.9);
+    line(gleam, .89, -4.2, -21.6, 3.7, -22.1);
+    gem(.3, -21.7, 1.8, '#ce4b1b');
   } else if (key === 'yomi') {
     for (const x of [-3, 2]) part('#f4ead9', x - 1, -21.3, x - 2.3, -26, x + 1.6, -21.4);
     part('#f5efe6', -3, -21.6, .6, -24, 3.3, -21.6, .2, -18.9);
@@ -189,7 +209,7 @@ function headdress(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: Team
       c.restore();
     }
   } else {
-    const crown = key === 'eris' ? '#d794be' : gold;
+    const crown = gold;
     part(crown, -4.1, -19.8, -6, -25.1, -2, -22.5, .2, -28.6, 2.9, -22.8, 5.5, -25, 4.4, -20.8);
     line(gleam, .7, -3.2, -21.1, 3.7, -21.8);
     gem(.5, -22.6, 2, key === 'houtu' ? jade : mid);
@@ -201,8 +221,15 @@ function headdress(c: Canvas, art: Studio, key: Figure, colors: Pigment, p: Team
 function symbol(art: Studio, key: Figure, p: TeamClothPalette) {
   const { part, line, disk, gem, staff, flame } = art;
   switch (key) {
-    case 'agni':
-      flame(8, -13); flame(-6, -11);
+    case 'uriel':
+      flame(-7, -11);
+      line(ink, 1.7, 6.7, -7.5, 7.1, -13);
+      part('#c34521', 6, -12.2, 6.7, -17.1, 7.8, -16.2, 9.8, -25.2, 10.8, -18.4, 11.7, -19.4, 8, -12.1);
+      part('#ffcd47', 6.8, -12.4, 9.8, -21.1, 8.6, -14, 8.1, -12.2);
+      line(gleam, .82, 7.5, -12.4, 9.1, -17.8);
+      line(ink, 1.8, 4.2, -12.6, 10.4, -11.1);
+      line(gold, 1, 4.2, -12.6, 10.4, -11.1);
+      gem(7.4, -11.7, 1.5, '#c33823');
       break;
     case 'odin':
     case 'celestial':
@@ -225,25 +252,17 @@ function symbol(art: Studio, key: Figure, p: TeamClothPalette) {
       line(gold, .8, .3, -8.1, 3.5, -8.1);
       part('#b3d47d', 2, -10, .3, -12.5, 3, -11.7, 5.4, -13.5, 4, -10.5);
       break;
-    case 'eris':
-      disk(8.2, -16, 3.3, 3.1, brass);
-      disk(7.8, -16.6, 2.8, 2.6, '#ffcc3e', '');
-      disk(7, -17.5, .8, .7, gleam, '');
-      part('#98b86d', 8, -18.9, 8.9, -21.3, 11, -21.4, 10.1, -19.4);
-      break;
-    case 'forge':
-      staff(10.1, -19.8);
-      part('#54606c', 6.4, -22.3, 14.4, -20.6, 13.4, -15.3, 5.3, -17.4);
-      part(silver, 5.9, -23, 8.9, -22.3, 7.5, -16.3, 4.6, -17);
-      line(gold, 1, 10.3, -21.2, 9.5, -16.9);
-      line('#ff8434', .8, 11.1, -18.7, 13.2, -18.2);
+    case 'zonbi':
+      // 一盏封住魂火的瓶灯。
+      line(ink, 1, 6.5, -11.8, 9.7, -14.3);
+      part('#134742', 7, -12, 8.5, -13, 8.5, -15, 10.6, -15, 10.6, -13, 12, -11.1, 11.1, -7.5, 7.5, -7.4);
+      disk(9.5, -10.3, 2.1, 2.6, '#39d79d', '#abba79', .43);
+      part('#dbffc5', 8.8, -8.5, 8.1, -10.2, 9.2, -11, 9.4, -12.2, 10.6, -10.5, 10.3, -9);
+      line(gold, 1.1, 8.1, -14.4, 11, -14.5);
+      line(gold, .85, 8, -13.3, 11.1, -13.5);
+      part('#c3dab2', 9, -15.7, 7.4, -17.4, 8, -19, 9.1, -18.2, 10, -21.4, 11.2, -17.5, 10, -15.4);
       break;
     case 'nephthys':
-    case 'anubis':
-      if (key === 'anubis') {
-        staff(9.9, -22.3, gold);
-        part(gold, 8.2, -22, 8.5, -24.6, 6.8, -25.3, 10.3, -26.4, 12.3, -23.3, 10.1, -22.2);
-      }
       line(ink, 2.1, -6.8, -11.6, -6.4, -4.5);
       line(gold, 1.17, -6.8, -11.6, -6.4, -4.5);
       disk(-6.8, -11.9, 1.6, 2.1, '', brass, 1.5);
@@ -300,6 +319,98 @@ function symbol(art: Studio, key: Figure, p: TeamClothPalette) {
   }
 }
 
+/** 手稿中的星芒化成浮在额前的眼纹。双鳍与垂须替代人形躯干。 */
+function deepOne(c: Canvas, art: Studio, p: TeamClothPalette) {
+  const { part, line, disk, gem } = art;
+  const [lit, mid, dark] = robes.cthulhu;
+  for (const d of [-1, 1]) {
+    c.save(); c.scale(d, 1);
+    part('#153f4a', 3, -12, 8, -21, 13.6, -23.5, 12, -19, 14.1, -12.6, 10.4, -14, 9.8, -9,
+      6.8, -11, 4, -7);
+    part('#477d79', 5, -12, 9, -20, 13, -22.2, 10.2, -18.1, 11, -14.1, 8.8, -16.8);
+    line(lit, .6, 6.5, -15.4, 9.3, -19.8);
+    line(lit, .5, 8.4, -16, 9.5, -12.5);
+    c.restore();
+  }
+  part(dark, -8, -13.4, -2, -16.4, 6, -14.5, 9.4, -7, 3.7, -3.4, -6.2, -3.9);
+  part(p.mid, -8, -11.7, -4, -14, 6, -13.4, 8, -10, 0, -7.1);
+  line(p.lit, .8, -6.7, -11.2, -.1, -8);
+  disk(-.2, -19.4, 7.3, 7.8, dark);
+  part(mid, -7, -18, -6.6, -23, -2.4, -26.6, 2.9, -26.4, 6.3, -23.5, 7, -18, 3.9, -13.8, -3, -13);
+  part('#51a895', -5.7, -21.1, -4.8, -24.4, -.9, -26.2, 2.1, -25.3, -.5, -22.3);
+  part(gold, -2.2, -23, .6, -27.9, 1.8, -23.5, 4.7, -22.7, 1.7, -21.8, .3, -19.1, -.7, -21.7, -3.4, -22.5);
+  gem(.4, -22.8, 1.9, '#d45446');
+  for (const d of [-1, 1]) {
+    c.save(); c.scale(d, 1);
+    part('#101b27', .8, -16.8, 5.7, -19.2, 4.2, -16.1, 2.1, -15.5);
+    line('#c2ff68', .98, 2.2, -16.8, 4.2, -17.5);
+    c.restore();
+  }
+  // 每条须由一条渐尖的曲线勾出，保留中间的透空。
+  function curl(x: number, via: number, end: number, y: number, tip: number, tint: string) {
+    for (const [stroke, width] of [[ink, 3.4], [tint, 2.1]] as const) {
+      c.beginPath(); c.moveTo(x, -14.7);
+      c.bezierCurveTo(via, -12.3, via * .7, -4.1, end, y);
+      c.quadraticCurveTo(tip, y + 1.7, tip, y - 2.4);
+      c.strokeStyle = stroke; c.lineWidth = width; c.lineCap = 'round'; c.stroke();
+    }
+    line(lit, .7, x, -14.3, .55 * via + .45 * x, -12);
+  }
+  curl(-4.7, -10, -10.6, -7, -12, '#377f73');
+  curl(5, 9.2, 10.7, -7.6, 12.3, '#387264');
+  curl(-2.9, -5.6, -6.3, -4.1, -8.3, '#50ac89');
+  curl(3.7, 4.7, 6.9, -4.2, 8.1, '#519c81');
+  curl(.1, -1.5, .6, -2.3, 3.6, '#68b998');
+  disk(.2, -14.3, 2.15, 1.6, mid, '', .4);
+  line(lit, .6, -1.1, -14.2, -.1, -15);
+}
+
+/** 狮首在前，羊首从背上回望，蛇尾绕回后足，三段各用不同的明度。 */
+function chimera(art: Studio, p: TeamClothPalette) {
+  const { part, line, disk, gem } = art;
+  const [lit, mid, dark] = robes.chimera;
+  // 蛇尾
+  part('#427860', -6.9, -6.2, -11.8, -8.3, -14.1, -13.6, -12.6, -19.8, -10.5, -20.4,
+    -11.5, -13.7, -9.9, -10.8, -6.1, -9.2);
+  part('#78b369', -13.3, -18.1, -13.8, -22, -11.1, -24, -8.1, -22.8, -9.4, -20.7, -12, -20.8);
+  line(gleam, .66, -12.5, -13.1, -12, -17.6);
+  disk(-10.9, -22.2, .7, .6, gold);
+  // 后排足、躯干和胸甲
+  part(dark, -5, -10, -.8, -7, -4.2, -2, -2.5, -.8, -6, -.9, -6, -4.5);
+  part(dark, 3, -11, 6, -10, 6, -4, 8, -2.2, 4, -1.9);
+  disk(-1.3, -10.5, 9.7, 5.8, mid);
+  part(lit, -9.4, -13.6, -5.1, -15.6, 4, -15, 2.5, -9.5, -8.8, -10.2);
+  part(mid, -8.7, -11.2, -4.9, -9.8, -4.8, -6.9, -8, -3.1, -6.5, -1.8, -10, -1.8, -10, -4.1, -8.4, -6.7);
+  part(p.mid, -4.4, -15.2, 2.8, -14.1, 2, -6.5, -.4, -4.6, -4.4, -7.2);
+  line(p.lit, .95, -3.8, -7.8, -.8, -5.7);
+  gem(-1.7, -9.3, 2.1, gold);
+  part(lit, 6.8, -10, 10.3, -10.5, 9.5, -5.6, 10.1, -3.4, 12.6, -2.1, 11.8, -.8, 7.3, -1.1);
+  line(brass, .84, 8.1, -5.4, 9.5, -5.6);
+  // 盘角、羊耳与山羊下颌
+  part('#ad9671', -5.5, -13.9, -4.7, -22, -1.2, -21, 1.6, -13.4, -2, -12.3);
+  part('#f5dfac', -5.8, -22.7, -7.3, -26, -5.4, -29, -5.3, -26.5, -3.1, -24);
+  part('#fff6dc', -7.2, -24.2, -3.7, -24, -2.3, -21, -4.1, -17.6, -6.5, -17.6,
+    -7.7, -15.4, -7.7, -18.6, -9.7, -18.7, -9.9, -20.3, -8.2, -21.3);
+  part('#e4c99b', -3.5, -22.5, .8, -21, -2.7, -19.4);
+  disk(-2.7, -24.9, 3.13, 3, '#e9b467');
+  disk(-2.3, -24.7, 1.76, 1.76, '#806047');
+  disk(-1.7, -25, .78, .96, gleam, '');
+  disk(-6.3, -21.6, .76, .61, black);
+  line(ink, .78, -8.6, -19.3, -9.4, -19.7);
+  line('#b8996e', .69, -6, -18.6, -5, -19.6);
+  // 狮鬃
+  part(dark, 1, -6, 1.2, -11.6, -1, -15.6, 1, -16.7, .2, -20.3, 3.3, -20.5, 4.7, -23.4,
+    7.1, -21.3, 10.3, -22, 11.1, -19.5, 13.2, -18.3, 11.9, -13.1, 10, -8.4, 7.9, -9.1, 5, -5.8, 4.3, -8.3);
+  part('#cd5b28', 1.9, -10.4, 1, -16, 3.4, -20.3, 6.5, -19.3, 8.1, -12.1, 5.6, -8.4, 4.6, -11.1);
+  disk(4.4, -18.6, 1.85, 1.84, lit); disk(10.6, -18.9, 1.55, 1.54, lit);
+  part(lit, 3.4, -16, 5.8, -18.9, 10, -18.4, 11.3, -15, 12.9, -13.9, 11.6, -11.6, 7.8, -10.9, 4.7, -13.3);
+  part('#fff2c3', 6.3, -13.5, 9.5, -14.5, 12.4, -13.3, 11.1, -11.2, 8.1, -11);
+  part(ink, 8.7, -14.4, 11, -14.1, 10.3, -12.8);
+  line(ink, .95, 5.7, -16.2, 7.6, -15.5);
+  line(ink, .82, 9.3, -15.4, 10.6, -16);
+  line(ink, .63, 9.6, -12.7, 8.6, -12.3);
+}
+
 function figure(key: Figure): Era1UnitSpec {
   const foot = key === 'prayer' || key === 'celestial';
   return {
@@ -309,7 +420,7 @@ function figure(key: Figure): Era1UnitSpec {
       const { part, disk, line, gem } = art;
       const colors = robes[key];
       const [lit, mid, dark] = colors;
-      const mail = key === 'nuada' || key === 'celestial' || key === 'forge';
+      const mail = key === 'nuada' || key === 'celestial' || key === 'uriel';
       const seated = key === 'medicine';
       c.save();
       c.scale(opts.facing, 1);
@@ -323,6 +434,12 @@ function figure(key: Figure): Era1UnitSpec {
         c.translate(0, -.52 * (opts.idle?.breath ?? 0));
       }
       breathe(c, opts.idle, false);
+      if (key === 'cthulhu' || key === 'chimera') {
+        if (key === 'cthulhu') deepOne(c, art, p);
+        else chimera(art, p);
+        c.restore();
+        return;
+      }
       mantle(c, art, key, colors, p);
       if (seated) {
         for (let i = -3; i <= 3; i++) {
@@ -342,22 +459,18 @@ function figure(key: Figure): Era1UnitSpec {
         line(silver, 1.1, -2.8, -12.6, .7, -10.2);
         line(gold, 1.2, -2.8, -7.7, 3.5, -8.5);
       }
-      if (key === 'forge') {
-        part('#774534', -4.5, -14, 4.2, -13.4, 5, -7, 5.3, -3.6, -5, -3.2, -4.2, -9);
-        line(brass, 1.8, -4.3, -7.7, 4.5, -8.1);
-        gem(.4, -8.1, 1.45, gold);
+      if (key === 'zonbi') {
+        part('#7d5c58', -3, -7.8, 4.9, -7.3, 6.1, -1.8, 3.7, -3, 2.4, -1, -.1, -3.1, -2.7, -1.7);
+        line(lit, 1.4, -4, -7.5, 4.5, -8.4);
+        line(brass, .8, -4.4, -8.4, 4.5, -7.1);
       }
-      const grip = key === 'vishnu' ? '#78a7ce' : key === 'anubis' ? black : '#e6b286';
+      const grip = key === 'vishnu' ? '#78a7ce' : key === 'zonbi' ? '#739481' : '#e6b286';
       for (const dx of [-1, 1]) {
         c.save(); c.scale(dx, 1);
         part(mail ? silver : mid, 2.6, -14.3, 5, -14.7, 7.6, -10.3, 5.3, -6.9, 3.4, -9);
         line(mail ? gold : lit, .8, 4.4, -13.8, 6.4, -10.6);
         if (seated) line(grip, 2.1, 5.7, -8, 2, -8.6);
-        else if (key === 'eris' && dx === 1) {
-          line(ink, 3.3, 5.8, -8.6, 7.8, -12.5);
-          line(lit, 2.2, 5.8, -8.6, 7.8, -12.5);
-          disk(8, -12.2, 2, .8, grip);
-        } else disk(key === 'forge' ? 7.7 : 6.9, -10, 1.42, 1.48, grip);
+        else disk(6.9, -10, 1.42, 1.48, grip);
         c.restore();
       }
       // 与本体一致，披风及绶带同时使用阵营色。正俯视时仍能看见。

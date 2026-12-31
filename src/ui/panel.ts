@@ -1551,7 +1551,7 @@ function unitActionBlock(
     : hasAltar && u.status?.[CONFUSION] ? '混乱中，本回合不能使用。'
     : owns(s, u, SEND) ? `可送走 ${SEND_RADIUS} 格内可见敌神或送回己神。每点剩余生命 1 金，最多 ${SEND_CAP} 金。`
     : owns(s, u, ASCEND) ? `信仰 ${faith(s, me)} / ${ASCEND_NEED} · ${slotSummary(s, me)}。花 ${ASCEND_PRICE} 金让台上或相邻的己方部队登神。`
-    : owns(s, u, signOf('anubis')) || owns(s, u, signOf('yomi')) ? '仅显示本轮及上轮在附近阵亡、尚未复生的部队。' : '';
+    : owns(s, u, signOf('zonbi')) || owns(s, u, signOf('yomi')) ? '仅显示本轮及上轮在附近阵亡、尚未复生的部队。' : '';
   const guide = hint ? `<div class="hint">${escapeHtml(hint)}${all.length ? '' : ' 当前没有可选目标。'}</div>` : '';
   if (all.length === 0) return guide;
 

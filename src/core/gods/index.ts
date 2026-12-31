@@ -1,12 +1,12 @@
 import type { Expansion } from '../expansions.ts';
 import { forgetSouls, onUnitAction, recordFallen, recordSoul, unitActions } from './actions.ts';
 import {
-  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, BLESSED, CONFUSION, FORGE_TURNS,
+  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, BLESSED, CONFUSION, CHIMERA_TURNS,
   GATE, GATE_ABILITIES, GATE_UNITS, SEND, SUMMON, TEMPLE, TREASURY, signOf,
 } from './data.ts';
 import { onTurnEnd, onTurnStart, statuses, stopRites, syncAuras, syncBalance } from './effects.ts';
 import {
-  FORGE_AGE, attachTemples, checkTreasury, countProduction, covers, divine, faith, ordinary,
+  CHIMERA_AGE, attachTemples, checkTreasury, countProduction, covers, divine, faith, ordinary,
   overtime, owns, productionBlocked, requiredFaith, slotSummary, titleOf, treasuryIncome,
 } from './faith.ts';
 import './skills.ts';
@@ -60,7 +60,7 @@ export const GATE_OF_THE_GODS: Expansion = {
     onBeforeLoseHp: ({ state, amount, source, victim }) =>
       source && owns(state, victim, SEND) && divine(state, source) ? amount : 0,
     modifyRange: ({ state: s, unit, range }) =>
-      range > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'agni', unit) ? range + 1 : range,
+      range > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'uriel', unit) ? range + 1 : range,
     modifyAttacks: ({ state: s, unit, attacks }) =>
       attacks > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'nuada', unit) ? attacks + 1 : attacks,
     // 单位余波在引擎扣甲前抵消这次护甲，再按统一的溅射比例结算，保留溅射免疫。
@@ -91,7 +91,7 @@ export const GATE_OF_THE_GODS: Expansion = {
       if (owns(s, unit, ASCEND)) lines.push('台上或相邻友军登神 · 需 ' + ASCEND_NEED + ' 信仰 · ' + ASCEND_PRICE + ' 金');
       if (owns(s, unit, SEND)) lines.push('送走 6 格内可见敌神或送回己神。主动送回后下轮可换神。');
       if (owns(s, unit, TREASURY)) lines.push('本方金银台合计每轮 +' + treasuryIncome(s, unit.owner) + ' 金，已计入收入。');
-      if (owns(s, unit, signOf('forge'))) lines.push('炉火剩余 ' + Math.max(0, FORGE_TURNS - Number(unit.custom?.[FORGE_AGE] ?? 0)) + ' 轮');
+      if (owns(s, unit, signOf('chimera'))) lines.push('三相共生剩余 ' + Math.max(0, CHIMERA_TURNS - Number(unit.custom?.[CHIMERA_AGE] ?? 0)) + ' 轮');
       if (divine(s, unit)) lines.push('已占用神位。可经送神台付金送回。');
       return lines;
     },

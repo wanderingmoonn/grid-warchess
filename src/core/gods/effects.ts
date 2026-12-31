@@ -5,7 +5,7 @@ import { allLiveUnits } from '../stowed-units.ts';
 import { registerStatuses, type StatusDef } from '../statuses.ts';
 import type { GameState, Unit } from '../types.ts';
 import { CONFUSION, GATE, PRAYER, signOf } from './data.ts';
-import { FOG_CITIES, FORGE_AGE, activeGods, clearCityLocks, covers, functioning, near, ordinary, owns, radiusOf } from './faith.ts';
+import { FOG_CITIES, CHIMERA_AGE, activeGods, clearCityLocks, covers, functioning, near, ordinary, owns, radiusOf } from './faith.ts';
 import { pruneSouls } from './actions.ts';
 
 const BALANCE = 'gate-balance';
@@ -114,7 +114,7 @@ export const onTurnEnd: NonNullable<ExpansionHooks['onTurnEnd']> = ({ state: s, 
     if (u.owner !== player) continue;
     if (u.status?.[CONFUSION]) clearConfusion(u);
     if (u.custom) delete u.custom[SILVER];
-    if (owns(s, u, signOf('forge'))) (u.custom ??= {})[FORGE_AGE] = Number(u.custom?.[FORGE_AGE] ?? 0) + 1;
+    if (owns(s, u, signOf('chimera'))) (u.custom ??= {})[CHIMERA_AGE] = Number(u.custom?.[CHIMERA_AGE] ?? 0) + 1;
   }
   clearCityLocks(s, player);
 };

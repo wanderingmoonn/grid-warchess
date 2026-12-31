@@ -22,7 +22,7 @@ export const SEND_RADIUS = 6;
 export const SEND_CAP = 200;
 export const TREASURY_LIMIT = 4;
 export const SOLDIER_NEED = 5;
-export const FORGE_TURNS = 10;
+export const CHIMERA_TURNS = 10;
 export const MIRROR_LIMIT = 2;
 export const ALTAR_RATE = 2;
 export const CONFUSE = 'gate-strife';
@@ -54,16 +54,16 @@ interface Patron {
 // 神名与传统见 docs/DESIGN-GATE-OF-THE-GODS.md。神职是本作改编。
 // 身份和神职分别通过 gate-divine 和 gate-<key> 能力识别，允许关卡派生型号继承。
 export const PANTHEON = [
-  { key: 'agni', sign: '火', title: '阿耆尼', power: '炬火', faith: 6, hp: 76, atk: 16, armor: 4, move: 4, range: 3, aura: 3, burst: 2,
+  { key: 'uriel', sign: '火', title: '大天使乌尔列', power: '神之火', faith: 6, hp: 76, atk: 16, armor: 4, move: 4, range: 3, aura: 3, burst: 2,
     text: '3 格内能攻击的友军射程 +1，不能叠加。自身连击两次。' },
   { key: 'odin', sign: '枪', title: '奥丁', power: '贯界之矛', faith: 18, hp: 196, atk: 62, armor: 12, move: 4, range: 5, aura: 0, splash: 1,
     text: '单位溅射无视护甲。主命中追加目标基础生命上限 20% 的真实伤害，最多 60 点。溅射和反击不追加。' },
   { key: 'medicine', sign: '药', title: '药师佛', power: '琉璃净光', faith: 14, hp: 162, atk: 0, armor: 10, move: 3, range: 0, aura: 4,
     text: '己方回合开始时，医治 4 格内的友方部队，每队至多恢复 20 点生命。' },
-  { key: 'eris', sign: '乱', title: '厄里斯', power: '纷争', faith: 8, hp: 92, atk: 20, armor: 5, move: 4, range: 3, aura: 0,
-    text: '向可见地格投出金苹果。目标与相邻四格的敌我部队、产兵点同时混乱。神不受影响。',
-    skills: [point(CONFUSE, '金苹果', '选 4 格内一格。十字区内敌我各失去一轮移动、攻击、施技和生产。', 4)] },
-  { key: 'forge', sign: '锻', title: '赫淮斯托斯', power: '炉火', faith: 10, hp: 116, atk: 24, armor: 7, move: 3, range: 2, aura: 4,
+  { key: 'cthulhu', sign: '乱', title: '克苏鲁', power: '不可名状', faith: 8, hp: 92, atk: 20, armor: 5, move: 4, range: 3, aura: 0,
+    text: '以低语笼罩一处可见地格。目标与相邻四格的敌我部队、产兵点同时混乱。神不受影响。',
+    skills: [point(CONFUSE, '深渊低语', '选 4 格内一格。十字区内敌我各失去一轮移动、攻击、施技和生产。', 4)] },
+  { key: 'chimera', sign: '合', title: '奇美拉', power: '三相共生', faith: 10, hp: 116, atk: 24, armor: 7, move: 3, range: 2, aura: 4,
     text: '在场前 10 轮，4 格内己方产兵点每回合可加开一次产线。可提前出兵或从满员据点外侧增援，照付造价。' },
   { key: 'nephthys', sign: '翼', title: '奈芙蒂斯', power: '覆翼', faith: 14, hp: 151, atk: 26, armor: 8, move: 4, range: 3, aura: 3,
     text: '3 格内普通友军首次阵亡时原地半血复生，不能重复获得。神、建筑和临时召唤物除外。' },
@@ -72,10 +72,10 @@ export const PANTHEON = [
     skills: [point(RESHAPE+'-plain', '平地', '将 4 格内的空闲丘陵、森林、高山或水域改为平原。', 4),
       point(RESHAPE+'-forest', '植林', '在 4 格内空闲的平原或丘陵造林。', 4),
       point(RESHAPE+'-water', '引水', '将 4 格内的空闲平原、森林或丘陵改为水域。', 4)] },
-  { key: 'anubis', sign: '冥', title: '阿努比斯', power: '归魂', faith: 12, hp: 124, atk: 18, armor: 7, move: 4, range: 2, aura: 4, burst: 3,
+  { key: 'zonbi', sign: '魂', title: '巫毒僵尸', power: '归魂', faith: 12, hp: 124, atk: 18, armor: 7, move: 4, range: 2, aura: 4, burst: 3,
     text: '4 格内的普通部队死亡时留下魂名。可花其原价，使其在本神身边半血复活，归原主。' },
   { key: 'mirror', sign: '镜', title: '特斯卡特利波卡', power: '烟镜', faith: 13, hp: 146, atk: 0, armor: 11, move: 3, range: 0, aura: 0,
-    text: '在场时，敌方每座城市或产兵建筑每回合最多生产 2 队。炉火可再增加一次。' },
+    text: '在场时，敌方每座城市或产兵建筑每回合最多生产 2 队。三相共生可再增加一次。' },
   { key: 'proserpina', sign: '葵', title: '普罗塞庇娜', power: '冥府收割', faith: 16, hp: 158, atk: 48, armor: 10, move: 3, range: 3, aura: 0, splash: 1,
     text: '每轮可按原价拆除 4 格内一座可见的敌方建筑。不能拆城或受神术保护的送神台。',
     skills: [point(RAZE, '收割', '点选敌方建筑，花费该建筑原价将其摧毁。', 4)] },
@@ -87,12 +87,16 @@ export const PANTHEON = [
     text: '3 格内友方部队可多攻击一次。已用次数仍然有效，反复进出不会重置。' },
 ] as const satisfies readonly Patron[];
 export type PatronKey = typeof PANTHEON[number]['key'];
-export const signOf = (k: PatronKey) => 'gate-' + k;
-export const godType = (k: PatronKey) => 'deity-' + k;
-const god = (p: Patron): UnitTypeDef => ({
-  id: 'deity-' + p.key, name: p.title, short: p.sign, category: 'combat', era: 2, campOnly: true,
+/** 首批本地试玩存档已经用这四个编号。名称、图像和神术都按手稿校正，读档时不换编号。 */
+const saveKeys: Partial<Record<PatronKey, string>> = {
+  uriel: 'agni', cthulhu: 'eris', chimera: 'forge', zonbi: 'anubis',
+};
+export const signOf = (k: PatronKey) => 'gate-' + (saveKeys[k] ?? k);
+export const godType = (k: PatronKey) => 'deity-' + (saveKeys[k] ?? k);
+const god = (p: Patron & { key: PatronKey }): UnitTypeDef => ({
+  id: godType(p.key), name: p.title, short: p.sign, category: 'combat', era: 2, campOnly: true,
   cost: p.hp * ALTAR_RATE, move: p.move, atk: p.atk, armor: p.armor, maxHp: p.hp, range: p.range,
-  vision: Math.max(5, p.range + 1), abilities: ['fly-over', DIVINE, 'gate-' + p.key, OFFERING],
+  vision: Math.max(5, p.range + 1), abilities: ['fly-over', DIVINE, signOf(p.key), OFFERING],
   ...(p.skills ? { skills: p.skills } : {}), ...(p.burst ? { burst: p.burst } : {}),
   ...(p.splash ? { splash: p.splash } : {}),
 });
