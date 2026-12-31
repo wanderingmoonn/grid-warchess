@@ -4988,6 +4988,39 @@ check('地面物品掉在城格上：连点同一格能翻到「地形」，面�
   }
 });
 
+check('城格里站着兵时，连点同一格也能翻到城市（2026-12-31 用户：反复点格子要能循环到城市）', () => {
+  /* 城格上放一个兵（城 4 格只占 1 格——不是 cityOccupied），连点同一格：
+     第 1 下选兵，再点就能翻到城市，城市面板（生产）出现。 */
+  const st = godArena(8423);
+  /* 清掉随机开局兵，只留自己的一兵 */
+  st.units = [];
+  const cityA = {
+    id: 'c1', owner: 'A', x: 2, y: 2, size: 2, era: 1, hp: 100, maxHp: 100, armor: 2, name: '城',
+  };
+  st.cities = [cityA as never];
+  for (let y = 2; y < 4; y += 1) {
+    for (let x = 2; x < 4; x += 1) {
+      st.tiles[y * st.w + x] = { terrain: 'city', cityId: 'c1' } as never;
+    }
+  }
+  godPut(st, 'p1', 'A', 'militia', 2, 2);
+  godPut(st, 'e1', 'B', 'militia', 9, 9);
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tile = d.querySelector<HTMLElement>('.tile[data-x="2"][data-y="2"]');
+    assert.ok(tile, '城格渲染出来了');
+    let sawCity = false;
+    for (let k = 0; k < 6 && !sawCity; k += 1) {
+      tile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      if ((d.querySelector('#side')?.textContent ?? '').includes('驻军休整')) sawCity = true;
+    }
+    assert.ok(sawCity, '连点城格（上面有兵）能翻到城市面板');
+  } finally {
+    w.close();
+  }
+});
+
 check('点自己的城 → 右侧点兵种 → 排进顶端队列（和常规模式同一套操作）', () => {
   clickOwnCity('A');
   assert.ok(

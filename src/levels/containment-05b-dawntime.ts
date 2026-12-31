@@ -59,17 +59,31 @@ const ROWS = [
 ];
 
 /**
- * 玩家开局兵（照 C-5a 的 6 兵：坦克 / 重机枪组 / 突击队 / 装甲车 + 强击机 / 活塞战斗机）。
+ * 玩家开局兵（2026-12-31 用户改：把重机枪组换成**建筑队** crew；其余照 C-5a：
+ * 坦克 / 建筑队 / 突击队 / 装甲车 + 强击机 / 活塞战斗机）。
  * **全部摆在城里**：城 2×2 恰好 4 格，地面 4 兵各占一格；空军 2 架放在城格同格
  * （飞行层和地面层不重位，可以同格）。
  */
 const PLAYER_OPEN = [
   { type: 'tank', x: 2, y: 12 },
-  { type: 'hmg', x: 3, y: 12 },
+  { type: 'crew', x: 3, y: 12 },
   { type: 'commando', x: 2, y: 13 },
   { type: 'armoredcar', x: 3, y: 13 },
   { type: 'af_sturmovik', x: 2, y: 12 },
   { type: 'af_fighter', x: 3, y: 13 },
+];
+
+/**
+ * 城边给玩家的「工厂」（2026-12-31 用户：「开局给玩家城市附近放几个『工厂』建筑，不然开局太难了」）。
+ * 工厂是**建筑单位**（`category: 'building'`）——破晓之时下站在建筑上就是安全区（和城格一样
+ * 不挨破晓之光），所以这几个工厂 = 城边多出来的安全岛；工厂本身还按地形产金（城里 +30 金/回合）。
+ * 放在城周围的平地上（湖在 (4,12)~(5,13)，别压湖）：
+ *   (2,11) 城北、 (1,12) 城西、 (3,14) 城南。
+ */
+const PLAYER_FACTORIES = [
+  { type: 'factory', x: 2, y: 11 },
+  { type: 'factory', x: 1, y: 12 },
+  { type: 'factory', x: 3, y: 14 },
 ];
 
 /** 敌方开局兵（电脑 B，照 C-5a）：守在自己城边，不会开局就冲过来 */
@@ -104,15 +118,16 @@ export const containment05bDawnTime: LevelDef = {
   seats: { count: 2, ai: ['B'] },
   /*
    * 只开「破晓之时」这一条世界规则子条目（`dawn-time`）——收容包本体由它带进来。
-   * 另外开「空军」和「信息化」（照 C-5a 的规格：开局有空军、可升时代 6）。
+   * 另外开「空军」「信息化」「海军」（2026-12-31 用户：「把海军也变成必开扩展包」——
+   * 城边有湖本来就能造船，现在海军包也必须开着）。
    */
   expansions: {
-    require: ['dawn-time', 'air', 'pack-contemporary'],
+    require: ['dawn-time', 'air', 'pack-contemporary', 'naval'],
     forbid: ['halving', 'normal', 'death-end'],
   },
   setup: { startEra: 5, firstSide: 'A' },
   deploy: {
-    A: PLAYER_OPEN,
+    A: [...PLAYER_OPEN, ...PLAYER_FACTORIES],
     B: ENEMY_OPEN,
   },
   /* 第一版先只做「守 30 轮」一条胜利条件（困难三星等实机看过再定） */

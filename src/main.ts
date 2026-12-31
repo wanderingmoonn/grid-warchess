@@ -16,7 +16,7 @@ if (isBetaChannel() && typeof document !== 'undefined') {
   document.title = '【测试服】时代与回旋镖 · 内部预览';
 }
 
-import { stackRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
+import { stackRank, sortForPickCycle, pickOrderRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -4894,7 +4894,10 @@ function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | nu
   }
   const list = stackAt(coords.x, coords.y);
   const key = coords.y * earthW(state) + coords.x;
-  const ids = list.map((u) => u.id);
+  /* 2026-12-31 用户定的循环顺序：空中层 → 陆军 → 建筑 → 城市 → 海军 → 水下 → 地形。
+   * 单位按这个顺序排（`sortForPickCycle`）；城市 / 地形 由 `cyclePick` 接在后面。 */
+  const ordered = sortForPickCycle(viewNow().state, list);
+  const ids = ordered.map((u) => u.id);
   /*
    * 这一格**地上有没有物品**（`item:<id>` 的掉落）。
    * 2026-12-30 用户：物品掉在城里时点不到——循环点同一格要能翻到"地形"去看地上的物品。
@@ -4904,55 +4907,39 @@ function pickUnitId(coords: BoardHit | null, preferTarget: boolean): string | nu
     (d) => d.x === coords.x && d.y === coords.y && (d.board ?? 'earth') === activeBoardId &&
       (d.fromType.startsWith('item:') || (state.lootOwner !== undefined && d.fromType !== 'key')),
   );
-  if (list.length === 0 && !hasDrops) {
+  /* 这一格属于哪座城（城 4 格全占、只占了 1-2 格都算——只要这一格是城的格子）。
+   * 2026-12-31 用户：原来只有「城 4 格全占（`cityOccupied`）」才把城市放进循环，
+   * 于是城里站了一个兵就永远翻不到城；现在只要有城就参与循环。 */
+  const cityHere = coords.cityId ?? cityAt(state, coords.x, coords.y)?.id ?? null;
+  if (list.length === 0 && !hasDrops && !cityHere) {
     boardOperation.pickState = null;
     return null;
   }
 
   if (preferTarget) {
-    const hit = list.find((u) => targets.includes(u.id));
+    const hit = ordered.find((u) => targets.includes(u.id));
     if (hit) {
-      boardOperation.pickState = { key, ids, index: list.indexOf(hit) };
+      boardOperation.pickState = { key, ids, index: ordered.indexOf(hit) };
       return hit.id;
     }
   }
 
   /*
-   * 2026-12-16 用户：城市 4 格全被占（驻军/建筑）时，**多次点同一格要能点到城市**。
+   * 同格循环点选（2026-12-16 用户定：城 4 格全被占时多次点同一格要能点到城市；
+   * 2026-12-30 用户：地上有物品时要能翻到「地形」；2026-12-31 用户：**任何一格都能循环点到所有东西**，
+   * 顺序 = 空中层 → 陆军 → 建筑 → 城市 → 海军 → 水下 → 地形）。
    *
-   * 原来这一格上有单位 → 这里只会翻单位、永远翻不到城。
-   * 现在循环列表 = 单位们 +（该格属于"4 格全占的城"时）**城市** +（地上有物品时）**地形**；
-   * 连点会依次翻完所有单位，再翻到城市、再到地形。`cyclePick` 在 ui/unit-stack.ts 里。
+   * 翻到「城市」时返回 null（调用点看 pickState 停在哪一项决定 selectCity）；
+   * 翻到「地形」时也返回 null（见下面 pickStoppedOnTile）。
    */
-  const cityHere = coords.cityOccupied ? coords.cityId ?? null : null;
-  if (cityHere || hasDrops) {
-    const res = cyclePick(boardOperation.pickState, key, ids, cityHere, hasDrops);
-    boardOperation.pickState = res.next;
-    if (res.picked === 'city') return null;
-    if (res.picked === 'tile') {
-      // 翻到「地形」：这里只返回 null（表示"这一下没选中单位"）。
-      // 调用点（onBoardClick 第 5 步）会认出 pickState 停在地形项上（pickStoppedOnTile），
-      // 跳过 `if (city) selectCity`，直接选中这一格；pickState 原样留着，
-      // 下次点击继续往下翻（回到第一个单位）。
-      return null;
-    }
-    return res.picked;
-  }
-
-  if (!boardOperation.pickState || boardOperation.pickState.key !== key) {
-    boardOperation.pickState = { key, ids, index: 0 };
-    return ids[0]!;
-  }
-  // 抓成局部常量再进闭包：TS 不会把模块级 let 的收窄带进回调，
-  // 直接写 pickState.ids[i] 会被判成"可能是 null"
-  const cur = boardOperation.pickState;
-  const same = cur.ids.length === ids.length && ids.every((id, i) => id === cur.ids[i]);
-  if (!same) {
-    boardOperation.pickState = { key, ids, index: 0 };
-    return ids[0]!;
-  }
-  boardOperation.pickState.index = (boardOperation.pickState.index + 1) % ids.length;
-  return ids[boardOperation.pickState.index]!;
+  /* 每个单位的循环层序（`pickOrderRank`：空中层 0 → 陆军 1 → 建筑 2 → 海军 4 → 水下 5），
+   * 让城市插在「建筑」之后、「海军」之前；地形排最后。 */
+  const ranks: Record<string, number> = {};
+  for (const u of ordered) ranks[u.id] = pickOrderRank(viewNow().state, u);
+  const res = cyclePick(boardOperation.pickState, key, ids, cityHere ? 'city:' + cityHere : null, hasDrops, ranks);
+  boardOperation.pickState = res.next;
+  if (res.picked === 'city' || res.picked === 'tile') return null;
+  return res.picked;
 }
 
 /** 强制移动走不上这一格时，说清楚是为什么——静默无反应比报错更让人困惑 */
@@ -5038,19 +5025,29 @@ function canRepeatSkill(unitId: string, skillId: string): boolean {
 function inspectAt(coords: BoardHit | null): void {
   if (!coords) return;
 
-  if (coords.cityId && !coords.cityOccupied) {
-    selectCity(coords.cityId);
-    return;
-  }
-
+  /* 2026-12-31：总是走同格循环（和普通点选同一条路）——原来 `cityId` 命中时直接开城、
+   * 绕过了循环，导致「城 4 格全占 / 徽章命中」或只读查看时翻不到单位。 */
   const id = pickUnitId(coords, false);
-  // 2026-12-16：4 格全占的城市，连点同一格翻到"城市"时 pickUnitId 返回 null → 落到下面的 cityAt 分支打开城市
   const u = id ? viewNow().state.units.find((x) => x.id === id) : undefined;
   if (u) {
     // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
     // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
     if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
     else selectUnit(u);
+    return;
+  }
+
+  /* 2026-12-31：同格循环翻到「地形」（pickState 停在 `tile:` 项）→ 选这一格；
+   * 翻到「城市」或本来就是城市格 → 打开城市。 */
+  const pickStoppedOnTileHere =
+    boardOperation.pickState != null &&
+    boardOperation.pickState.key === coords.y * earthW(state) + coords.x &&
+    boardOperation.pickState.ids[boardOperation.pickState.index]?.startsWith('tile:') === true;
+  if (pickStoppedOnTileHere) {
+    clearSelection();
+    selection = { kind: 'tile', x: coords.x, y: coords.y };
+    boardOperation.pickState = null; // 只读查看：翻到地形就到此为止
+    render();
     return;
   }
 
@@ -5646,7 +5643,9 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   // 2.5) 明确点中斜俯视城市铭牌 / 城体（未落到可达城格或单位标上）→ 打开城市面板
-  if (coords?.cityId && city && !coords.cityOccupied) {
+  //      2026-12-31：这一格上若有单位，也要走同格循环（先翻单位 → … → 城市），
+  //      不能因为 picked 带 cityId 就直接开城（这样翻不到单位）。
+  if (coords?.cityId && city && !coords.cityOccupied && stackHere.length === 0) {
     selectCity(city.id);
     return;
   }
@@ -5664,7 +5663,11 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   }
 
   // 4) 点到了单位（不可移动上去且不可攻击的友军/敌军/建筑，或同格翻层）→ 选中 / 查看
-  const clickedUnitId = coords?.cityId ? null : coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
+  //    2026-12-31：**总是走同格循环**（`pickUnitId`）——原来 `coords.cityId` 存在时直接跳过
+  //    循环、第一下就开城，于是「城 4 格全占 / 徽章命中」时就永远翻不回单位；
+  //    也导致城里站了 1 个兵、那格不是 cityOccupied 时翻不到城（反过来）。
+  //    循环顺序由 `pickUnitId` 里的 `cyclePick` 定：空中层 → 陆军 → 建筑 → 城市 → 海军 → 水下 → 地形。
+  const clickedUnitId = coords?.targetUnitId ?? pickUnitId(coords, wantAttack);
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
@@ -5680,25 +5683,16 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     return;
   }
 
-  // 5) 4 格全占的城市循环翻到城市，或点到非可达城市格 → 打开城市面板
-  if (coords.cityOccupied && city && !clickedUnitId) {
-    selectCity(city.id);
-    return;
-  }
-  /*
-   * 2026-12-30 用户：这一格地上有物品时，连点同一格要能翻到「地形」。
-   * pickUnitId 翻到「地形」时返回 null（调用点走不到 selectUnit），如果这里直接
-   * `if (city) selectCity` 就会把城打开——空城格永远轮不到地形。
-   * 判据：pickState 正停在这一格且最后一项是地形项（`tile:`）。
-   */
+  // 5) 同格循环翻到「城市」→ 打开城市面板；翻到「地形」→ 选中这一格（面板显示地形卡 + 地上的物品）；
+  //    都没停在 city/tile 上（比如这一格没单位没城）→ 落到下面的兜底（点空地看地形）。
+  //    2026-12-31 用户：循环顺序 = 空中层 → 陆军 → 建筑 → 城市 → 海军 → 水下 → 地形；
+  //    任何一格都参与（不再要求「城 4 格全占」`cityOccupied`）。
+  //    注意：判「翻到地形」要先于「城 4 格全占 → 直接开城」——否则城全占时地上有物品
+  //    就永远轮不到地形。
   const pickStoppedOnTile =
     boardOperation.pickState != null &&
     boardOperation.pickState.key === coords.y * earthW(state) + coords.x &&
     boardOperation.pickState.ids[boardOperation.pickState.index]?.startsWith('tile:') === true;
-  if (city && !pickStoppedOnTile) {
-    selectCity(city.id);
-    return;
-  }
   if (pickStoppedOnTile) {
     // 直接落到「选中这一格」分支（面板显示地形卡 + 地上的物品）；别走 city 那条。
     // pickState 不动（下次点击接着往下翻，回到第一个单位）。
@@ -5707,6 +5701,12 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     boardOperation.pickState = keepPick;
     selection = { kind: 'tile', x: coords.x, y: coords.y };
     render();
+    return;
+  }
+  if (city) {
+    // 城格（停在城市项 / 城 4 格全占 / 这一格本来就只有城）→ 打开城市；
+    // 上面已经把「翻到地形」拦住了，走到这里就一定是该开城的那一下。
+    selectCity(city.id);
     return;
   }
 
