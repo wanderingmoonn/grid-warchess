@@ -251,6 +251,7 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-lizard-counter-mind`]: GATE_NEVER,
   // 世界规则四只（子条目里的能力）：已经有关卡的按关卡解锁，没写的先锁着
   [`ab-halving-decay`]: GATE_LV5A, // 通 C-5a「半衰期」放出
+  // 破晓之时：C-5b 关卡还没做（节点占位）→ 四条词条先锁着；规则书正文的标记已是 level:containment-05b-dawntime
   [`ab-dawn-time-strike`]: GATE_NEVER,
   [`ab-dawn-born`]: GATE_NEVER,
   [`ab-dawn-assimilate`]: GATE_NEVER,

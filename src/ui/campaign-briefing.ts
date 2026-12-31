@@ -420,7 +420,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '重壳在中路，炮架在东，炉心在西。拆一层，向下一条路转移火力。',
   },
 
-  /* ── 收容章节（2 关） ── */
+  /* ── 收容章节（C-1 ～ C-5a；C-5b 待做） ── */
   'level:containment-01-evac': {
     levelId: 'level:containment-01-evac',
     theme: 'containment',
