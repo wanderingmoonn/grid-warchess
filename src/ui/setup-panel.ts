@@ -1505,7 +1505,7 @@ export function openSetupPanel(
         const tier = EXP_TIER[e.id];
         const unitCount = e.units?.length ?? 0;
         const tierChip = tier ? `<em class="exp-tier is-${tier.tone}">${tier.label}</em>` : '';
-        const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵 · 全动效</em>` : '';
+        const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵</em>` : '';
         return `
         <div class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
           <label class="expansion-main">
