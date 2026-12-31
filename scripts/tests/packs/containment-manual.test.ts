@@ -10,7 +10,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/containment-manual.test.ts`
  */
 import { test, assert, stats } from '../support.ts';
-import { manualGateOpen } from '../../../src/core/manual-lock.ts';
+import { manualGateOpen, takeUnlockMark } from '../../../src/core/manual-lock.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
 import { CONTAINMENT_TERM_GATES } from '../../../src/core/containment/manual-unlocks.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
@@ -93,6 +93,27 @@ export function run() {
     }
   });
 
+  test('收容第三关：甜味空气糖 / 万能药瓶的补充规则通关后整条放出来', () => {
+    const lv3 = 'level:containment-03-aircandy';
+    const cleared = new Set([lv3]);
+    const notes = CONTAINMENT.manualNotes ?? [];
+    const gateOf = (line: string) => {
+      const m = line.match(/<!--\s*unlock:\s*(.*?)\s*-->/);
+      return m ? m[1]!.split(/\s+/).filter(Boolean) : undefined; // undefined = 没写标记 = 永远显示
+    };
+    /* 只看各自的「补充规则」那一行（标题行是 `## 名字`；别把别的条目里顺带提到这两样的句子也算进来） */
+    const ruleOf = (key: string) => notes.filter((l) => !l.startsWith('## ') && l.includes(key));
+    const potion = ruleOf('万能药瓶');
+    const candy = ruleOf('甜味空气糖');
+    assert.ok(potion.length > 0 && candy.length > 0, '规则书里有糖和药瓶的补充规则');
+    for (const l of [...potion, ...candy]) {
+      const g = gateOf(l);
+      assert.ok(Array.isArray(g) && g.length > 0, `「${l.slice(0, 20)}…」应带解锁标记（不是永远显示）`);
+      assert.equal(manualGateOpen(g, cleared), true, '通关 C-3 后这一条放出来');
+      assert.equal(manualGateOpen(g, new Set()), false, '没通关 C-3 前仍锁着');
+    }
+  });
+
   test('恐怖老人 / 不灭孽蜥：两关都通了也全部涂黑（还没写对应关卡）', () => {
     const both = new Set(['level:containment-01-evac', 'level:containment-02-wax']);
     const stillLocked = Object.entries(CONTAINMENT_TERM_GATES).filter(
@@ -145,6 +166,89 @@ export function run() {
     assert.equal(text.includes('同化'), true, '增殖蜡像同化已显示');
     assert.equal(text.includes('雕像在被打碎时'), false, '雕像亡语仍未解锁');
     assert.equal(text.includes('适应'), false, '恐怖老人 / 不灭孽蜥仍未解锁');
+  });
+
+  test('规则书页面：通了第三关 → 糖和药瓶的补充规则换出来（没通时是黑块）', () => {
+    /* 页面上有两处会提到这两件物品：物品表（介绍文案，不锁）和补充规则（锁）。
+     * 要验的是补充规则：数「带 data-gate=containment-3 的 .m-gate 块」有几块。 */
+    const count = (doc: Document) => doc.querySelectorAll('.m-gate[data-gate="containment-3"]').length;
+    const before = count(openManual(pageHtml, []));
+    const after = count(openManual(pageHtml, ['containment-3']));
+    assert.ok(before > 0, '没通 C-3 时糖/药瓶的补充规则块还锁着（标着 containment-3 的 gate）');
+    assert.equal(after, 0, '通了 C-3 这些块都换出来（还剩 0 块锁着）');
+  });
+
+  test('规则书页面：献祭池的补充规则通 C-4 后才放出来；「异常场」哪都看不到', () => {
+    const count = (doc: Document, gate: string) => doc.querySelectorAll(`.m-gate[data-gate="${gate}"]`).length;
+    /* 没通 C-4：献祭池的补充规则是黑块 */
+    const before = openManual(pageHtml, []);
+    assert.ok(count(before, 'containment-4') > 0, '没通 C-4 时献祭池补充规则被锁着');
+    assert.equal((before.body.textContent ?? '').includes('连续 3 回合没有杀死单位'), false, '没通 C-4 不露献祭池规则正文');
+    /* 通了 C-4：这些块都换出来 */
+    const after = openManual(pageHtml, ['containment-4']);
+    assert.equal(count(after, 'containment-4'), 0, '通了 C-4 献祭池规则解锁');
+    assert.equal((after.body.textContent ?? '').includes('连续 3 回合没有杀死单位'), true, '通了 C-4 看得到献祭池机制');
+    /* 「异常场」C-4 不涉及：通没通、规则书里都**不出现** */
+    for (const doc of [before, after, openManual(pageHtml, ['containment-1', 'containment-2', 'containment-3', 'containment-4'])]) {
+      assert.equal((doc.body.textContent ?? '').includes('异常场'), false, '规则书正文不出现「异常场」');
+      assert.equal(doc.body.innerHTML.includes('异常场'), false, '连模板里也不留「异常场」原文');
+    }
+  });
+
+  test('规则书页面：世界规则子条目（半衰期/破晓之时/常态/死亡终结）通关前是黑块，半衰期通 C-5a 才放出', () => {
+    const count = (doc: Document, gate: string) => doc.querySelectorAll(`.m-gate[data-gate="${gate}"]`).length;
+    const before = openManual(pageHtml, []);
+    assert.ok(count(before, 'containment-5a') > 0, '没通 C-5a 时半衰期（标题/引言/补充规则）被锁着');
+    assert.ok(count(before, 'containment-5b') > 0, '没通 C-5b 时破晓之时被锁着');
+    assert.equal((before.body.textContent ?? '').includes('收入结算之后'), false, '没通 C-5a 不露半衰期正文');
+    const after = openManual(pageHtml, ['containment-4', 'containment-5a']);
+    assert.equal(count(after, 'containment-5a'), 0, '通了 C-5a 半衰期解锁');
+    assert.equal((after.body.textContent ?? '').includes('收入结算之后'), true, '通了 C-5a 看得到半衰期规则');
+    assert.ok(count(after, 'containment-5b') > 0, 'C-5b 破晓之时仍锁着（没通）');
+    /* 通了 C-5b 才放出破晓之时 */
+    const afterB = openManual(pageHtml, ['containment-4', 'containment-5b']);
+    assert.equal(count(afterB, 'containment-5b'), 0, '通了 C-5b 破晓之时解锁');
+    assert.equal((afterB.body.textContent ?? '').includes('凝胶团块'), true, '通了 C-5b 看得到破晓之时规则');
+  });
+
+  test('通 C-5b 放出破晓之时的全部词条（子条目四条能力 + 补充规则）；没通 C-5b 一条都不显示', () => {
+    const lv5b = 'level:containment-05b-dawntime';
+    const dawn = CONTAINMENT.subRules?.find((r) => r.id === 'dawn-time');
+    assert.ok(dawn && (dawn.abilities ?? []).length > 0, '破晓之时子条目带能力词条');
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    for (const a of dawn!.abilities ?? []) {
+      const g = terms[`ab-${a.id}`];
+      assert.ok(g && g.length > 0, `「${a.id}」有解锁条件（不是永远显示）`);
+      assert.equal(manualGateOpen(g, new Set([lv5b])), true, `通 C-5b 后「${a.id}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-5b「${a.id}」仍锁着`);
+    }
+    /* 补充规则（manualNotes）：以生成好的页面为准——通 C-5b 后破晓之时整节全文显示，没通时一句都不露 */
+    const hasRule = (doc: Document) => (doc.body.textContent ?? '').includes('凝胶团块击杀的非建筑单位');
+    assert.equal(hasRule(openManual(pageHtml, [])), false, '没通 C-5b 不露破晓之时补充规则');
+    assert.equal(hasRule(openManual(pageHtml, ['containment-5b'])), true, '通 C-5b 破晓之时补充规则全文显示');
+    /* 子条目那几条的标记必须指向 C-5b（不能是永远锁、也不能是别的关） */
+    for (const raw of dawn!.manualNotes ?? []) {
+      const { gate } = takeUnlockMark(raw);
+      assert.ok(gate && gate.length > 0, `子条目「${raw.slice(0, 16)}…」应带解锁标记`);
+      assert.equal(manualGateOpen(gate, new Set([lv5b])), true, '通 C-5b 子条目这一条放出来');
+      assert.equal(manualGateOpen(gate, new Set()), false, '没通 C-5b 仍锁着');
+    }
+  });
+
+  test('规则书物品表：通 C-3 前万能药瓶整行锁住（含槽位/生效列）；通 C-3 才放出来', () => {
+    const row = (doc: Document) => doc.querySelector('tr.item-table tr, tr[data-item="omnipotent-potion"]');
+    const before = openManual(pageHtml, []);
+    assert.ok(row(before)?.classList.contains('is-locked'), '没通 C-3：物品表里万能药瓶那一行整行锁着');
+    assert.equal(row(before)?.textContent?.includes('主动生效') ?? false, false, '锁着的行不露「主动生效」');
+    const after = openManual(pageHtml, ['containment-3']);
+    assert.ok(!row(after)?.classList.contains('is-locked'), '通了 C-3：万能药瓶那一行放出来');
+    assert.ok(row(after)?.textContent?.includes('主动生效'), '放出来后看得到槽位/生效');
+    /* 槽位/生效两列不换行（加宽/nowrap 的 CSS 在规则书里） */
+    for (const doc of [before, after]) {
+      const th = [...doc.querySelectorAll('table.item-table thead th')].map((t) => t.textContent?.trim());
+      assert.deepEqual(th, ['名称', '槽位', '生效', '说明']);
+    }
+    assert.ok(pageHtml.includes('table.item-table th:nth-child(2)'), '物品表有槽位列宽/不换行样式');
   });
 
   test('规则书页面：两关都通了 → 恐怖老人、不灭孽蜥仍是黑块', () => {

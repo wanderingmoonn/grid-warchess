@@ -542,7 +542,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'bloodlust',
     name: '嗜血',
-    summary: '回合开始时如果生命低于一半，恢复 15% 生命上限；否则什么也不发生。',
+    summary: '回合开始时如果生命低于一半，恢复 15% 生命上限。',
     group: 'defense',
     hooks: {
       onTurnStart: [
@@ -561,7 +561,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'regenerate-plus',
     aiValue: { bonus: 0.1, tempoTilt: -0.3 },
     name: '强再生',
-    summary: '再生翻倍：每回合开始恢复 20% 生命上限。',
+    summary: '每回合开始恢复 20% 生命上限。',
     group: 'defense',
     // 不挂钩子：它读的是「再生」那条（见上面 regenerate 的注释）。
     // 单独存在时没有效果，和以前的实现一致。
@@ -570,7 +570,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'tracker',
     aiValue: { bonus: 0.05 },
     name: '追猎',
-    summary: '和目标每拉开 1 格攻击 +2（最多 +6）。它擅长的是追杀，不是站桩对捅。',
+    summary: '和目标每拉开 1 格攻击 +2 ，最多 +6。',
     group: 'attack',
     // 只对**远程**有意义：射程 1 的兵只有贴身才打得到，"拉开一格"永远不成立，
     // 加成恒为 0（地狱犬挂在它身上好几年，等于白带一个技能——2026-11-04 换掉）。
@@ -592,7 +592,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'maul',
     aiValue: { bonus: 0.06 },
     name: '撕咬',
-    summary: '对生命已不足一半的目标攻击 +8。它追的是掉队的残兵，不是排好的方阵。',
+    summary: '对生命已不足一半的目标攻击 +8。',
     group: 'attack',
     /*
      * 2026-11-04：换掉地狱犬的「追猎」。
@@ -672,7 +672,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.06 },
     name: '穿隙',
     summary:
-      '攻击无视目标脚下的地形加成（森林、丘陵、城头都不顶用）。它不是破甲，重甲照旧是重甲。',
+      '攻击无视目标脚下的地形加成。',
     group: 'attack',
     hooks: {
       armorPhase: [
@@ -691,7 +691,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'knockback',
     aiValue: { bonus: 0.05 },
     name: '击退',
-    summary: '攻击后把目标推开 1 格（后方可站且没人时）。推不动就只是普通一击。',
+    summary: '攻击后把目标推开 1 格。',
     group: 'attack',
     hooks: {
       onStrike: [
@@ -775,7 +775,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'poison-hit',
     aiValue: { bonus: 0.06 },
     name: '淬毒',
-    summary: '打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。打不死人，但会让它不敢站着。',
+    summary: '打中活人就让其中毒 3 回合，每回合掉 6% 生命上限。',
     group: 'attack',
     hooks: {
       onHit: [
@@ -794,7 +794,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     name: '燃焰',
     // 文案必须跟着规则走：点燃是**按层**的（每层每回合 4 点，最多 3 层），
     // 不是"8% 生命上限"——那是老版本按百分比结算时留下的说法，早就对不上了。
-    summary: '打中就让其点燃 1 层：每层每回合掉 4 点生命（最多 3 层）——怕火的兵翻倍。',
+    summary: '打中就让其点燃 1 层。',
     group: 'attack',
     hooks: {
       onHit: [
@@ -856,7 +856,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'hex-weak',
     aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '虚咒',
-    summary: '3 格内的敌军攻击力 −25%（多道虚咒取最强的一条，不叠乘）。',
+    summary: '3 格内的敌军攻击力 −25%，多道虚咒取最强的一条。',
     group: 'support',
     hooks: { aura: { foeAtkPct: 0.25, radius: 3 } },
   },
@@ -864,7 +864,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'aoe-immune',
     aiValue: { bonus: 0.08, tempoTilt: -0.25 },
     name: '阵列',
-    summary: '免疫溅射伤害：炮火、法术溅射、亡语爆炸都伤不到它。但主目标那一下照吃。',
+    summary: '免疫溅射伤害。',
     group: 'defense',
     hooks: { immuneSplash: true },
   },
@@ -873,14 +873,14 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     aiValue: { bonus: 0.08, tempoTilt: -0.2 },
     name: '圣洁免疫',
     summary:
-      '免疫一级负面状态（中毒、灼烧、减速、诅咒、沉默）；二级及以上负面、增益与中立状态照常生效。',
+      '免疫一级负面状态。',
     group: 'defense',
     hooks: { immuneDebuffTier: 1 },
   },
   {
     id: 'steal-gold',
     name: '窃掠',
-    summary: '攻城时额外偷走"伤害 × 2"的金币（不超过对方金库）。砸墙还能顺手捞一笔。',
+    summary: '攻城时额外偷走"伤害 × 2"的金币。',
     group: 'attack',
     hooks: {
       siegeLoot: (c) => {
@@ -893,7 +893,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'machine',
     name: '机械',
-    summary: '无法被治疗：休整、再生、治疗光环、净化对它的生命值都不生效。它只能靠修。',
+    summary: '无法被治疗。',
     group: 'defense',
     hooks: { healable: false },
   },
@@ -933,7 +933,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'hero',
     name: '英雄',
-    summary: '同一方场上只能有一个；首次招募要付一笔解锁金（付过一次后永久开放）。',
+    summary: '同一方场上只能有一个；首次招募要多付一笔解锁金。',
     group: 'support',
     valueLabel: (def) => {
       const n = numUnitStat(def, 'unlockCost');
@@ -962,7 +962,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'split',
     aiValue: { bonus: 0.1 },
     name: '分裂',
-    summary: '阵亡时分裂成两只小史莱姆（有空地才分裂）。所以"打死它"不等于"解决它"。',
+    summary: '阵亡时分裂成两只小史莱姆。',
     group: 'defense',
     hooks: {
       onDeath: (c) => {
@@ -1003,7 +1003,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'curse-aura',
     aiValue: { bonus: 0.08 },
     name: '咒域',
-    summary: '相邻敌军护甲 −2。和威吓是同一类：贴上去让对面变弱，破解办法都是拉开。',
+    summary: '相邻敌军护甲 −2。',
     group: 'support',
     hooks: { aura: { foeArmor: -2, maxLayers: 2 } },
   },
@@ -1011,7 +1011,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'heal-aura',
     aiValue: { bonus: 0.12, tempoTilt: -0.25 },
     name: '治疗光环',
-    summary: '回合开始时，自己和相邻友军各恢复 10% 生命上限（机械单位除外）。',
+    summary: '回合开始时，自己和相邻友军各恢复 10% 生命上限。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1036,7 +1036,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'purge',
     aiValue: { bonus: 0.05 },
     name: '净化',
-    summary: '回合开始时，清除自身与相邻友军的所有一级负面状态（二级及以上不受影响）。',
+    summary: '回合开始时，清除自身与相邻友军的所有一级负面状态。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1062,7 +1062,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'purge-greater',
     name: '大净化',
-    summary: '回合开始时，清除半径 2 内友军的全部负面状态（含二级），不影响增益。',
+    summary: '回合开始时，清除半径 2 内友军的全部负面状态。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1090,7 +1090,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'repair',
     aiValue: { bonus: 0.05 },
     name: '修缮',
-    summary: '回合开始时，修复相邻的己方城市 10 点耐久。城下挨打的时候它是第二根血条。',
+    summary: '回合开始时，修复相邻的己方城市 10 点耐久。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1115,7 +1115,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
   {
     id: 'build-wall',
     name: '筑墙',
-    summary: '回合开始时，在相邻空格立一道土墙（耐久 20，四回合后自己塌）。用来堵路，或者挡一下冲锋。',
+    summary: '回合开始时，在相邻空格立一道土墙。',
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -1274,7 +1274,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'element-mastery',
     name: '属性精研',
     summary:
-      '攻击按当前属性附带效果：火叠加点燃、水施加霜缚（移动 −1）、自然回血 10%、暗使魔法段 ×1.5。',
+      '攻击按当前属性附带效果：火叠加点燃、水施加霜缚、自然回血 10%、暗使魔法段 ×1.5。',
     group: 'attack',
     hooks: {
       onHit: [
@@ -1331,7 +1331,7 @@ const CORE: Expansion = {
       state.log.push({
         turn: 1,
         player: 'A',
-        text: '奇想法则生效：魔法攻击/魔抗、属性伤害、负面状态、空中层',
+        text: '奇想法则生效：魔法攻击/魔抗、属性伤害',
       });
     },
   },

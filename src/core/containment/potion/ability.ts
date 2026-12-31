@@ -19,7 +19,7 @@ import { usePotion, potionUseProblem } from './effect.ts';
 export const POTION_CLEANSE_ABILITY_DEF: AbilityDef = {
   id: POTION_CLEANSE_ABILITY,
   name: '万能药瓶 · 清负面',
-  summary: '万能药瓶使用时的「清除负面状态」：信息深度 10000。',
+  summary: '万能药瓶使用时的「清除负面状态」：几乎所有负面状态都能清掉。',
   group: 'support',
   infoDepth: POTION_CLEANSE_DEPTH,
   hooks: {

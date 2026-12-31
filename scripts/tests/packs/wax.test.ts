@@ -91,11 +91,13 @@ export function run() {
   test('S1 增殖：四邻格都被占就不复制（不报错）；没有复制上限', () => {
     const s = flat();
     const w = place2(s, 'B', 'wax-effigy', 5, 5);
-    // 占满四个邻格（用建筑：蜡像 AI 不打建筑，不会被打/动）
-    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'tower', x, y);
+    // 占满四个邻格（2026-12-31：同层建筑不占格了，改用**同层非建筑**——拿民兵把四邻占住）
+    for (const [x, y] of [[5, 4], [5, 6], [4, 5], [6, 5]]) place2(s, 'A', 'militia', x, y);
     s.current = 'A';
     let st = st0(s);
     for (let i = 0; i < 6; i++) st = applyAction(st, { type: 'END_TURN' }).state;
+    /* 2026-12-31：同层「建筑」不占格（自家/友军建筑能站人）→ 四个邻格放塔**拦不住**蜡像复制了。
+     * 这条规则要守的是「四邻格被占满 → 不复制」：现在用**同层非建筑**把四邻格占满。 */
     assert.equal(st.units.filter((u) => u.type === 'wax-effigy').length, 1, '邻格全满：不复制');
     // 没有复制上限：5 只独立的蜡像（互不相邻）各过 3 个自己方回合 → 各复制 1 只 → 10 只
     const s2 = flat();

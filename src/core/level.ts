@@ -30,12 +30,17 @@ import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } fr
 import { gridRange } from './grid-label.ts';
 import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
 import { itemDefOf } from './items.ts';
+import { hasFlag } from './ability-registry.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
 import { STORY_RAW } from '../levels/story/index.ts';
 import { containment01Evac } from '../levels/containment-01-evac.ts';
 import { containment02Wax } from '../levels/containment-02-wax.ts';
+import { containment03AirCandy } from '../levels/containment-03-aircandy.ts';
+import { containment04Pool } from '../levels/containment-04-pool.ts';
+import { containment05aHalving } from '../levels/containment-05a-halving.ts';
+import { containment05bDawnTime } from '../levels/containment-05b-dawntime.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -2868,6 +2873,10 @@ export const LEVELS: LevelDef[] = [
   /* ── 收容扩展章节（2026-12-17）── */
   containment01Evac,
   containment02Wax,
+  containment03AirCandy,
+  containment04Pool,
+  containment05aHalving,
+  containment05bDawnTime,
 ];
 
 /**
@@ -3017,18 +3026,32 @@ export function levelById(id: string | null | undefined): LevelDef | null {
  * 关卡自带地图，所以顺手把 `fixedMap` 清空：两份地图同时躺在 config 里，
  * 谁也说不清最后用的是哪一份。
  */
+/*
+ * 默认节奏包（和 `DEFAULT_CONFIG.expansionIds` 是同一份）：血战 + 先后手补偿（tactics 只是包壳）。
+ * 放在这里是为了让 `applyLevelToConfig` 能「选关时扩展从零起算」而不 import `setup.ts`（会成环）。
+ * setup.ts 的 `DEFAULT_CONFIG.expansionIds` 直接引用它，保证两处永远一致。
+ */
+export const DEFAULT_RHYTHM_PACKS: readonly string[] = ['tactics', 'bloodbath', 'turn-order-comp'];
+
 export function applyLevelToConfig(base: MatchConfig, level: LevelDef | null): MatchConfig {
   if (!level) return { ...base, level: undefined, levelChallenges: undefined };
   const s = level.setup;
-  // 建局后 expansionIds 含关卡强制加入的包。从战报连打或回选关页换关时，
-  // 去掉上一关独有的必开包。保留共同前置和玩家另选的包，新关要求由 createMatch 补齐。
-  const prev = base.level;
-  const previousOnly = prev?.musou && level.musou && prev.id !== level.id
-    ? prev.expansions?.require?.filter((id) => !level.expansions?.require?.includes(id))
-    : undefined;
+  /*
+   * 2026-12-30 用户：「我每次进入关卡的默认配置都不仅仅包含关卡自己要求的扩展配置以及
+   * 所有模式默认开的血战、先后手补偿扩展，还有一个固定的错误配置」——上一局（比如上帝模式
+   * 测试）勾的一堆扩展（奇想/修真/太空/信息化……）被 `base.expansionIds` 原样带进了关卡。
+   *
+   * 修法：**选关时扩展从零起算** = 默认节奏包 ∪ 这一关 `expansions.require`（去掉 forbid），
+   * 不再继承上一局/自由对局的 `expansionIds`。玩家在简报里手动「换扩展重打」时是在
+   * `selectLevel` 之后往 `config.expansionIds` 上加的——那一步绕过这里，所以不受影响。
+   * 禁用包（forbid）也在这里先剔掉，`createMatch` 还会再剔一次（幂等）。
+   */
+  const req = level.expansions?.require ?? [];
+  const forbid = new Set(level.expansions?.forbid ?? []);
+  const expansionIds = [...new Set([...DEFAULT_RHYTHM_PACKS, ...req])].filter((id) => !forbid.has(id));
   return {
     ...base,
-    ...(previousOnly?.length ? { expansionIds: base.expansionIds.filter((id) => !previousOnly.includes(id)) } : {}),
+    expansionIds,
     level,
     levelChallenges: undefined,
     fixedMap: undefined,
@@ -3256,7 +3279,11 @@ function normalizeDeploy(
   const seated = (seats ? SEAT_ORDER.slice(0, seats.count) : ['A', 'B']) as readonly PlayerId[];
 
   const out: Partial<Record<PlayerId, DeployUnit[]>> = {};
-  /** 已经被占掉的格：跨席位也算，两家不能把兵摆在同一个格子上 */
+  /**
+   * 已经被占掉的格：跨席位也算，两家不能把兵摆在同一个格子上。
+   * 键带层（`air:2,12`、`ground:2,12`、`water:2,12`）：飞行单位本来就能和地面单位同格
+   * （C-5b 把 4 个地面兵 + 2 架飞机全塞进城那 2×2 格，靠的就是这个）；同层才算叠。
+   */
   const taken = new Set<string>();
   for (const key of Object.keys(obj)) {
     const seat = String(key).toUpperCase() as PlayerId;
@@ -3294,6 +3321,26 @@ function normalizeDeploy(
  * 而事件刷兵是"打到一半突然出现"，只跟同一次刷出来的兵比——那时候开局部署的兵
  * 早就走开了。两者不能共用同一个集合，所以集合从外面进来。
  */
+/**
+ * 部署叠格校验的占位键：`层:x,y`。
+ *
+ * 飞行单位（能力钩子 `airLayer` / 老字段 `layer: 'air'`）单独一层，和地面单位**可以同格**；
+ * 其余都算地面层。这跟规则层的 `tileStandsOk` 一个口径（同层才互相排斥）。
+ * 兵种表这里只认全局 `UNIT_TYPES`（关卡自己的 `units` 要建局才知道，那时已经过校验）。
+ */
+function deployStackKey(x: number, y: number, type: string): string {
+  const def = (UNIT_TYPES as Readonly<Record<string, UnitTypeDef>>)[type]
+    ?? expansionById('air')?.units?.find((u) => u.id === type)
+    ?? expansionById('naval')?.units?.find((u) => u.id === type);
+  /* 规则层 `blockedAnchor`（rules.ts 移动落点）：同层「建筑」和别的单位**能同格**——
+   * 站在自家建筑上是可以的（塔、军营、工厂……，见 `buildingAt` / `garrisonBonus`）。
+   * 部署校验这里照它一个口径：建筑（`category: 'building'`）或非建筑各占一个槽位，
+   * 只有「非建筑叠非建筑」才算两处叠（C-5b 把「农业公司」摆在「工业园」上面就靠这条）。 */
+  const building = def?.category === 'building' ? 'building' : 'unit';
+  const layer = def && (hasFlag(def, 'airLayer') || def.layer === 'air') ? 'air' : 'ground';
+  return `${layer}:${building}:${x},${y}`;
+}
+
 function normUnits(
   raw: unknown,
   label: string,
@@ -3319,7 +3366,7 @@ function normUnits(
       errors.push(`${label}里的「${type}」站在 (${String(u?.x)}, ${String(u?.y)})，超出棋盘`);
       continue;
     }
-    const key = `${x},${y}`;
+    const key = deployStackKey(x, y, type);
     if (taken.has(key)) {
       errors.push(`${label}里有两处叠在 (${x}, ${y}) 上`);
       continue;
@@ -4543,8 +4590,9 @@ function normalizeSeats(
   const obj = raw as Partial<LevelSeats> & Record<string, unknown>;
 
   const count = Math.round(Number(obj.count));
-  if (!(count >= 2 && count <= 6)) {
-    errors.push(`关卡有几家（seats.count）只能是 2~6，现在是 ${String(obj.count)}`);
+  /* 1~6：只有 A 一家的关卡（2026-12-30 C-4「血池」——没有敌人，敌人就是献祭池自己）也算合法 */
+  if (!(count >= 1 && count <= 6)) {
+    errors.push(`关卡有几家（seats.count）只能是 1~6，现在是 ${String(obj.count)}`);
     return undefined;
   }
   const seated = SEAT_ORDER.slice(0, count) as readonly PlayerId[];

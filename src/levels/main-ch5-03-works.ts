@@ -76,7 +76,7 @@ export const mainCh5Works: LevelDef = {
       check: { kind: 'avoidEvent', eventId: 'live-wall', progress: ['顺序正常', '城墙先受损'] },
     },
     {
-      id: 'vanguard', title: '突击队领功',
+      id: 'vanguard', title: '突击领功',
       desc: '突击队至少击杀 1 个目标，击杀数居我方各兵种首位（可并列）。', hint: '突击队击杀居首',
       check: { kind: 'topKillerType', type: 'commando' },
     },

@@ -12,6 +12,7 @@ export function paintObjectiveEdge(ctx: CanvasRenderingContext2D, rim: readonly 
   const { kind } = mark.zone;
   const { color } = zoneStyles[kind];
   const danger = kind === 'avoid';
+  const dashed = danger || kind === 'blast';
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -40,9 +41,9 @@ export function paintObjectiveEdge(ctx: CanvasRenderingContext2D, rim: readonly 
   ctx.stroke();
   ctx.lineWidth = weight;
   ctx.strokeStyle = color;
-  if (danger) ctx.setLineDash([scale * 0.29, scale * 0.12]);
+  if (dashed) ctx.setLineDash([scale * 0.29, scale * 0.12]);
   ctx.stroke();
-  if (mark.badge) {
+  if (mark.badge && kind !== 'blast') {
     // 徽记始终朝向玩家。用路径绘制，避免字体缺字或不同系统把旗帜替换成彩色表情。
     const size = Math.min(20, Math.max(9, scale * 0.53));
     ctx.translate(x + (ex + sx - x * 2) * 0.36, y + (ey + sy - y * 2) * 0.36);

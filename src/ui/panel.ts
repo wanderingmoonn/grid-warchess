@@ -159,6 +159,26 @@ import type { City, GameState, PlayerId, ProduceSource, ResourceId, Unit, UnitTy
 import { ELEMENT_NAME } from '../core/types.ts';
 import { evolutionDescription, evolutionTree } from './musou-preview.ts';
 import { cycleOfDef } from '../core/magic-fields.ts';
+import { manualTermLocked } from '../core/manual-lock.ts';
+import { CHAPTERS } from '../levels/chapters.ts';
+import { clearedSet, readProgress } from '../storage/chapter-progress.ts';
+import { clearedLevelIds } from '../core/chapter.ts';
+
+/**
+ * 现在已通关的关卡 id 集合（2026-12-30）。
+ *
+ * 面板里的机制词条（地形卡的能力芯片 / 单位卡的能力说明）要和规则书/百科同一把尺子：
+ * 没解锁的词条**一个字都不露**（不显示名字、不给悬停提示）。读 localStorage 的通关记录，
+ * 和 `main.ts` 调 `openEncyclopedia` 时传的是同一份。拿不到存储（jsdom/单测没挂）
+ * 就当一关没通——宁可多锁，不能泄题。
+ */
+function clearedLevelSetNow(): ReadonlySet<string> {
+  try {
+    return clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage)));
+  } catch {
+    return new Set();
+  }
+}
 
 /**
  * 星图面板要显示的内容。
@@ -1890,9 +1910,13 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
       customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
     }
   }
+  /* 2026-12-30 用户：没解锁的词条「完全隐形」——规则书还锁着的能力，单位卡上连
+   * 名字和悬停提示都不该出现（和地形卡的能力芯片同一个判断）。 */
+  const clearedNow = clearedLevelSetNow();
   const abChips = unitAbilityIdsOf(s, selectedUnit)
     .map((id) => abilityById(id))
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
+    .filter((a) => !manualTermLocked(`ab-${a.id}`, clearedNow))
     .map((a) => {
       /* 甜味空气糖可叠吃——「生物力场 n」（n = 吃糖次数，只影响减伤 10×n）。
        * 能力 id 不变；只在显示层带 n（n=1 仍叫生物力场）。 */
@@ -2462,11 +2486,14 @@ function renderDetail(input: PanelInput, myTurn: boolean): string {
       /*
        * 地形也有「能力」了（TerrainDef.abilities，如献祭池的「献祭」）——
        * 点地形时像单位卡那样显示一排能点的词条（点了查百科）；单位卡是 `unit-ab-chips`，同一个类。
-       * 和单位卡一样不做「看不看得见」的 gating（按 id 列出能力名而已，不是活数据）。
+       * 2026-12-30 用户：和规则书同一把尺子——规则书还锁着的词条（献祭池要通 C-4 才显示、
+       * 异常场永远不显示）在地形卡上**完全隐形**：连芯片带悬停提示都不画。
        */
+      const clearedNow = clearedLevelSetNow();
       const terrainAbilityChips = (TERRAIN_DEFS[terrain]?.abilities ?? [])
         .map((id) => abilityById(id))
         .filter((a): a is NonNullable<typeof a> => Boolean(a))
+        .filter((a) => !manualTermLocked(`ab-${a.id}`, clearedNow))
         .map((a) => {
           /* 和单位卡的能力 chip 一样挂 hovertip（悬停即出说明；点击仍查百科）——
            * 原来只写了 title 属性，悬停不出来（用户 2026-12-26 报）。 */

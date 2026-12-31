@@ -128,6 +128,8 @@ check('所有章节节点都有对应的战前简报、肖像和胜负评语', (
   const ids = new Set<string>();
   for (const ch of CHAPTERS) {
     for (const node of ch.nodes) {
+      /* 占位节点（还没做的岔路，如 C-5b 破晓之时）：还没有关卡，不需要简报 */
+      if (!node.levelId) continue;
       ids.add(node.levelId);
       const b = briefingForLevel(node.levelId);
       assert.ok(b, `缺少关卡简报: ${ch.id}/${node.id} (${node.levelId})`);

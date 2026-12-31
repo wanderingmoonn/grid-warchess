@@ -43,12 +43,17 @@ function earliestVictory(level: LevelDef) {
     const group = g.group ?? 1;
     groups.set(group, Math.max(bound, groups.get(group) ?? 1));
   }
+  // 2026-12-30：多个组时是「组间 or」——只要有一组能赢就行，
+  // 所以"最早能赢的回合"取**各组下限里最小的**；杀光敌人的组下限是 1（随时能赢）。
+  // 只有关卡的唯一目标就是「守到第 N 轮」（单组 survive）时下限才是 N。
   return groups.size ? Math.min(...groups.values()) : 1;
 }
 
 export function run() {
   test('章节里的限时挑战不早于必经的胜利回合，规则挑战有修正或对应的关卡事件', () => {
     for (const chapter of CHAPTERS) for (const node of chapter.nodes) {
+      /* 占位节点（还没做的岔路，levelId 空串）：没有关卡可查 */
+      if (!node.levelId) continue;
       const level = levelById(node.levelId);
       assert.ok(level, node.levelId);
       const all = resolveLevelChallenges(level);
@@ -157,7 +162,7 @@ export function run() {
   });
 
   test('aiControl 临时托管只扣实际走完的本方回合，到 0 自动收回', () => {
-    /* 2026-12-27：容-2 改版后不再用 aiControl；机制本身还在（通用事件动作），这里用一份自造关卡测它 */
+    /* 2026-12-27：C-2 改版后不再用 aiControl；机制本身还在（通用事件动作），这里用一份自造关卡测它 */
     const level: LevelDef = {
       ...levelById('level:containment-02-wax')!,
       goals: [{ kind: 'survive', seat: 'A', untilTurn: 99 }],
@@ -181,12 +186,12 @@ export function run() {
 
   test('旧存档的交接星和城防星保持原 ID，单星重打不降低已有的材质', () => {
     /*
-     * 2026-12-27：容-2 换了困难三星（多一只蜡像 / 开局少兵 / 产能过热），
+     * 2026-12-27：C-2 换了困难三星（多一只蜡像 / 开局少兵 / 产能过热），
      * 旧的默认星 `def-fast` 不再存在——旧存档里记着它的那颗不该再算进新的 3 颗里；
      * 已发出去的材质（awards）按 id 记着，重打旧 id 也不会把别的星顶掉。
      */
     const wax = resolveLevelChallenges(levelById('level:containment-02-wax'));
-    assert.equal(wax.length, 3, '容-2 现在有自己的 3 颗星');
+    assert.equal(wax.length, 3, 'C-2 现在有自己的 3 颗星');
     assert.ok(!wax.some((c) => c.id === 'def-fast'), '旧的默认速战星已换掉');
     const waxNode: ChapterProgress = {
       node: {

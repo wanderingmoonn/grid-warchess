@@ -84,6 +84,8 @@ import {
   type StarGrade,
 } from '../storage/chapter-progress.ts';
 import { CHAPTERS } from '../levels/chapters.ts';
+import { clearedLevelIds } from '../core/chapter.ts';
+import { subRuleManualLocked } from '../core/manual-lock.ts';
 import { cloneAsUserLevel, deleteUserLevel, isUserLevelId, userLevelList } from '../core/userLevels.ts';
 import { cachedCloudLevels, listSharedLevels } from '../net/levels.ts';
 import { toast } from './toast.ts';
@@ -1428,6 +1430,25 @@ export function openSetupPanel(
        * 2026-12-24 起**包和子条目各是各的**：勾上父卡只开包本体（包自己的兵种/钩子/规则），
        * 子条目不会跟着亮；要开哪条子条目就单独勾那条（`expansionIds` 写它的 id）。
        */
+      /*
+       * 规则书还锁着的子条目（世界规则型收容物，如半衰期 / 破晓之时/常态/死亡终结）：
+       * 2026-12-30 用户——「世界规则类也是明牌的，要和规则书一起变成黑色方块」。
+       * 判据和规则书同源（`subRuleManualLocked`：子条目 `manualNotes` 里写了 `<!-- unlock: … -->`
+       * 且关卡没通 → 锁）；没写标记的子条目（tactics 的 12 条等）永远照常显示。
+       * 锁着 = 名字/说明都换成黑块（`<i class="m-black">`），而且**不能勾**。
+       * 通关记录读 localStorage（和面板/百科同一份）；拿不到就当一关没通（宁可多锁）。
+       */
+      let clearedForUi: ReadonlySet<string> = new Set();
+      try {
+        clearedForUi = clearedLevelIds(CHAPTERS, clearedSet(readProgress(localStorage)));
+      } catch {
+        clearedForUi = new Set();
+      }
+      const maskedWords = (text: string): string => {
+        let out = '';
+        for (const ch of text) out += /[\p{L}\p{N}]/u.test(ch) ? '<i class="m-black" aria-hidden="true"></i>' : '<span class="m-blank-gap"> </span>';
+        return out;
+      };
       const renderExpCard = (e: ReturnType<typeof availableExpansions>[number]): string => {
         const lock = lockedRequire.has(e.id) ? 'on' : lockedForbid.has(e.id) ? 'off' : '';
         /* 测试子条目（`hidden: true`）不在扩展配置 UI 上出现 */
@@ -1448,10 +1469,20 @@ export function openSetupPanel(
         const subsHtml = subs.length === 0 ? '' : `
           <div class="expansion-sublist">
             ${subs.map((r) => {
+              /*
+               * 2026-12-30 修：`lock === 'on'`（关卡 require 了这个包）**不再把子条目也勾上**——
+               * 包和子条目各是各的（2026-12-24 定）：「必须开：收容」只开包本体，4 条世界规则
+               * 没勾就是没开。以前这条 `(lock === 'on')` 让它们全显示 ✓ 还标「必须开」，
+               * 看起来 4 条世界规则全开了、实际引擎里没生效（用户 2026-12-30 报的「漏洞」）。
+               * 子条目只认自己身上的 require/forbid 和是否被勾（subChecked）。
+               */
               const rRequire = lockedRequire.has(r.id);
               const rForbid = lockedForbid.has(r.id);
-              const rOn = rRequire || (lock === 'on') || subChecked(r.id);
+              const rOn = rRequire || subChecked(r.id);
+              /* 包被必须开/禁用时，子条目归包管、不能改；自己身上有 require/forbid 也锁 */
               const rLocked = lock !== '' || rRequire || rForbid;
+              /* 规则书还锁着（没通关）→ 明牌也变黑块，不能勾（2026-12-30 用户） */
+              const rHidden = subRuleManualLocked(r, clearedForUi);
               const rTag = rRequire
                 ? '<span class="expansion-req">这一关必须开</span>'
                 : rForbid
@@ -1459,6 +1490,12 @@ export function openSetupPanel(
                   : warned.has(r.id)
                     ? '<span class="expansion-req is-warn">这一关会变难</span>'
                     : '';
+              if (rHidden) {
+                return `<div class="expansion-subitem is-redacted" aria-label="未解锁">
+                  <i class="m-black" aria-hidden="true"></i>
+                  <span><b>${maskedWords(`${r.name} ${r.blurb ?? r.summary ?? ''}`)}</b></span>
+                </div>`;
+              }
               return `<label class="expansion-subitem ${rOn ? 'on' : ''} ${rLocked ? 'is-locked' : ''}">
                 <input type="checkbox" data-exp="${r.id}" data-subrule="${e.id}" ${rOn ? 'checked' : ''} ${rLocked ? 'disabled' : ''} />
                 <span><b>${r.name}</b> <span class="expansion-subnote">${r.blurb ?? r.summary ?? ''}</span>${rTag}</span>
@@ -1468,7 +1505,7 @@ export function openSetupPanel(
         const tier = EXP_TIER[e.id];
         const unitCount = e.units?.length ?? 0;
         const tierChip = tier ? `<em class="exp-tier is-${tier.tone}">${tier.label}</em>` : '';
-        const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵 · 全动效</em>` : '';
+        const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵</em>` : '';
         return `
         <div class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
           <label class="expansion-main">
@@ -1599,6 +1636,7 @@ export function openSetupPanel(
         )
         .join('');
       const levelAiText = config.level?.guide === 'basics' ? '你执红方，蓝方按教学流程行动'
+        : playerCount === 1 ? '只有你这一席（没有敌人）'
         : !aiSeats.length ? '所有席位由玩家轮流操作'
         : aiSeats.length === playerCount ? '由电脑操作所有席位'
         : `${aiSeats.map(p => seatLabel[p]).join('、')}由电脑操作，其余席位由玩家操作`;
@@ -1632,6 +1670,7 @@ export function openSetupPanel(
         : !aiOn ? '两人共用这台设备，轮流操作红蓝双方'
         : `你执${seatLabel[mySeat]}，${seatLabel[aiSeats[0]!]}由${levelName}电脑操作`;
       const battleAction = config.godMode ? '进入沙盒'
+        : playerCount === 1 ? '开始对局'
         : humans === 0 ? (playerCount === 2 ? '双 AI 观战' : `${playerCount} 方 AI 观战`)
         : playerCount > 2 ? (aiOn ? `${humans} 人 + ${aiSeats.length} 电脑` : `${humans} 人轮流开始`)
         : aiOn ? `开始${levelName}人机` : '双人轮流开始';
@@ -2229,6 +2268,15 @@ export function openSetupPanel(
         chapter: Chapter,
       ): string => {
         const lv = levelById(view.node.levelId);
+        /* 占位节点（还没做出来的岔路，`levelId` 是空串）：不是数据坏了，是「还没做」。
+         * 2026-12-30 分叉先占位（如 C-5b 破晓之时）。 */
+        if (!view.node.levelId) {
+          return `<div class="chapter-node is-placeholder" title="这一关还没做">
+            <span class="chapter-node-thumb"><i class="chapter-node-soon">···</i>${numBadge(view.node)}</span>
+            <b>${esc(view.node.title ?? view.node.id)}</b>
+            <i>还没做</i>
+          </div>`;
+        }
         // 关卡查不到时不能说"点不动"，要说清楚是数据坏了——不然会以为是个 bug
         if (!lv) {
           return `<div class="chapter-node is-broken" title="这一关的数据找不到">

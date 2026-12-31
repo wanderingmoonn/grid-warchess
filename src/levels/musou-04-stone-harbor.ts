@@ -59,7 +59,7 @@ export const musouStoneHarbor = musouDefense({
       check: { kind: 'avoidEvent', eventId: BREACH, progress: ['守住港内两格', '已越线'] },
     },
     {
-      id: 'harbor-fast', title: '赶在落潮前', desc: '挡住西岸最后一波，最迟在第 47 回合全歼来敌。',
+      id: 'harbor-fast', title: '赶在涨潮', desc: '挡住西岸最后一波，最迟在第 47 回合全歼来敌。',
       check: { kind: 'maxRounds', max: 47 },
     },
     {

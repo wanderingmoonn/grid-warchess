@@ -34,7 +34,7 @@ import {
 export const EGG_SHELL_ABILITY: AbilityDef = {
   id: CHICKEN_EGG_SHELL,
   name: '卵壳',
-  summary: '卵免疫一切负面状态（信息深度 1）。',
+  summary: '卵免疫一切负面状态。',
   group: 'defense',
   infoDepth: 1,
   hooks: {

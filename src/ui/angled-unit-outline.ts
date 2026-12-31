@@ -18,6 +18,23 @@ const HORIZ_GAP_BRIDGE = 5 * SAMPLES_PER_PIXEL;
 const VERTICAL_GAP_BRIDGE = 4 * SAMPLES_PER_PIXEL;
 const MIN_CAPACITY = 256;
 
+function visualInstanceKey(unit: AngledUnitPaintOpts['unit']): unknown {
+  if (!unit || typeof unit !== 'object') return undefined;
+  const u = unit as { status?: unknown; hatchLeft?: unknown; custom?: Record<string, unknown> };
+  let custom: Record<string, unknown> | undefined;
+  if (u.custom) {
+    for (const [k, v] of Object.entries(u.custom)) {
+      if (k === 'unitAiProfile' || k === 'unitAiAutonomy' || k === 'unit:spawned') continue;
+      (custom ??= {})[k] = v;
+    }
+  }
+  return {
+    status: u.status,
+    hatchLeft: u.hatchLeft,
+    custom,
+  };
+}
+
 export function createAngledUnitOutlines(document: Document) {
   const Path2D = document.defaultView?.Path2D;
   const canvas = document.createElement('canvas');
@@ -34,13 +51,25 @@ export function createAngledUnitOutlines(document: Document) {
 
   function get(opts: AngledUnitPaintOpts, paintedBounds: FaceBounds): AngledUnitOutline | undefined {
     if (!ctx || !Path2D) return undefined;
-    // 静态轮廓与全局水波时钟无关，否则每次转动都会重新读回所有兵种的像素。
+    // 静态轮廓与全局水波时钟、具体血量值、阵营配色及变暗状态无关：
+    // 血条外框尺寸固定，仅 bare / 额外护盾条 / 行动点 / 朝向 / 模块 / 视觉自定义态改变剪影。
     const local = { ...opts, x: 0, y: 0, scale: 1, time: isUnitAnimating(opts.typeId, opts.unit) ? opts.time : 0 };
     const key = JSON.stringify({
-      ...local, unitArtRevision,
-      // 兵种、朝向、阵营、血条、行动标记和模块仍参与匹配。编号与所在格不改变普通兵的像素。
-      unit: unitArtUsesInstance(opts.typeId) ? opts.unit : undefined,
+      typeId: local.typeId,
+      unitArtRevision,
+      bare: !!local.bare,
+      hasExtraHp: (local.extraHp ?? 0) > 0,
+      isMine: local.isMine,
+      activity: local.isMine ? local.activity : 'ready',
+      airborne: local.airborne,
+      fitToCell: local.fitToCell,
+      facing: local.facing,
+      footprint: local.footprint,
+      mono: !!local.mono,
+      time: local.time,
+      modules: local.modules,
       offlineModules: [...(local.offlineModules ?? [])].sort(),
+      unit: unitArtUsesInstance(opts.typeId) ? visualInstanceKey(opts.unit) : undefined,
     });
     const cached = cache.get(key);
     if (cached) return cached;

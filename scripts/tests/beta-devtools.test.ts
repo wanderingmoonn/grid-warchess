@@ -59,12 +59,14 @@ check('正式服渠道调用 mountBetaDevtools 不挂载任何 DOM 节点', () =
 
 check('buildAllClearedProgress 全通关全部章节并点亮困难三金星，同时解开规则书收容涂黑', () => {
   const progress = buildAllClearedProgress({}, true, 1_700_000_000_000);
-  const totalNodes = CHAPTERS.reduce((s, c) => s + c.nodes.length, 0);
-  assert.equal(Object.keys(progress).length, totalNodes, '应覆盖全部章节节点');
+  /* 占位节点（还没做的岔路，levelId 空串，如 C-5b）：不点亮 */
+  const playableNodes = CHAPTERS.reduce((s, c) => s + c.nodes.filter((n) => n.levelId).length, 0);
+  assert.equal(Object.keys(progress).length, playableNodes, '应覆盖全部有卡片的章节节点');
 
   const clearedIds = new Set<string>();
   for (const ch of CHAPTERS) {
     for (const node of ch.nodes) {
+      if (!node.levelId) continue;
       const rec = progress[node.id];
       assert.ok(rec?.cleared, `节点 ${node.id} 应标记已通关`);
       clearedIds.add(node.levelId);

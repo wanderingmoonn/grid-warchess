@@ -16,7 +16,10 @@
 
 import { CHAPTERS } from '../levels/chapters.ts';
 import type { LevelDef } from './level.ts';
+import { terrainNameOf } from './terrain-defs.ts';
+import { boardOf, EARTH } from './board.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
+import { eraDef } from './config.ts';
 
 /** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
 export interface LevelChallengeModifier {
@@ -118,6 +121,45 @@ export interface LevelChallengeModifier {
    * 实现上就是建局后自动跑一段「把所有带桥的格子改成 shallow」的地形事件。
    */
   bridgeToShallow?: boolean;
+  /**
+   * 困难词条「崎岖难行」（2026-12-30，C-4 用）：**开局把某种地形改成另一种**。
+   *
+   * 例：`terrainBoost: [{ from: 'plain', to: 'hill' }]` —— 把所有平原变成丘陵（路更难走）。
+   * 可选 `area`（只改这个矩形区域里的格子，含端点）+ 可选 `when`（按坐标再筛一层，
+   * 让同一个 `to` 之外还能混着几种难走的地形）——用在「只把*通往血池的路*变难走」上。
+   * 走和关卡地形事件（`applyTerrainEvent`）同一条路：只改 `terrain` 字段、保留城/桥不动，
+   * 不经过异常场裁决（这是关卡自己的开局修饰，不是「别的机制」在改地形）；
+   * 和「涉水而过」同一个时段（建局最后、摆完兵之后）统一改，改完刷新视野记忆。
+   * 只认地球（关卡事件的 `terrain` 动作也只作用地球）。
+   */
+  terrainBoost?: Array<{
+    from: string;
+    to: string;
+    /** 只改这个矩形里的格子（含端点）；不写 = 整张图 */
+    area?: { x0: number; y0: number; x1: number; y1: number };
+    /**
+     * 只改「到 `at` 这格的距离（切比雪夫距离 `max(|dx|, |dy|)`）在 `[min, max]` 之间」的格子。
+     * 用 = 「围着某个点扩 N 层」：C-4「崎岖难行」把血池（4×4）外面 5 层全变成难走地形，
+     * 把池子围成一圈墙，绕不过去。
+     */
+    ring?: { at: [number, number]; min?: number; max: number };
+    /** 按坐标筛选：`mod: [n, r]` 表示 `(x + 2y) % n === r` 的格子才改（x、y 都参与） */
+    when?: { mod?: [number, number] };
+  }>;
+  /**
+   * 困难词条「只认击杀」（2026-12-30，C-3 第 3 星「直捣黄龙」用）：
+   * 这一局里**「守到第 N 轮」（survive）不算胜利**——只剩别的胜利条件（比如打掉某只兵/某建筑）。
+   * 由 `singleGoalWinner` 的 survive 分支读：激活时 survive 恒不成立。
+   * 卡片上显示的标签是「不能靠守赢」（`challengeModifierTags`）。
+   */
+  forbidSurvive?: boolean;
+  /**
+   * 这一类胜利目标**只在还没达成某些事时**才算（2026-12-31 加；C-5a 半衰期「围魏救赵」用：
+   * 「占领敌城提前取胜」——占领敌城之前照常能守到轮数赢，占了敌城就只认它）。
+   * 目前只认 `'survive'`：激活时，`survive` 目标只有在**还没达成任何 `takeCity` 目标**时才算成立。
+   * 由 `singleGoalWinner` 的 survive 分支读。
+   */
+  forbidSurviveOn?: 'takeCity';
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -137,11 +179,30 @@ export type LevelChallengeCheck =
   /** 我方城池全程未失守（没有被攻破/变废墟） */
   | { kind: 'noCityLost' }
   | { kind: 'holdHalfWall' }
+  /**
+   * 通关时敌方（非我方席位）的城**都没有了**（被打掉或占领都算）——2026-12-31 加；
+   * C-5a 半衰期「围魏救赵」用：配合 `modifier.forbidSurviveOn: 'takeCity'`，
+   * 占领敌城就提前赢、整颗星就是它。和 `takeCity` 目标同一套判法（看归属，不看坐标）。
+   */
+  | { kind: 'takeCityAll' }
+  /**
+   * 通关时我方**至少有 `count` 座时代 ≥ `era` 的城市**（2026-12-31 加；C-5b「破晓之时」的
+   * 困难三星第一颗「信息化」用：胜利时手里有 ≥ 2 座时代 6 的城市）。
+   * 只数还归我方、没变废墟（`!ruined`）的城；没打完显示进度，通关才定星。
+   */
+  | { kind: 'cityEraCount'; count: number; era: number }
   | { kind: 'waxHandover'; max: number }
   /** 通关时我方至少存活 `min` 个非建筑单位 */
   | { kind: 'minAlive'; min: number }
   /** 通关时我方手上至少剩余 `min` 金币 */
   | { kind: 'minGold'; min: number }
+  /**
+   * 这一局里我方**任意一个回合**的收入结算至少 `min` 金（2026-12-31 加，C-5a「备战充足」用）。
+   * 看的是**增量**不是存量：收入在 `settleIncome` 时记进 `state.incomeTally[席位]`（是结算当场那一笔，
+   * 不受半衰期这类「结算后再动资源」的规则影响——半衰期砍的是手里剩下的钱，砍不到这回合挣了多少）。
+   * 任意一回合达标就算达成（历史最大）；通关（赢了）才给星。
+   */
+  | { kind: 'incomeMin'; min: number }
   /** 全程未升级城市时代 */
   | { kind: 'noUpgrade' }
   /** 仅需勾选对应增难修饰并获胜即可得星（不写 check 时的默认行为） */
@@ -170,6 +231,13 @@ export type LevelChallengeCheck =
   | { kind: 'sameTurnEvents'; first: string; last: string }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
   | { kind: 'noLossOfType'; type: string }
+  /**
+   * 地图上某种地形的格数**不超过 `max`**（2026-12-30，C-4「池子别扩太大」用）。
+   *
+   * 只数地球那张图（`state.tiles`，关卡事件与献祭池扩散都只作用地球）。
+   * 对局中显示当前格数；一旦超过就算失败（不必等到结算），赢了才算拿到星。
+   */
+  | { kind: 'terrainMax'; terrain: string; max: number }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -657,6 +725,9 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.productionOverheat) tags.push('造完涨价');
   if (m.bridgeToShallow) tags.push('桥变浅流');
   if (m.loseOnCityLost) tags.push('丢城即败');
+  if (m.forbidSurvive) tags.push('不能靠守赢');
+  if (m.forbidSurviveOn === 'takeCity') tags.push('占城后只认占城');
+  if (m.terrainBoost?.length) tags.push('路更难走');
   return tags;
 }
 
@@ -770,6 +841,23 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
+    if (check.kind === 'terrainMax') {
+      /* 地球那张图上这种地形有多少格——献祭池扩散 / 关卡地形事件都只作用地球 */
+      let count = 0;
+      for (const t of boardOf(state, EARTH).tiles) if (t && t.terrain === check.terrain) count += 1;
+      /* 看**历史峰值**（`levelState.historic.terrainPeak`，由规则层每手记）：中途长到上限以上又缩回去（比如
+       * 收割者被清、池子被覆盖）也算失败——守到最后池子没长回来也不能算数。 */
+      const peak = Math.max(state.levelState?.historic?.terrainPeak?.[check.terrain] ?? 0, count);
+      const ok = peak <= check.max;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      const name = terrainNameOf(check.terrain) ?? check.terrain;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${name} ${count}/${check.max} 格（最高 ${peak}）`,
+        meter: { label: `${name}格数`, value: count, goal: check.max, met: ok },
+      };
+    }
+
     if (check.kind === 'maxLosses') {
       const ok = losses <= check.max;
       const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
@@ -803,6 +891,37 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
+    if (check.kind === 'takeCityAll') {
+      /* 敌方（非我方席位）的城：还「属于他们、没塌」的剩下几座 */
+      const foes = Object.keys(state.players ?? {}).filter((p) => p !== me);
+      const foeCities = state.cities.filter((c) => {
+        const who = c.originOwner ?? c.formerOwner ?? c.owner;
+        return who !== null && who !== undefined && foes.includes(who);
+      });
+      const held = foeCities.filter((c) => c.owner !== null && !c.ruined && foes.includes(c.owner));
+      const ok = foeCities.length > 0 && held.length === 0;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      const total = foeCities.length;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: total === 0 ? '没有敌方城池' : `敌方城池剩 ${held.length}/${total} 座`,
+        meter: { label: '敌方失利城池', value: total - held.length, goal: total, met: ok },
+      };
+    }
+
+    if (check.kind === 'cityEraCount') {
+      /* 通关时我方时代 >= check.era 的城市数（还归我方、没废墟） */
+      const mine = state.cities.filter((c) => c.owner === me && c.ruined !== true && c.era >= check.era).length;
+      const ok = mine >= check.count;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      const eraName = eraDef(check.era).name;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${eraName}城池 ${mine}/${check.count} 座`,
+        meter: { label: '时代城池', value: mine, goal: check.count, met: ok },
+      };
+    }
+
     if (check.kind === 'noCityLost') {
       const lostCity = (state.cityLostSeats ?? []).includes(me);
       const status: ChallengeEvalStatus = lostCity || lost ? 'fail' : won ? 'pass' : 'pending';
@@ -829,6 +948,18 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const ok = gold >= check.min;
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.min} 金` };
+    }
+
+    if (check.kind === 'incomeMin') {
+      /* 历史最高单回合收入（增量）：任意一个回合结算 ≥ min 金就算达成；通关才给星 */
+      const best = state.incomeTally?.[me] ?? 0;
+      const met = best >= check.min;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (met ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        meter: { label: '单回合收入', value: best, goal: check.min, met, best },
+        progressText: `单回合最高收入 ${best}/${check.min} 金`,
+      };
     }
 
     if (check.kind === 'topKillerType') {
@@ -940,6 +1071,44 @@ export function validateLevelChallenges(
         ...(m.productionOverheat === true ? { productionOverheat: true } : {}),
         ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
+        ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
+        ...(m.forbidSurviveOn === 'takeCity' ? { forbidSurviveOn: 'takeCity' as const } : {}),
+        ...(Array.isArray(m.terrainBoost)
+          ? {
+              terrainBoost: (m.terrainBoost as unknown[])
+                .filter((r): r is NonNullable<LevelChallengeModifier['terrainBoost']>[number] => {
+                  const o = r as { from?: unknown; to?: unknown } | null;
+                  return !!o && typeof o.from === 'string' && o.from.length > 0
+                    && typeof o.to === 'string' && o.to.length > 0;
+                })
+                .map((r) => {
+                  const o = r as { from: string; to: string; area?: unknown; when?: unknown; ring?: unknown };
+                  const area = o.area as { x0?: unknown; y0?: unknown; x1?: unknown; y1?: unknown } | undefined;
+                  const when = o.when as { mod?: unknown } | undefined;
+                  const mod = Array.isArray(when?.mod) && when.mod.length === 2
+                    && Number.isFinite(Number(when.mod[0])) && Number(when.mod[0]) > 0 && Number.isFinite(Number(when.mod[1]))
+                    ? ([Math.round(Number(when.mod[0])), Math.round(Number(when.mod[1]))] as [number, number]) : undefined;
+                  const rg = o.ring as { at?: unknown; min?: unknown; max?: unknown } | undefined;
+                  const ring = rg && Array.isArray(rg.at) && rg.at.length === 2
+                    && Number.isFinite(Number(rg.at[0])) && Number.isFinite(Number(rg.at[1]))
+                    && Number.isFinite(Number(rg.max)) && Number(rg.max) >= 0
+                    ? {
+                        at: [Math.round(Number(rg.at[0])), Math.round(Number(rg.at[1]))] as [number, number],
+                        ...(Number.isFinite(Number(rg.min)) ? { min: Math.max(0, Math.round(Number(rg.min))) } : {}),
+                        max: Math.round(Number(rg.max)),
+                      }
+                    : undefined;
+                  return {
+                    from: o.from, to: o.to,
+                    ...(area && Number.isFinite(Number(area.x0)) ? {
+                      area: { x0: Math.round(Number(area.x0)), y0: Math.round(Number(area.y0 ?? 0)), x1: Math.round(Number(area.x1)), y1: Math.round(Number(area.y1 ?? 0)) },
+                    } : {}),
+                    ...(ring ? { ring } : {}),
+                    ...(mod ? { when: { mod } } : {}),
+                  };
+                }),
+            }
+          : {}),
         ...(Array.isArray(m.enemyTypeStats)
           ? {
               enemyTypeStats: (m.enemyTypeStats as unknown[])
@@ -1010,6 +1179,11 @@ export function validateLevelChallenges(
         (typeof check.first !== 'string' || !check.first.trim() ||
          typeof check.last !== 'string' || !check.last.trim() || check.first === check.last)) {
         return { ok: false, error: '同步挑战需要两个不同的事件' };
+      }
+      if (check.kind === 'cityEraCount' &&
+        (!(typeof check.count === 'number') || !Number.isFinite(check.count) || check.count <= 0 ||
+         !(typeof check.era === 'number') || !Number.isFinite(check.era) || check.era <= 0)) {
+        return { ok: false, error: 'cityEraCount 需要正整数 count 和 era' };
       }
       clone.check = structuredClone(check);
     }

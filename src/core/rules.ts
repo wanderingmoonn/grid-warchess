@@ -128,6 +128,7 @@ import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindAppli
 import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
 import { injectVisibleTilesOn } from './containment/common/space-vision-hook.ts';
+import { injectAttackableCells } from './containment/common/attackable-cells-hook.ts';
 import { registerContainmentCanStrike, registerContainmentSeesTarget, registerContainmentStrikeCover } from './containment/common/strike-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
@@ -3048,6 +3049,8 @@ injectMindAction((s, action, mind) => applyMindAction(s, action, mind));
 injectMindAppliedNotifier((c) => fireMindApplied(c.state, c.target, c.source, c.sourceAbility));
 /* 无限空间（视野外刷新）：收容包要「某阵营在某张图上的可见格」并集，同样不能 import rules */
 injectVisibleTilesOn((s, p, id) => visibleTilesOn(s, p as PlayerId, id));
+/* 破晓之时「破晓的呼唤」不刷在某方的可攻击格里：把「某方的可攻击格」转出去（收容包不能 import rules） */
+injectAttackableCells((s, p, id) => attackableCellsOf(s, p, id));
 
 /** 心智扭曲真的生效了：通知目标身上挂着 `onMindApplied` 的能力（心灵坚壁翻倍） */
 function fireMindApplied(
@@ -3694,6 +3697,11 @@ type StandOptions = {
    * 桥架在水上，不该能架在山顶上。
    */
   bridging?: boolean;
+  /**
+   * 问「某个兵种站这一格行不行」时，这个「将来要站的人」属于谁（2026-12-31）。
+   * 部署摆兵时还没有单位对象（`moving` 是空的），要靠它判「这一格上的建筑是不是自家/友军的」。
+   */
+  owner?: string;
 };
 
 /** 单格站位判定。桥面可供驻扎，桥上的其他同层单位照常占位。 */
@@ -3728,7 +3736,23 @@ function tileStandsOk(
   return !candidates.some((u) => {
     if (boardIdOf(u) !== board) return false;
     if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || unitLayer(s, u) !== layer) return false;
-    return !!isBridgeDef(def) || !bridgeSupportedBy(tile, u);
+    /*
+     * 同层的**建筑**不占格（2026-12-31）：和移动落点 `blockedAnchor` 同一个口径——
+     * 自家/友军的建筑（塔、军营、工厂、工业园……）上可以站人；敌方的建筑照旧挡住。
+     * 没有这条，`canStandAt` 会把「农业公司站自家工业园上」判成站不住（部署时整段
+     * 被跳过）、也没法把兵停回自己刚建的建筑上。
+     *
+     * 桥是特例：只有「要站的这个人本身就是桥」时才看 `bridgeSupportedBy`（原样保留：
+     * 桥面被别的桥占掉就不行）；普通单位站在自家桥上照旧放行。
+     */
+    if (isBridgeDef(def)) return true;
+    const bd = utype(s, u.type);
+    if (bd.category === 'building') {
+      if (isBridgeDef(bd) && !bridgeSupportedBy(tile, u)) return true; // 桥面被占/被毁 → 挡住
+      if (hasFlag(bd, 'obstacle')) return true; // 墙：自己人也过不去
+      return !sameTeam(s, u.owner, opts.moving?.owner ?? opts.owner ?? u.owner); // 自家/友军设施能站，敌方的先打掉
+    }
+    return true; // 非建筑：同层照旧占位，不能站
   });
 }
 
@@ -5339,6 +5363,76 @@ export function isAttackTarget(s: GameState, unit: Unit, target: Unit, by: Targe
   );
 }
 
+/**
+ * 某一方在某张图上的**可攻击格**（2026-12-31 用户定，破晓之时「破晓的呼唤」用）：
+ *   **视野并集 ∩ 射程并集**——「这一方此刻打得着、也看得见的地方」。
+ *
+ *   · 视野并集 = 这一方在这张图上的可见格（`visibleTilesOn`，含单位/城视野、点亮、侦察、
+ *     额外视野——和「能不能看见这一格」同一把尺子）。
+ *   · 射程并集 = 这一方**每个单位从它现在站的格**、按它的射程够得着的格：
+ *     用和 `threatTiles` 同一套几何（多格单位量到整个矩形、按目标地形取
+ *     `effectiveRangeAgainst` 的射程、周期边界绕圈、不含自己身体那几格）。
+ *     **不算它这回合走得到的格**——用户说的是「射程并集」，不是「走位后的威胁圈」。
+ *     射程走 `effectiveRangeAgainst`（和 `canStrike` 同一把尺子：高差俯仰、地形、
+ *     扩展的 `modifyRangeAgainst` 都算；它的下限是 1，`range:0` 的建筑也有 1 格，
+ *     和 `effectiveRange` 的既有口径一致）。
+ *
+ * 只看这一方自己的兵（`s.units` 里 `owner === p` 且活着、同图）。
+ *
+ * 返回的格号是**这张图**的 `y*w+x`（和 `threatTiles` / `idxOn` 同口径）。
+ */
+export function attackableCellsOf(s: GameState, p: PlayerId, board: BoardId): Set<number> {
+  const cells = new Set<number>();
+  for (const u of s.units) {
+    if (u.hp <= 0 || u.owner !== p || boardIdOf(u) !== board) continue;
+    addStrikeRangeAt(s, u, cells);
+  }
+  /* 射程并集 ∩ 视野并集：看不见的格不算 */
+  const seen = visibleTilesOn(s, p, board);
+  for (const i of [...cells]) {
+    if (seen.has(i)) continue;
+    const { x, y } = xyOn(s, board, i);
+    if (!canSeeTile(s, p, x, y, board)) cells.delete(i);
+  }
+  return cells;
+}
+
+/**
+ * 把「这个单位此刻从它站的格能打到哪些格」并进 `out`——和 `threatTiles` 的
+ * `addAround(unit.x, unit.y)` 同一套几何（只算原地那一圈，不含走位；私有，不导出）。
+ */
+function addStrikeRangeAt(s: GameState, unit: Unit, out: Set<number>): void {
+  const board = boardIdOf(unit);
+  const g = boardOf(s, board);
+  const n = footprintOf(s, unit);
+  const ranges = new Map<Terrain, number>();
+  for (const t of g.tiles) {
+    const tr = surfaceTerrain(t);
+    if (!ranges.has(tr)) ranges.set(tr, effectiveRangeAgainst(s, unit, t));
+  }
+  const wrap = (g as { wrap?: boolean }).wrap === true;
+  const gapTo = (cx: number, cy: number, x: number, y: number) => {
+    const gx = Math.max(0, Math.max(cx - x, x - (cx + n - 1)));
+    const gy = Math.max(0, Math.max(cy - y, y - (cy + n - 1)));
+    if (wrap) return wrapDelta(gx, g.w) + wrapDelta(gy, g.h);
+    return gx + gy;
+  };
+  const range = Math.max(1, ...ranges.values());
+  const pad = range + n - 1;
+  for (let dy = -pad; dy <= pad; dy++) {
+    for (let dx = -pad; dx <= pad; dx++) {
+      const x = wrap ? wrapMod(unit.x + dx, g.w) : unit.x + dx;
+      const y = wrap ? wrapMod(unit.y + dy, g.h) : unit.y + dy;
+      if (!inBoundsOn(s, board, x, y)) continue;
+      const gap = gapTo(unit.x, unit.y, x, y);
+      if (gap === 0) continue; // 自己身体那几格不算
+      const tile = tileAtOn(s, board, x, y)!;
+      const r = ranges.get(surfaceTerrain(tile)) ?? 0;
+      if (gap <= r) out.add(idxOn(s, board, x, y));
+    }
+  }
+}
+
 export function attackableTargets(s: GameState, unit: Unit, by: Targeting = 'id'): Unit[] {
   if (hasFlagOn(s, unit, 'reactionShot') ? buildingShots(s, unit) <= 0 : !canAttack(unit)) return [];
   return s.units.filter((u) => isAttackTarget(s, unit, u, by));
@@ -6353,8 +6447,30 @@ function pickByWhich(
   return pool.filter((c) => c.era === era).slice(0, 1);
 }
 
+/** 原本属于敌方（非 `seat`）的城里，有没有哪一座「已经被打掉或占领」了（`takeCity` 同款归属口径） */
+function anyFoeCityGone(s: GameState, seat: PlayerId): boolean {
+  const foes = new Set<PlayerId>(seatsOf(s).filter((p) => p !== seat));
+  for (const p of Object.keys(s.players ?? {})) if (p !== seat) foes.add(p);
+  for (const u of s.units) if (u.owner && u.owner !== seat) foes.add(u.owner);
+  for (const c of s.cities) {
+    const origin = c.originOwner ?? c.formerOwner ?? c.owner;
+    if (origin === null || origin === undefined || !foes.has(origin)) continue;
+    if (!(c.owner !== null && !c.ruined && foes.has(c.owner))) return true;
+  }
+  return false;
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
+    // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
+    // （2026-12-30 C-3 第 3 星「直捣黄龙」用）
+    if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurvive === true)) return null;
+    // `modifier.forbidSurviveOn: 'takeCity'`（2026-12-31 C-5a「围魏救赵」）：守到轮数照常算赢，
+    // 但**一旦敌方城被打掉/占领过**，就只认占城——这时 survive 不再成立。
+    // 口径和 `takeCity` 目标一致（看 `originOwner`：原本属于敌方的城「没塌且还归敌方」就算还在）。
+    if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurviveOn === 'takeCity') && anyFoeCityGone(s, goal.seat)) {
+      return null;
+    }
     // 还没到点
     if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;
     // 到点了。守方要是已经出局，那就轮不到它赢（这一手之前的 checkWinner 早该判完了）
@@ -7024,6 +7140,13 @@ function settleIncome(s: GameState, p: PlayerId): ResourceCost {
   const income = incomeResOf(s, p);
   const player = s.players[p];
   for (const [id, n] of Object.entries(income)) addRes(player, id, n ?? 0);
+  /* 记一笔「这一回合收入了多少金」（增量，不是存量）——困难要求「备战充足」看这个；
+   * 放在加完钱之后、任何「结算后再动资源」的钩子（半衰期）之前，记的是挣到的数。 */
+  const earned = income[GOLD] ?? 0;
+  if (earned > 0) {
+    const tally = (s.incomeTally ??= {});
+    if (earned > (tally[p] ?? 0)) tally[p] = earned;
+  }
   return income;
 }
 
@@ -7668,7 +7791,7 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
   /** 这一手没了的兵（可能不止一个：溅射、桥塌落水） */
   const died: Unit[] = [];
   /** 这一手挪过位置、且挪完活着的兵 */
-  const moved: Array<{ owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }> = [];
+  const moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }> = [];
   for (const u of prev.units) {
     const now = aliveById.get(u.id);
     if (!now) {
@@ -7676,7 +7799,7 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
       continue;
     }
     if (now.x !== u.x || now.y !== u.y) {
-      moved.push({ owner: u.owner, type: u.type, fromX: u.x, fromY: u.y, x: now.x, y: now.y });
+      moved.push({ id: u.id, owner: u.owner, type: u.type, fromX: u.x, fromY: u.y, x: now.x, y: now.y });
     }
   }
 
@@ -7710,7 +7833,8 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
       executed.add(ev.id);
       ranThisPass += 1;
       total += 1;
-      for (const act of ev.do) runEventAction(cur, act, { died, moved, fired: snapshot, counts: snapshotCounts });
+      const triggerUnit = eventTriggerUnit(ev.when, cur, moved);
+      for (const act of ev.do) runEventAction(cur, act, { died, moved, fired: snapshot, counts: snapshotCounts, triggerUnit });
     }
     if (ranThisPass === 0) break;
   }
@@ -7858,12 +7982,42 @@ function eventMatches(
   });
 }
 
+/** 若事件由 enter 踩点触发，找回踩进区域的那名存活单位（供落石等机关结算击杀归属与赏金）。 */
+function eventTriggerUnit(
+  when: import('./level.ts').LevelWhen,
+  cur: GameState,
+  moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>,
+): Unit | undefined {
+  if ('all' in when) {
+    for (const w of when.all) {
+      const hit = eventTriggerUnit(w, cur, moved);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if ('any' in when) {
+    for (const w of when.any) {
+      const hit = eventTriggerUnit(w, cur, moved);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if ('kind' in when && when.kind === 'enter') {
+    const z = when.zone;
+    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+    const m = moved.find((item) => (!when.owner || item.owner === when.owner) && !inside(item.fromX, item.fromY) && inside(item.x, item.y));
+    return m ? cur.units.find((u) => u.id === m.id && u.hp > 0) : undefined;
+  }
+  return undefined;
+}
+
 /** 分支条件要用的"这一手"上下文：和事件触发时是同一份 */
 interface EventCtx {
   died: Unit[];
-  moved: Array<{ owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>;
+  moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>;
   fired: ReadonlySet<string>;
   counts: Readonly<Record<string, number>>;
+  triggerUnit?: Unit;
 }
 
 function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: EventCtx): void {
@@ -7923,7 +8077,8 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
           hurtPhysical(s, u, act.amount, { logText: `${name} 受到 ${act.amount} 点伤害` });
         }
         if (u.hp <= 0) {
-          killUnit(s, u, undefined, `${name} 被击毁`);
+          const killer = ctx.triggerUnit && !sameTeam(s, ctx.triggerUnit.owner, u.owner) ? ctx.triggerUnit : undefined;
+          killUnit(s, u, killer, `${name} 被击毁`);
           // 记进这一手的差量：同一批里靠 `unitDied` 触发的其他事件能看到
           ctx.died.push(u);
         }
@@ -8389,6 +8544,38 @@ export function applyUnitAiAction(s: GameState, action: Action, trace?: ActionTr
 }
 
 /** 内部入口：动作分发（`applyAction` 与 `applyUnitAiAction` 都走这里） */
+/**
+ * 记下「某种地形的历史最高格数」（2026-12-30，C-4 的 `terrainMax` 判据用）。
+ *
+ * 只在勾了带 `terrainMax` 判据的挑战时记（没有挑战的局一行都不跑，零开销）。
+ * 数的是**地球**那张图（`s.tiles`）——关卡事件和献祭池扩散都只作用地球。
+ */
+function recordTerrainPeaks(s: GameState): void {
+  const checks = (s.config.levelChallenges ?? []).length > 0
+    ? (s.config.level?.challenges ?? []).filter((c) => c.check?.kind === 'terrainMax')
+    : [];
+  if (checks.length === 0) return;
+  const want = new Set<string>();
+  for (const c of checks) {
+    const k = c.check as { kind: 'terrainMax'; terrain: string };
+    if (s.config.levelChallenges!.includes(c.id)) want.add(k.terrain);
+  }
+  if (want.size === 0) return;
+  const counts: Record<string, number> = {};
+  for (const t of boardOf(s, EARTH).tiles) {
+    if (t && want.has(t.terrain)) counts[t.terrain] = (counts[t.terrain] ?? 0) + 1;
+  }
+  const ls = s.levelState ?? (s.levelState = { fired: [] });
+  const prev = ls.historic?.terrainPeak ?? {};
+  const next = { ...prev };
+  for (const [terr, n] of Object.entries(counts)) {
+    if (n > (next[terr] ?? 0)) next[terr] = n;
+  }
+  if (Object.keys(next).length > 0 && JSON.stringify(next) !== JSON.stringify(prev)) {
+    s.levelState = { ...ls, historic: { ...ls.historic, terrainPeak: next } };
+  }
+}
+
 function applyActionRaw(
   s: GameState,
   action: Action,
@@ -8628,6 +8815,7 @@ function applyActionRaw(
      * 放在最后：runLevelEvents 里刷出来的兵也要被通知到（它们同样有美术/席位要初始化）。
      */
     fireUnitSpawnedForNew(result.state);
+    recordTerrainPeaks(result.state);
   }
 
   if (trace) actionTraces.delete(next);
@@ -9921,7 +10109,16 @@ export function buildSiteError(
       }
       const tile = tileAtOn(s, boardIdOf(builder), tx, ty);
       if (!tile) return '目标越界';
-      if (unitInLayerOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
+      /*
+       * 占位（2026-12-31 用户定）：建造只排除**敌方**的兵和建筑——同一方（含友军）的单位
+       * 站着的地方照样能盖（和站位规则一致：自家/友军建筑能站人、单位和建筑能同格）。
+       * 以前这里 `unitInLayerOn` 一律拒「这里有单位或建筑」，于是自己城里站满兵就盖不了
+       * 工业园/碉堡，明明「单位+建筑同格」是规则允许的。
+       */
+      const here = unitInLayerOn(s, boardIdOf(builder), tx, ty);
+      if (here && here.owner !== builder.owner && !sameTeam(s, here.owner, builder.owner)) {
+        return '这里已经有敌方单位或建筑了';
+      }
 
       // 敌方的城里不许动土。
       //
@@ -10378,13 +10575,16 @@ export function recruitSpawnCells(
   const city = cityId ? cityById(s, cityId) : undefined;
   if (!city || !isActiveCity(city)) return [];
   if (isNaval(def)) {
-    // 水军要下到城边那一格空水面上去。浅滩也算水面（船浮得起来），
-    // 桥面不算：桥是别人架的东西，新船不该直接刷在桥面上。
+    // 水军要下到城边那一格水面上——判据只有一个：**这一格船站不站得住**（`canStandAt`：
+    // 地形能走、同层没别的单位）。2026-12-31 用户定：以前这里还额外写死「桥面不算」
+    // （`!bridgeAt(nb)`），可船本来就能开到桥下面（`terrainWalkableOn` 对水军看河床，
+    // 桥面格对船是通的）——船能开到、却不能从那儿造出来，两边两套尺子。
+    // 现在统一成「船能不能站在那儿」：桥面格船站得住 → 也能从那儿下水。
     return cityTiles(city)
       .flatMap((t) => DIRS.map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy })))
       .filter((p) => {
         const nb = tileAtOn(s, boardIdOf(city), p.x, p.y);
-        return !!nb && !bridgeAt(nb) && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
+        return !!nb && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
       });
   }
   return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId, {}, boardIdOf(city)));
@@ -12582,7 +12782,7 @@ function rollLootFromDrop(s: GameState, fromType: string, unit: Unit): string | 
 /**
  * 2026-12-27：**玩家捡起地上的物品** → 记一条「关键一步」（战报卡第 2 条）。
  *
- * 用户：「关键一步要能外部修改内容，比如这里（容-2）是拿到世界上最锋利的法棍」。
+ * 用户：「关键一步要能外部修改内容，比如这里（C-2）是拿到世界上最锋利的法棍」。
  * 最省事又准确的来源就是**真的捡到的这双时刻**：只在 `s.levelState.claim` 还没被
  * 关卡事件写过、且捡的是玩家自己队伍的东西时记一条「拿到 <物品名>」。
  * 关卡作者想写别的话，在事件里用 `{ kind: 'claim' }` 先占住就行（先到先得）。

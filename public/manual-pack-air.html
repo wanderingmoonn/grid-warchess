@@ -233,6 +233,11 @@
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -555,7 +560,7 @@
     <section id="g-terms">
       <h2><span class="sec-num">04</span>机制词条</h2>
       <p>只收<b>这一册兵种真的用到</b>的那几条。想查全部能力，见核心规则书第 13 章。</p>
-      <dl class="terms"><dt id="t-ab-fly-over">飞行</dt><dd>飞在空中，只被敌方城市拦住。</dd><dt id="t-ab-carry-hold">货舱</dt><dd>能装载相邻的友军；登船消耗该单位本回合行动。舱内单位不占格、不受伤且无法作战，载具被毁时一并损失。</dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-ab-af-anti-ship">反舰</dt><dd>对水面单位造成 +12 伤害。</dd><dt id="t-ab-carrier-capable">可上舰</dt><dd>能停靠航母的甲板（每艘航母的机位有限）。</dd><dt id="t-ab-af-superiority">制空</dt><dd>对空中层目标造成 +12 伤害。战斗机的本职。</dd><dt id="t-ab-af-ground-strike">对地攻击</dt><dd>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</dd><dt id="t-ab-siege-master">破城</dt><dd>攻城伤害 ×2。</dd><dt id="t-ab-af-command">空中指挥</dt><dd>3 格内的友军攻击 +15%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。</dd><dt id="t-ab-af-jam">电子压制</dt><dd>3 格内的敌军攻击 −18%（取最强）、护甲 −3（最多叠 2 层）。</dd><dt id="t-ab-af-stealth">隐身</dt><dd>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</dd></dl>
+      <dl class="terms"><dt id="t-ab-fly-over">飞行</dt><dd>飞在空中，只被敌方城市拦住。</dd><dt id="t-ab-carry-hold">货舱</dt><dd>能装载相邻的友军；登船消耗该单位本回合行动。舱内单位不占格、不受伤且无法作战，载具被毁时一并损失。</dd><dt id="t-carry">装载</dt><dd>能把贴身的单位装进货舱。 <span class="more">装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。</span></dd><dt id="t-ab-af-anti-ship">反舰</dt><dd>对水面单位造成 +12 伤害。</dd><dt id="t-ab-carrier-capable">可上舰</dt><dd>能停靠航母的甲板（每艘航母的机位有限）。</dd><dt id="t-ab-af-superiority">制空</dt><dd>对空中层目标造成 +12 伤害。战斗机的本职。</dd><dt id="t-ab-af-ground-strike">对地攻击</dt><dd>对地面层目标造成 +14 伤害。强击机与攻击机的本职。</dd><dt id="t-ab-siege-master">破城</dt><dd>攻城伤害 ×2。</dd><dt id="t-ab-af-command">空中指挥</dt><dd>3 格内的友军攻击 +15%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。</dd><dt id="t-ab-af-jam">电子压制</dt><dd>3 格内的敌军攻击 −18%（取最强）、护甲 −3（最多叠 2 层）。</dd><dt id="t-ab-af-stealth">隐身</dt><dd>迷雾局里只有相邻的敌人才发现得了它；攻击不会引来反击。一出手就现形，换回合才重新隐身。</dd></dl>
     </section>
   
     <footer>

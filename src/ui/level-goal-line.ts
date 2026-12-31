@@ -69,6 +69,7 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
   const mark = (label: string, { x, y }: { x: number; y: number }) => points.push({ label, x, y });
   const { w, h } = boardOf(s, EARTH);
   for (const { kind, label, zone: { x0, y0, x1, y1 } } of objectiveZones(s, me)) {
+    if (kind === 'blast') continue;
     // 跨整行、整列的拦截区定位到来敌一侧的边线，放大后仍能看见防线。
     const row = kind === 'guard' && x0 === 0 && x1 === w - 1;
     const x = kind === 'avoid' ? x0 : kind === 'guard' && !row && x0 === 0 ? x1 : Math.floor((x0 + x1) / 2);

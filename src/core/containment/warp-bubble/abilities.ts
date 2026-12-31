@@ -16,7 +16,7 @@ export const WARP_ABILITY_DEF: AbilityDef = {
   id: WARP_ABILITY,
   name: '曲速泡',
   summary:
-    '传送点上会造出一个完全相同的复制品；传送点上的两个单位只要有任意一方离开传送点格，另一方就会受到无视护甲的最大生命 101% 伤害（信息深度 9999）。',
+    '传送点上会造出一个完全相同的复制品；传送点上的两个单位只要有任意一方离开传送点格，另一方就会受到无视护甲的最大生命 101% 伤害。',
   group: 'attack',
   infoDepth: WARP_DEPTH,
 };

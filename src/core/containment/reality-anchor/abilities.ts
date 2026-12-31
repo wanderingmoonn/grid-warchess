@@ -23,8 +23,8 @@ import {
 import { anchorDepthOf, inheritAnchorDepth } from './depth.ts';
 
 const summaryOf = (radius: number): string =>
-  `半径 ${radius} 格：光环内所有信息深度大于 0 且小于光环深度（初始 ${ANCHOR_AURA_DEPTH}，可提升）的机制被无效化` +
-  '（深度 0 的普通攻击/普通状态照常；深度 ≥ 光环深度的不受影响）。';
+  `半径 ${radius} 格：光环内所有「异常影响」被无效化` +
+  '（普通攻击、普通状态等照常；比光环更强的异常不受影响）。初始现实稳定度 ' + ANCHOR_AURA_DEPTH + '，可花钱提升。';
 
 export const ANCHOR_AURA_ABILITY_DEF: AbilityDef = {
   id: ANCHOR_AURA_ABILITY,

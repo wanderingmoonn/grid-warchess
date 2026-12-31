@@ -155,6 +155,11 @@ export function besieger(type: string, x: number, y: number): DeployUnit {
   return { type, x, y, aiProfile: 'core:siege-runner', aiAutonomy: 1 };
 }
 
+/** 窄道攻城：仍优先朝城推进，但被守军堵死时会攻击挡路单位而非原地罚站。 */
+export function siegeChaser(type: string, x: number, y: number): DeployUnit {
+  return { type, x, y, aiProfile: 'core:siege-chaser', aiAutonomy: 1 };
+}
+
 export function marcher(type: string, x: number, y: number): DeployUnit {
   return { type, x, y, aiProfile: 'core:marcher', aiAutonomy: 1 };
 }

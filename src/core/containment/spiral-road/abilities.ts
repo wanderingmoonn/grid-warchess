@@ -32,7 +32,7 @@ export const SPIRAL_ROAD_EFFECT_DEF: AbilityDef = {
 export const SPIRAL_ROAD_ANOMALY_FIELD_DEF: AbilityDef = anomalyFieldDef(
   SPIRAL_ROAD_ANOMALY_FIELD,
   '异常场',
-  '这块地形不会被别的机制改掉：要改它的那条能力，信息深度必须比 1000 更深。',
+  '这块地形不会被别的机制改掉：只有远比它更强的能力才能改动它。',
   SPIRAL_ROAD_ANOMALY_DEPTH,
 );
 
