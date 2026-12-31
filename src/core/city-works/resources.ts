@@ -41,7 +41,7 @@ export const CARBON = def('cw-carbon', '碳', '炭', '#2c2c30', '火器时代的
 export const STEEL = def('cw-steel', '钢', '钢', '#9aa4b0', '蒸汽时代的主要资源：铁进一步炼成的钢。');
 export const RUBBER = def('cw-rubber', '橡胶', '胶', '#3b4a3a', '蒸汽时代的次要资源：密封与轮胎用的橡胶。');
 
-export const ALUMINUM_ALLOY = def('cw-aluminum-alloy', '铝合金', '铝', '#c6cdd4', '机械化时代的主要资源：飞机与轻结构用的铝合金。');
+export const ALUMINUM_ALLOY = def('cw-aluminum-alloy', '轻质框架', '架', '#c6cdd4', '机械化时代的主要资源：用钢、铜、铝和塑料拼成的轻质框架（原「铝合金」改名，2026-12-31 用户定）。');
 export const PLASTIC = def('cw-plastic', '塑料', '塑', '#7a6b9e', '机械化时代的次要资源：注塑与绝缘用的塑料。');
 
 export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。');

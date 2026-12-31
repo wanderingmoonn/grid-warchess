@@ -572,16 +572,20 @@ export const RECIPE_ALUMINUM: CrucibleRecipe = {
   ],
 };
 
-/** 铝合金（时代 5 配方）：7 钢 + 2 铝 + 1 碳 → 10 铝合金 */
+/**
+ * 轻质框架（时代 5 化工厂配方，用户 2026-12-31 23:44 定；原「铝合金」改名）：
+ * **3 钢 + 10 铜 + 2 铝 + 5 塑料 → 30 轻质框架**。
+ */
 export const RECIPE_ALUMINUM_ALLOY: CrucibleRecipe = {
   id: 'aluminum-alloy',
-  name: '铝合金',
+  name: '轻质框架',
   eat: [
-    { resource: STEEL.id, n: 7 },
+    { resource: STEEL.id, n: 3 },
+    { resource: COPPER.id, n: 10 },
     { resource: ALUMINUM.id, n: 2 },
-    { resource: CARBON.id, n: 1 },
+    { resource: PLASTIC.id, n: 5 },
   ],
-  make: [{ resource: ALUMINUM_ALLOY.id, n: 10 }],
+  make: [{ resource: ALUMINUM_ALLOY.id, n: 30 }],
 };
 
 /** 石油橡胶（时代 5 化工厂配方）：5 石油 → 10 橡胶 */
