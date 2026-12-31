@@ -30,10 +30,18 @@ import { isProducer } from '../../produce.ts';
 import type { Expansion } from '../../expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from '../../types.ts';
 import type { ResourceCost } from '../../resources.ts';
+import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
 import { recipeShares } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
-import { ALL_ERA_RESOURCES } from '../resources.ts';
+import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE } from '../resources.ts';
+import {
+  CRUCIBLE_DEF,
+  CRUCIBLE_ID,
+  settleCrucibles,
+  BRONZE_RECIPES,
+  setCrucibleRecipe,
+} from '../production.ts';
 
 /**
  * 2026-12-31 A 步重置：旧的造价采购系数（RES_SHARE / GOLD_SHARE /
@@ -109,20 +117,21 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     yield: { food: 10 },
   },
   {
+    // 2026-12-31 C 步：采石场 → **采矿场**（借它的美术），专职产金属矿石（不产金）。
     id: 'quarry',
-    name: '采石场',
-    short: '石',
-    era: 2,
+    name: '采矿场',
+    short: '矿',
+    era: 1,
     category: 'building',
     cost: 90,
-    costRes: { material: 54 },
+    costRes: { [METAL_ORE.id]: 54 },
     move: 0,
     atk: 0,
     armor: 5,
     maxHp: 46,
     range: 0,
     vision: 3,
-    yield: { material: 13 },
+    yield: { [METAL_ORE.id]: 13 },
   },
 
   // ── 建材产线的后段（时代 3/4/5）──
@@ -408,9 +417,10 @@ export const CITY_WORKS: Expansion = {
    */
   // 主城 3×3：地图生成时就要知道，所以写在扩展上而不是开局钩子里
   citySize: 3,
-  // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局
-  resources: [...ALL_ERA_RESOURCES],
-  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS],
+  // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局。
+  // 中间产物（金属矿石等）也要注册——C 步的扣料（坩埚炉）要用。
+  resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
+  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF],
   hooks: {
     /*
      * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
@@ -421,7 +431,9 @@ export const CITY_WORKS: Expansion = {
      * 它在 `onMatchStart` 里写进每个兵种的 `costRes`（B 步：单位自带配料表）。
      * `recipeShares` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
      */
-    modifyCost: ({ cost }) => {
+    modifyCost: ({ unitType, cost }) => {
+      // 坩埚炉走定制价（10 金整价，用户 2026-12-31 20:43 定）——不压 20%，否则会变成 2 金
+      if (unitType.id === CRUCIBLE_ID) return cost;
       // 金币那一份：原价 × 20%（和 `recipeShares` 的 gold 份额同一口径）。
       return Math.max(0, Math.round(Math.max(0, Math.round(cost)) * 0.2));
     },
@@ -500,6 +512,9 @@ export const CITY_WORKS: Expansion = {
       } else {
         out[res] = (out[res] ?? 0) + gold;
       }
+      // ── 青铜时代生产线（2026-12-31 C 步）：原版经济单位「还能产金」之外，
+      //    再按地形加出 木头 / 金属矿石（平原→木头、森林→木头翻倍、丘陵台地盆地→金属矿石）
+      addTerrainProduction(def, terrain, out);
       return out;
     },
 
@@ -625,6 +640,37 @@ export const CITY_WORKS: Expansion = {
     },
     // 中途 `TOGGLE_RULE` 开城郭（不补跑 onMatchStart）——补写配料表（幂等，已写的兵种跳过）
     onRuleEnabled: ({ state }) => writeCostRecipes(state),
+
+    /*
+     * ── 青铜时代生产线：坩埚炉每回合扣料结算（2026-12-31 C 步）──
+     * 挂在 `onIncomeSettled`（收入结算之后、回合开始之前）：每个坩埚炉扣 10 金属矿石 → 产 10 铜；
+     * 原料不足 10 就**不产**（也不扣）。见 `../production.ts`。
+     */
+    onIncomeSettled: ({ state, player }) => {
+      settleCrucibles(state, player);
+    },
+
+    /*
+     * ── 配方选择：坩埚炉的「动作」页按钮（2026-12-31 C 步）──
+     * 青铜时代只有一条「冶炼铜」，所以只列一个按钮；换配方没有代价。
+     */
+    unitActions: ({ unit }) => {
+      if (unit.type !== CRUCIBLE_ID) return [];
+      return BRONZE_RECIPES.map((r) => ({
+        id: `cw-recipe:${r.id}`,
+        label: r.name,
+        group: '冶炼配方',
+        detail: `每回合扣 ${r.eat.n} ${resourceName(r.eat.resource)} → 产 ${r.make.n} ${resourceName(r.make.resource)}`,
+      }));
+    },
+    onUnitAction: ({ unit, actionId }) => {
+      if (unit.type !== CRUCIBLE_ID || !actionId.startsWith('cw-recipe:')) return null;
+      const rid = actionId.slice('cw-recipe:'.length);
+      const found = BRONZE_RECIPES.find((r) => r.id === rid);
+      if (!found) return `没有这条配方：${rid}`;
+      setCrucibleRecipe(unit, rid);
+      return null;
+    },
   },
 };
 
@@ -639,6 +685,8 @@ export const CITY_WORKS: Expansion = {
  */
 function writeCostRecipes(state: GameState): void {
   for (const def of Object.values(state.unitTypes)) {
+    // 坩埚炉走定制价（10 金 + 10 矿 + 10 木，用户 2026-12-31 20:43 定）——不走默认配比，否则会死锁
+    if (def.id === CRUCIBLE_ID) continue;
     if (Object.keys(def.costRes ?? {}).some((id) => id.startsWith('cw-'))) continue;
     const folded = recipeShares(def.era, def.cost);
     const extra: ResourceCost = { ...(def.costRes ?? {}) };
@@ -650,5 +698,22 @@ function writeCostRecipes(state: GameState): void {
       if (p.amount > 0) extra[p.resourceId] = (extra[p.resourceId] ?? 0) + p.amount;
     }
     if (Object.keys(extra).length > 0) def.costRes = extra;
+  }
+}
+
+/**
+ * 青铜时代：经济单位按脚下地形**额外**产出 木头 / 金属矿石（2026-12-31 C 步）。
+ *
+ *   · 平原 → 木头 2；森林 → 木头 4（翻倍）；
+ *   · 丘陵 / 台地 / 盆地 → 金属矿石 2；
+ *   · 城市不产。
+ * 量先按 2 / 4 占位（用户没给定数，以后调）。
+ */
+function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, out: ResourceCost): void {
+  if (def.category !== 'economy') return;
+  if (terrain === 'plain') out[WOOD.id] = (out[WOOD.id] ?? 0) + 2;
+  else if (terrain === 'forest') out[WOOD.id] = (out[WOOD.id] ?? 0) + 4;
+  else if (terrain === 'hill' || terrain === 'plateau' || terrain === 'valley') {
+    out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + 2;
   }
 }

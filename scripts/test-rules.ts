@@ -473,6 +473,7 @@ import {
 } from '../src/core/snapshot.ts';
 import { GOLD, RESOURCES, registerResourceName, resourceName, resourceShort } from '../src/core/resources.ts';
 import { isEcoBuilding } from '../src/core/city-works.ts';
+import { settleCrucibles } from '../src/core/city-works/production.ts';
 import { lineBetween } from '../src/core/grid-line.ts';
 import { REPORT_VERSION, balanceReport, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
 import { DEFAULT_SIZE_FOR_ERA as eraSize } from '../src/ui/setup-panel.ts';
@@ -14046,6 +14047,39 @@ test('经济建筑也按时代配方折算，不再免金币', () => {
     assert.ok((c.gold ?? 0) > 0, `${id} 也要金币（不再有免金币特例）`);
     assert.ok((c['cw-copper'] ?? 0) > 0 || Object.keys(c).some((k) => k.startsWith('cw-')), `${id} 要吃新资源`);
   }
+});
+
+test('青铜时代生产线：坩埚炉每回合扣 10 金属矿石产 10 铜，矿不够就不产', () => {
+  /*
+   * 2026-12-31 C 步（青铜先行版）：坩埚炉 = 时代 1 冶炼设施。
+   * 每回合扣 10 金属矿石 → 产 10 铜；原料不足 10 就**不产**（也不扣）。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 25, 'cw-copper': 0 };
+  const furnace = place2(s, 'A', 'crucible', 5, 5);
+
+  // 第一次结算：矿 25 ≥ 10 → 扣 10，产 10 铜
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 10, '扣 10 矿应产 10 铜');
+  assert.equal(p.res['cw-metal-ore'], 15, '应扣掉 10 金属矿石');
+
+  // 第二次结算：矿 15 ≥ 10 → 再扣 10，再产 10
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 20);
+  assert.equal(p.res['cw-metal-ore'], 5);
+
+  // 第三次：矿只剩 5 < 10 → 不产、也不扣
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 20, '矿不够时不该产出');
+  assert.equal(p.res['cw-metal-ore'], 5, '矿不够时不该扣');
+
+  // 造价：10 金 + 10 金属矿石 + 10 木头（不走默认配比，检查没有死锁）
+  const cost = recruitResCost(s, 'A', s.unitTypes.crucible!);
+  assert.equal(cost.gold, 10, '坩埚炉 10 金');
+  assert.equal(cost['cw-metal-ore'], 10, '坩埚炉 10 金属矿石');
+  assert.equal(cost['cw-wood'], 10, '坩埚炉 10 木头');
+  assert.equal(furnace.type, 'crucible');
 });
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
