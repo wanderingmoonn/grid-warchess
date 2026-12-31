@@ -582,7 +582,7 @@ src/core/city-works/
 
 | 步 | 做什么 | 怎么算完成 | 状态 |
 |---|---|---|---|
-| **E1. 联动开关** | 给「联动资源 + 那代的设施/配方」加门：**没开对应扩展包就不注册、不进配方、不进 UI**。照 `UnitTypeDef.requiresPack` 的样子给资源（和配方）也加一个 `requiresPack`；`setup.ts` / `rules.ts` 注册时按它过滤；`recipeShares`/配方表按包筛 | 开 `city-works` 只（不开信息化包）→ 不出现「硅 / 稀土」、没有那代设施；开了 `pack-contemporary` → 它们就出现。`test:rules` 守住 | 未开始 |
+| **E1. 联动开关** | 给「联动资源」加门：**没开对应扩展包就不注册**。照 `UnitTypeDef.requiresPack`，`ResourceDef` 也加一个 `requiresPack`；`setup.ts` / `rules.ts` 注册时按它过滤。（2027-01-01 用户定：**配方表不用单独加门**（兵种本身靠包）；**资源要有开关**——「粗稀土原版 1-5 都用不上，理论上不应该出现」） | 开 `city-works` 只（不开信息化包）→ 不注册「硅 / 稀土 / 粗稀土」；开了 `pack-contemporary` → 它们出现；`test:rules` 守住 | ✅ **完成**（2027-01-01：`ResourceDef.requiresPack`；`setup.ts` / `rules.ts` 过滤；时代 6→`pack-contemporary`、7→`armor-era7`、8→`armor-era8` 挂门；粗稀土也挂 `pack-contemporary`；tsc 绿、test:rules 2183 ok（+1 条 E1 测试）、test:ui 533 ok） |
 | **E2. 时代 6（信息化，`pack-contemporary`）** | 那一代的资源（硅 / 稀土）+ 设施（冶炼设施 + 化工）+ 配方（照前几代的做法） | 同上（开了信息化包才出来） | 未开始 |
 | **E3. 时代 7（装甲，`armor-era7`）** | 同上（钨钢 / 铀） | 同上 | 未开始 |
 | **E4. 时代 8（聚变，`armor-era8`）** | 同上（超导合金 / 锂） | 同上 | 未开始 |
@@ -600,3 +600,15 @@ src/core/city-works/
   按 §7.5「没联动就不出现」，**要改成按包**：没开信息化包 → 硅/稀土 不注册。
 - 那**配方**呢？没开包时，6 代的兵种也不存在（没开 `pack-contemporary` 6 代兵种就没有），所以配方表可以照旧
   ——但要确认「6 代那批配方」是挂在包上还是靠兵种本身没有就不出现。
+
+### 11.4 E1 落地（2027-01-01）
+
+- `ResourceDef` 加 `requiresPack?: string`（照 `UnitTypeDef.requiresPack`）。
+- `setup.ts` / `rules.ts` 的资源注册处按它过滤：`if (r.requiresPack && !live.has(r.requiresPack)) continue;`
+- 挂门的资源（`city-works/resources.ts`）：
+  - 时代 6 → `pack-contemporary`：硅、稀土、**粗稀土**（`cw-rare-earth-ore`）
+  - 时代 7 → `armor-era7`：钨钢、铀
+  - 时代 8 → `armor-era8`：超导合金、锂
+- 没挂门的：前 5 代（铜/木/铁/煤/铅/碳/钢/橡胶/轻质框架/塑料）与中间产物（金属矿石/石油/铝/钨/铝土矿）——城郭包自己开着就有。
+- 配方表**没加门**（用户定）：6 代的兵种本身要 `pack-contemporary` 才有。
+- 验证：tsc 绿、test:rules 2183 ok、test:ui 533 ok；新进程实测：只开城郭 → 硅/稀土/粗稀土/钨钢/铀 都不注册，开了信息化包 → 硅/稀土/粗稀土 出现。

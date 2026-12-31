@@ -19,12 +19,20 @@ export interface EraResources {
   secondary: ResourceDef;
 }
 
-const def = (id: string, name: string, short: string, color: string, summary: string): ResourceDef => ({
+const def = (
+  id: string,
+  name: string,
+  short: string,
+  color: string,
+  summary: string,
+  requiresPack?: string,
+): ResourceDef => ({
   id,
   name,
   short,
   color,
   summary,
+  ...(requiresPack ? { requiresPack } : {}),
 });
 
 /* ── 8 个时代（2026-12-31 19:54 用户改过一版；名字仍可再改） ── */
@@ -44,14 +52,14 @@ export const RUBBER = def('cw-rubber', '橡胶', '胶', '#3b4a3a', '蒸汽时代
 export const ALUMINUM_ALLOY = def('cw-aluminum-alloy', '轻质框架', '架', '#c6cdd4', '机械化时代的主要资源：用钢、铜、铝和塑料拼成的轻质框架（原「铝合金」改名，2026-12-31 用户定）。');
 export const PLASTIC = def('cw-plastic', '塑料', '塑', '#7a6b9e', '机械化时代的次要资源：注塑与绝缘用的塑料。');
 
-export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。');
-export const RARE_EARTH = def('cw-rare-earth', '稀土', '稀', '#8c6f3f', '信息化时代的次要资源：磁材与荧光粉用的稀土。');
+export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。', 'pack-contemporary');
+export const RARE_EARTH = def('cw-rare-earth', '稀土', '稀', '#8c6f3f', '信息化时代的次要资源：磁材与荧光粉用的稀土。', 'pack-contemporary');
 
-export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨', '#6e7b86', '装甲时代的主要资源：钨合金炼成的硬钢。');
-export const URANIUM = def('cw-uranium', '铀', '铀', '#8bd17c', '装甲时代的次要资源：核能用的铀。');
+export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨', '#6e7b86', '装甲时代的主要资源：钨合金炼成的硬钢。', 'armor-era7');
+export const URANIUM = def('cw-uranium', '铀', '铀', '#8bd17c', '装甲时代的次要资源：核能用的铀。', 'armor-era7');
 
-export const SUPERCONDUCTING_ALLOY = def('cw-superconducting-alloy', '超导合金', '超', '#7fd0e8', '聚变时代的主要资源：超导材料做的合金。');
-export const LITHIUM = def('cw-lithium', '锂', '锂', '#9fd7e8', '聚变时代的次要资源：电池与储能用的锂。');
+export const SUPERCONDUCTING_ALLOY = def('cw-superconducting-alloy', '超导合金', '超', '#7fd0e8', '聚变时代的主要资源：超导材料做的合金。', 'armor-era8');
+export const LITHIUM = def('cw-lithium', '锂', '锂', '#9fd7e8', '聚变时代的次要资源：电池与储能用的锂。', 'armor-era8');
 
 /** 时代 1..8 的两个资源（下标 0 = 时代 1） */
 export const ERA_RESOURCES: readonly EraResources[] = [
@@ -71,7 +79,7 @@ export const ALL_ERA_RESOURCES: readonly ResourceDef[] = ERA_RESOURCES.flatMap((
 /* ── 中间产物（2026-12-31 19:54）：**不写进配方、不会被直接消耗**，只在线里流转（C 步用） ── */
 
 export const METAL_ORE = def('cw-metal-ore', '金属矿石', '矿', '#7d6b5a', '中间产物：从矿脉挖出的金属矿石，炼成各种金属。');
-export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。');
+export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', 'pack-contemporary');
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
 export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。');

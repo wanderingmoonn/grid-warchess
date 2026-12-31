@@ -11159,11 +11159,18 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     const livePacks = enabledExpansionIds(plan.ids);
     const liveSubs = enabledSubRuleIds(plan.ids);
     for (const id of livePacks) {
-      for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+      for (const r of expansionById(id)?.resources ?? []) {
+        // E1 联动开关：资源写了 requiresPack 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
+        if (r.requiresPack && !livePacks.has(r.requiresPack)) continue;
+        registerResource(r);
+      }
     }
     for (const e of EXPANSIONS) {
       for (const r of e.subRules ?? []) {
-        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) {
+          if (res.requiresPack && !livePacks.has(res.requiresPack)) continue;
+          registerResource(res);
+        }
       }
     }
   }

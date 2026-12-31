@@ -14268,6 +14268,28 @@ test('机械化时代生产线：电弧炉只用碳（冶炼钢+电弧铜/铁/�
   assert.ok((drill.yield?.['cw-oil'] ?? 0) > 0, '石油钻井产石油');
 });
 
+test('E1 联动开关：联动资源带 requiresPack 门（没开那个包就不注册 / 不出现）', () => {
+  /*
+   * 2027-01-01 用户定（E1）：**联动资源要有开关**——「粗稀土在原版 1-5 都用不上，理论上不应该出现」。
+   * 照 UnitTypeDef.requiresPack：资源写了 requiresPack，开那个包才注册进本局。
+   * 时代 6 → pack-contemporary（信息化）｜7 → armor-era7（装甲）｜8 → armor-era8（聚变）。
+   *
+   * 注意：RESOURCES 是跨建局**累加**的（注册过就一直存在），所以这里不测「没开就没注册」的运行时，
+   * 而是测**门本身**：那几个资源带着正确的 requiresPack（注册时按它过滤）。
+   */
+  const gate = (id: string): string | undefined => RESOURCES.find((r) => r.id === id)?.requiresPack;
+  assert.equal(gate('cw-silicon'), 'pack-contemporary', '硅 要开信息化包');
+  assert.equal(gate('cw-rare-earth'), 'pack-contemporary', '稀土 要开信息化包');
+  assert.equal(gate('cw-rare-earth-ore'), 'pack-contemporary', '粗稀土 要开信息化包');
+  assert.equal(gate('cw-tungsten-steel'), 'armor-era7', '钨钢 要开装甲包');
+  assert.equal(gate('cw-uranium'), 'armor-era7', '铀 要开装甲包');
+  assert.equal(gate('cw-superconducting-alloy'), 'armor-era8', '超导合金 要开聚变包');
+  assert.equal(gate('cw-lithium'), 'armor-era8', '锂 要开聚变包');
+  // 前 5 代的资源不该有门（城郭包自己开着就该有）
+  assert.equal(gate('cw-copper'), undefined, '铜 不带门');
+  assert.equal(gate('cw-steel'), undefined, '钢 不带门');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 

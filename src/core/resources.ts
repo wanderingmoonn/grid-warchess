@@ -29,6 +29,13 @@ export interface ResourceDef {
   /** HUD 徽章的主色 */
   color: string;
   summary: string;
+  /**
+   * 联动开关（2027-01-01，E1）：**要开着这个扩展包，本资源才注册进这一局**。
+   *
+   * 照 `UnitTypeDef.requiresPack` 的做法（兵种级前置）。没写这个字段的资源照旧：
+   * 只要「拥有它的扩展」开着就注册。
+   */
+  requiresPack?: string;
 }
 
 export const RESOURCES: ResourceDef[] = [

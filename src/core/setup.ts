@@ -336,12 +336,19 @@ export function createMatch(
   // RESOURCES 的长度和顺序仍由本局决定——RL 特征向量按它开槽。
   for (const id of config.expansionIds) {
     if (!liveExpansions.has(id)) continue;
-    for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+    for (const r of expansionById(id)?.resources ?? []) {
+      // E1 联动开关：资源写了 requiresPack 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
+      if (r.requiresPack && !liveExpansions.has(r.requiresPack)) continue;
+      registerResource(r);
+    }
   }
   /* 子条目也可能带资源：包 + 只勾部分子条目时，包里没被勾的条目的资源不该注册 */
   for (const e of EXPANSIONS) {
     for (const r of e.subRules ?? []) {
-      if (liveSubRules.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+      if (liveSubRules.has(r.id)) for (const res of r.resources ?? []) {
+        if (res.requiresPack && !liveExpansions.has(res.requiresPack)) continue;
+        registerResource(res);
+      }
     }
   }
 
