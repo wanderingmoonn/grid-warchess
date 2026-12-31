@@ -44,7 +44,7 @@ import type { AbilityDef } from './abilities.ts';
 import { CONTEMPORARY_WAR, MODERN_ABILITIES } from './contemporary-packs.ts';
 import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START, type HookCtx, type Staged } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
-import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
+import { addMark, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import type { UnitTypeDef } from './types.ts';
 
@@ -669,11 +669,11 @@ const AT_MINE_KIND: MarkKindDef = {
  *   · 挑格按回合号轮转——永远挑第一个的话，蹲着不动会把雷全堆在同一格；
  *   · 有自己人站着的格子跳过——埋在自己人脚下永远炸不到人。
  */
-function makeMineLayer(kind: string, cap: number, label: string): AbilityDef {
+function makeMineLayer(kind: string, label: string): AbilityDef {
   return {
     id: kind === 'era-mine' ? 'lay-mines' : 'lay-at-mines',
     name: label,
-    summary: `自己回合开始时，在两格以内埋一枚${label.replace('布', '')}（全场最多 ${cap} 枚，只炸敌人）。`,
+    summary: `自己回合开始时，在两格以内埋一枚${label.replace('布', '')}（不限总量，只炸敌人）。`,
     group: 'support',
     hooks: {
       onTurnStart: [
@@ -681,7 +681,6 @@ function makeMineLayer(kind: string, cap: number, label: string): AbilityDef {
           stage: TURN_START.support,
           apply: (c) => {
             const s = c.state;
-            if (markCountOf(s, kind, c.owner) >= cap) return;
             const kinds = markKindOf(kind);
             const terrenos = kinds?.on ?? [];
             const spots: Array<{ x: number; y: number }> = [];
@@ -800,8 +799,8 @@ function airDefenseBonus(targets: 'legacy' | 'air-layer'): Staged<HookCtx> {
   };
 }
 
-const LAY_MINES: AbilityDef = makeMineLayer('era-mine', 6, '布雷');
-const LAY_AT_MINES: AbilityDef = makeMineLayer('era-at-mine', 4, '布反装甲雷');
+const LAY_MINES: AbilityDef = makeMineLayer('era-mine', '布雷');
+const LAY_AT_MINES: AbilityDef = makeMineLayer('era-at-mine', '布反装甲雷');
 
 /** 扫雷兵：回合开始清掉相邻的敌方雷，自己踩雷只吃一半 */
 const CLEAR_MINES: AbilityDef = {

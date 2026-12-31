@@ -559,7 +559,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 240,
     draw: 6,
     unique: true,
-    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: -4, maxLayers: 2, radius: 3 },
+    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: -4, radius: 3 },
   },
   gyro: {
     id: 'gyro',
