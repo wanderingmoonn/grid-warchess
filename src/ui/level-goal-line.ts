@@ -2,7 +2,7 @@ import { boardIdOf, boardOf, EARTH, xyOn } from '../core/board.ts';
 import { baseUnitType } from '../core/unit-variant.ts';
 import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
-import { gridRange } from '../core/grid-label.ts';
+import { gridLabel, gridRange } from '../core/grid-label.ts';
 import { inZone, objectiveZones, zoneStyles } from './level-zones.ts';
 import { evaluateChallenges } from '../core/level-challenges.ts';
 import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
@@ -122,7 +122,9 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
       target('depot');
       break;
     case 'level:main-ch5-works':
-      city('B', '东城');
+      for (const c of s.cities) {
+        if (c.owner === 'B' && !c.ruined) mark('攻城 ' + gridLabel(c.x, c.y), c);
+      }
       target('switch_room');
       break;
     case 'level:main-ch5-ring':
@@ -148,8 +150,17 @@ function mechanizedProgress(s: GameState): string | undefined {
       const missing = arrived.has('commando') ? '等工程师' : arrived.has('foreman') ? '等突击队' : '工程师＋突击队';
       return 'K6–M7 · ' + missing;
     }
-    case 'level:main-ch5-watch': return `守城 ${Math.min(s.round ?? Math.ceil(s.turn / 2), 6)}/6 轮 · 耐久 ${cityHp('A')}`;
-    case 'level:main-ch5-works': return `东城 ${cityHp('B')} · 配电房已拆 ${2 - remaining('switch_room')}/2`;
+    case 'level:main-ch5-watch': {
+      const goal = s.config.level.goals?.find(g => g.kind === 'survive');
+      if (!goal || goal.kind !== 'survive') return;
+      const rounds = (goal.untilTurn - 1) / 2;
+      return `守城 ${Math.min(s.round ?? Math.ceil(s.turn / 2), rounds)}/${rounds} 轮 · 耐久 ${cityHp('A')}`;
+    }
+    case 'level:main-ch5-works': {
+      const forts = s.cities.filter(c => c.owner === 'B' && !c.ruined)
+        .map(c => `${gridLabel(c.x, c.y)} 城 ${c.hp}`).join(' · ');
+      return `${forts || '敌城已破'} · 配电房已拆 ${2 - remaining('switch_room')}/2`;
+    }
     case 'level:main-ch5-ring': return `击毁督战车 或 拆塔 ${2 - remaining('command_tower')}/2`;
   }
 }

@@ -3,7 +3,12 @@ import type { DeployUnit, LevelEvent } from '../core/level.ts';
 import type { LevelChallenge } from '../core/level-challenges.ts';
 
 export function at(cell: string) {
-  return { x: cell.charCodeAt(0) - 65, y: Number(cell.slice(1)) - 1 };
+  // 宽地图沿用棋盘的 A…Z、AA…AZ 列号。
+  const match = /^([A-Z]+)([1-9]\d*)$/.exec(cell);
+  if (!match) throw new Error(`第五章坐标无效：${cell}`);
+  let column = 0;
+  for (const c of match[1]!) column = column * 26 + c.charCodeAt(0) - 64;
+  return { x: column - 1, y: Number(match[2]) - 1 };
 }
 
 export function place(type: string, cell: string, profile?: string): DeployUnit {

@@ -1,11 +1,11 @@
-/** 5-2b　守住中央城六轮。开局的坦克是现役车，禁造只限新车。两棚失守只影响困难。 */
+/** 5-2b　守住中央城十轮。开局的坦克是现役车，禁造只限新车。两棚失守只影响困难。 */
 import type { LevelDef } from '../core/level.ts';
-import { RELIEF_OBJECTIVE } from '../core/level-objective.ts';
+import { RELIEF_OBJECTIVE, RELIEF_ROUNDS } from '../core/level-objective.ts';
 import { arrival, at, built, guard, place } from './main-ch5-common.ts';
 
 export const mainCh5Relief: LevelDef = {
   id: 'level:main-ch5-watch',
-  version: 1,
+  version: 2,
   name: '换防',
   brief: RELIEF_OBJECTIVE,
   map: {
@@ -71,7 +71,7 @@ export const mainCh5Relief: LevelDef = {
     ],
   },
   onlyGoals: true,
-  goals: [{ kind: 'survive', seat: 'A', untilTurn: 13 }],
+  goals: [{ kind: 'survive', seat: 'A', untilTurn: RELIEF_ROUNDS * 2 + 1 }],
   challenges: [
     {
       id: 'depot', title: '两棚有货',
@@ -109,10 +109,26 @@ export const mainCh5Relief: LevelDef = {
       place('armoredcar', 'I21', 'siege-chaser'), place('armoredcar', 'K20', 'chaser'),
       guard('mg', 'H20', 3, { patrolTo: 'J17' }), place('mortar', 'J21', 'siege-chaser'),
     ]),
-    arrival('both', 5, '最后两轮，南北的汽笛同时响了。', [
-      place('tank', 'D1', 'siege-chaser'), place('rifleman', 'F3', 'chaser'),
-      place('armoredcar', 'K4', 'chaser'), place('tank', 'L23', 'siege-chaser'),
+    arrival('both', 5, '南北同时来袭。', [
+      place('tank', 'D1', 'chaser'), place('rifleman', 'F3', 'chaser'),
+      place('armoredcar', 'K4', 'chaser'), place('tank', 'L23', 'chaser'),
       place('mg', 'K21', 'chaser'), place('hussar', 'G19', 'chaser'),
+    ]),
+    {
+      id: 'flank-warning', when: { kind: 'turn', at: 11 },
+      do: [
+        { kind: 'log', text: '接防队先遣班已到。下一轮敌军将从东西两侧包抄。' },
+        { kind: 'spawn', owner: 'A', units: [place('rifleman', 'G12'), place('commando', 'H13')] },
+      ],
+    },
+    arrival('flank', 7, '两队轻兵绕过军械棚，直扑城门。', [
+      place('armoredcar', 'A11', 'siege-chaser'), place('rifleman', 'B10', 'chaser'),
+      place('armoredcar', 'N13', 'siege-chaser'), place('mortar', 'M14', 'chaser'),
+    ]),
+    arrival('last', 9, '接防队还有两轮到达，南北主力又压了上来。', [
+      place('tank', 'H4', 'chaser'), place('mg', 'F3', 'chaser'),
+      place('armoredcar', 'M3', 'chaser'), place('tank', 'J20', 'chaser'),
+      place('armoredcar', 'G19', 'chaser'), place('rifleman', 'I20', 'chaser'),
     ]),
     {
       id: 'breach', when: { kind: 'cityHp', seat: 'A', op: '<=', value: 0 },
