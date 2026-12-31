@@ -12,7 +12,7 @@
  *   · `DAWN_ASSIMILATE_ABILITY`（「破晓的同化」，信息深度 98）：凝胶团块击杀的**非建筑**单位
  *     → 原地生成 1 只凝胶团块。实现走 `DAWN_TIME_RULE.hooks.onUnitKilled`。
  *   · `DAWN_CALL_ABILITY`（「破晓的呼唤」，信息深度 99）：破晓之时阵营的回合开始时，
- *     在场上随机陆地生成 1 只凝胶团块。实现走 `DAWN_TIME_RULE.hooks.onTurnStart`。
+ *     在场上随机陆地生成 1 只凝胶团块（不会长在非收容物阵营的可攻击范围里）。实现走 `DAWN_TIME_RULE.hooks.onTurnStart`。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import {
@@ -55,7 +55,7 @@ export const DAWN_ASSIMILATE_ABILITY_DEF: AbilityDef = {
 export const DAWN_CALL_ABILITY_DEF: AbilityDef = {
   id: DAWN_CALL_ABILITY,
   name: '破晓的呼唤',
-  summary: '破晓之时阵营的回合开始时，在场上随机陆地生成一个凝胶团块。',
+  summary: '破晓之时阵营的回合开始时，在场上随机陆地生成一个凝胶团块（不会长在非收容物阵营的「可攻击范围」里，即视野并集 ∩ 射程并集）。',
   group: 'support',
   infoDepth: DAWN_CALL_DEPTH,
 };

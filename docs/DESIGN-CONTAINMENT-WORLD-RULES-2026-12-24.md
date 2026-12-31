@@ -229,6 +229,9 @@ for (const e of activeExpansions(s)) e.hooks.onTurnStart?.(...);   // ③ 各扩
 - **破晓的呼唤** `dawn-call`（深度 99，凝胶团块自带）：**破晓之时阵营（`@dawn-time`）的回合开始时**，
   在场上随机陆地（`terrainPassable` 且没人的格，任何棋盘；`api.hashPick` 确定性随机）生成 1 只凝胶团块。
   实现挂 `onTurnStart`：`isDawnSeat(player)` → 呼唤 / 其他阵营 → 原来的 50% 伤害结算。
+  **2026-12-31 用户定：不刷脸**——候选格还要排除**任何非收容物阵营**的「可攻击范围」
+  （= 那一方的视野并集 ∩ 射程并集，`rules.attackableCellsOf` 经 `common/attackable-cells-hook.ts` 注入；
+  射程按单位当前位置、不含走位）。全被排除时这次不长。
 - **生成单位时的信息深度裁决**（作者）：某一格**造 / 生成单位**时，若该格被**现实稳定光环**覆盖，
   就做信息深度裁决，深度低的无效化。
   实现：`rejectEffect` 闸门的 `kind` 增加 `'spawn'`；`api.spawn` / `api.spawnNear` 新增可选参数

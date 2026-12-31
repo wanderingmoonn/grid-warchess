@@ -128,6 +128,7 @@ import { injectMindGate, askMindGate, injectMindAppliedNotifier, notifyMindAppli
 import { injectMindAction } from './containment/common/mind-action-hook.ts';
 import { injectForcedWalkDeps } from './containment/common/forced-walk-hook.ts';
 import { injectVisibleTilesOn } from './containment/common/space-vision-hook.ts';
+import { injectAttackableCells } from './containment/common/attackable-cells-hook.ts';
 import { registerContainmentCanStrike, registerContainmentSeesTarget, registerContainmentStrikeCover } from './containment/common/strike-hook.ts';
 import { injectItemAbilityApi } from './item-ability-bridge.ts';
 import { refreshDynamicLayersAfterMove } from './containment/common/stratum-hook.ts';
@@ -3048,6 +3049,8 @@ injectMindAction((s, action, mind) => applyMindAction(s, action, mind));
 injectMindAppliedNotifier((c) => fireMindApplied(c.state, c.target, c.source, c.sourceAbility));
 /* 无限空间（视野外刷新）：收容包要「某阵营在某张图上的可见格」并集，同样不能 import rules */
 injectVisibleTilesOn((s, p, id) => visibleTilesOn(s, p as PlayerId, id));
+/* 破晓之时「破晓的呼唤」不刷在某方的可攻击格里：把「某方的可攻击格」转出去（收容包不能 import rules） */
+injectAttackableCells((s, p, id) => attackableCellsOf(s, p, id));
 
 /** 心智扭曲真的生效了：通知目标身上挂着 `onMindApplied` 的能力（心灵坚壁翻倍） */
 function fireMindApplied(
@@ -5337,6 +5340,76 @@ export function isAttackTarget(s: GameState, unit: Unit, target: Unit, by: Targe
     canStrike(s, unit, target) &&
     (by === 'id' ? unitSeesTarget(s, unit, target) : canAimAtUnit(s, unit.owner, target, by))
   );
+}
+
+/**
+ * 某一方在某张图上的**可攻击格**（2026-12-31 用户定，破晓之时「破晓的呼唤」用）：
+ *   **视野并集 ∩ 射程并集**——「这一方此刻打得着、也看得见的地方」。
+ *
+ *   · 视野并集 = 这一方在这张图上的可见格（`visibleTilesOn`，含单位/城视野、点亮、侦察、
+ *     额外视野——和「能不能看见这一格」同一把尺子）。
+ *   · 射程并集 = 这一方**每个单位从它现在站的格**、按它的射程够得着的格：
+ *     用和 `threatTiles` 同一套几何（多格单位量到整个矩形、按目标地形取
+ *     `effectiveRangeAgainst` 的射程、周期边界绕圈、不含自己身体那几格）。
+ *     **不算它这回合走得到的格**——用户说的是「射程并集」，不是「走位后的威胁圈」。
+ *     射程走 `effectiveRangeAgainst`（和 `canStrike` 同一把尺子：高差俯仰、地形、
+ *     扩展的 `modifyRangeAgainst` 都算；它的下限是 1，`range:0` 的建筑也有 1 格，
+ *     和 `effectiveRange` 的既有口径一致）。
+ *
+ * 只看这一方自己的兵（`s.units` 里 `owner === p` 且活着、同图）。
+ *
+ * 返回的格号是**这张图**的 `y*w+x`（和 `threatTiles` / `idxOn` 同口径）。
+ */
+export function attackableCellsOf(s: GameState, p: PlayerId, board: BoardId): Set<number> {
+  const cells = new Set<number>();
+  for (const u of s.units) {
+    if (u.hp <= 0 || u.owner !== p || boardIdOf(u) !== board) continue;
+    addStrikeRangeAt(s, u, cells);
+  }
+  /* 射程并集 ∩ 视野并集：看不见的格不算 */
+  const seen = visibleTilesOn(s, p, board);
+  for (const i of [...cells]) {
+    if (seen.has(i)) continue;
+    const { x, y } = xyOn(s, board, i);
+    if (!canSeeTile(s, p, x, y, board)) cells.delete(i);
+  }
+  return cells;
+}
+
+/**
+ * 把「这个单位此刻从它站的格能打到哪些格」并进 `out`——和 `threatTiles` 的
+ * `addAround(unit.x, unit.y)` 同一套几何（只算原地那一圈，不含走位；私有，不导出）。
+ */
+function addStrikeRangeAt(s: GameState, unit: Unit, out: Set<number>): void {
+  const board = boardIdOf(unit);
+  const g = boardOf(s, board);
+  const n = footprintOf(s, unit);
+  const ranges = new Map<Terrain, number>();
+  for (const t of g.tiles) {
+    const tr = surfaceTerrain(t);
+    if (!ranges.has(tr)) ranges.set(tr, effectiveRangeAgainst(s, unit, t));
+  }
+  const wrap = (g as { wrap?: boolean }).wrap === true;
+  const gapTo = (cx: number, cy: number, x: number, y: number) => {
+    const gx = Math.max(0, Math.max(cx - x, x - (cx + n - 1)));
+    const gy = Math.max(0, Math.max(cy - y, y - (cy + n - 1)));
+    if (wrap) return wrapDelta(gx, g.w) + wrapDelta(gy, g.h);
+    return gx + gy;
+  };
+  const range = Math.max(1, ...ranges.values());
+  const pad = range + n - 1;
+  for (let dy = -pad; dy <= pad; dy++) {
+    for (let dx = -pad; dx <= pad; dx++) {
+      const x = wrap ? wrapMod(unit.x + dx, g.w) : unit.x + dx;
+      const y = wrap ? wrapMod(unit.y + dy, g.h) : unit.y + dy;
+      if (!inBoundsOn(s, board, x, y)) continue;
+      const gap = gapTo(unit.x, unit.y, x, y);
+      if (gap === 0) continue; // 自己身体那几格不算
+      const tile = tileAtOn(s, board, x, y)!;
+      const r = ranges.get(surfaceTerrain(tile)) ?? 0;
+      if (gap <= r) out.add(idxOn(s, board, x, y));
+    }
+  }
 }
 
 export function attackableTargets(s: GameState, unit: Unit, by: Targeting = 'id'): Unit[] {
