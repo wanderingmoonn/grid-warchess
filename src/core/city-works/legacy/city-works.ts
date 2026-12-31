@@ -41,6 +41,11 @@ import {
   settleCrucibles,
   BRONZE_RECIPES,
   setCrucibleRecipe,
+  SMELT_SPEED_ABILITY,
+  SMELT_BONUS_ABILITY,
+  smeltSpeedOf,
+  smeltBonusOf,
+  smeltTurnOutput,
 } from '../production.ts';
 
 /**
@@ -420,6 +425,8 @@ export const CITY_WORKS: Expansion = {
   // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局。
   // 中间产物（金属矿石等）也要注册——C 步的扣料（坩埚炉）要用。
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
+  // 冶炼设备的两条能力（2026-12-31 20:55）：速度 n / 产能 m% 各一条
+  abilities: [SMELT_SPEED_ABILITY, SMELT_BONUS_ABILITY],
   units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF],
   hooks: {
     /*
@@ -512,9 +519,9 @@ export const CITY_WORKS: Expansion = {
       } else {
         out[res] = (out[res] ?? 0) + gold;
       }
-      // ── 青铜时代生产线（2026-12-31 C 步）：原版经济单位「还能产金」之外，
-      //    再按地形加出 木头 / 金属矿石（平原→木头、森林→木头翻倍、丘陵台地盆地→金属矿石）
-      addTerrainProduction(def, terrain, out);
+      // ── 青铜时代生产线（2026-12-31 C 步；20:55 改）：金币照旧折掉（上面已经折了），
+      //    再按 **gold 的比例** 加出 木头 / 金属矿石（不是固定值）
+      addTerrainProduction(def, terrain, gold, out);
       return out;
     },
 
@@ -651,17 +658,36 @@ export const CITY_WORKS: Expansion = {
     },
 
     /*
-     * ── 配方选择：坩埚炉的「动作」页按钮（2026-12-31 C 步）──
-     * 青铜时代只有一条「冶炼铜」，所以只列一个按钮；换配方没有代价。
+     * ── 配方选择：坩埚炉的「动作」页按钮（2026-12-31 C 步 + 20:55 改）──
+     * 青铜时代只有「冶炼铜」+「停止生产」；按钮上写出**设备的速度与产能**，
+     * 免得玩家来回翻设备信息。换配方没有代价。
      */
-    unitActions: ({ unit }) => {
+    unitActions: ({ state, unit }) => {
       if (unit.type !== CRUCIBLE_ID) return [];
-      return BRONZE_RECIPES.map((r) => ({
-        id: `cw-recipe:${r.id}`,
-        label: r.name,
-        group: '冶炼配方',
-        detail: `每回合扣 ${r.eat.n} ${resourceName(r.eat.resource)} → 产 ${r.make.n} ${resourceName(r.make.resource)}`,
-      }));
+      const def = state.unitTypes[unit.type];
+      const n = smeltSpeedOf(def);
+      const m = smeltBonusOf(def);
+      const cur = (unit.custom?.['cw:recipe'] as string | undefined) ?? 'copper';
+      return BRONZE_RECIPES.map((r) => {
+        const stopped = r.eat.length === 0 && r.make.length === 0;
+        let detail: string;
+        if (stopped) {
+          detail = '什么都不消耗、什么都不产出';
+        } else {
+          // 与 settleCrucibles 同一公式：每次投料 × n 次 × (1+m%)，向上取整
+          const eat = r.eat.map((e) => `${e.n * n} ${resourceName(e.resource)}`).join(' + ');
+          const make = r.make
+            .map((mm) => `${smeltTurnOutput(mm.n, n, m)} ${resourceName(mm.resource)}`)
+            .join(' + ');
+          detail = `每回合扣 ${eat} → 产 ${make}`;
+        }
+        return {
+          id: `cw-recipe:${r.id}`,
+          label: r.name,
+          group: `冶炼配方（速度 ${n} · 产能 +${m}%）`,
+          detail: cur === r.id ? `[当前] ${detail}` : detail,
+        };
+      });
     },
     onUnitAction: ({ unit, actionId }) => {
       if (unit.type !== CRUCIBLE_ID || !actionId.startsWith('cw-recipe:')) return null;
@@ -702,18 +728,23 @@ function writeCostRecipes(state: GameState): void {
 }
 
 /**
- * 青铜时代：经济单位按脚下地形**额外**产出 木头 / 金属矿石（2026-12-31 C 步）。
+ * 青铜时代：经济单位按脚下地形**按比例**产出 木头 / 金属矿石（2026-12-31 C 步；
+ * 20:55 用户改：**不按固定值，按比例**）。
  *
- *   · 平原 → 木头 2；森林 → 木头 4（翻倍）；
- *   · 丘陵 / 台地 / 盆地 → 金属矿石 2；
+ * 比例 = 该单位本来的**金币产出**（`gold`，被折掉那份）：
+ *   · 平原 → 木头 = gold × 0.5；森林 → 木头 = gold × 1（翻倍）；
+ *   · 丘陵 / 台地 / 盆地 → 金属矿石 = gold × 0.5；
  *   · 城市不产。
- * 量先按 2 / 4 占位（用户没给定数，以后调）。
+ * 有小数向上取整（至少 1）。
  */
-function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, out: ResourceCost): void {
-  if (def.category !== 'economy') return;
-  if (terrain === 'plain') out[WOOD.id] = (out[WOOD.id] ?? 0) + 2;
-  else if (terrain === 'forest') out[WOOD.id] = (out[WOOD.id] ?? 0) + 4;
+function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, gold: number, out: ResourceCost): void {
+  if (def.category !== 'economy' || gold <= 0) return;
+  const add = (id: string, v: number) => {
+    if (v > 0) out[id] = (out[id] ?? 0) + v;
+  };
+  if (terrain === 'plain') add(WOOD.id, Math.ceil(gold * 0.5));
+  else if (terrain === 'forest') add(WOOD.id, Math.ceil(gold * 1));
   else if (terrain === 'hill' || terrain === 'plateau' || terrain === 'valley') {
-    out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + 2;
+    add(METAL_ORE.id, Math.ceil(gold * 0.5));
   }
 }

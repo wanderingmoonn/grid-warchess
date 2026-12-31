@@ -14049,37 +14049,46 @@ test('经济建筑也按时代配方折算，不再免金币', () => {
   }
 });
 
-test('青铜时代生产线：坩埚炉每回合扣 10 金属矿石产 10 铜，矿不够就不产', () => {
+test('青铜时代生产线：坩埚炉按原始配方×速度投料，缺料就不产', () => {
   /*
-   * 2026-12-31 C 步（青铜先行版）：坩埚炉 = 时代 1 冶炼设施。
-   * 每回合扣 10 金属矿石 → 产 10 铜；原料不足 10 就**不产**（也不扣）。
+   * 2026-12-31 C 步（青铜先行版，20:55 改）：
+   * 冶炼铜的**原始配方** = 2 金属矿石 + 1 木头 → 2 铜；坩埚炉速度 5 → 每回合 5 次投料
+   *   → 扣 10 矿 + 5 木，产 10 铜。**缺任何一种原料就不产、也不扣**。
    */
   const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
   const p = s.players.A;
-  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 25, 'cw-copper': 0 };
-  const furnace = place2(s, 'A', 'crucible', 5, 5);
+  const crucible = s.unitTypes.crucible!;
+  const speed = Number(crucible.traits?.['city-works:smeltSpeed'] ?? 0);
+  assert.ok(speed > 0, '坩埚炉要有冶炼速度');
 
-  // 第一次结算：矿 25 ≥ 10 → 扣 10，产 10 铜
-  settleCrucibles(s, 'A');
-  assert.equal(p.res['cw-copper'], 10, '扣 10 矿应产 10 铜');
-  assert.equal(p.res['cw-metal-ore'], 15, '应扣掉 10 金属矿石');
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 30, 'cw-wood': 30, 'cw-copper': 0 };
+  place2(s, 'A', 'crucible', 5, 5);
 
-  // 第二次结算：矿 15 ≥ 10 → 再扣 10，再产 10
+  // 一次结算：5 次投料 → 扣 10 矿 + 5 木，产 10 铜
   settleCrucibles(s, 'A');
-  assert.equal(p.res['cw-copper'], 20);
-  assert.equal(p.res['cw-metal-ore'], 5);
+  assert.equal(p.res['cw-copper'], 10, '5 次投料应产 10 铜');
+  assert.equal(p.res['cw-metal-ore'], 20, '应扣掉 10 金属矿石');
+  assert.equal(p.res['cw-wood'], 25, '应扣掉 5 木头');
 
-  // 第三次：矿只剩 5 < 10 → 不产、也不扣
+  // 木头不够了（只剩 3 < 5）：不产、也不扣
+  p.res['cw-wood'] = 3;
   settleCrucibles(s, 'A');
-  assert.equal(p.res['cw-copper'], 20, '矿不够时不该产出');
-  assert.equal(p.res['cw-metal-ore'], 5, '矿不够时不该扣');
+  assert.equal(p.res['cw-copper'], 10, '木头不够时不该产出');
+  assert.equal(p.res['cw-metal-ore'], 20, '木头不够时不该扣矿');
+
+  // 停止生产：不耗不产
+  const furnace = s.units.find((u) => u.type === 'crucible')!;
+  furnace.custom = { ...(furnace.custom ?? {}), 'cw:recipe': 'stop' };
+  p.res['cw-wood'] = 30;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 10, '停止生产不该产出');
+  assert.equal(p.res['cw-metal-ore'], 20, '停止生产不该扣料');
 
   // 造价：10 金 + 10 金属矿石 + 10 木头（不走默认配比，检查没有死锁）
-  const cost = recruitResCost(s, 'A', s.unitTypes.crucible!);
+  const cost = recruitResCost(s, 'A', crucible);
   assert.equal(cost.gold, 10, '坩埚炉 10 金');
   assert.equal(cost['cw-metal-ore'], 10, '坩埚炉 10 金属矿石');
   assert.equal(cost['cw-wood'], 10, '坩埚炉 10 木头');
-  assert.equal(furnace.type, 'crucible');
 });
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
