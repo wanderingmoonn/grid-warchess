@@ -14141,8 +14141,16 @@ test('铁器时代生产线：土高炉多配方（含煤铜/木铁/煤铁），
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
+
+  // 伐木工是原版单位（2026-12-31 21:34 用户明确：**不动**）——它不进城郭的改产矿名单，
+  // 所以还走老口径：森林里把金币折成建材。
+  const wood = place2(s, 'A', 'lumberjack', 5, 5);
+  s.tiles[wood.y * s.w + wood.x]!.terrain = 'forest';
+  assert.ok((unitYield(s, wood).material ?? 0) > 0, '原版伐木工不动：森林里仍按老口径出建材');
+
+  // 城郭自己的三兄弟（采矿工/矿队/采矿公司）**全部改成产出矿石** → 量「金属矿石」，
+  // 从采石工起逐代往上走。
   const chain = [
-    ['lumberjack', 2, 'forest'],
     ['quarrier', 3, 'hill'],
     ['minecrew', 4, 'hill'],
     ['materials', 5, 'hill'],
@@ -14157,14 +14165,12 @@ test('建材产线：伐木工之后每一代都有人接，产出逐代往上�
 
     const u = place2(s, 'A', id, 5, 5);
     s.tiles[u.y * s.w + u.x]!.terrain = terrain;
-    const material = unitYield(s, u).material ?? 0;
-    assert.ok(material > prev, `${id} 的建材产出 ${material} 应该高于上一代 ${prev}`);
-    prev = material;
+    const ore = unitYield(s, u)['cw-metal-ore'] ?? 0;
+    assert.ok(ore > prev, `${id} 的矿石产出 ${ore} 应该高于上一代 ${prev}`);
+    prev = ore;
   }
-  // 时代 5 单支建材兵得顶得上半座建材基地，否则"换人"这件事没有意义。
-  // 门槛 2026-11-04 曾降到 19（那天把平原/丘陵/森林上的比例对调成"六成留金"，
-  // 建材产出掉三分之一）；**2026-11-06 回撤那次对调，门槛跟着回到 24**。
-  assert.ok(prev >= 24, `时代 5 的建材兵该有 24 材以上，实际 ${prev}`);
+  // 时代 5 单支采矿兵要够顶得上半座采矿场（采矿场 13 矿/回合），"换人"才值得。
+  assert.ok(prev >= 24, `时代 5 的采矿兵该有 24 矿以上，实际 ${prev}`);
 });
 
 test('城郭：经济单位折一部分金、留一部分金，按地形定产什么（粮 / 材 / 金）', () => {
@@ -14184,24 +14190,27 @@ test('城郭：经济单位折一部分金、留一部分金，按地形定产�
     return unitYield(s, u) as Record<string, number>;
   };
 
-  // 采石工：丘陵 26 / 森林 14 / 平原 6 / 城 6（原金币产出）
+  // 采石工 → 采矿工（2026-12-31 21:31 用户改）：三兄弟**全部改成产出矿石**——
+  // 丘陵 26 / 森林 14 / 平原 6 / 城 6 的金币表照旧当"该地形折多少矿"的基准，
+  // 金币留 40%，其余 60% 折成金属矿石。
   const hill = at('quarrier', 'hill');
   assert.ok((hill.gold ?? 0) > 0, '丘陵上也该留一部分金币');
-  assert.ok((hill.material ?? 0) > 0, '丘陵上的经济单位折出材料');
-  assert.ok((hill.gold ?? 0) + (hill.material ?? 0) > 0);
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上的采矿工折出金属矿石');
+  assert.ok((hill.gold ?? 0) + (hill['cw-metal-ore'] ?? 0) > 0);
 
   const forest = at('quarrier', 'forest');
   assert.ok((forest.gold ?? 0) > 0, '森林上也留金币');
-  assert.ok((forest.material ?? 0) > 0, '森林出材料');
+  assert.ok((forest['cw-metal-ore'] ?? 0) > 0, '森林出金属矿石');
 
   const plain = at('quarrier', 'plain');
   assert.ok((plain.gold ?? 0) > 0, '平原上也留金币');
-  assert.ok((plain.food ?? 0) > 0, '平原折出粮食');
+  assert.ok((plain['cw-metal-ore'] ?? 0) > 0, '平原也折出金属矿石');
 
-  // 城里：原样收金，不折
+  // 城里：原样收金，不折（城里做买卖）
   const city = at('quarrier', 'city');
   assert.ok((city.gold ?? 0) > 0, '城里收金');
   assert.equal(city.food ?? 0, 0, '城里不产粮');
+  assert.equal(city['cw-metal-ore'] ?? 0, 0, '城里不产矿');
 
   // 农民：平原折出粮；丘陵折出材
   assert.ok((at('farmer', 'plain').food ?? 0) > 0, '农民在平原折出粮');

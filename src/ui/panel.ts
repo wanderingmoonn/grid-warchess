@@ -1639,7 +1639,7 @@ function unitActionBlock(
         }),
         { key, open: opts.folds.has(key), limit: keep, noun: '项' },
       );
-      return `<div class="card-title" style="margin-top:14px">${escapeHtml(title)}</div>
+      return `<div class="card-title" style="margin-top:14px;white-space:pre-line">${escapeHtml(title)}</div>
     <div class="recruit-list">${body}</div>`;
     })
     .join('');

@@ -44,6 +44,7 @@ import {
   COAL_MINE_ID,
   settleCrucibles,
   setCrucibleRecipe,
+  type CrucibleRecipe,
   smeltRecipesForEra,
   crucibleRecipeOf,
   isSmelter,
@@ -241,6 +242,17 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
 const TAX_UNIT = 'tax_collector';
 
 /**
+ * 旧建材产线（2026-12-31 21:31 用户改）：采石工→**采矿工**、矿队不变、
+ * 建材公司→**采矿公司**，**全部改成产出矿石**（金属矿石）。
+ *
+ * 注意：**伐木工是原版单位，不动**（用户 21:34 明确）——它不进这张表，也就还走
+ * 原来的「incomeByTerrain 金 → 折 60% 成粮/材」口径。这张表只放城郭自己做的单位。
+ * 它们的 `incomeByTerrain` 表照旧当"该地形折多少矿"的基准：金币留 40%，
+ * 剩下 60% 折成金属矿石。
+ */
+const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials']);
+
+/**
  * 每名税官每回合从"全场粮+材"里抽多少金币。
  *
  * 0.1 = 抽一成。这个数怎么来的、为什么不能再高，见 `taxableOutputOf` 上面
@@ -335,7 +347,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
   },
   {
     id: 'quarrier',
-    name: '采石工',
+    name: '采矿工',
     short: '凿',
     era: 3,
     category: 'economy',
@@ -368,7 +380,7 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
   },
   {
     id: 'materials',
-    name: '建材公司',
+    name: '采矿公司',
     short: '材',
     era: 5,
     category: 'economy',
@@ -510,6 +522,19 @@ export const CITY_WORKS: Expansion = {
         const out = { ...yields };
         out.gold = Math.max(0, gold - converted);
         out[res] = (out[res] ?? 0) + converted;
+        return out;
+      }
+
+      // ── 旧建材产线改产矿（2026-12-31 21:31 用户：凿石工→采矿工、矿队不变、
+      //    建材公司→采矿公司，全部改成产出矿石）。
+      //   它们原先走「incomeByTerrain 金币 → 折 60% 成粮/材」的老口径；现在**直接产金属矿石**：
+      //   金币照旧留 40%（`gold * 0.4`），其余 60% 折成该地形原本的金币量 × 0.6 的金属矿石。
+      //   城里不产（那是"城里做买卖"）→ 先看地形，city 直接原样收金。
+      if (ORE_OUTPUT_UNITS.has(def.id)) {
+        if (terrain === 'city') return yields;
+        const converted = Math.max(1, Math.round(gold * 0.6));
+        const out: ResourceCost = { ...yields, gold: gold - converted };
+        out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + converted;
         return out;
       }
 
@@ -667,9 +692,13 @@ export const CITY_WORKS: Expansion = {
     },
 
     /*
-     * ── 配方选择：坩埚炉的「动作」页按钮（2026-12-31 C 步 + 20:55 改）──
-     * 青铜时代只有「冶炼铜」+「停止生产」；按钮上写出**设备的速度与产能**，
-     * 免得玩家来回翻设备信息。换配方没有代价。
+     * ── 配方选择：坩埚炉 / 土高炉的「动作」页按钮（2026-12-31 C 步；21:31 改）──
+     *
+     * 玩家看到的：
+     *   · 按钮的 detail 写**原始配方**（配方本身，不乘速度）；
+     *   · 分组标题「（速度 n · 产能 +m%）」那一行**换行**显示**当前这条配方
+     *     经过速度与产能算完的实际产出**（免得来回翻设备信息）。
+     * 换配方没有代价。
      */
     unitActions: ({ state, unit }) => {
       const def = state.unitTypes[unit.type];
@@ -677,24 +706,25 @@ export const CITY_WORKS: Expansion = {
       const n = smeltSpeedOf(def);
       const m = smeltBonusOf(def);
       const cur = crucibleRecipeOf(unit, def);
+      // 先算当前配方的实际产出（放分组标题那一行，换行显示）
+      const curNow = smeltNowText(cur, n, m);
       // 按这座炉的时代取能选的配方（青铜只有铜；铁器有铜/煤铜/木铁/煤铁 4 条）
       return smeltRecipesForEra(def!.era).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
+        // detail = 原始配方（不乘速度）：`每回合扣 2 金属矿石 + 1 木头 → 产 2 铜`
+        // （它其实是一次投料；写「每回合」会和上面的速度口径打架，改成「每次」）
         let detail: string;
         if (stopped) {
           detail = '什么都不消耗、什么都不产出';
         } else {
-          // 与 settleCrucibles 同一公式：每次投料 × n 次 × (1+m%)，向上取整
-          const eat = r.eat.map((e) => `${e.n * n} ${resourceName(e.resource)}`).join(' + ');
-          const make = r.make
-            .map((mm) => `${smeltTurnOutput(mm.n, n, m)} ${resourceName(mm.resource)}`)
-            .join(' + ');
-          detail = `每回合扣 ${eat} → 产 ${make}`;
+          const eat = r.eat.map((e) => `${e.n} ${resourceName(e.resource)}`).join(' + ');
+          const make = r.make.map((mm) => `${mm.n} ${resourceName(mm.resource)}`).join(' + ');
+          detail = `每次投料扣 ${eat} → 产 ${make}`;
         }
         return {
           id: `cw-recipe:${r.id}`,
           label: r.name,
-          group: `冶炼配方（速度 ${n} · 产能 +${m}%）`,
+          group: `冶炼配方（速度 ${n} · 产能 +${m}%）\n当前配方：${curNow}`,
           detail: cur.id === r.id ? `[当前] ${detail}` : detail,
         };
       });
@@ -758,4 +788,15 @@ function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, gold: number, 
   else if (terrain === 'hill' || terrain === 'plateau' || terrain === 'valley') {
     add(METAL_ORE.id, Math.ceil(gold * 0.5));
   }
+}
+
+/**
+ * 当前配方经过速度与产能算完的实际产出（给动作页分组标题那一行用）。
+ * 与 `settleCrucibles` 同一公式：每次投料 × n 次 × (1+m%)，向上取整。
+ */
+function smeltNowText(r: CrucibleRecipe, n: number, m: number): string {
+  if (r.eat.length === 0 && r.make.length === 0) return '停止生产（不消耗、不产出）';
+  const eat = r.eat.map((e) => `${e.n} ${resourceName(e.resource)}`).join(' + ');
+  const make = r.make.map((mm) => `${smeltTurnOutput(mm.n, n, m)} ${resourceName(mm.resource)}`).join(' + ');
+  return `每回合扣 ${eat} × ${n} 次 → 产 ${make}`;
 }
