@@ -1,0 +1,48 @@
+# 「城郭与物料」扩展包 —— 目录说明
+
+> 从单文件 `src/core/city-works.ts`（668 行）拆成文件夹（2026-12-31）。
+> 参照 `containment/`（收容）、`cultivation/`（修真）、`seasons/`、`space/` 的组织方式：
+> **`index.ts` 是装配车间（不含业务逻辑）；根部的 `../city-works.ts` 只是薄壳。**
+>
+> 搬家这一步只做**纯移动**：旧代码原样搬进 `legacy/`，行为一个字不改（AGENTS.md 二·五）。
+> 新东西（多资源表 / 配方 / 产线 / 联动）以后按 §七 的定案往这里加。
+
+## 1. 目录与职责
+
+| 路径 | 职责 | 备注 |
+|---|---|---|
+| `../city-works.ts` | **根入口薄壳**：re-export `CITY_WORKS` / `isEcoBuilding` / `cityWorksRecruitBonus` | 只有几行 export，**不加逻辑**。`expansions.ts` / `draft.ts` / `ai*.ts` / 测试只认它 |
+| `index.ts` | **装配车间**：把 `legacy/` 里的 `CITY_WORKS` 转手出去；以后的资源表 / 配方 / 产线 / 联动也在这里拼 | 加新东西 = 在 `index.ts` 里加一行 |
+| `legacy/city-works.ts` | 旧城郭的全部内容（9 个单位 + 5 个钩子），**原样搬来、行为不变** | 以后逐步改造成新模式 |
+| `resources.ts` | 新资源表：8 个时代各 2 个（主/次）+ 联动资源 | 尚未建（B 步） |
+| `era-table.ts` | 「时代 → 资源」表（配方按表算，§7.4 的 C 方案） | 尚未建（A 步） |
+| `recipe.ts` | 配方算法：权重折算、2/3 递减、<10 截断 | 尚未建（A 步） |
+| `production.ts` | 生产线：真扣料 | 尚未建（C 步） |
+| `linkage.ts` | 扩展联动（钛合金/玄铁/元素水晶） | 尚未建（E 步） |
+
+## 2. 依赖方向（红线）
+
+```
+index.ts（装配车间）
+   ↑
+legacy/（旧东西，原样）        以后的新模块（resources / era-table / recipe / production / linkage）
+   ↑
+核心（expansions.ts / draft.ts / ai*.ts / 测试）→ 只 import 根部薄壳
+```
+
+- 文件夹里的模块**不能反向 import `rules.ts`**（成环）；需要规则层的东西走钩子或注入口（照 `containment/common/*-hook.ts`）。
+- 新机制先写「能力」（AGENTS.md 五·四），说明文字由能力出，不写进 `info.ts` 的 `describeUnit`。
+
+## 3. 怎么加新资源 / 新产线
+
+1. 资源注册：照修真包的做法，在 `Expansion.resources` 里声明 `ResourceDef`（`id / name / short / color / summary`）。
+2. 配方：在 `era-table.ts` 写「时代 → 资源」表，运行时按表算（不往 416 个兵种的 `costRes` 里手写）。
+3. 产线：地形产原始矿（走 `yieldByTerrain`，§二·四 第 11 条），建筑做加工（扣上游、产下游）。
+4. 联动：资源在城郭包（§二·六 第 22 条），**没开联动包时资源不出现**（§7.5）。
+5. 产量尺子：**全部折成金币（1:1）后，回本速度 = 原版同代 × 2**（§二·六 第 20 条）。
+6. 美术不归我们（§二·六 第 22 条）：新单位只写数据。
+
+## 4. 改之前先读
+
+- 总计划与拍板记录：`docs/PLAN-CITY-WORKS-RESET-2026-12-31.md`（§二 拍板、§七 设计空白、§八 步骤）。
+- 进度只看 `docs/ROADMAP.md`（J 线）。
