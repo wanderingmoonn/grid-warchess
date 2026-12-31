@@ -19693,9 +19693,9 @@ test('海军：补进来的十四条船各就各位（年代、价位、分工�
     ['nv_fleet_sub', 5, 420, 78],
     ['nv_landing_ship', 5, 210, 5],
     ['nv_fleet_carrier', 5, 950, 22],
-    ['nv_ssk', 6, 520, 74],
-    ['nv_lcs', 6, 520, 56],
-    ['nv_usv', 6, 240, 26],
+    ['nv_ssk', 6, 520, 94],
+    ['nv_lcs', 6, 520, 74],
+    ['nv_usv', 6, 240, 36],
   ];
   for (const [id, era, cost, atk] of want) {
     const u = nvDef(id);
@@ -27908,19 +27908,18 @@ test('AI：有坞有电的时候，空壳素体会自己走过去装上一件', 
   assert.ok(mounted, 'AI 该把空壳素体开到坞旁边装上模块');
 });
 
-test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
+test('海军：五代航母保持 +15%，六代舰队整体上调', () => {
   // 第六代那条航母要「信息化」包才进兵种表（兵种级 requiresPack）
   const s = createMatch(
     { ...BASE, expansionIds: [...BASE.expansionIds, 'naval', 'pack-contemporary'] },
     7,
   );
-  // 改之前：190 / 130 / 260。同一比例 ×1.15，四舍五入到整数。
-  const cases: Array<[string, number]> = [
+  // 五代航母保持改前 190 / 130 的 ×1.15，四舍五入到整数。
+  const e5Carriers: Array<[string, number]> = [
     ['nv_fleet_carrier', 190],
     ['nv_light_carrier', 130],
-    ['nv_carrier', 260],
   ];
-  for (const [id, before] of cases) {
+  for (const [id, before] of e5Carriers) {
     const def = s.unitTypes[id];
     assert.ok(def, `${id} 应该在兵种表里`);
     // 用整数算比例：190*1.15 在浮点里是 218.4999…，直接 Math.round 会舍成 218
@@ -27928,9 +27927,10 @@ test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
     const ratio = def!.maxHp / before;
     assert.ok(Math.abs(ratio - 1.15) < 0.01, `${def!.name} 的比例跑偏了：${ratio.toFixed(4)}`);
   }
-  // 别的船一格都不能动（挑几条最容易被顺手改到的）
-  assert.equal(s.unitTypes['nv_aegis']?.maxHp, 150, '防空巡洋舰不该跟着变');
-  assert.equal(s.unitTypes['nv_battleship']?.maxHp, 180, '战列舰不该跟着变');
+  // 六代航母与防空巡洋舰随信息化整体数值上调；五代战列舰不动
+  assert.equal(s.unitTypes['nv_carrier']?.maxHp, 360, '六代航空母舰血量已上调至 360');
+  assert.equal(s.unitTypes['nv_aegis']?.maxHp, 195, '六代防空巡洋舰血量已上调至 195');
+  assert.equal(s.unitTypes['nv_battleship']?.maxHp, 180, '五代战列舰不该跟着变');
 });
 
 test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {

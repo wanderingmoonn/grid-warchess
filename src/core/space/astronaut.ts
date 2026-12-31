@@ -146,9 +146,9 @@ export const SPACE_TROOPER: UnitTypeDef = {
   category: 'combat',
   cost: 380,
   move: 4,
-  atk: 34,
-  armor: 6,
-  maxHp: 52,
+  atk: 56,
+  armor: 9,
+  maxHp: 80,
   range: 4,
   vision: 6,
   /*
@@ -287,8 +287,8 @@ export const SPACE_ENGINEER: UnitTypeDef = {
   cost: 300,
   move: 2,
   atk: 6,
-  armor: 4,
-  maxHp: 36,
+  armor: 7,
+  maxHp: 56,
   range: 2,
   vision: 4,
   /*
