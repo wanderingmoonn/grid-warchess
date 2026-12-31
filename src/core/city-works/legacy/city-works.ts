@@ -413,30 +413,17 @@ export const CITY_WORKS: Expansion = {
   units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS],
   hooks: {
     /*
-     * ── 造价（2026-12-31 A 步重置）──
+     * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
      *
      * 新规矩（计划 §二·二）：**只把金币折算成资源**，原配方表原样保留——
      *   总价 100% = 20% 金币 + 20% 当代次要资源 + 60% 主资源（从 n 代往前按 2/3 递减、<10 截断）。
-     * 两个钩子各管一半：
-     *   · `modifyCost`        → 金币那一份（20%，留 2 成）；
-     *   · `modifyResourceCost` → 把「被折掉的那 80%」变成资源**叠加**进原表（不覆盖别人的）。
-     * `recipeShares` / `recipeCost` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
+     * `modifyCost` 只压金币那一份（20%）；**资源那一份不在这里现算了**——
+     * 它在 `onMatchStart` 里写进每个兵种的 `costRes`（B 步：单位自带配料表）。
+     * `recipeShares` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
      */
     modifyCost: ({ cost }) => {
       // 金币那一份：原价 × 20%（和 `recipeShares` 的 gold 份额同一口径）。
       return Math.max(0, Math.round(Math.max(0, Math.round(cost)) * 0.2));
-    },
-    modifyResourceCost: ({ unitType, baseCost, cost }) => {
-      // **叠加不覆盖**：先原样保留当前的资源表（来自 costRes 或别的扩展），
-      // 再把本次折算出来的资源加进去。别人的配方一个字都不动（§二·三 第 8 条）。
-      const out: ResourceCost = { ...cost };
-      const folded = recipeShares(unitType.era, baseCost);
-      const add = (id: string, n: number) => {
-        if (n > 0) out[id] = (out[id] ?? 0) + n;
-      };
-      add(eraResourceOf(unitType.era).secondary.id, folded.secondary);
-      for (const p of folded.primaries) add(p.resourceId, p.amount);
-      return out;
     },
 
     // ── 产出：经济单位按地形定产什么，税官把粮材换回金币 ──
@@ -632,6 +619,36 @@ export const CITY_WORKS: Expansion = {
         player: 'A',
         text: '城郭与物料：主城扩为 3×3，兵吃粮、楼耗材，箭塔改为两回合施工且可驻军；建材产线排到现代',
       });
+
+      // 7) 配料表：把「时代 → 资源」折算出来的配方**写进每个兵种的 `costRes`**（B 步，2026-12-31）。
+      writeCostRecipes(state);
     },
+    // 中途 `TOGGLE_RULE` 开城郭（不补跑 onMatchStart）——补写配料表（幂等，已写的兵种跳过）
+    onRuleEnabled: ({ state }) => writeCostRecipes(state),
   },
 };
+
+/**
+ * 把「时代 → 资源」折算出来的配方写进每个兵种的 `costRes`（B 步：单位自带配料表）。
+ *
+ * 之前由 `modifyResourceCost` 每次现算；现在落到单位数据里（数据能直接列出来），
+ * 别的扩展的配方（如修真的灵石）仍在钩子里叠加、不受影响。
+ *
+ * **幂等**：某个兵种已经带 `cw-` 资源就跳过——`onMatchStart` 与 `onRuleEnabled`
+ * 开局时都会调，重跑不能重复叠加数量。
+ */
+function writeCostRecipes(state: GameState): void {
+  for (const def of Object.values(state.unitTypes)) {
+    if (Object.keys(def.costRes ?? {}).some((id) => id.startsWith('cw-'))) continue;
+    const folded = recipeShares(def.era, def.cost);
+    const extra: ResourceCost = { ...(def.costRes ?? {}) };
+    if (folded.secondary > 0) {
+      const secId = eraResourceOf(def.era).secondary.id;
+      extra[secId] = (extra[secId] ?? 0) + folded.secondary;
+    }
+    for (const p of folded.primaries) {
+      if (p.amount > 0) extra[p.resourceId] = (extra[p.resourceId] ?? 0) + p.amount;
+    }
+    if (Object.keys(extra).length > 0) def.costRes = extra;
+  }
+}

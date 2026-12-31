@@ -15,8 +15,7 @@
  */
 
 import { PLAYER_ORDER } from './types.ts';
-import { isNaval } from './naval.ts';
-import type { PlayerId, ResourceId, UnitTypeDef } from './types.ts';
+import type { PlayerId, ResourceId } from './types.ts';
 
 /** 主资源的 id。写死成常量，避免各处手打字符串。 */
 export const GOLD: ResourceId = 'gold';
@@ -162,21 +161,6 @@ export function missingLabel(p: PlayerResources, cost: ResourceCost): string {
   const miss = missingRes(p, cost);
   const parts = Object.entries(miss).map(([id, n]) => `${resourceName(id)}缺 ${n}`);
   return parts.length > 0 ? parts.join('，') : '';
-}
-
-/**
- * 这个兵种是"活的"吗。
- *
- * 三条线索按优先级：显式写了 bio 就用它；建筑、机械、水上单位一律算非生物；
- * 其余都算活的。做成推断而不是逼两百多个兵种条目标注一遍，
- * 是因为"会动的都是活人"这个默认对 95% 的兵都成立，剩下 5% 才需要写一行。
- */
-export function isBioUnit(def: UnitTypeDef): boolean {
-  if (typeof def.bio === 'boolean') return def.bio;
-  if (def.category === 'building') return false;
-  if (isNaval(def)) return false;
-  if (def.abilities?.includes('machine')) return false;
-  return true;
 }
 
 /** 初始资源：只给金币，其它资源从 0 开始 */

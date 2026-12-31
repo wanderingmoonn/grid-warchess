@@ -13915,6 +13915,8 @@ test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
   // 1 代兵吃 1 代的主资源（铜）和次资源（木头）
   assert.ok((cost['cw-copper'] ?? 0) > 0, '步兵要吃当时代的主资源（铜）');
   assert.ok((cost['cw-wood'] ?? 0) > 0, '步兵要吃当代的次资源（木头）');
+  // B 步：配料表落在单位自己的 costRes 里（单位自带，不是每次现算）
+  assert.ok((militia.costRes ?? {})['cw-copper']! > 0, '配料表要写在兵种的 costRes 里（单位自带）');
 
   // 建筑一样按时代折算，不按类别分
   const towerCost = recruitResCost(s, 'A', s.unitTypes.tower!);
