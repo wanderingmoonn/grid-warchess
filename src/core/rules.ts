@@ -10077,7 +10077,16 @@ export function buildSiteError(
       }
       const tile = tileAtOn(s, boardIdOf(builder), tx, ty);
       if (!tile) return '目标越界';
-      if (unitInLayerOn(s, boardIdOf(builder), tx, ty)) return '这里已经有单位或建筑了';
+      /*
+       * 占位（2026-12-31 用户定）：建造只排除**敌方**的兵和建筑——同一方（含友军）的单位
+       * 站着的地方照样能盖（和站位规则一致：自家/友军建筑能站人、单位和建筑能同格）。
+       * 以前这里 `unitInLayerOn` 一律拒「这里有单位或建筑」，于是自己城里站满兵就盖不了
+       * 工业园/碉堡，明明「单位+建筑同格」是规则允许的。
+       */
+      const here = unitInLayerOn(s, boardIdOf(builder), tx, ty);
+      if (here && here.owner !== builder.owner && !sameTeam(s, here.owner, builder.owner)) {
+        return '这里已经有敌方单位或建筑了';
+      }
 
       // 敌方的城里不许动土。
       //
@@ -10534,13 +10543,16 @@ export function recruitSpawnCells(
   const city = cityId ? cityById(s, cityId) : undefined;
   if (!city || !isActiveCity(city)) return [];
   if (isNaval(def)) {
-    // 水军要下到城边那一格空水面上去。浅滩也算水面（船浮得起来），
-    // 桥面不算：桥是别人架的东西，新船不该直接刷在桥面上。
+    // 水军要下到城边那一格水面上——判据只有一个：**这一格船站不站得住**（`canStandAt`：
+    // 地形能走、同层没别的单位）。2026-12-31 用户定：以前这里还额外写死「桥面不算」
+    // （`!bridgeAt(nb)`），可船本来就能开到桥下面（`terrainWalkableOn` 对水军看河床，
+    // 桥面格对船是通的）——船能开到、却不能从那儿造出来，两边两套尺子。
+    // 现在统一成「船能不能站在那儿」：桥面格船站得住 → 也能从那儿下水。
     return cityTiles(city)
       .flatMap((t) => DIRS.map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy })))
       .filter((p) => {
         const nb = tileAtOn(s, boardIdOf(city), p.x, p.y);
-        return !!nb && !bridgeAt(nb) && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
+        return !!nb && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
       });
   }
   return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId, {}, boardIdOf(city)));
