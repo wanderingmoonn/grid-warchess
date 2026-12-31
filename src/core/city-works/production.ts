@@ -25,7 +25,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, OIL, PLASTIC, RARE_EARTH_ORE, RUBBER, STEEL, WOOD } from './resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, OIL, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -41,6 +41,10 @@ export const ARC_FURNACE_ID = 'arc-furnace';
 export const CHEMICAL_PLANT_ID = 'chemical-plant';
 /** 石油钻井（时代 5，下放一个时代：era 4；产石油） */
 export const OIL_DRILL_ID = 'oil-drill';
+/** 时代 6 冶炼设施：半导体炉（下放 era 5，要开信息化包） */
+export const SEMICONDUCTOR_FURNACE_ID = 'semiconductor-furnace';
+/** 时代 6 化工设施：电子化工厂（下放 era 5，要开信息化包） */
+export const ELECTRONIC_PLANT_ID = 'electronic-plant';
 /** 采矿场（旧采石场改） */
 export const MINING_SITE_ID = 'quarry';
 
@@ -298,6 +302,63 @@ export const CHEMICAL_PLANT_DEF: UnitTypeDef = {
   },
 };
 
+/**
+ * 半导体炉（时代 6 冶炼设施，用户 2027-01-01 定：名字属性我自己定，比上一代强就行）。
+ * 下放一个时代：era 5（机械化就能造）——但**必须开信息化包**（requiresPack）才出现。
+ * 速度 19、产能 55%（电弧炉是 16 / 50%）。
+ */
+export const SEMICONDUCTOR_FURNACE_SPEED = 19;
+export const SEMICONDUCTOR_FURNACE_BONUS = 55;
+
+export const SEMICONDUCTOR_FURNACE_DEF: UnitTypeDef = {
+  id: SEMICONDUCTOR_FURNACE_ID,
+  name: '半导体炉',
+  short: '炉',
+  era: 5,
+  category: 'building',
+  cost: 100,
+  move: 0,
+  atk: 0,
+  armor: 9,
+  maxHp: 76,
+  range: 0,
+  vision: 3,
+  requiresPack: 'pack-contemporary',
+  abilities: [smeltSpeedAbilityId(SEMICONDUCTOR_FURNACE_SPEED), smeltBonusAbilityId(SEMICONDUCTOR_FURNACE_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: SEMICONDUCTOR_FURNACE_SPEED,
+    [SMELT_BONUS_TRAIT]: SEMICONDUCTOR_FURNACE_BONUS,
+  },
+};
+
+/**
+ * 电子化工厂（时代 6 化工设施）：继承化工厂配方 + 时代 6 的新化工（矿石分选/稀土精炼/生物塑料）。
+ * 下放 era 5、requiresPack 信息化；速度 15、产能 48%（化工厂 12 / 40%）。
+ */
+export const ELECTRONIC_PLANT_SPEED = 15;
+export const ELECTRONIC_PLANT_BONUS = 48;
+
+export const ELECTRONIC_PLANT_DEF: UnitTypeDef = {
+  id: ELECTRONIC_PLANT_ID,
+  name: '电子化工厂',
+  short: '厂',
+  era: 5,
+  category: 'building',
+  cost: 95,
+  move: 0,
+  atk: 0,
+  armor: 8,
+  maxHp: 62,
+  range: 0,
+  vision: 3,
+  requiresPack: 'pack-contemporary',
+  abilities: [smeltSpeedAbilityId(ELECTRONIC_PLANT_SPEED), smeltBonusAbilityId(ELECTRONIC_PLANT_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: ELECTRONIC_PLANT_SPEED,
+    [SMELT_BONUS_TRAIT]: ELECTRONIC_PLANT_BONUS,
+  },
+};
+
 /** 石油钻井（时代 5，下放一个时代：era 4）：专职产石油。 */
 export const OIL_DRILL_DEF: UnitTypeDef = {
   id: OIL_DRILL_ID,
@@ -350,6 +411,10 @@ export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltBonusAbility(ARC_FURNACE_BONUS),
   smeltSpeedAbility(CHEMICAL_PLANT_SPEED),
   smeltBonusAbility(CHEMICAL_PLANT_BONUS),
+  smeltSpeedAbility(SEMICONDUCTOR_FURNACE_SPEED),
+  smeltBonusAbility(SEMICONDUCTOR_FURNACE_BONUS),
+  smeltSpeedAbility(ELECTRONIC_PLANT_SPEED),
+  smeltBonusAbility(ELECTRONIC_PLANT_BONUS),
 ];
 
 /** 一次投料要的原料（可多种）与产出 */
@@ -633,7 +698,80 @@ export const CHEMICAL_PLANT_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_STOP,
 ];
 
-/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 / 5=机械化 …） */
+/* ── 时代 6（信息化）配方（2027-01-01 用户定） ── */
+
+/** 炼硅：1 石英砂 + 1 碳 → 1 硅 */
+export const RECIPE_SILICON: CrucibleRecipe = {
+  id: 'silicon',
+  name: '炼硅',
+  eat: [
+    { resource: QUARTZ_SAND.id, n: 1 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: SILICON.id, n: 1 }],
+};
+
+/** 矿石分选：5 石油 + 20 矿石 → 10 石英砂 + 1 粗稀土 */
+export const RECIPE_ORE_SORTING: CrucibleRecipe = {
+  id: 'ore-sorting',
+  name: '矿石分选',
+  eat: [
+    { resource: OIL.id, n: 5 },
+    { resource: METAL_ORE.id, n: 20 },
+  ],
+  make: [
+    { resource: QUARTZ_SAND.id, n: 10 },
+    { resource: RARE_EARTH_ORE.id, n: 1 },
+  ],
+};
+
+/** 稀土精炼：5 石油 + 10 粗稀土 → 5 稀土 */
+export const RECIPE_RARE_EARTH: CrucibleRecipe = {
+  id: 'rare-earth',
+  name: '稀土精炼',
+  eat: [
+    { resource: OIL.id, n: 5 },
+    { resource: RARE_EARTH_ORE.id, n: 10 },
+  ],
+  make: [{ resource: RARE_EARTH.id, n: 5 }],
+};
+
+/** 生物塑料：5 石油 + 10 木头 → 6 塑料 */
+export const RECIPE_BIO_PLASTIC: CrucibleRecipe = {
+  id: 'bio-plastic',
+  name: '生物塑料',
+  eat: [
+    { resource: OIL.id, n: 5 },
+    { resource: WOOD.id, n: 10 },
+  ],
+  make: [{ resource: PLASTIC.id, n: 6 }],
+};
+
+/**
+ * 半导体炉（时代 6 冶炼设施）的配方：炼硅 + 继承电弧炉那 4 条（冶炼钢 / 电弧铜 / 电弧铁 / 电弧铅）
+ * + 停止生产。**燃料只能用碳**（电弧炉起就是这个规矩）。
+ */
+export const SEMICONDUCTOR_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_STEEL,
+  RECIPE_ARC_COPPER,
+  RECIPE_ARC_IRON,
+  RECIPE_ARC_LEAD,
+  RECIPE_SILICON,
+  RECIPE_STOP,
+];
+
+/**
+ * 电子化工厂（时代 6 化工设施）的配方：**继承化工厂配方** + 矿石分选 / 稀土精炼 / 生物塑料。
+ */
+export const ELECTRONIC_PLANT_RECIPES: readonly CrucibleRecipe[] = [
+  ...CHEMICAL_PLANT_RECIPES.slice(0, -1),
+  RECIPE_ORE_SORTING,
+  RECIPE_RARE_EARTH,
+  RECIPE_BIO_PLASTIC,
+  RECIPE_STOP,
+];
+
+/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 / 5=机械化 / 6=信息化 …） */
 export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
   1: BRONZE_RECIPES,
   2: IRON_RECIPES,
@@ -641,6 +779,7 @@ export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> 
   4: STEAM_RECIPES,
   // 时代 5 的炉子是电弧炉（4 条电弧配方）
   5: ARC_FURNACE_RECIPES,
+  6: SEMICONDUCTOR_FURNACE_RECIPES,
 };
 
 /** 按时代取这座炉能选的配方 */
@@ -657,6 +796,8 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
  */
 export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
   if (!def) return BRONZE_RECIPES;
+  if (def.id === SEMICONDUCTOR_FURNACE_ID) return SEMICONDUCTOR_FURNACE_RECIPES;
+  if (def.id === ELECTRONIC_PLANT_ID) return ELECTRONIC_PLANT_RECIPES;
   if (def.id === ARC_FURNACE_ID) return ARC_FURNACE_RECIPES;
   if (def.id === CHEMICAL_PLANT_ID) return CHEMICAL_PLANT_RECIPES;
   if (def.id === CHEMISTRY_WORKSHOP_ID) return CHEMISTRY_RECIPES;

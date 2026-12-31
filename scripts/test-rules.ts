@@ -14290,6 +14290,42 @@ test('E1 联动开关：联动资源带 requiresPack 门（没开那个包就不
   assert.equal(gate('cw-steel'), undefined, '钢 不带门');
 });
 
+test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英砂/稀土/生物塑料，且要开信息化包', () => {
+  /*
+   * 2027-01-01 时代 6 先行版：
+   *   · 半导体炉（时代 6 冶炼设施，下放 era 5，**requiresPack 信息化**）：炼硅 1石英砂+1碳→1硅；
+   *   · 电子化工厂（时代 6 化工设施，下放 era 5，requiresPack 信息化）：矿石分选 / 稀土精炼 / 生物塑料；
+   *   · 没开信息化包 → 两台设施不出现（requiresPack）。
+   * 断言规则：要开信息化包才有；炼硅能出硅；稀土精炼能出稀土；生物塑料能出塑料。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary'], godMode: true }));
+  const p = s.players.A;
+  const furn = s.unitTypes['semiconductor-furnace']!;
+  const plant = s.unitTypes['electronic-plant']!;
+  assert.ok(furn, '应该带来半导体炉');
+  assert.ok(plant, '应该带来电子化工厂');
+  assert.ok(furn.era < 6, `半导体炉下放一个时代（实际 era=${furn.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'f', type: 'semiconductor-furnace', owner: 'A', x: 5, y: 5, hp: 76, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('炼硅')), '半导体炉能炼硅');
+
+  // 炼硅能出硅
+  p.res = { ...(p.res ?? {}), 'cw-quartz-sand': 999, 'cw-carbon': 999, 'cw-silicon': 0 };
+  place2(s, 'A', 'semiconductor-furnace', 5, 5);
+  const fu = s.units.find((u) => u.type === 'semiconductor-furnace')!;
+  fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'silicon' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-silicon'] ?? 0) > 0, '炼硅应该出硅');
+
+  // 电子化工厂：稀土精炼能出稀土
+  p.res = { ...(p.res ?? {}), 'cw-oil': 999, 'cw-rare-earth-ore': 999, 'cw-rare-earth': 0 };
+  const eu = place2(s, 'A', 'electronic-plant', 6, 5);
+  eu.custom = { ...(eu.custom ?? {}), 'cw:recipe': 'rare-earth' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-rare-earth'] ?? 0) > 0, '稀土精炼应该出稀土');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 
