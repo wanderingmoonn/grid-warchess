@@ -23,8 +23,9 @@ const esc = (t: string): string =>
 
 const EXP_CATS: ReadonlyArray<{ title: string; ids: ReadonlySet<string> }> = [
   { title: '时代与兵种包', ids: new Set(['pack-contemporary', 'armor-era7', 'armor-era8', 'era-arms', 'naval', 'air', 'space-age']) },
-  { title: '地形与环境', ids: new Set(['seasons', 'city-works', 'night-raid', 'blackout']) },
-  { title: '战术与规则机制', ids: new Set(['tactics']) },
+  { title: '地形与环境', ids: new Set(['seasons', 'night-raid', 'blackout']) },
+  // 2026-12-31：分类标题「战术与规则机制」→「复杂规则」，城郭与物料放这里（包名不动）
+  { title: '复杂规则', ids: new Set(['city-works', 'tactics']) },
 ];
 
 export interface ToggleRuleResult {

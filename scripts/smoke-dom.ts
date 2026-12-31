@@ -3183,12 +3183,12 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     return [...card!.querySelectorAll<HTMLElement>('.expansion-req')];
   };
 
-  // 正式服隐藏「城郭与物料」，且修真卡上不挂悬空的冲突红标
-  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '正式服应隐藏城郭与物料');
+  // 2026-12-31：城郭与物料正式服可见（从 BETA_ONLY 挪出），归「复杂规则」分类
+  assert.ok(doc.querySelector('[data-exp="city-works"]'), '正式服应能看到城郭与物料');
   assert.equal(
     chipsOf('cultivation').some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
     false,
-    '城郭隐藏时修真不该展示悬空冲突标签',
+    '城郭与修真不再互斥，不该有冲突红标',
   );
 
   const fan = chipsOf('fantasy');
@@ -3751,7 +3751,7 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
 
 check('开局：聚变与黑暗动乱自动补全前置，取消前置时级联关闭', () => {
   click('[data-act="configure-packs"]');
-  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
+  assert.ok(doc.querySelector('[data-exp="city-works"]'), '2026-12-31 起城郭与物料正式服可见');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;

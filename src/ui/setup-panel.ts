@@ -1417,12 +1417,13 @@ export function openSetupPanel(
         {
           title: '地形与环境',
           // 2026-11-24：地形高差并进本体，不再出现在可勾列表里
-          ids: new Set(['seasons', 'city-works', 'night-raid', 'blackout']),
+          ids: new Set(['seasons', 'night-raid', 'blackout']),
         },
         {
-          title: '战术与规则机制',
-          /* 2026-12-20 R2 / B 步：12 个小包合成一个 tactics 包（子条目在它下面） */
-          ids: new Set(['tactics']),
+          /* 2026-12-31 用户定：这个分类标题从「战术与规则机制」改成「复杂规则」，
+           * 城郭与物料（city-works）放这里；「战术与规则机制」那个**包名**不动。 */
+          title: '复杂规则',
+          ids: new Set(['city-works', 'tactics']),
         },
       ];
       /**
