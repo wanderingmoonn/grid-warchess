@@ -20,7 +20,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, RUBBER, STEEL, WOOD } from './resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, OIL, PLASTIC, RARE_EARTH_ORE, RUBBER, STEEL, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -30,6 +30,12 @@ export const BLAST_FURNACE_ID = 'blast-furnace';
 export const CUPOLA_ID = 'cupola';
 /** 煤矿场（时代 2：专职产煤，借旧砖窑/煤矿一类的建筑底子） */
 export const COAL_MINE_ID = 'coal-mine';
+/** 电弧炉（时代 5 的冶炼设施，下放一个时代：era 4） */
+export const ARC_FURNACE_ID = 'arc-furnace';
+/** 化工厂（时代 5 的化工设施，继承化工作坊配方 + 更多） */
+export const CHEMICAL_PLANT_ID = 'chemical-plant';
+/** 石油钻井（时代 5，下放一个时代：era 4；产石油） */
+export const OIL_DRILL_ID = 'oil-drill';
 /** 采矿场（旧采石场改） */
 export const MINING_SITE_ID = 'quarry';
 
@@ -232,6 +238,79 @@ export const CHEMISTRY_WORKSHOP_DEF: UnitTypeDef = {
   },
 };
 
+/**
+ * 电弧炉（时代 5 冶炼设施，用户 23:37 定）：**燃料只能用碳**。
+ * 配方 4 条：冶炼钢 + 电弧铜 / 电弧铁 / 电弧铅；速度 16、产能 50%。
+ * 按规矩下放一个时代：era 写 4（蒸汽时代就能造）。
+ */
+export const ARC_FURNACE_SPEED = 16;
+export const ARC_FURNACE_BONUS = 50;
+
+export const ARC_FURNACE_DEF: UnitTypeDef = {
+  id: ARC_FURNACE_ID,
+  name: '电弧炉',
+  short: '炉',
+  era: 4,
+  category: 'building',
+  cost: 90,
+  move: 0,
+  atk: 0,
+  armor: 8,
+  maxHp: 70,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(ARC_FURNACE_SPEED), smeltBonusAbilityId(ARC_FURNACE_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: ARC_FURNACE_SPEED,
+    [SMELT_BONUS_TRAIT]: ARC_FURNACE_BONUS,
+  },
+};
+
+/**
+ * 化工厂（时代 5 化工设施，用户 23:10 定）：**继承化工作坊配方 + 更多配方**
+ * （石油橡胶 / 塑料）。也下放一个时代：era 4。速度 12、产能 40%。
+ */
+export const CHEMICAL_PLANT_SPEED = 12;
+export const CHEMICAL_PLANT_BONUS = 40;
+
+export const CHEMICAL_PLANT_DEF: UnitTypeDef = {
+  id: CHEMICAL_PLANT_ID,
+  name: '化工厂',
+  short: '厂',
+  era: 4,
+  category: 'building',
+  cost: 85,
+  move: 0,
+  atk: 0,
+  armor: 7,
+  maxHp: 58,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(CHEMICAL_PLANT_SPEED), smeltBonusAbilityId(CHEMICAL_PLANT_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: CHEMICAL_PLANT_SPEED,
+    [SMELT_BONUS_TRAIT]: CHEMICAL_PLANT_BONUS,
+  },
+};
+
+/** 石油钻井（时代 5，下放一个时代：era 4）：专职产石油。 */
+export const OIL_DRILL_DEF: UnitTypeDef = {
+  id: OIL_DRILL_ID,
+  name: '石油钻井',
+  short: '油',
+  era: 4,
+  category: 'building',
+  cost: 130,
+  costRes: { [METAL_ORE.id]: 40, [COPPER.id]: 10 },
+  move: 0,
+  atk: 0,
+  armor: 5,
+  maxHp: 48,
+  range: 0,
+  vision: 3,
+  yield: { [OIL.id]: 6 },
+};
+
 /** 煤矿场：时代 2 的专职产煤建筑（不产金，每回合固定出煤）。 */
 export const COAL_MINE_DEF: UnitTypeDef = {
   id: COAL_MINE_ID,
@@ -250,7 +329,7 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
-/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 */
+/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
@@ -262,6 +341,10 @@ export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltBonusAbility(HIGH_FURNACE_BONUS),
   smeltSpeedAbility(CHEMISTRY_SPEED),
   smeltBonusAbility(CHEMISTRY_BONUS),
+  smeltSpeedAbility(ARC_FURNACE_SPEED),
+  smeltBonusAbility(ARC_FURNACE_BONUS),
+  smeltSpeedAbility(CHEMICAL_PLANT_SPEED),
+  smeltBonusAbility(CHEMICAL_PLANT_BONUS),
 ];
 
 /** 这个单位是不是坩埚炉 */
@@ -435,12 +518,125 @@ export const RECIPE_RUBBER: CrucibleRecipe = {
 /** 化工作坊能选的配方：橡胶制造 + 停止生产 */
 export const CHEMISTRY_RECIPES: readonly CrucibleRecipe[] = [RECIPE_RUBBER, RECIPE_STOP];
 
-/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 …） */
+/* ── 时代 5（机械化）配方（用户 23:10 / 23:37 定） ── */
+
+/** 电弧铜：5 金属矿石 + 1 碳 → 8 铜 */
+export const RECIPE_ARC_COPPER: CrucibleRecipe = {
+  id: 'arc-copper',
+  name: '电弧铜',
+  eat: [
+    { resource: METAL_ORE.id, n: 5 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: COPPER.id, n: 8 }],
+};
+
+/** 电弧铁：4 金属矿石 + 1 碳 → 5 铁 */
+export const RECIPE_ARC_IRON: CrucibleRecipe = {
+  id: 'arc-iron',
+  name: '电弧铁',
+  eat: [
+    { resource: METAL_ORE.id, n: 4 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: IRON.id, n: 5 }],
+};
+
+/** 电弧铅：5 金属矿石 + 1 碳 → 8 铅 */
+export const RECIPE_ARC_LEAD: CrucibleRecipe = {
+  id: 'arc-lead',
+  name: '电弧铅',
+  eat: [
+    { resource: METAL_ORE.id, n: 5 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: LEAD.id, n: 8 }],
+};
+
+/** 铝土离心（时代 5 化工作坊配方）：10 金属矿石 → 5 铝土矿 */
+export const RECIPE_BAUXITE: CrucibleRecipe = {
+  id: 'bauxite',
+  name: '铝土离心',
+  eat: [{ resource: METAL_ORE.id, n: 10 }],
+  make: [{ resource: BAUXITE.id, n: 5 }],
+};
+
+/** 电解铝（时代 5 配方）：10 铝土矿 → 9 铝 + 1 粗稀土 */
+export const RECIPE_ALUMINUM: CrucibleRecipe = {
+  id: 'aluminum',
+  name: '电解铝',
+  eat: [{ resource: BAUXITE.id, n: 10 }],
+  make: [
+    { resource: ALUMINUM.id, n: 9 },
+    { resource: RARE_EARTH_ORE.id, n: 1 },
+  ],
+};
+
+/** 铝合金（时代 5 配方）：7 钢 + 2 铝 + 1 碳 → 10 铝合金 */
+export const RECIPE_ALUMINUM_ALLOY: CrucibleRecipe = {
+  id: 'aluminum-alloy',
+  name: '铝合金',
+  eat: [
+    { resource: STEEL.id, n: 7 },
+    { resource: ALUMINUM.id, n: 2 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: ALUMINUM_ALLOY.id, n: 10 }],
+};
+
+/** 石油橡胶（时代 5 化工厂配方）：5 石油 → 10 橡胶 */
+export const RECIPE_OIL_RUBBER: CrucibleRecipe = {
+  id: 'oil-rubber',
+  name: '石油橡胶',
+  eat: [{ resource: OIL.id, n: 5 }],
+  make: [{ resource: RUBBER.id, n: 10 }],
+};
+
+/** 塑料（时代 5 化工厂配方）：5 石油 + 5 碳 → 5 塑料 */
+export const RECIPE_PLASTIC: CrucibleRecipe = {
+  id: 'plastic',
+  name: '塑料',
+  eat: [
+    { resource: OIL.id, n: 5 },
+    { resource: CARBON.id, n: 5 },
+  ],
+  make: [{ resource: PLASTIC.id, n: 5 }],
+};
+
+/**
+ * 电弧炉的配方（用户 23:37 定）：**冶炼钢 + 电弧铜 / 电弧铁 / 电弧铅 = 4 条**。
+ * 电弧炉燃料**只能用碳**（电弧配方都吃碳；冶炼钢也是铁 + 碳）。
+ */
+export const ARC_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_STEEL,
+  RECIPE_ARC_COPPER,
+  RECIPE_ARC_IRON,
+  RECIPE_ARC_LEAD,
+  RECIPE_STOP,
+];
+
+/**
+ * 化工厂的配方（用户 23:10 定）：**继承化工作坊配方 + 更多**
+ * （化工作坊：橡胶制造 / 铝土离心；化工厂再加：石油橡胶 / 塑料 + 停止生产）。
+ */
+export const CHEMICAL_PLANT_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_RUBBER,
+  RECIPE_BAUXITE,
+  RECIPE_OIL_RUBBER,
+  RECIPE_PLASTIC,
+  RECIPE_ALUMINUM,
+  RECIPE_ALUMINUM_ALLOY,
+  RECIPE_STOP,
+];
+
+/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 / 5=机械化 …） */
 export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
   1: BRONZE_RECIPES,
   2: IRON_RECIPES,
   3: GUNPOWDER_RECIPES,
   4: STEAM_RECIPES,
+  // 时代 5 的炉子是电弧炉（4 条电弧配方）
+  5: ARC_FURNACE_RECIPES,
 };
 
 /** 按时代取这座炉能选的配方 */
@@ -451,13 +647,16 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
 /**
  * 按**炉子类型**取能选的配方。
  *
- * 化铁炉是「时代 3 的炉子下放一个时代造」（era=2）——所以不能按 `def.era` 找配方表
- * （era=2 会拿到铁器那档）。这里按 id 认：坩埚炉=青铜、土高炉=铁器、化铁炉=火器。
+ * 化铁炉 / 高炉 / 电弧炉都是「下放一个时代造」的（era 比配方那一档早 1）——不能按
+ * `def.era` 找配方表。这里按 id 认：坩埚炉=青铜、土高炉=铁器、化铁炉=火器、
+ * 高炉=蒸汽、电弧炉=机械化、化工作坊=化工、化工厂=化工+。
  */
 export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
   if (!def) return BRONZE_RECIPES;
-  if (def.id === HIGH_FURNACE_ID) return STEAM_RECIPES;
+  if (def.id === ARC_FURNACE_ID) return ARC_FURNACE_RECIPES;
+  if (def.id === CHEMICAL_PLANT_ID) return CHEMICAL_PLANT_RECIPES;
   if (def.id === CHEMISTRY_WORKSHOP_ID) return CHEMISTRY_RECIPES;
+  if (def.id === HIGH_FURNACE_ID) return STEAM_RECIPES;
   if (def.id === CUPOLA_ID) return GUNPOWDER_RECIPES;
   if (def.id === BLAST_FURNACE_ID) return IRON_RECIPES;
   return BRONZE_RECIPES;

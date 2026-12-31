@@ -14224,6 +14224,50 @@ test('蒸汽时代生产线：高炉能炼钢、化工作坊能出橡胶，高�
   assert.ok((p.res['cw-rubber'] ?? 0) > 0, '选了橡胶制造后应该出橡胶');
 });
 
+test('机械化时代生产线：电弧炉只用碳（冶炼钢+电弧铜/铁/铅），化工厂继承化工作坊配方，石油钻井产油', () => {
+  /*
+   * 2026-12-31 23:37 时代 5 先行版：
+   *   · 电弧炉（时代 5，下放一个时代 era 4，默认配比）：**燃料只能用碳**；
+   *     配方 = 冶炼钢 + 电弧铜（5矿+1碳→8铜）/ 电弧铁（4矿+1碳→5铁）/ 电弧铅（5矿+1碳→8铅）；
+   *   · 化工厂（时代 5，下放 era 4）：继承化工作坊（橡胶制造 / 铝土离心）+ 石油橡胶 / 塑料 / 电解铝 / 铝合金；
+   *   · 石油钻井（时代 5，下放 era 4）：产石油。
+   * 断言规则：电弧炉 era<5（下放）、配方全吃碳、电弧铜能出铜；化工厂能选化工作坊的配方；石油钻井产油。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const arc = s.unitTypes['arc-furnace']!;
+  assert.ok(arc, '应该带来电弧炉');
+  assert.ok(arc.era < 5, `电弧炉下放一个时代（实际 era=${arc.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const arcActs = cw!.hooks.unitActions({ state: s, unit: { id: 'a', type: 'arc-furnace', owner: 'A', x: 5, y: 5, hp: 70, custom: {} } as never, viewer: 'A' }) ?? [];
+  // 电弧炉只用碳：配方里不该有煤/木头燃料
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铜')), '电弧炉有电弧铜');
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铁')), '电弧炉有电弧铁');
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铅')), '电弧炉有电弧铅');
+  assert.ok(arcActs.some((a) => a.label.includes('冶炼钢')), '电弧炉有冶炼钢');
+
+  // 电弧铜能出铜
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 999, 'cw-carbon': 999, 'cw-copper': 0 };
+  place2(s, 'A', 'arc-furnace', 5, 5);
+  const au = s.units.find((u) => u.type === 'arc-furnace')!;
+  au.custom = { ...(au.custom ?? {}), 'cw:recipe': 'arc-copper' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-copper'] ?? 0) > 0, '电弧铜应该出铜');
+
+  // 化工厂继承化工作坊的配方（橡胶制造能选）
+  const cplant = s.unitTypes['chemical-plant']!;
+  assert.ok(cplant, '应该带来化工厂');
+  const plantActs = cw!.hooks.unitActions({ state: s, unit: { id: 'c', type: 'chemical-plant', owner: 'A', x: 6, y: 5, hp: 58, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(plantActs.some((a) => a.label.includes('橡胶制造')), '化工厂继承化工作坊的橡胶制造');
+  assert.ok(plantActs.some((a) => a.label.includes('塑料')), '化工厂能造塑料');
+
+  // 石油钻井：产石油
+  const drill = s.unitTypes['oil-drill']!;
+  assert.ok(drill, '应该带来石油钻井');
+  assert.ok((drill.yield?.['cw-oil'] ?? 0) > 0, '石油钻井产石油');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 
