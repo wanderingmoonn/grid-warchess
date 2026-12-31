@@ -58,7 +58,16 @@ export function paintObjectiveEdge(ctx: CanvasRenderingContext2D, rim: readonly 
     ctx.stroke();
     ctx.beginPath();
     ctx.fillStyle = '#fffbea';
-    if (kind === 'avoid') {
+    if (kind === 'tide') {
+      ctx.lineWidth = 1.7;
+      for (const dy of [-2, 2]) {
+        ctx.moveTo(-6, dy);
+        ctx.lineTo(-3, dy - 1.6);
+        ctx.lineTo(3, dy + 1.6);
+        ctx.lineTo(6, dy);
+      }
+      ctx.stroke();
+    } else if (kind === 'avoid') {
       ctx.lineWidth = 2;
       ctx.arc(0, 0, 6, 0, Math.PI * 2);
       ctx.moveTo(-4, 4);

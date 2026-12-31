@@ -87,6 +87,31 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
     if (c) mark(label, c);
   };
   switch (level.id) {
+    case 'level:fantasy-bells':
+      target('bard');
+      break;
+    case 'level:fantasy-tide':
+      // 船台的拦截区已定位到船本身。挑战关闭或失守后仍可直接定位船。
+      if (!points.some(p => s.units.some(u => u.type === 'nursery_boat' && u.x === p.x && u.y === p.y))) {
+        target('nursery_boat');
+      }
+      break;
+    case 'level:fantasy-nests':
+      target('dragon-egg');
+      break;
+    case 'level:fantasy-knights':
+      target('royal-king');
+      break;
+    case 'level:fantasy-standin':
+      for (const gate of pageantGates(s)) if (gate.unit) mark(gate.name, gate.unit);
+      target('pageant_tower');
+      break;
+    case 'level:fantasy-funeral':
+      for (const u of s.units) {
+        if (u.type === 'royal-king' && u.hp > 0 && boardIdOf(u) === EARTH)
+          mark(u.owner === me ? '真王' : '冒牌国王', u);
+      }
+      break;
     case 'level:musou-lantern':
       target('musou_lantern');
       break;
@@ -136,6 +161,56 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
   return points;
 }
 
+
+/** 按原址分辨东西门，失守后另一道门不改名。 */
+function pageantGates(s: GameState) {
+  const gates = s.config.level?.deploy?.A?.filter(u => u.type === 'pageant_gate') ?? [];
+  return gates.sort((a, b) => a.x - b.x).map((gate, index) => ({
+    name: index ? '东门' : '西门',
+    unit: s.units.find(u => u.type === gate.type && u.hp > 0 && u.x === gate.x && u.y === gate.y),
+  }));
+}
+
+/** 占巢按当下站位计，敲铃按历史计。撤回、孵化、复活后都从当前棋局重读。 */
+function fantasyProgress(s: GameState): string | undefined {
+  const level = s.config.level;
+  const live = (type: string, owner: PlayerId = 'A') => s.units.filter(u =>
+    u.hp > 0 && u.owner === owner && baseUnitType(u.type) === type && boardIdOf(u) === EARTH);
+  const fired = (id: string) => s.levelState?.fired.includes(id);
+  const rounds = () => {
+    const goal = level?.goals?.find(g => g.kind === 'survive');
+    if (!goal || goal.kind !== 'survive') return '';
+    const n = (goal.untilTurn - 1) / 2;
+    return `${Math.min(s.round ?? Math.ceil(s.turn / 2), n)}/${n} 轮`;
+  };
+  switch (level?.id) {
+    case 'level:fantasy-bells': {
+      const count = ['north', 'south'].filter(fired).length;
+      return `护送诗人 · ${fired('causeway') ? '石路已通' : '敲铃 ' + count + '/2'}`;
+    }
+    case 'level:fantasy-tide':
+      return `守船 ${rounds()} · 耐久 ${live('nursery_boat')[0]?.hp ?? 0}`;
+    case 'level:fantasy-nests': {
+      const dragons = live('magic-dragon');
+      const occupied = level.goals?.filter(g => g.kind === 'escort' &&
+        dragons.some(u => inZone(g.zone, u.x, u.y))).length ?? 0;
+      return `双巢 ${occupied}/2 · 龙卵 ${live('dragon-egg').length} · 魔龙 ${dragons.length}`;
+    }
+    case 'level:fantasy-knights': {
+      const count = live('royal-cavalry').length;
+      return count ? `皇家骑兵 ${count} · 东关突围` : '国王靠近骑兵 · 下轮晋升';
+    }
+    case 'level:fantasy-standin': {
+      return [rounds(), ...pageantGates(s).map(g => `${g.name} ${g.unit?.hp ?? 0}`)].join(' · ');
+    }
+    case 'level:fantasy-funeral': {
+      const king = live('royal-king')[0];
+      const reached = king && level.goals?.some(g => g.kind === 'escort' && inZone(g.zone, king.x, king.y));
+      return (live('royal-king', 'B').length ? '击败冒牌国王' : '假王已败') +
+        (reached ? ' · 真王已到' : ' · 真王赴北门');
+    }
+  }
+}
 
 function mechanizedProgress(s: GameState): string | undefined {
   const remaining = (type: string) => s.units.filter(u => u.type === type && u.owner === 'B' && u.hp > 0).length;
@@ -263,6 +338,7 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     const capture = s.config.level?.guide === 'basics' ? captureStep(s, me) : null;
     segments.push(`目标：${capture?.instruction ?? objective}`);
     if (capture) goalSummary = capture.summary;
+    else if (s.config.level?.id.startsWith('level:fantasy-')) goalSummary = fantasyProgress(s);
     else if (s.config.level?.id.startsWith('level:main-ch5-')) goalSummary = mechanizedProgress(s);
     else if (s.config.level?.id === 'level:main-ford' || s.config.level?.guide === 'crossing') goalSummary = '全歼敌军 · 保住弓手';
   } else if (goals && goals.length > 0) {

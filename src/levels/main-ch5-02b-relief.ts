@@ -1,7 +1,7 @@
 /** 5-2b　守住中央城十轮。开局的坦克是现役车，禁造只限新车。两棚失守只影响困难。 */
 import type { LevelDef } from '../core/level.ts';
 import { RELIEF_OBJECTIVE, RELIEF_ROUNDS } from '../core/level-objective.ts';
-import { arrival, at, built, guard, place } from './main-ch5-common.ts';
+import { arrival, at, built, guard, place } from './level-tools.ts';
 
 export const mainCh5Relief: LevelDef = {
   id: 'level:main-ch5-watch',

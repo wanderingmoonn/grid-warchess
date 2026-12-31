@@ -103,6 +103,40 @@ export function run() {
     assert.ok(earnedChallengeIds(hit(first, 1), 'A').includes(check.id), '分支操作不能污染撤销快照');
   });
 
+  test('指定兵种的区域只认该兵种，普通区域仍认全军，必做事件读档后继续累计', () => {
+    const zone = { x0: 1, x1: 1, y0: 0, y1: 1 };
+    const base = levelById('level:fantasy-knights')!;
+    const sample: LevelDef = {
+      ...base, map: { ...base.map, rows: base.map.rows.map(r => '.'.repeat(r.length)) },
+      deploy: {
+        A: [{ type: 'swordsman', x: 0, y: 0 }, { type: 'royal-king', x: 0, y: 1 }],
+        B: [{ type: 'swordsman', x: 4, y: 4 }],
+      },
+      goals: [{ kind: 'survive', seat: 'A', untilTurn: 3 }],
+      events: [
+        { id: 'any', when: { kind: 'enter', owner: 'A', zone }, do: [{ kind: 'log', text: '入营' }] },
+        { id: 'king', when: { kind: 'enter', owner: 'A', zone, type: 'royal-king' }, do: [{ kind: 'log', text: '巡营' }] },
+      ],
+      challenges: [{ id: 'visit', title: '巡营', desc: '国王入营', check: { kind: 'requireEvents', ids: ['any', 'king'] } }],
+    };
+    const parsed = validateLevel(sample);
+    assert.ok(parsed.ok);
+    const config = applyLevelToConfig(DEFAULT_CONFIG, parsed.level);
+    config.levelChallenges = ['visit'];
+    const move = (s: GameState, y: number) => {
+      const u = s.units.find(u => u.owner === 'A' && u.y === y)!;
+      const result = applyAction(s, { type: 'MOVE', unitId: u.id, x: 1, y });
+      assert.ok(result.ok);
+      return result.state;
+    };
+    const first = move(createMatch(config, 42), 0);
+    assert.deepEqual(first.levelState?.fired, ['any']);
+    assert.deepEqual(earnedChallengeIds(endTurn(endTurn(first)), 'A'), []);
+    const both = move(roundTrip(first), 1);
+    assert.deepEqual(earnedChallengeIds(endTurn(endTurn(both)), 'A'), ['visit']);
+    assert.deepEqual(first.levelState?.fired, ['any']);
+  });
+
   test('同步挑战拒绝重复或不在关卡内的事件引用', () => {
     const lv = structuredClone(levelById('level:main-ch5-ring')!);
     const pair = lv.challenges!.find(c => c.check?.kind === 'sameTurnEvents')!.check!;

@@ -10,6 +10,7 @@ export const zoneStyles = {
   avoid: { title: '我方禁停', color: '#a33563', icon: '⊘' },
   guard: { title: '拦截敌军', color: '#9a4c0b', icon: '⬟' },
   switch: { title: '触发机关', color: '#5a439e', icon: '◆' },
+  tide: { title: '退水', color: '#0e536c', icon: '≈' },
   blast: { title: '落石范围', color: '#8f5219', icon: '✦' },
 } as const;
 
@@ -53,6 +54,9 @@ export function objectiveZones(s: GameState, me: PlayerId): ObjectiveZone[] {
     const label = level.id === 'level:main-ch5-cross' ? '接线房'
       : level.id === 'level:musou-lantern' ? '东港'
       : level.id === 'level:containment-01-evac' ? '撤离区'
+      : level.id === 'level:fantasy-nests' ? (goal.label ?? '龙巢') + ' · 魔龙'
+      : level.id === 'level:fantasy-knights' ? '东关 · 皇家骑兵'
+      : level.id === 'level:fantasy-funeral' ? '北门 · 真王'
       : (goal.label ?? s.unitTypes[goal.unitType ?? '']?.name ?? '') + '终点';
     add('arrive', label, goal.zone);
   }
@@ -61,11 +65,25 @@ export function objectiveZones(s: GameState, me: PlayerId): ObjectiveZone[] {
   const active = activeChallengesOf(s);
   for (const event of level.events) {
     if (fired(event.id)) continue;
+    if (level.id === 'level:fantasy-tide' && 'kind' in event.when && event.when.kind === 'turn') {
+      const shore = event.do.find(d => d.kind === 'terrain');
+      if (shore?.kind === 'terrain') {
+        const name = event.id === 'east-tide' ? '东滩' : '南滩';
+        add('tide', name + ' · 第 ' + event.when.at + ' 轮', shore.zone, '届时变为可通行的浅滩');
+      }
+    }
     const enter = entry(event.when);
     if (!enter) continue;
     const challenge = active.find(c => c.check?.kind === 'avoidEvent' && c.check.eventId === event.id);
     if (challenge && enter.owner) {
-      add(enter.owner === me ? 'avoid' : 'guard', challenge.title, enter.zone);
+      const limit = enter.type ? '仅限' + (s.unitTypes[enter.type]?.name ?? enter.type) : undefined;
+      add(enter.owner === me ? 'avoid' : 'guard', challenge.title, enter.zone, limit);
+    } else if (enter.owner === me && (event.id === 'north' || event.id === 'south')) {
+      const side = event.id === 'north' ? '北' : '南';
+      if (level.id === 'level:fantasy-bells') add('switch', side + '铃', enter.zone, '任一我方单位到达即可敲响');
+      if (level.id === 'level:fantasy-knights' && active.some(c => c.id === 'camps')) {
+        add('arrive', side + '营 · 国王', enter.zone, '国王亲自到场才算巡营');
+      }
     } else if (enter.owner && enter.owner !== me && event.do.some(d => d.kind === 'win' && d.seat === enter.owner)) {
       add('guard', '逃脱口', enter.zone);
     } else if (level.id === 'level:rear-guard' && event.id === 'crossed') {

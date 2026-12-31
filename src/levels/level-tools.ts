@@ -1,11 +1,11 @@
-/** 第五章的坐标、波次和限时都按玩家在棋盘上能读到的方式写。 */
+/** 内置关卡的坐标、波次和限时都按玩家在棋盘上能读到的方式写。 */
 import type { DeployUnit, LevelEvent } from '../core/level.ts';
 import type { LevelChallenge } from '../core/level-challenges.ts';
 
 export function at(cell: string) {
   // 宽地图沿用棋盘的 A…Z、AA…AZ 列号。
   const match = /^([A-Z]+)([1-9]\d*)$/.exec(cell);
-  if (!match) throw new Error(`第五章坐标无效：${cell}`);
+  if (!match) throw new Error(`关卡坐标无效：${cell}`);
   let column = 0;
   for (const c of match[1]!) column = column * 26 + c.charCodeAt(0) - 64;
   return { x: column - 1, y: Number(match[2]) - 1 };
@@ -21,7 +21,7 @@ export function built(type: string, cell: string): DeployUnit {
 
 /** 岗位以出发格为锚。没有指定终点的留守，有终点的在两点间巡逻。 */
 export function guard(type: string, cell: string, radius: number,
-  order: { patrolTo?: string; post?: string; counterTo?: string }): DeployUnit {
+  order: { patrolTo?: string; post?: string; counterTo?: string } = {}): DeployUnit {
   return {
     ...place(type, cell, order.patrolTo ? 'patrol' : 'sentry'),
     aiGuard: {

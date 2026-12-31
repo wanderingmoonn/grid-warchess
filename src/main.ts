@@ -2920,9 +2920,10 @@ function campaignMeta(): BattleCardCampaignMeta | null {
   const seat = me();
   const victory = seat !== null && state.winner === seat;
   const progressKey = hit ? hit.node.id : levelId;
-  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const side = !hit && briefing ? levelById(levelId) : null;
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : side?.challenges;
   let stars: number | null = null;
-  if (hit && hit.chapter.kind !== 'tutorial') {
+  if ((hit && hit.chapter.kind !== 'tutorial') || side?.challenges?.length) {
     try {
       stars = earnedStarsOf(readProgress(localStorage), progressKey, challenges).size;
     } catch {
@@ -2930,11 +2931,11 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     }
   }
   // 第五章胜利结语是旁白，章末还内含车长或录音的原话。不要再套上指挥官台词和目标复述。
-  const narration = victory && levelId.startsWith('level:main-ch5-');
+  const narration = victory && (levelId.startsWith('level:main-ch5-') || !!side?.side);
   const objective = narration ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
-    chapterTitle: hit?.chapter.title ?? '战役',
+    chapterTitle: hit?.chapter.title ?? side?.chapter ?? '战役',
     levelNum: hit?.node.num,
     levelName: hit?.node.title ?? state.config.level?.name ?? levelId,
     victory,
@@ -2945,7 +2946,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
       ? '我方弓手已阵亡。即使歼灭敌军，也必须让弓手活下来。'
-      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective + '。' : '') + (victory
+      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective.replace(/。$/, '') + '。' : '') + (victory
       ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };

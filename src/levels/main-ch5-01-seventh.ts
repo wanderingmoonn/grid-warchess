@@ -1,7 +1,7 @@
 /** 5-1　两辆架线车离各自的火箭炮恰好七格。困难保留西侧南北转场的走廊。 */
 import type { LevelDef } from '../core/level.ts';
 import { SEVENTH_OBJECTIVE } from '../core/level-objective.ts';
-import { deadline, guard, place } from './main-ch5-common.ts';
+import { deadline, guard, place } from './level-tools.ts';
 
 export const mainCh5Seventh: LevelDef = {
   id: 'level:main-ch5-valley',

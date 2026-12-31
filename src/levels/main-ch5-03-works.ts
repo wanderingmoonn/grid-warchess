@@ -2,7 +2,7 @@
 import { eraDef } from '../core/config.ts';
 import type { LevelDef } from '../core/level.ts';
 import { WORKS_OBJECTIVE } from '../core/level-objective.ts';
-import { at, built, guard, place } from './main-ch5-common.ts';
+import { at, built, guard, place } from './level-tools.ts';
 
 const startEra = 5;
 

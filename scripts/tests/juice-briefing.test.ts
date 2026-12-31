@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { CHAPTERS } from '../../src/levels/chapters.ts';
+import { sideLevels } from '../../src/core/level.ts';
 import { classifyJuiceSeverity } from '../../src/ui/combat-juice.ts';
 import { combatCuesHtml } from '../../src/ui/combat-feedback.ts';
 import { shouldShowMinimap, createTacticalMinimap } from '../../src/ui/minimap.ts';
@@ -143,7 +144,14 @@ check('所有章节节点都有对应的战前简报、肖像和胜负评语', (
       assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'), `肖像 SVG 非法: ${b.theme}`);
     }
   }
-  assert.deepEqual(allCampaignBriefings().map(b => b.levelId).sort(), [...ids].sort());
+  // 独立支线也可有简报，不能登记选关目录里不存在的关卡。
+  const sides = new Set(sideLevels().map(level => level.id));
+  for (const b of allCampaignBriefings()) {
+    assert.equal(briefingForLevel(b.levelId), b);
+    assert.ok(ids.has(b.levelId) || sides.has(b.levelId), b.levelId);
+    assert.ok(b.commander.trim() && b.quote.trim() && b.victoryLine.trim() && b.defeatLine.trim());
+    assert.ok(portraitSvgOf(b.theme).startsWith('<svg'));
+  }
 });
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项\n`);

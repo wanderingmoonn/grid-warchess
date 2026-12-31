@@ -7900,6 +7900,18 @@ export function situationWhenHolds(s: GameState, when: import('./level.ts').Leve
   return false;
 }
 
+/** 区域触发与机关归属用同一判定。只点名兵种时，其他友军仍可自由通过。 */
+function entersZone(
+  when: Extract<import('./level.ts').LevelWhen, { kind: 'enter' }>,
+  m: Omit<EventCtx['moved'][number], 'id'>,
+): boolean {
+  if (when.owner && m.owner !== when.owner) return false;
+  if (when.type && baseUnitType(m.type) !== when.type) return false;
+  const z = when.zone;
+  const inside = (x: number, y: number) => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+  return !inside(m.fromX, m.fromY) && inside(m.x, m.y);
+}
+
 function eventMatches(
   when: import('./level.ts').LevelWhen,
   cur: GameState,
@@ -7973,13 +7985,7 @@ function eventMatches(
   }
 
   // enter：从区域外走进区域内（原本就在里面、只是挪了一格的不算"进入"）
-  return moved.some((m) => {
-    if (when.kind === 'enter' && when.owner && m.owner !== when.owner) return false;
-    const z = when.kind === 'enter' ? when.zone : null;
-    if (!z) return false;
-    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
-    return !inside(m.fromX, m.fromY) && inside(m.x, m.y);
-  });
+  return when.kind === 'enter' && moved.some(m => entersZone(when, m));
 }
 
 /** 若事件由 enter 踩点触发，找回踩进区域的那名存活单位（供落石等机关结算击杀归属与赏金）。 */
@@ -8003,9 +8009,7 @@ function eventTriggerUnit(
     return undefined;
   }
   if ('kind' in when && when.kind === 'enter') {
-    const z = when.zone;
-    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
-    const m = moved.find((item) => (!when.owner || item.owner === when.owner) && !inside(item.fromX, item.fromY) && inside(item.x, item.y));
+    const m = moved.find(item => entersZone(when, item));
     return m ? cur.units.find((u) => u.id === m.id && u.hp > 0) : undefined;
   }
   return undefined;

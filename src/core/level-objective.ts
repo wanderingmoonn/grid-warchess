@@ -14,6 +14,7 @@ export const WHISTLE_OBJECTIVE = '守住 K39 主城，击毁督战车或摧毁�
 export function openingObjective(level?: LevelDef | null, me: PlayerId = 'A'): string | undefined {
   const goal = level?.goals?.[0];
   if (!level || !goal || goal.seat !== me) return;
+  if (level.id.startsWith('level:fantasy-')) return level.brief;
   // 第五章的护送是同时到场，双塔和督战车则是两条胜利路线。分别列举目标会丢掉这些关系。
   switch (level.id) {
     case 'level:main-ch5-valley': return SEVENTH_OBJECTIVE;

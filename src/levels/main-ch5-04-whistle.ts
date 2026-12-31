@@ -1,7 +1,7 @@
 /** 5-4　南岸接敌、湖口抢渡、北岸决战。中路击毁督战车与两翼拆塔是独立的胜利路线。 */
 import type { LevelDef } from '../core/level.ts';
 import { WHISTLE_OBJECTIVE } from '../core/level-objective.ts';
-import { at, built, guard, place } from './main-ch5-common.ts';
+import { at, built, guard, place } from './level-tools.ts';
 
 export const mainCh5Whistle: LevelDef = {
   id: 'level:main-ch5-ring',
