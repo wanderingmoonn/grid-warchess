@@ -282,9 +282,7 @@ export interface CrucibleRecipe {
 /**
  * 冶炼铜（原始配方，不乘速度）：2 金属矿石 + 1 木头 → 2 铜。
  *
- * 2026-12-31 22:45 用户：**用木头当燃料的配方全部去掉，只能用煤或碳**。
- * 但「冶炼铜」是青铜时代（1 代）**唯一**的产铜配方（煤是 2 代的），删了青铜就断粮——
- * 先保留它（青铜专用），其它用木头的配方（木冶炼铁）去掉。
+ * 木头作燃料的配方在**高炉及以上**会被滤掉（只能煤/碳）；青铜/铁器/火器时代仍可用它。
  */
 export const RECIPE_COPPER: CrucibleRecipe = {
   id: 'copper',
@@ -294,6 +292,20 @@ export const RECIPE_COPPER: CrucibleRecipe = {
     { resource: WOOD.id, n: 1 },
   ],
   make: [{ resource: COPPER.id, n: 2 }],
+};
+
+/**
+ * 木冶炼铁（时代 2 配方）：3 金属矿石 + 2 木头 → 2 铁。
+ * 木头燃料的配方在**高炉及以上**被滤掉；铁器/火器时代（土高炉、化铁炉）仍可用。
+ */
+export const RECIPE_IRON_WOOD: CrucibleRecipe = {
+  id: 'iron-wood',
+  name: '木冶炼铁',
+  eat: [
+    { resource: METAL_ORE.id, n: 3 },
+    { resource: WOOD.id, n: 2 },
+  ],
+  make: [{ resource: IRON.id, n: 2 }],
 };
 
 /**
@@ -381,15 +393,16 @@ export const RECIPE_STEEL_COAL: CrucibleRecipe = {
   make: [{ resource: STEEL.id, n: 6 }],
 };
 
-/** 铁器时代土高炉能选的配方：冶炼铜（青铜留下的）/ 煤冶炼铜 / 冶炼铁 + 停止生产 */
+/** 铁器时代土高炉能选的配方：冶炼铜 / 煤冶炼铜 / 木冶炼铁 / 冶炼铁 + 停止生产 */
 export const IRON_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_COPPER,
   RECIPE_COPPER_COAL,
+  RECIPE_IRON_WOOD,
   RECIPE_IRON,
   RECIPE_STOP,
 ];
 
-/** 火器时代化铁炉能选的配方：铁器那 3 条 + 冶炼铅 / 烧炭 / 烧木炭 + 停止生产 */
+/** 火器时代化铁炉能选的配方：铁器那 4 条 + 冶炼铅 / 烧炭 / 烧木炭 + 停止生产 */
 export const GUNPOWDER_RECIPES: readonly CrucibleRecipe[] = [
   ...IRON_RECIPES.slice(0, -1),
   RECIPE_LEAD,
