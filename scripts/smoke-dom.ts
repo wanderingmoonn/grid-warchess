@@ -8773,6 +8773,51 @@ check('百科也要涂黑：收容场没通关时词条是黑块（不泄题）�
   }
 });
 
+check('百科：规则书还锁着的收容物兵种（整行锁）在列表与详情里全黑，名字/数值/特性说明都不露；通关对应关卡才放出来', () => {
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    /* 一关没通：雕像、凝胶团块等收容物兵种连「名字 / 攻 / 血 / 特性说明」都不露 */
+    const close1 = openEncyclopedia({ enabledExpansions: ['containment'], host: doc.body, initialTab: 'units' });
+    const mask1 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text1 = mask1.textContent ?? '';
+    for (const hidden of ['雕像', '凝胶团块', '增殖蜡像', '恐怖老人', '巨型海鳗', '收割者']) {
+      assert.ok(!text1.includes(hidden), `没通关前百科不该露出「${hidden}」`);
+    }
+    const statueCard = mask1.querySelector<HTMLElement>('.wiki-unit-card[data-wiki-unit="statue"]')!;
+    assert.ok(statueCard, '雕像的卡片还在（只是被涂黑）');
+    assert.ok(statueCard.querySelectorAll('.m-black').length > 0, '没通关时雕像卡片整张黑着');
+    close1();
+    /* 通关第二关 → 增殖蜡像整只放出来（规则书兵种表那一行没锁了） */
+    const close2 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'units',
+      clearedLevels: new Set(['level:containment-02-wax']),
+    });
+    const mask2 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text2 = mask2.textContent ?? '';
+    assert.ok(text2.includes('增殖蜡像'), '通关 C-2：增殖蜡像放出来');
+    assert.ok(!text2.includes('凝胶团块'), '没通 C-5b：凝胶团块仍黑着');
+    close2();
+    /* 通关 C-5b → 破晓之时的词条（含凝胶团块的三条）放出来；凝胶团块兵种本身的列锁
+       还是「永远锁」（它没有自己的关卡，见 manual-unlocks.ts —— 和恐怖老人/孽蜥同档），
+       不是这一关放出来的东西 */
+    const close3 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities',
+      clearedLevels: new Set(['level:containment-05b-dawntime']),
+    });
+    const mask3 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text3 = mask3.textContent ?? '';
+    assert.ok(text3.includes('破晓之光'), '通关 C-5b：破晓之光词条放出来');
+    assert.ok(text3.includes('破晓的呼唤'), '通关 C-5b：破晓的呼唤词条放出来');
+    assert.ok(!text3.includes('半衰期'), '没通 C-5a：半衰期词条仍黑着');
+    close3();
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+    doc.querySelector('.wiki-mask')?.remove();
+  }
+});
+
 check('规则书开发者模式：有涂黑内容的册子带开发版文件，书单在开发模式下打开它', () => {
   /*
    * 2026-12-19 用户：「还可以做一个开发者模式，我从这个模式进入之后看到的就是

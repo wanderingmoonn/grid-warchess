@@ -93,6 +93,19 @@ const STATUE_STATS: ManualGate = GATE_NEVER;
  * 标记前面是给玩家看的文字，标记本身不进页面；没写标记 = 永远显示。
  * 以后加新规则只改 `manualNotes` 一处。
  */
+/** 整只未知的兵种（还没写对应关卡）：名称/图标/数值全黑——连"有这种收容物"都不提前说 */
+const HIDDEN_UNIT: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_NEVER,
+  图标: GATE_NEVER,
+  攻: GATE_NEVER,
+  甲: GATE_NEVER,
+  血: GATE_NEVER,
+  移: GATE_NEVER,
+  射: GATE_NEVER,
+  视: GATE_NEVER,
+  特性: GATE_NEVER,
+};
+
 /**
  * 兵种表的列锁：兵种 id → 列标题 → 条件。
  * 只列要锁的列；没列出的照常显示。
@@ -120,28 +133,24 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
     视: GATE_LV2,
   },
   // 恐怖老人 / 不灭孽蜥：整个兵种未知，名称/图标/数值/特性全黑（连"有这种收容物"都不提前说）
-  [ELDER]: {
-    名称: GATE_NEVER,
-    图标: GATE_NEVER,
-    攻: GATE_NEVER,
-    甲: GATE_NEVER,
-    血: GATE_NEVER,
-    移: GATE_NEVER,
-    射: GATE_NEVER,
-    视: GATE_NEVER,
-    特性: GATE_NEVER,
-  },
-  [LIZARD]: {
-    名称: GATE_NEVER,
-    图标: GATE_NEVER,
-    攻: GATE_NEVER,
-    甲: GATE_NEVER,
-    血: GATE_NEVER,
-    移: GATE_NEVER,
-    射: GATE_NEVER,
-    视: GATE_NEVER,
-    特性: GATE_NEVER,
-  },
+  [ELDER]: HIDDEN_UNIT,
+  [LIZARD]: HIDDEN_UNIT,
+  /* 2026-12-31 用户：「看到有别的未在关卡登场的收容物也被解锁出来了」——规则书兵种表/百科
+   * 列表把没登场过的收容物兵种的名字和数值原样印出来（只有「特性」那一列按词条锁着）。
+   * 还没写关卡的一律按「整个兵种未知」锁死（和恐怖老人 / 不灭孽蜥同一把尺子）；
+   * 等对应关卡写好，再逐列改成 `[关卡id]`。 */
+  'chicken-human': HIDDEN_UNIT,
+  'chicken-egg': HIDDEN_UNIT,
+  'slender-man': HIDDEN_UNIT,
+  'giant-eel': HIDDEN_UNIT,
+  reaper: HIDDEN_UNIT,
+  'reality-anchor': HIDDEN_UNIT,
+  'reality-anchor-cart': HIDDEN_UNIT,
+  'bouncy-ball': HIDDEN_UNIT,
+  'death-gate-door': HIDDEN_UNIT,
+  'death-gate-spawn': HIDDEN_UNIT,
+  'black-figure': HIDDEN_UNIT,
+  'gel-lump': HIDDEN_UNIT,
 };
 
 /**

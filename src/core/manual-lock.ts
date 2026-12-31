@@ -41,6 +41,7 @@
  */
 
 import { EXPANSIONS } from './expansions.ts';
+import { abilityById } from './ability-registry.ts';
 
 /** 一条内容的解锁条件：通关其中**全部**关卡后才显示。空数组 = 永远锁着。 */
 export type ManualGate = readonly string[];
@@ -220,3 +221,101 @@ export function manualTermLocked(termKey: string, cleared: ReadonlySet<string>):
 
 /** 页面里切换锁的脚本要用的版本号（改脚本时 +1，旧页面缓存不会读到新结构） */
 export const MANUAL_GATE_SCRIPT_VERSION = 1;
+
+/* ────────────────────────────────────────────────────────────────
+ * 规则书内容视图（2026-12-31 用户：「让百科直接读取规则书内容，而不是自己独立实现，
+ * 从而让规则书的解锁状态能控制百科的解锁状态」）。
+ *
+ * 百科（`src/ui/encyclopedia.ts`）不再自己维护第二套解锁/涂黑逻辑：
+ * 下面这几个函数是**规则书生成器和百科共用的唯一一套「门 + 文案」判据**：
+ *   · 门：`allManualTermGates` / `allManualUnitGates` / `subRuleManualLocked` /
+ *     `itemManualGate` 这些表（百科只调用，不重新定义）；
+ *   · 文案：兵种的「特性」列（`manualUnitTraitText`）取规则书兵种表兵种
+ *     `traitsOf` 的同一份（能查到的能力：名 + 说明；说明来自 `AbilityDef.summary`，
+ *     规则书与百科同源）；词条卡的正文也是 `AbilityDef.summary`（`manualAbilityText`）。
+ *
+ * 关键规矩（2026-12-31）：
+ *   · 有门的内容在没通关前**一个字都不露**（名称、图标、数值、特性说明、补充规则）——
+ *     不是"露名字只黑说明"；
+ *   · 兵种/词条/地形/物品的锁**全部从 `Expansion.manualUnlocks` 和 `manualNotes` 推**，
+ *     百科不再有自己硬编码的名单（旧 `encyclopedia.ts` 里写死的「雕像/蜡像」列表已删）。
+ * ─────────────────────────────────────────────────────────────── */
+
+/**
+ * 兵种在规则书兵种表里「特性」那一列会公示的文字（百科单位卡也显示这一份）。
+ *
+ * 取自能力定义：`name` + `summary`（`valueLabel` 是单位身上的现算数字，百科没有单位
+ * 实例，不拼它）。规则书兵种表的「特性」列是 能力名 链接（悬停出 summary）——
+ * 百科把「名字 + 说明」排成列表，两者数据和锁门是同一份。
+ */
+export function manualAbilityText(id: string): { id: string; name: string; summary: string } | undefined {
+  const a = abilityById(id);
+  if (!a) return undefined;
+  return { id: a.id, name: a.name, summary: a.summary || '' };
+}
+
+/**
+ * 兵种在规则书兵种表里有没有「任何一列」被锁（名称/图标/数值/特性任一）。
+ * 用于百科列表卡：只要整行有锁，名字/图标/数值/特性说明都按「未解锁」处理——
+ * 和规则书兵种表那一行（每格自己带锁）是同一个事实：锁着就不该露。
+ */
+export function manualUnitLocked(defId: string, cleared: ReadonlySet<string>): boolean {
+  if (cleared.has('*')) return false;
+  const gates = allManualUnitGates()[defId];
+  if (gates && Object.values(gates).some((g) => !manualGateOpen(g, cleared))) return true;
+  return false;
+}
+
+/**
+ * 兵种这一列在某组已通关记录下是否锁着（列标题：名称/图标/攻/甲/血/移/射/视/特性）。
+ * 没有列锁 = 不锁。
+ */
+export function manualUnitColLocked(defId: string, col: string, cleared: ReadonlySet<string>): boolean {
+  if (cleared.has('*')) return false;
+  const gate = allManualUnitGates()[defId]?.[col];
+  return !!gate && !manualGateOpen(gate, cleared);
+}
+
+/**
+ * 兵种「特性」那列显示的完整文字（百科单位卡用）。
+ * 每个能力一项：`manualAbilityText` 的 name + summary；能力被词条锁着时 **整项黑着**
+ * （和规则书兵种表里「特性」那一格里单项锁是同一把尺子）。
+ */
+export function manualUnitTraitLines(def: { abilities?: readonly string[] }, cleared: ReadonlySet<string>): Array<{ id: string; name: string; summary: string; locked: boolean }> {
+  const out: Array<{ id: string; name: string; summary: string; locked: boolean }> = [];
+  for (const id of def.abilities ?? []) {
+    const t = manualAbilityText(id);
+    if (!t) continue;
+    const termKey = `ab-${id}`;
+    const g = allManualTermGates()[termKey];
+    const locked = !!g && !manualGateOpen(g, cleared);
+    out.push({ ...t, locked });
+  }
+  return out;
+}
+
+/**
+ * 规则书「地形说明」的可读文字（百科地形页用）。`abilityIds` = 地形挂的能力。
+ *
+ * 规则书地形说明是从 `TerrainDef.info.note` 出发、按地形能力列表逐条展开的；
+ * 这里给百科同一份一句话说明。**是否锁**沿用百科原来的口径：地形上挂的
+ * 非异常场能力还有锁着的 → 整句说明锁着（异常场永远锁不算，别把整张卡拖死）。
+ */
+export function manualTerrainNoteLocked(abilityIds: readonly string[], cleared: ReadonlySet<string>): boolean {
+  if (cleared.has('*')) return false;
+  for (const ab of abilityIds) {
+    if (ab.endsWith('-anomaly-field')) continue;
+    const g = allManualTermGates()[`ab-${ab}`];
+    if (g && !manualGateOpen(g, cleared)) return true;
+  }
+  return false;
+}
+
+/**
+ * 一个物品在规则书物品表里是否整行锁住——同一张 `itemManualGate` 表（规则书与
+ * 百科物品/装备列表共用）。物品不带 `owner` 时从 `EXPANSIONS` 里按 `owner` 字段找。
+ */
+export function manualItemLocked(item: { id: string; name: string; owner?: string }, cleared: ReadonlySet<string>): boolean {
+  if (cleared.has('*')) return false;
+  return !!itemManualGate(item, cleared);
+}

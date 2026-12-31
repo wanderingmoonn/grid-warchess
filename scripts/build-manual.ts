@@ -3523,9 +3523,11 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
      */
     const gate = lockState.forceOpen ? undefined : itemManualGate(d, new Set());
     if (gate) {
+      /* 2026-12-31 用户：「物品表……也没有'锁住'」——整行黑着，**名称格也要锁**（原来
+       * 只有槽位/生效/说明三格锁，名字原样露着）；解锁后由页面脚本按 `.m-gate` 换回原文。 */
       const cell = (html: string) => `<td>${lockHtml(gate, html)}</td>`;
       return `<tr data-item="${esc(d.id)}" class="is-locked">
-      <td class="name">${esc(d.name)}</td>
+      <td class="name">${lockHtml(gate, esc(d.name))}</td>
       ${cell(esc(slot))}
       ${cell(esc(active))}
       <td class="traits">${lockHtml(gate, esc(desc))}</td>
@@ -3637,12 +3639,40 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
    *   `## 增殖蜡像 <!-- unlock: level:containment-02-wax -->`
    * 没写标记的标题永远显示。标题里的标记取出来再渲染；带标记就整块锁。
    */
+  /*
+   * 2026-12-31：包 `manualNotes` 里同名小节的**解锁门由子条目接管**——
+   * 包那边只剩「## 破晓之时 <!-- unlock: -->」（空锁=永远锁，旧文案），
+   * 真正的门写在世界规则子条目自己的 `manualNotes`（`<!-- unlock: level:containment-05b-dawntime -->`）。
+   * 同一个小节名两边都有时，标题和每一条都用**子条目的门**（子条目的 `noteBody` 已各自带标记）。
+   */
+  const subRuleGateByTitle = new Map<string, ManualGate | undefined>();
+  for (const r of e.subRules ?? []) {
+    const first = (r.manualNotes ?? [])[0] ?? '';
+    if (!first.trim().startsWith('## ')) continue;
+    const t = takeMark(first).text.replace(/^##\s*/, '').trim();
+    if (t) subRuleGateByTitle.set(t, takeMark(first).gate);
+  }
   const notesHtml = noteSections.length > 0
     ? noteSections
         .map((sec) => {
-          const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+          const title = sec.title ? takeMark(sec.title).text.replace(/^##\s*/, '').trim() : '';
+          const takeover = title ? subRuleGateByTitle.get(title) : undefined;
+          let head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+          if (takeover !== undefined && title) {
+            head = lockState.forceOpen
+              ? `<h4>${rich(title)}</h4>`
+              : `<h4>${lockHtml(takeover, rich(title))}</h4>`;
+          }
           const list = sec.lines.length
-            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
+            ? `<ul class="pack-notes">${sec.lines.map((l) => {
+                if (takeover !== undefined && !lockState.forceOpen) {
+                  // 同名小节的门以子条目为准：整条按那个门锁（空锁=永远锁放行）
+                  const { text } = takeMark(l);
+                  const html = rich(text);
+                  return `<li>${takeover.length ? lockHtml(takeover, html) : html}</li>`;
+                }
+                return `<li>${noteBody(l)}</li>`;
+              }).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -3656,21 +3686,47 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
    * 同一套 `<!-- unlock: … -->` 标记）；不带 `manualNotes` 的子条目不出任何东西。
    */
   /*
-   * 2026-12-30 用户：世界规则类也是明牌——子条目的**引言（名字+summary）**也要按同一个
-   * 解锁标记锁；锁着的子条目只出黑块（名字、引言都是黑块），manualNotes 的每一行也带标记。 */
-  const lockedSubIntro = (e.subRules ?? [])
+   * 子条目（`Expansion.subRules`，世界规则型收容物）的补充规则：
+   * 2026-12-30 用户：世界规则类也是明牌——子条目的**引言（名字+summary）**和它的
+   * `manualNotes` 都按同一个解锁标记锁（锁着时名字、引言、每一条都是黑块）；
+   * 没写 `manualNotes` 的子条目不出任何东西（不印引言）。
+   *
+   * 2026-12-31 用户：「破晓之时的描述分散在两个位置了」——同一个 `## 破晓之时` 小节
+   * 在规则书里出现了两次（一次来自包 `manualNotes`，一次来自子条目自己的
+   * `manualNotes` + 引言）。现在**子条目有 `manualNotes` 时只由子条目出**（引言 +
+   * 它的补充规则），包 `manualNotes` 里同名的 `## 标题` 小节不再重复印；
+   * 包 `manualNotes` 里没登记同名小节的（如 `tactics` 子条目）照旧走 `lockedSubIntro` + `subRuleNotesHtml`。 */
+  const noteSectionTitles = new Set(
+    noteSections.map((s) => (s.title ? takeMark(s.title).text.replace(/^##\s*/, '').trim() : '')).filter(Boolean),
+  );
+  const subRuleSections = (e.subRules ?? [])
     .filter((r) => (r.manualNotes ?? []).length > 0)
     .map((r) => {
+      /*
+       * 只出**包 `manualNotes` 里没登记同名小节**的子条目（带引言 + 它的补充规则）。
+       * 同名小节已在包里（如「半衰期」「破晓之时」）→ 由包那一条负责出
+       * （`headingBody` / `noteBody`），这里仅把子条目带来的**不带 `##` 标题**的补充行
+       * 接在同名小节后面（不重复印标题/引言）；`tactics` 这类包 `manualNotes` 没写的
+       * 照旧走「引言 + 自己的补充规则」那一套。
+       */
+      const first = (r.manualNotes ?? [])[0] ?? '';
+      const ownTitle = takeMark(first).text.replace(/^##\s*/, '').trim();
+      const hasTitle = first.trim().startsWith('## ');
       const gate = subRuleNoteGate(r);
       const nameHtml = gate ? lockHtml(gate, esc(r.name)) : esc(r.name);
       const sumHtml = gate ? lockHtml(gate, rich(r.summary)) : rich(r.summary);
-      return `<h4>${nameHtml}</h4><p>${sumHtml}</p>`;
+      if (hasTitle && ownTitle && noteSectionTitles.has(ownTitle)) {
+        // 只补子条目里没有标题的补充行（包的同名小节已经出了标题）
+        const extra = (r.manualNotes ?? []).slice(1).filter((l) => !l.trim().startsWith('## '));
+        if (extra.length === 0) return '';
+        const lines = extra.map((l) => `<li>${noteBody(l)}</li>`).join('');
+        return `<ul class="pack-notes subrule-extra">${lines}</ul>`;
+      }
+      const notes = subRuleNotesHtml(r);
+      return `<h4>${nameHtml}</h4><p>${sumHtml}</p>${notes}`;
     })
     .join('');
-  const subNotesHtml = (e.subRules ?? [])
-    .map((r) => subRuleNotesHtml(r))
-    .join('');
-  const allNotesHtml = `${notesHtml}${lockedSubIntro}${subNotesHtml}`;
+  const allNotesHtml = `${notesHtml}${subRuleSections}`;
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
@@ -4910,7 +4966,8 @@ for (const e of EXPANSIONS) {
   const u = e.manualUnlocks;
   if (!u) continue;
   for (const [unitId, cols] of Object.entries(u.units ?? {})) {
-    const def = (e.units ?? []).find((x) => x.id === unitId);
+    /* 子条目带来的兵种也算（「破晓之时」的凝胶团块写在 subRules 里）——`liveUnits` 同一口径 */
+    const def = liveUnits(e).find((x) => x.id === unitId);
     if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
     for (const [col, gate] of Object.entries(cols ?? {})) {
       if (!['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '魔攻', '魔抗', '射', '视', '移', '溅射', '属性', '特性'].includes(col)) {
