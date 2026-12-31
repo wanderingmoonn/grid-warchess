@@ -416,15 +416,14 @@ const containment: Chapter = {
     /*
      * ── 分叉（2026-12-30 作者定）：C-4 之后分两条路 ───────────────────
      *   · C-5a 半衰期（世界规则关）：已做 → `level:containment-05a-halving`（2026-12-31 定稿）；
-     *   · C-5b 破晓之时（世界规则关）：还没做，先给它一个**占位节点**（`levelId: ''`，
-     *     `nodeState` 永远 locked、路线图画「还没做」）；等关卡做好再把 `levelId` 填成
-     *     `level:containment-05b-dawntime`（`lintChapters` 要求同一张关卡只出现一次）。
+     *   · C-5b 破晓之时（世界规则关）：第一版已做（2026-12-31）→ `level:containment-05b-dawntime`；
+     *     （之前是占位节点 `levelId: ''`，路线图显示「还没做」；现在填上了关卡 id。）
      * 两条岔路的第二条（C-5b）必须显式写 `requires`（分叉的岔路不写会被串成一条链）；
      * `at` 手写：同一列（col 4）竖着排，row 0 是 C-5a、row 1 是 C-5b。
      * 之后汇合点（C-6）用 `requiresAny: ['containment-5a', 'containment-5b']`（打任意一条就能到后面）。
      */
     { id: 'containment-5a', levelId: 'level:containment-05a-halving', num: 'C-5a', requires: ['containment-4'], at: { col: 4, row: 0 } },
-    { id: 'containment-5b', levelId: '', num: 'C-5b', requires: ['containment-4'], at: { col: 4, row: 1 } },
+    { id: 'containment-5b', levelId: 'level:containment-05b-dawntime', num: 'C-5b', requires: ['containment-4'], at: { col: 4, row: 1 } },
   ],
 };
 

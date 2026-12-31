@@ -228,7 +228,7 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   assert.equal(node5b.num, 'C-5b');
   assert.ok(node5a.requires?.includes('containment-4'), 'C-5a 的前置是 C-4');
   assert.ok(node5b.requires?.includes('containment-4'), 'C-5b 的前置是 C-4（显式写，不然会被串成一条链）');
-  assert.equal(node5b.levelId, '', 'C-5b 还没做，是占位节点');
+  assert.equal(node5b.levelId, 'level:containment-05b-dawntime', 'C-5b 破晓之时第一版已挂上关卡');
   /* 关卡本身：开半衰期、两席、守 30 轮、三星 */
   const req = lv.expansions?.require ?? [];
   assert.ok(req.includes('halving'), '必须开半衰期子条目');
@@ -307,6 +307,28 @@ test('incomeMin：看单回合收入（增量）不看手里剩下的钱；任�
   const earned = r.players.A.gold - before; // 半衰期砍半后剩下的存量（可能比收入小）
   assert.ok((r.incomeTally?.A ?? 0) > 0, '收入结算后记下了本回合收入');
   assert.ok((r.incomeTally?.A ?? 0) >= earned, '记的是挣到的增量，不会被半衰期砍掉');
+});
+
+test('C-5b「破晓之时」：世界规则守城关——开破晓之时子条目、单席、守 30 轮、城边有湖、开局兵在城里', () => {
+  const lv = levelById('level:containment-05b-dawntime');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const req = lv.expansions?.require ?? [];
+  assert.ok(req.includes('dawn-time'), '必须开破晓之时子条目');
+  assert.equal((lv.seats?.count ?? 2), 1, '单席（B 席只给破晓之时启动用）');
+  assert.ok(lv.goals.some((g) => g.kind === 'survive' && g.seat === 'A'), '胜利条件 = 守到轮数');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
+  assert.ok(s.config.expansionIds.includes('dawn-time'), '建局后破晓之时在');
+  const city = s.cities.find((c) => c.owner === 'A');
+  assert.ok(city, '玩家有城');
+  const inCity = s.units.filter((u) => u.owner === 'A' && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1);
+  assert.ok(inCity.length >= 4, '开局兵在城里（城 2×2 的格子上）');
+  assert.ok(s.units.some((u) => u.owner === '@dawn-time' && u.type === 'gel-lump'), '开局有凝胶团块启动破晓之时席位');
+  /* 城边有湖：城 2×2 的边上有水域格（tiles 按下标存，不存 x/y） */
+  const w = 20;
+  const water = s.tiles.some((t) => t.terrain === 'water' && Math.abs((s.tiles.indexOf(t) % w) - city.x) <= 3 && Math.abs(Math.floor(s.tiles.indexOf(t) / w) - city.y) <= 2);
+  assert.ok(water, '城边有湖（水域格）');
 });
 
 run();

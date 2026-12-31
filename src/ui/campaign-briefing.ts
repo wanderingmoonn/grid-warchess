@@ -420,7 +420,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '重壳在中路，炮架在东，炉心在西。拆一层，向下一条路转移火力。',
   },
 
-  /* ── 收容章节（C-1 ～ C-5a；C-5b 待做） ── */
+  /* ── 收容章节（C-1 ～ C-5b） ── */
   'level:containment-01-evac': {
     levelId: 'level:containment-01-evac',
     theme: 'containment',
@@ -470,6 +470,16 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     quote: '世界换了一套规矩：每方回合开始、收入结算之后，手里的资源会减半。敌我两边都一样。',
     victoryLine: '守住了。',
     defeatLine: '城没守住。',
+  },
+  'level:containment-05b-dawntime': {
+    levelId: 'level:containment-05b-dawntime',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-5b',
+    commander: 'O5-简报员',
+    /* 照 C-5a：简报只描述现状，不教怎么处理 */
+    quote: '太阳升起来了。不在城里、不在建筑上的兵，每回合都会被晒掉一半。晒死的会就地变成凝胶团块，去拆城。',
+    victoryLine: '熬到天亮了。',
+    defeatLine: '城没了。',
   },
 };
 

@@ -205,6 +205,10 @@ export function run() {
     assert.equal(count(after, 'containment-5a'), 0, '通了 C-5a 半衰期解锁');
     assert.equal((after.body.textContent ?? '').includes('收入结算之后'), true, '通了 C-5a 看得到半衰期规则');
     assert.ok(count(after, 'containment-5b') > 0, 'C-5b 破晓之时仍锁着（没通）');
+    /* 通了 C-5b 才放出破晓之时 */
+    const afterB = openManual(pageHtml, ['containment-4', 'containment-5b']);
+    assert.equal(count(afterB, 'containment-5b'), 0, '通了 C-5b 破晓之时解锁');
+    assert.equal((afterB.body.textContent ?? '').includes('凝胶团块'), true, '通了 C-5b 看得到破晓之时规则');
   });
 
   test('规则书物品表：通 C-3 前万能药瓶整行锁住（含槽位/生效列）；通 C-3 才放出来', () => {

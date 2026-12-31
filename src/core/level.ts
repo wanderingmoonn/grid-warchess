@@ -30,6 +30,7 @@ import { normalizeMapPoints, validateFixedMap, type FixedMap, type MapPoint } fr
 import { gridRange } from './grid-label.ts';
 import { expansionById, expansionNameOf, expansionUnitsFor, normalizeExpansionIds, subRuleOwnerOf } from './expansions.ts';
 import { itemDefOf } from './items.ts';
+import { hasFlag } from './ability-registry.ts';
 import { ERAS, UNIT_TYPES } from './config.ts';
 import { TERRAIN_DEFS } from './terrain-defs.ts';
 import type { MusouConfig } from './musou/types.ts';
@@ -39,6 +40,7 @@ import { containment02Wax } from '../levels/containment-02-wax.ts';
 import { containment03AirCandy } from '../levels/containment-03-aircandy.ts';
 import { containment04Pool } from '../levels/containment-04-pool.ts';
 import { containment05aHalving } from '../levels/containment-05a-halving.ts';
+import { containment05bDawnTime } from '../levels/containment-05b-dawntime.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -2874,6 +2876,7 @@ export const LEVELS: LevelDef[] = [
   containment03AirCandy,
   containment04Pool,
   containment05aHalving,
+  containment05bDawnTime,
 ];
 
 /**
@@ -3276,7 +3279,11 @@ function normalizeDeploy(
   const seated = (seats ? SEAT_ORDER.slice(0, seats.count) : ['A', 'B']) as readonly PlayerId[];
 
   const out: Partial<Record<PlayerId, DeployUnit[]>> = {};
-  /** 已经被占掉的格：跨席位也算，两家不能把兵摆在同一个格子上 */
+  /**
+   * 已经被占掉的格：跨席位也算，两家不能把兵摆在同一个格子上。
+   * 键带层（`air:2,12`、`ground:2,12`、`water:2,12`）：飞行单位本来就能和地面单位同格
+   * （C-5b 把 4 个地面兵 + 2 架飞机全塞进城那 2×2 格，靠的就是这个）；同层才算叠。
+   */
   const taken = new Set<string>();
   for (const key of Object.keys(obj)) {
     const seat = String(key).toUpperCase() as PlayerId;
@@ -3314,6 +3321,20 @@ function normalizeDeploy(
  * 而事件刷兵是"打到一半突然出现"，只跟同一次刷出来的兵比——那时候开局部署的兵
  * 早就走开了。两者不能共用同一个集合，所以集合从外面进来。
  */
+/**
+ * 部署叠格校验的占位键：`层:x,y`。
+ *
+ * 飞行单位（能力钩子 `airLayer` / 老字段 `layer: 'air'`）单独一层，和地面单位**可以同格**；
+ * 其余都算地面层。这跟规则层的 `tileStandsOk` 一个口径（同层才互相排斥）。
+ * 兵种表这里只认全局 `UNIT_TYPES`（关卡自己的 `units` 要建局才知道，那时已经过校验）。
+ */
+function deployStackKey(x: number, y: number, type: string): string {
+  const def = (UNIT_TYPES as Readonly<Record<string, UnitTypeDef>>)[type]
+    ?? expansionById('air')?.units?.find((u) => u.id === type);
+  const layer = def && (hasFlag(def, 'airLayer') || def.layer === 'air') ? 'air' : 'ground';
+  return `${layer}:${x},${y}`;
+}
+
 function normUnits(
   raw: unknown,
   label: string,
@@ -3339,7 +3360,7 @@ function normUnits(
       errors.push(`${label}里的「${type}」站在 (${String(u?.x)}, ${String(u?.y)})，超出棋盘`);
       continue;
     }
-    const key = `${x},${y}`;
+    const key = deployStackKey(x, y, type);
     if (taken.has(key)) {
       errors.push(`${label}里有两处叠在 (${x}, ${y}) 上`);
       continue;
