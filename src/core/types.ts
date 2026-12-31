@@ -3516,7 +3516,7 @@ export interface GameState {
   aiUnitClaims?: {
     turn: number;
     current: PlayerId;
-    claims: Record<string, { actions: Action[]; reason?: string }>;
+    claims: Record<string, { actions: Action[]; reason?: string; stamp?: string }>;
     asked: string[];
   };
   /**

@@ -7791,7 +7791,7 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
   /** 这一手没了的兵（可能不止一个：溅射、桥塌落水） */
   const died: Unit[] = [];
   /** 这一手挪过位置、且挪完活着的兵 */
-  const moved: Array<{ owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }> = [];
+  const moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }> = [];
   for (const u of prev.units) {
     const now = aliveById.get(u.id);
     if (!now) {
@@ -7799,7 +7799,7 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
       continue;
     }
     if (now.x !== u.x || now.y !== u.y) {
-      moved.push({ owner: u.owner, type: u.type, fromX: u.x, fromY: u.y, x: now.x, y: now.y });
+      moved.push({ id: u.id, owner: u.owner, type: u.type, fromX: u.x, fromY: u.y, x: now.x, y: now.y });
     }
   }
 
@@ -7833,7 +7833,8 @@ export function runLevelEvents(prev: GameState, cur: GameState): void {
       executed.add(ev.id);
       ranThisPass += 1;
       total += 1;
-      for (const act of ev.do) runEventAction(cur, act, { died, moved, fired: snapshot, counts: snapshotCounts });
+      const triggerUnit = eventTriggerUnit(ev.when, cur, moved);
+      for (const act of ev.do) runEventAction(cur, act, { died, moved, fired: snapshot, counts: snapshotCounts, triggerUnit });
     }
     if (ranThisPass === 0) break;
   }
@@ -7981,12 +7982,42 @@ function eventMatches(
   });
 }
 
+/** 若事件由 enter 踩点触发，找回踩进区域的那名存活单位（供落石等机关结算击杀归属与赏金）。 */
+function eventTriggerUnit(
+  when: import('./level.ts').LevelWhen,
+  cur: GameState,
+  moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>,
+): Unit | undefined {
+  if ('all' in when) {
+    for (const w of when.all) {
+      const hit = eventTriggerUnit(w, cur, moved);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if ('any' in when) {
+    for (const w of when.any) {
+      const hit = eventTriggerUnit(w, cur, moved);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if ('kind' in when && when.kind === 'enter') {
+    const z = when.zone;
+    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+    const m = moved.find((item) => (!when.owner || item.owner === when.owner) && !inside(item.fromX, item.fromY) && inside(item.x, item.y));
+    return m ? cur.units.find((u) => u.id === m.id && u.hp > 0) : undefined;
+  }
+  return undefined;
+}
+
 /** 分支条件要用的"这一手"上下文：和事件触发时是同一份 */
 interface EventCtx {
   died: Unit[];
-  moved: Array<{ owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>;
+  moved: Array<{ id: string; owner: PlayerId; type: string; fromX: number; fromY: number; x: number; y: number }>;
   fired: ReadonlySet<string>;
   counts: Readonly<Record<string, number>>;
+  triggerUnit?: Unit;
 }
 
 function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: EventCtx): void {
@@ -8046,7 +8077,8 @@ function runEventAction(s: GameState, act: import('./level.ts').LevelDo, ctx: Ev
           hurtPhysical(s, u, act.amount, { logText: `${name} 受到 ${act.amount} 点伤害` });
         }
         if (u.hp <= 0) {
-          killUnit(s, u, undefined, `${name} 被击毁`);
+          const killer = ctx.triggerUnit && !sameTeam(s, ctx.triggerUnit.owner, u.owner) ? ctx.triggerUnit : undefined;
+          killUnit(s, u, killer, `${name} 被击毁`);
           // 记进这一手的差量：同一批里靠 `unitDied` 触发的其他事件能看到
           ctx.died.push(u);
         }

@@ -7369,6 +7369,17 @@ export function aiNextAction(
   primeUnitClaims(s);
 
   const me = s.current;
+  if (
+    !s.pendingEgg &&
+    !s.config.commanderMode &&
+    citiesOf(s, me).length === 0
+  ) {
+    const idle = claimedIdleIds(s);
+    const mine = unitsOf(s, me);
+    if (mine.length === 0 || mine.every((u) => idle.has(u.id) || (u.moved && u.acted))) {
+      return null;
+    }
+  }
   if (orderDirectiveOf(s, me).strategy !== 'hold') {
     const a = aiNextActionCore(s, budget, rejected, depth, strategist);
     if (a) return a;

@@ -10,6 +10,7 @@ export const zoneStyles = {
   avoid: { title: '我方禁停', color: '#a33563', icon: '⊘' },
   guard: { title: '拦截敌军', color: '#9a4c0b', icon: '⬟' },
   switch: { title: '触发机关', color: '#5a439e', icon: '◆' },
+  blast: { title: '落石范围', color: '#8f5219', icon: '✦' },
 } as const;
 
 export interface ObjectiveZone {
@@ -71,8 +72,13 @@ export function objectiveZones(s: GameState, me: PlayerId): ObjectiveZone[] {
       add('guard', '桥头警戒', enter.zone);
     } else if (enter.owner === me && level.id === 'level:musou-stonefall') {
       const hit = event.do.find(d => d.kind === 'damage');
-      if (hit?.kind === 'damage') add('switch', event.id === 'stone-north' ? '北石台' : '南石台', enter.zone,
-        '敌军在 ' + gridRange(hit.zone) + ' 受 ' + hit.amount + ' 点伤害');
+      if (hit?.kind === 'damage') {
+        const side = event.id === 'stone-north' ? '北' : '南';
+        add('switch', side + '石台', enter.zone,
+          '敌军在 ' + gridRange(hit.zone) + ' 受 ' + hit.amount + ' 点伤害');
+        add('blast', side + '落石区', hit.zone,
+          '踩' + side + '石台触发，敌军受 ' + hit.amount + ' 点无视护甲伤害');
+      }
     } else if (enter.owner === me && level.id === 'level:musou-lantern' &&
       event.id === 'lantern-bell' && !fired('lantern-patrol')) {
       add('switch', '北汊钟', enter.zone);
