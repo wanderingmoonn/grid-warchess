@@ -23,14 +23,14 @@
  *   ① 围魏救赵：**占领敌城**就提前取胜（`takeCity` 目标 + `takeCityAll` 判据）——
  *      守到轮数照常算赢；可一旦敌方城被打掉/占领，就只认占城（`forbidSurviveOn: 'takeCity'`）；
  *   ② 痛击来敌：**一轮内**击杀 3 个敌军（`killWindow` count 3 / withinTurns 3）；
- *   ③ 备战充足：守下时手里还**有**不少于 `C05A_KEEP_MIN` 金（`minGold`）。
+ *   ③ 备战充足：**任意一回合**的收入结算不少于 `C05A_KEEP_MIN` 金（`incomeMin`，看增量不看存量）。
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C05A_SURVIVE_ROUNDS = 30;
 
-/** 「备战充足」：守下时手里剩下的金币下限（`minGold`）——半衰期每回合砍半，守到最后还留这么多说明攒下了 */
+/** 「备战充足」：单回合金币收入的下限（`incomeMin`）——看每回合挣了多少（增量），不看手里剩多少（存量） */
 export const C05A_KEEP_MIN = 500;
 
 /**
@@ -124,7 +124,7 @@ export const containment05aHalving: LevelDef = {
    *   ① 围魏救赵：占领敌城提前取胜（`takeCityAll` 判据 + `forbidSurviveOn: 'takeCity'`）——
    *      占了敌城之后，守到第 30 轮不再算赢；
    *   ② 痛击来敌：一轮内击杀 3 个敌军（`killWindow` 3 / 3）；
-   *   ③ 备战充足：守下时手里还留有不少于 C05A_KEEP_MIN 金（`minGold`）。
+   *   ③ 备战充足：任意一回合的收入结算不少于 C05A_KEEP_MIN 金（`incomeMin`，增量）。
    */
   challenges: [
     {
@@ -143,8 +143,8 @@ export const containment05aHalving: LevelDef = {
     {
       id: 'c05a-keep',
       title: '备战充足',
-      desc: `守下时手里还留有不少于 ${C05A_KEEP_MIN} 金`,
-      check: { kind: 'minGold', min: C05A_KEEP_MIN },
+      desc: `任意一回合的收入不少于 ${C05A_KEEP_MIN} 金`,
+      check: { kind: 'incomeMin', min: C05A_KEEP_MIN },
     },
   ],
   onlyGoals: true,

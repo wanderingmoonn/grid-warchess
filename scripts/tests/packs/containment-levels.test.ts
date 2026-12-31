@@ -240,7 +240,7 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
   assert.ok(chals.some((c) => c.check?.kind === 'takeCityAll' && c.modifier?.forbidSurviveOn === 'takeCity'), '一颗星：围魏救赵（占城）');
   assert.ok(chals.some((c) => c.check?.kind === 'killWindow' && c.check.withinTurns === 3), '一颗星：痛击来敌（一轮内杀 3 个）');
-  assert.ok(chals.some((c) => c.check?.kind === 'minGold' && c.check.min === 500), '一颗星：备战充足（守下时 ≥ 500 金）');
+  assert.ok(chals.some((c) => c.check?.kind === 'incomeMin' && c.check.min === 500), '一颗星：备战充足（任一回合收入 ≥ 500 金，看增量）');
   /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
   const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
   assert.ok(s.config.expansionIds.includes('halving'), '建局后半衰期在');
@@ -282,18 +282,31 @@ test('forbidSurviveOn: takeCity——守到轮数照常算赢；一旦占了敌�
   assert.equal(r2.state.winner, 'A', '占了敌城 → 提前取胜（还没到 30 轮）');
 });
 
-test('minGold：通关时手里留下的金币不够下限 → 失星；够 → 通过', () => {
+test('incomeMin：看单回合收入（增量）不看手里剩下的钱；任一回合收入够 → 通关得星', () => {
   const lv = levelById('level:containment-05a-halving');
   const chk = lv.challenges.find((c) => c.id === 'c05a-keep').check;
   const floor = chk.min;
-  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
+  const mk = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
+  const s = mk();
   assert.equal(evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pending', '没打完 → 还没定星');
-  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
+  /* 手里钱再多也不算（存量不算数）：收入没达标 → 失星 */
+  const s2 = mk();
   s2.winner = 'A';
-  s2.players.A.gold = floor - 1;
-  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'fail', '通关时钱不够下限 → 失星');
-  s2.players.A.gold = floor;
-  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pass', '刚好到下限 → 通过');
+  s2.players.A.gold = floor * 10;
+  s2.incomeTally = { A: floor - 1 };
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'fail', '手里钱多但单回合收入不够 → 失星');
+  /* 手里钱不多（半衰期砍完），但单回合收入够 → 通过 */
+  s2.players.A.gold = 0;
+  s2.incomeTally = { A: floor };
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pass', '单回合收入到下限 → 通过');
+  /* 真打一回合：收入结算记进 incomeTally，半衰期砍完存量不影响这笔记录 */
+  const s3 = mk();
+  const before = s3.players.A.gold;
+  s3.round = 1;
+  const r = applyAction(s3, { type: 'END_TURN' }).state;
+  const earned = r.players.A.gold - before; // 半衰期砍半后剩下的存量（可能比收入小）
+  assert.ok((r.incomeTally?.A ?? 0) > 0, '收入结算后记下了本回合收入');
+  assert.ok((r.incomeTally?.A ?? 0) >= earned, '记的是挣到的增量，不会被半衰期砍掉');
 });
 
 run();

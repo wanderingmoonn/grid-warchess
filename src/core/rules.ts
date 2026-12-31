@@ -7046,6 +7046,13 @@ function settleIncome(s: GameState, p: PlayerId): ResourceCost {
   const income = incomeResOf(s, p);
   const player = s.players[p];
   for (const [id, n] of Object.entries(income)) addRes(player, id, n ?? 0);
+  /* 记一笔「这一回合收入了多少金」（增量，不是存量）——困难要求「备战充足」看这个；
+   * 放在加完钱之后、任何「结算后再动资源」的钩子（半衰期）之前，记的是挣到的数。 */
+  const earned = income[GOLD] ?? 0;
+  if (earned > 0) {
+    const tally = (s.incomeTally ??= {});
+    if (earned > (tally[p] ?? 0)) tally[p] = earned;
+  }
   return income;
 }
 

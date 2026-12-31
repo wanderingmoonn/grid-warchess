@@ -211,7 +211,10 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
      守到轮数照常算赢；一旦占了敌城，就只认占城（`survive` 不再成立）；占城时丢原城也不判负
      （`onlyGoals` 的目标方把 `takeCity` 的 `seat` 也算上）。
   2. **痛击来敌**（`killWindow` count 3 / withinTurns 3）——**一轮内**击杀 3 个敌军。
-  3. **备战充足**（`minGold`，`C05A_KEEP_MIN = 500` 金）——守下时手里还留有不少于 500 金。
+  3. **备战充足**（`incomeMin`，`C05A_KEEP_MIN = 500` 金）——**任一回合的收入结算**不少于 500 金。
+     看的是**增量**（每回合挣了多少），不是存量（手里剩多少）：半衰期每回合把剩下的钱砍半，
+     再加上占城要花钱，存量这条既难实现也和现有判定对不上；收入在 `settleIncome` 当场记进
+     `state.incomeTally[席位]`（历史最高单回合收入），半衰期砍的是之后的存量，砍不到这笔数。
 - 调整经过：
   - 2026-12-30 最初：城防过半 / 精兵少损（`maxLosses 6`）/ 俭以持家（`goldMax ≤ 100`，临时加的判据）。
   - 2026-12-31：用户「这些能造兵的守城关不适合用这个『精兵少损』词条，换一个」→ 第二颗星换成 `killWindow`。
@@ -220,6 +223,10 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
   - 2026-12-31 09:16 三改：备战充足 → **≥ 500 金**；城防过半（`holdHalfWall`）→ **围魏救赵**（占领敌城提前取胜，
     为此加了 `takeCity` 目标、`takeCityAll` 判据、`forbidSurviveOn` 修饰）；痛击来敌 → **一轮内**杀 3 个；
     并清理文档里「拿 AI 自动打当难度标准」的说法（AI 算法不够聪明，不能当尺子）。
+  - 2026-12-31 10:2x 四改：用户「备战充足改成胜利时每回合金币大于500，看增量不看存量……改成检查每回合获得的金币大于500」
+    → 第三颗星从 `minGold`（手里剩的存量）换成 `incomeMin`（单回合收入增量）：`settleIncome` 里记
+    `state.incomeTally[席位]`（历史最高单回合收入），判定看它 ≥ 500；`minGold` 判据保留（别处可能用）。
+    `containment-levels.test.ts` 的 `minGold` 用例顺手改成守 `incomeMin` 规则（手里钱多也不算、收入够才算）。
 - 章节分叉：C-4 `next: ['containment-5a','containment-5b']`；C-5a `requires: ['containment-4'] at (4,0)`；C-5b 占位节点 `levelId: ''` `requires: ['containment-4'] at (4,1)`。之后 C-6 汇合写 `requiresAny: ['containment-5a','containment-5b']`（打任意一条就能到后面）。
   - 占位节点：`nodeState` 永远 locked；`validateLevel` 的 `require` 里不能同时写包和子条目（所以 require 只写 `halving`）。
   - `gateAttr`/规则书校验容忍占位节点：关卡 id 按编号对上占位节点（`level:containment-05b-dawntime` → `containment-5b`）。

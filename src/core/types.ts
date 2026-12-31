@@ -3812,6 +3812,14 @@ export interface GameState {
    * 在 `creditKill` 里记 `s.turn`，读数时按窗口滑一遍。
    */
   killTurns?: Partial<Record<PlayerId, number[]>>;
+  /**
+   * 每方**单回合金币收入的最高值**（2026-12-31 加，C-5a「备战充足」用）。
+   *
+   * 记的是 `settleIncome` 当场结算的那一笔金（**增量**），不是手里剩下的存量——
+   * 半衰期这类「收入结算后再动资源」的规则砍的是存量，砍不到这里。
+   * 旧存档没有这个字段，读出来是 undefined，按 0 处理。
+   */
+  incomeTally?: Partial<Record<PlayerId, number>>;
   /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
   cityLostSeats?: PlayerId[];
   /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */

@@ -189,6 +189,13 @@ export type LevelChallengeCheck =
   | { kind: 'minAlive'; min: number }
   /** 通关时我方手上至少剩余 `min` 金币 */
   | { kind: 'minGold'; min: number }
+  /**
+   * 这一局里我方**任意一个回合**的收入结算至少 `min` 金（2026-12-31 加，C-5a「备战充足」用）。
+   * 看的是**增量**不是存量：收入在 `settleIncome` 时记进 `state.incomeTally[席位]`（是结算当场那一笔，
+   * 不受半衰期这类「结算后再动资源」的规则影响——半衰期砍的是手里剩下的钱，砍不到这回合挣了多少）。
+   * 任意一回合达标就算达成（历史最大）；通关（赢了）才给星。
+   */
+  | { kind: 'incomeMin'; min: number }
   /** 全程未升级城市时代 */
   | { kind: 'noUpgrade' }
   /** 仅需勾选对应增难修饰并获胜即可得星（不写 check 时的默认行为） */
@@ -921,6 +928,18 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       const ok = gold >= check.min;
       const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
       return { id: c.id, title: c.title, desc: c.desc, status, progressText: `${gold}/${check.min} 金` };
+    }
+
+    if (check.kind === 'incomeMin') {
+      /* 历史最高单回合收入（增量）：任意一个回合结算 ≥ min 金就算达成；通关才给星 */
+      const best = state.incomeTally?.[me] ?? 0;
+      const met = best >= check.min;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (met ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        meter: { label: '单回合收入', value: best, goal: check.min, met, best },
+        progressText: `单回合最高收入 ${best}/${check.min} 金`,
+      };
     }
 
     if (check.kind === 'topKillerType') {
