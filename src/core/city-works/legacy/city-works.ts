@@ -525,16 +525,13 @@ export const CITY_WORKS: Expansion = {
         return out;
       }
 
-      // ── 旧建材产线改产矿（2026-12-31 21:31 用户：凿石工→采矿工、矿队不变、
-      //    建材公司→采矿公司，全部改成产出矿石）。
-      //   它们原先走「incomeByTerrain 金币 → 折 60% 成粮/材」的老口径；现在**直接产金属矿石**：
-      //   金币照旧留 40%（`gold * 0.4`），其余 60% 折成该地形原本的金币量 × 0.6 的金属矿石。
+      // ── 旧建材产线改产矿（2026-12-31 21:31；21:40 用户改：**完全只出金属矿石，不产金**）。
+      //   金币那部分也折成矿石——`gold` 全数变成金属矿石（一分金币都不留）。
       //   城里不产（那是"城里做买卖"）→ 先看地形，city 直接原样收金。
       if (ORE_OUTPUT_UNITS.has(def.id)) {
         if (terrain === 'city') return yields;
-        const converted = Math.max(1, Math.round(gold * 0.6));
-        const out: ResourceCost = { ...yields, gold: gold - converted };
-        out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + converted;
+        const out: ResourceCost = { ...yields, gold: 0 };
+        out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + Math.max(1, Math.round(gold));
         return out;
       }
 
@@ -796,7 +793,9 @@ function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, gold: number, 
  */
 function smeltNowText(r: CrucibleRecipe, n: number, m: number): string {
   if (r.eat.length === 0 && r.make.length === 0) return '停止生产（不消耗、不产出）';
-  const eat = r.eat.map((e) => `${e.n} ${resourceName(e.resource)}`).join(' + ');
+  // 和按钮上那种写法一样：扣多少 → 产多少；两边都按「每次投料 × n 次」算，
+  // 产出那边再乘 (1+m%)、向上取整。
+  const eat = r.eat.map((e) => `${e.n * n} ${resourceName(e.resource)}`).join(' + ');
   const make = r.make.map((mm) => `${smeltTurnOutput(mm.n, n, m)} ${resourceName(mm.resource)}`).join(' + ');
-  return `每回合扣 ${eat} × ${n} 次 → 产 ${make}`;
+  return `每回合扣 ${eat} → 产 ${make}`;
 }

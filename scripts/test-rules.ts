@@ -14190,20 +14190,19 @@ test('城郭：经济单位折一部分金、留一部分金，按地形定产�
     return unitYield(s, u) as Record<string, number>;
   };
 
-  // 采石工 → 采矿工（2026-12-31 21:31 用户改）：三兄弟**全部改成产出矿石**——
+  // 采石工 → 采矿工（2026-12-31 21:31 改；21:40 用户再改：**完全只出金属矿石，不产金**）。
   // 丘陵 26 / 森林 14 / 平原 6 / 城 6 的金币表照旧当"该地形折多少矿"的基准，
-  // 金币留 40%，其余 60% 折成金属矿石。
+  // 但**金币那一份也折成矿石**——一分金币都不留。
   const hill = at('quarrier', 'hill');
-  assert.ok((hill.gold ?? 0) > 0, '丘陵上也该留一部分金币');
-  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上的采矿工折出金属矿石');
-  assert.ok((hill.gold ?? 0) + (hill['cw-metal-ore'] ?? 0) > 0);
+  assert.equal(hill.gold ?? 0, 0, '采矿工不产金币（金币部分也折成矿）');
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上的采矿工出金属矿石');
 
   const forest = at('quarrier', 'forest');
-  assert.ok((forest.gold ?? 0) > 0, '森林上也留金币');
+  assert.equal(forest.gold ?? 0, 0, '森林上也不留金币');
   assert.ok((forest['cw-metal-ore'] ?? 0) > 0, '森林出金属矿石');
 
   const plain = at('quarrier', 'plain');
-  assert.ok((plain.gold ?? 0) > 0, '平原上也留金币');
+  assert.equal(plain.gold ?? 0, 0, '平原上也不留金币');
   assert.ok((plain['cw-metal-ore'] ?? 0) > 0, '平原也折出金属矿石');
 
   // 城里：原样收金，不折（城里做买卖）
