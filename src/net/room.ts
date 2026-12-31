@@ -3,6 +3,7 @@ import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 import { restoreView, viewParts, type ViewChanges, type ViewParts } from './room-delta.ts';
 import { PLAYER_ORDER } from '../core/types.ts';
 import { apiPath, appChannel } from '../core/channel.ts';
+import { parseRecoveryCode } from './room-recovery.ts';
 import { rememberedRooms, seatStorageKey } from '../storage/room-memory.ts';
 export { seatStorageKey };
 import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
@@ -117,7 +118,7 @@ export function normalizeCode(raw: string): string {
   return text.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
 }
 
-type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence' | RoomManagement;
+type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence' | 'backup' | 'recover' | RoomManagement;
 export type RoomManagement = 'archive' | 'restore' | 'disband';
 
 class RoomError extends Error {
@@ -171,10 +172,12 @@ export interface HostedRoom {
   revision?: number;
   updatedAt?: string;
   pending?: boolean;
+  deadline?: { expiresAt: number; warningAt: number; serverNow: number } | null;
 }
 
 const hostKeyName = () => 'warchess:host-key:' + appChannel();
 const pendingName = () => hostKeyName() + ':pending';
+const handoffName = () => hostKeyName() + ':handoff';
 
 // 同一浏览器的多个标签页共享开房名额。锁只串行化管理操作，不挡入座、轮询或聊天。
 async function withHostLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -223,9 +226,85 @@ async function roomSummary(profile: ReturnType<typeof hostProfile>): Promise<Roo
   return result;
 }
 
+function recoveryInput(input: string) {
+  const parsed = parseRecoveryCode(input);
+  if (!parsed) throw new Error('请粘贴完整的房主恢复码，房间号和邀请链接不能用来找回。');
+  if (parsed.channel !== appChannel()) throw new Error('恢复码属于另一服务器，请回到原服找回。');
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    throw new Error('备份和使用房主恢复码请打开 HTTPS 安全站点。');
+  }
+  return parsed;
+}
+
+export function backUpOwner(input: string): Promise<void> {
+  return withHostLock(async () => {
+    const { code, value } = recoveryInput(input);
+    const seat = loadSeat(code);
+    if (!seat?.token || seat.spectator) throw new Error('本机没有这间房的房主凭证。');
+    await roomApi(code, 'backup', { token: seat.token, recovery: value });
+  });
+}
+
+type Handoff = { code: string; token: string };
+type FoundOwner = { code: string; owner: Seat; archived: boolean };
+
+function finishHandoff(pending: Handoff, found: FoundOwner) {
+  if (found.code !== pending.code || !PLAYER_ORDER.includes(found.owner)) throw new Error('找回结果待核对，请重新打开联机。');
+  saveSeat({ code: found.code, seat: found.owner, token: pending.token });
+  if (loadSeat(found.code)?.token !== pending.token) {
+    throw new Error('房主权限已找回，请释放浏览器存储后再打开联机，勿清除本站数据。');
+  }
+  if (localStorage.getItem(handoffName()) === JSON.stringify(pending)) localStorage.removeItem(handoffName());
+  return found;
+}
+
+// 恢复码只用一次。服务端已完成转移而响应丢失时，用发出前写好的本机新凭证核实结果。
+async function resumeHandoff(profile: ReturnType<typeof hostProfile>): Promise<FoundOwner | null> {
+  const raw = localStorage.getItem(handoffName());
+  if (!raw) return null;
+  let pending: Handoff;
+  try { pending = JSON.parse(raw) as Handoff; } catch { return null; }
+  if (typeof pending?.token !== 'string' || typeof pending.code !== 'string' || !/^[A-Z0-9]{4,12}$/.test(pending.code)) return null;
+  const result = await roomSummary({ ...profile, pending: undefined, known: [{ code: pending.code, token: pending.token }] });
+  const item = result.rooms.find(r => r.code === pending.code);
+  return item?.owner ? finishHandoff(pending, { code: item.code, owner: item.owner, archived: item.archived }) : null;
+}
+
+export function recoverOwner(input: string): Promise<FoundOwner> {
+  return withHostLock(async () => {
+    const { code, value } = recoveryInput(input);
+    const previous = await resumeHandoff(hostProfile());
+    if (previous?.code === code) return previous;
+    const profile = hostProfile();
+    const saved = loadSeat(code);
+    const pending = { code, token: newToken() };
+    const raw = JSON.stringify(pending);
+    try {
+      localStorage.setItem(handoffName(), raw);
+      if (localStorage.getItem(handoffName()) !== raw) throw new Error();
+    } catch { throw new Error('无法保存新席位，请先允许本站使用浏览器存储。'); }
+    let found: FoundOwner;
+    try {
+      found = await roomApi<FoundOwner>(code, 'recover', {
+        hostKey: profile.hostKey, known: profile.known, previous: saved?.token, token: pending.token, recovery: value,
+      });
+    } catch (err) {
+      if (roomInterrupted(err)) {
+        const verified = await resumeHandoff(profile);
+        if (verified) return verified;
+        throw new Error('尚未核实找回结果，请恢复网络后重新打开联机。');
+      }
+      if (localStorage.getItem(handoffName()) === raw) localStorage.removeItem(handoffName());
+      throw err;
+    }
+    return finishHandoff(pending, found);
+  });
+}
+
 export function fetchHostedRooms(): Promise<RoomSummary> {
   return withHostLock(async () => {
-    const profile = hostProfile();
+    const original = hostProfile();
+    const profile = await resumeHandoff(original) ? hostProfile() : original;
     const result = await roomSummary(profile);
     // 创建回包丢失时，用请求前保留的这一次席位凭证接回原房。
     const found = result.rooms.find(r => r.pending && r.owner);

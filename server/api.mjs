@@ -21,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
-import { archiveIdleRooms, roomRequest } from './rooms.mjs';
+import { archiveIdleRooms, purgeExpiredArchives, roomRequest } from './rooms.mjs';
 import { sweepViewBases } from './room-delta.mjs';
 
 import {
@@ -163,7 +163,7 @@ export async function handle(req, res) {
     }
 
     const lobby = pathname === '/api/rooms' ? 'create' : pathname === '/api/rooms/mine' ? 'mine' : null;
-    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore|disband)$/i);
+    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore|disband|backup|recover)$/i);
     if (lobby || room) {
       if (req.method !== 'POST') return json(res, 405, { data: null, error: '只接受 POST' });
       const body = await readBody(req);
@@ -215,6 +215,8 @@ export function startSweeper() {
       // 重启先留时间给客户端重连，旧缓存 TTL 不参与归档判定。
       const archived = startup ? 0 : archiveIdleRooms();
       if (archived) console.log(`[sweep] 已归档闲置房间 ${archived} 间`);
+      const expired = startup ? 0 : purgeExpiredArchives();
+      if (expired) console.log(`[sweep] 已清理到期归档 ${expired} 间`);
     } catch (err) {
       console.error('[sweep]', err);
     }

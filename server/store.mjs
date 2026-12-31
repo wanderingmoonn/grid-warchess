@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { roomCapacity } from './room-capacity.mjs';
+import { archiveWindow, startProtection } from './room-retention.mjs';
 import { roomRetirement } from './room-retirement.mjs';
 
 const DATA = process.env.WARCHESS_DATA || path.join(process.cwd(), 'data');
@@ -57,10 +58,11 @@ function safeName(key) {
   return String(key).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
 }
 
-function atomicWrite(file, text) {
+function atomicWrite(file, text, keepTime) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, text);
+    if (keepTime) fs.utimesSync(tmp, keepTime.atime, keepTime.mtime);
     fs.renameSync(tmp, file);
   } catch (err) {
     try { fs.unlinkSync(tmp); } catch { /* 未生成临时文件 */ }
@@ -151,7 +153,8 @@ export function writeRow(table, row, head) {
   if (table === 'warchess_rooms' || table === 'warchess_archive') {
     const old = fs.lstatSync(file, { throwIfNoEntry: false });
     if (old && !old.isFile()) throw new Error('房间文件异常');
-    capacity.write(Buffer.byteLength(text) - (old?.size ?? 0), !old, () => atomicWrite(file, text));
+    const keepTime = table === 'warchess_archive' ? old : undefined;
+    capacity.write(Buffer.byteLength(text) - (old?.size ?? 0), !old, () => atomicWrite(file, text, keepTime));
   } else atomicWrite(file, text);
   legacyHeads.delete(file);
   return row;
@@ -182,6 +185,11 @@ function chatFile(code) {
 
 const liveRoomFile = code => rowFile('warchess_rooms', code);
 const archiveFile = code => rowFile('warchess_archive', code);
+export const protectedSince = startProtection(DATA);
+export function archiveDeadline(code, now = Date.now()) {
+  const file = fs.lstatSync(archiveFile(code), { throwIfNoEntry: false });
+  return file?.isFile() ? archiveWindow(protectedSince, file.mtimeMs, now) : null;
+}
 const retirement = roomRetirement(dirOf('warchess_archive'), liveRoomFile, archiveFile, chatFile);
 const capacity = roomCapacity(DATA, ['warchess_rooms', 'warchess_archive', 'warchess_chat'].map(dirOf));
 export const hasRoomSpace = capacity.canCreate;
@@ -219,6 +227,9 @@ export function moveRoomFile(code, archive) {
   if (!fs.lstatSync(from).isFile() || fs.lstatSync(to, { throwIfNoEntry: false })) {
     throw new Error('房间文件冲突');
   }
+  // 先标记再改名，中途失败至多延后下一次归档。恢复后亦从现在重新计算闲置。
+  const stamp = new Date(Date.now());
+  fs.utimesSync(from, stamp, stamp);
   fs.renameSync(from, to);
   legacyHeads.delete(from);
   legacyHeads.delete(to);
@@ -233,8 +244,8 @@ export function touchRoomFile(code, now) {
 }
 
 /** 只有房间和聊天均已闲置的正常文件才可进入归档检查。 */
-export function roomFilesIdle(code, cutoff) {
-  const room = fs.lstatSync(liveRoomFile(code));
+export function roomFilesIdle(code, cutoff, archived = false) {
+  const room = fs.lstatSync(archived ? archiveFile(code) : liveRoomFile(code));
   if (!room.isFile() || !(room.mtimeMs > 0 && room.mtimeMs <= cutoff)) return false;
   const chat = fs.lstatSync(chatFile(code), { throwIfNoEntry: false });
   if (!chat) return true;
@@ -242,6 +253,17 @@ export function roomFilesIdle(code, cutoff) {
   if (!chat.size) return true;
   return withChatIndex(code, (fd, index, size) => {
     if (!index?.count || index.offset !== size) return false;
+    if (archived) {
+      // 删除前逐行核实，遇到残缺、串房、时间异常的聊天保留整个归档。
+      let prior = 0;
+      for (const { row } of chatLines(fd, 0, size)) {
+        if (row?.room !== code || !Number.isSafeInteger(row.id) || row.id <= prior ||
+            typeof row.body !== 'string' || typeof row.created_at !== 'string' ||
+            !(Date.parse(row.created_at) <= cutoff)) return false;
+        prior = row.id;
+      }
+      return prior === index.lastId;
+    }
     let last;
     for (const { row } of chatLines(fd, index.pages.at(-1).start, size)) last = row;
     return last?.room === code && typeof last.created_at === 'string' && Date.parse(last.created_at) <= cutoff;

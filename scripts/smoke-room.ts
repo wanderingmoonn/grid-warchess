@@ -14,6 +14,7 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { modulesOf, setModulesOf } from '../src/core/armor.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
 import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
+import { newRecoveryCode } from '../src/net/room-recovery.ts';
 import type { RoomInfo, RoomSnapshot, RoomSummary, RoomUpdate } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
@@ -593,7 +594,7 @@ try {
     assert.deepEqual(modulesOf(restored!), ['wingpack']);
     assert.equal(state.players.A.gold, mech.players.A.gold);
   }
-  // 归档只腾出在用名额。总数满时仍能恢复，只有房主明确解散归档才腾出总名额。
+  // 归档仍占总名额，恢复和转移原席保留棋局。解散或到期清理才释放名额。
   {
     const hostKey = randomUUID(), token = randomUUID(), other = randomUUID();
     const request = { mode: 'standard', hostKey, token };
@@ -635,8 +636,8 @@ try {
     assert.ok(after.revision > before.revision);
     assert.deepEqual(after.state, before.state);
     assert.deepEqual(await post(route + '/chat', { afterId: 0 }), [message]);
-    // 闲置归档和主动归档遵守同样的恢复规则。时间再久也不能删掉聊天和席位。
-    const { archiveIdleRooms } = await import(new URL('../server/rooms.mjs', import.meta.url).href);
+    // 闲置归档从实际归档时计时。先前的闲置不能抵扣归档保护期。
+    const { archiveIdleRooms, purgeExpiredArchives } = await import(new URL('../server/rooms.mjs', import.meta.url).href);
     const real = Date.now;
     try {
       Date.now = () => real() + 365 * 86400_000;
@@ -658,8 +659,38 @@ try {
     assert.ok(!fs.existsSync(join(folder, 'chat', next.snapshot.code + '.jsonl')));
     await post(second + '/info', {}, 410);
     assert.deepEqual(await post(route + '/chat', { afterId: 0 }), [message]);
+
+    const archived = { token, revision: resumed.revision, updatedAt: resumed.updatedAt };
+    await post(route + '/archive', archived);
+    const mine = async (key: string, proof: string) => {
+      const result = await post<RoomSummary>('/rooms/mine', {
+        hostKey: key, summary: true, known: [{ code: after.code, token: proof }],
+      });
+      return result.rooms.find(r => r.code === after.code);
+    };
+    const expiry = (await mine(hostKey, token))?.deadline;
+    assert.ok(expiry && expiry.serverNow < expiry.warningAt && expiry.warningAt < expiry.expiresAt);
+    const recovery = newRecoveryCode(after.code);
+    await post(route + '/backup', { recovery, token: other }, 403);
+    await post(route + '/backup', { recovery, token });
+    const transfer = { hostKey: randomUUID(), token: randomUUID(), recovery };
+    await post(route + '/recover', transfer);
+    await post(route + '/recover', { ...transfer, token: randomUUID() }, 403);
+    await post(route + '/disband', { ...archived, confirmCode: after.code }, 403);
+    const newHost = await mine(transfer.hostKey, transfer.token);
+    assert.ok(newHost?.archived && newHost.owner === opened.seat);
+    assert.equal(newHost.deadline?.expiresAt, expiry.expiresAt);
+    try {
+      Date.now = () => expiry.expiresAt - 1;
+      purgeExpiredArchives();
+      assert.ok((await mine(transfer.hostKey, transfer.token))?.owner);
+      Date.now = () => expiry.expiresAt;
+      purgeExpiredArchives();
+      assert.equal(await mine(transfer.hostKey, transfer.token), undefined);
+      assert.ok(!fs.existsSync(join(folder, 'chat', after.code + '.jsonl')));
+    } finally { Date.now = real; }
   }
-  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化、聚变存盘建房、自建房名额和归档恢复。');
+  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化、聚变存盘建房、自建房名额、房主找回和归档到期。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   if (previousFolder === undefined) delete process.env.WARCHESS_DATA;

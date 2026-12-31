@@ -22,7 +22,7 @@ export function roomRetirement(dir, live, archive, chat) {
     fs.unlinkSync(pending(code));
   }
 
-  // 仅处理手动解散的中断记录。写入作废名单之前中断就恢复原件，之后才清掉聊天和棋局。
+  // 处理手动解散或到期清理的中断记录。写入作废名单之前中断就恢复原件，之后才清掉聊天和棋局。
   for (const name of fs.readdirSync(dir)) {
     const code = /^([A-Z0-9]{4,12})\.disbanding$/.exec(name)?.[1];
     if (!code || stat(live(code)) || stat(archive(code))) continue;
