@@ -117,7 +117,8 @@ export function normalizeCode(raw: string): string {
   return text.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
 }
 
-type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence' | 'archive' | 'restore';
+type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence' | RoomManagement;
+export type RoomManagement = 'archive' | 'restore' | 'disband';
 
 class RoomError extends Error {
   readonly status: number;
@@ -206,33 +207,61 @@ function saveHostSeat(seat: RoomSeat): void {
   } catch { /* 保留待确认记录，稍后可重试 */ }
 }
 
-export function fetchHostedRooms(): Promise<HostedRoom[]> {
+export interface RoomSummary {
+  rooms: HostedRoom[];
+  disbanded: string[];
+  total: number;
+  limit: number;
+  hasSpace: boolean;
+}
+
+async function roomSummary(profile: ReturnType<typeof hostProfile>): Promise<RoomSummary> {
+  const result = await request<RoomSummary>('/api/rooms/mine', { ...profile, summary: true });
+  if (!Array.isArray(result?.rooms) || !Array.isArray(result.disbanded)) {
+    throw new Error('联机服务版本已变更，请刷新网页后再试。');
+  }
+  return result;
+}
+
+export function fetchHostedRooms(): Promise<RoomSummary> {
   return withHostLock(async () => {
     const profile = hostProfile();
-    const rooms = await request<HostedRoom[]>('/api/rooms/mine', profile);
+    const result = await roomSummary(profile);
     // 创建回包丢失时，用请求前保留的这一次席位凭证接回原房。
-    const found = rooms.find(r => r.pending && r.owner);
+    const found = result.rooms.find(r => r.pending && r.owner);
     if (profile.pending && found?.owner) saveHostSeat({ code: found.code, seat: found.owner, token: profile.pending });
-    return rooms;
+    return result;
   });
 }
 
-export function manageHostedRoom(room: HostedRoom): Promise<void> {
+export function manageHostedRoom(room: HostedRoom, op: RoomManagement, confirmCode?: string): Promise<void> {
   return withHostLock(async () => {
     const seat = loadSeat(room.code);
     if (!room.owner || !seat?.token || seat.spectator || seat.seat !== room.owner) {
       throw new Error('缺少房主凭证，请在原浏览器中管理房间。');
     }
+    if (room.archived === (op === 'archive')) throw new Error('房间状态有变化，请刷新后重试。');
+    if (op === 'disband' && confirmCode !== room.code) throw new Error('请输入完整房间号确认永久解散。');
     try {
-      await roomApi(room.code, room.archived ? 'restore' : 'archive', {
-        ...(room.archived ? hostProfile() : {}),
+      await roomApi(room.code, op, {
+        ...(op === 'restore' ? hostProfile() : {}),
+        ...(op === 'disband' ? { confirmCode } : {}),
         token: seat.token, revision: room.revision, updatedAt: room.updatedAt,
       });
     } catch (err) {
       // 请求到达后才断线时，核实结果即可，不重发可能已经生效的操作。
       if (!roomInterrupted(err)) throw err;
-      const rooms = await request<HostedRoom[]>('/api/rooms/mine', hostProfile()).catch(() => []);
-      if (!rooms.some(r => r.code === room.code && r.owner === room.owner && r.archived !== room.archived)) throw err;
+      const result = await roomSummary(hostProfile()).catch(() => null);
+      const confirmed = op === 'disband'
+        ? result?.disbanded.includes(room.code)
+        : result?.rooms.some(r => r.code === room.code && r.owner === room.owner && r.archived !== room.archived);
+      if (!confirmed) throw err;
+    }
+    if (op === 'disband') {
+      // 只忘记已经确认解散的原席位。存档槽里的本地棋局照常保留。
+      try {
+        if (loadSeat(room.code)?.token === seat.token) localStorage.removeItem(seatStorageKey(room.code));
+      } catch { /* 服务端的作废房号仍会从列表隐藏 */ }
     }
   });
 }

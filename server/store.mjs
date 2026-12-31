@@ -20,6 +20,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { roomCapacity } from './room-capacity.mjs';
+import { roomRetirement } from './room-retirement.mjs';
 
 const DATA = process.env.WARCHESS_DATA || path.join(process.cwd(), 'data');
 
@@ -57,8 +59,13 @@ function safeName(key) {
 
 function atomicWrite(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* 未生成临时文件 */ }
+    throw err;
+  }
 }
 
 export function allKeys(table) {
@@ -138,9 +145,14 @@ export function withRowHead(table, key, visit) {
 export function writeRow(table, row, head) {
   const key = keyOf(row);
   if (!key) throw new Error('这一行没有主键（code 或 id）');
-  const text = JSON.stringify(row);
+  const body = JSON.stringify(row);
+  const text = head ? HEAD_PREFIX + JSON.stringify(head) + ',\n' + body.slice(1) : body;
   const file = rowFile(table, key);
-  atomicWrite(file, head ? HEAD_PREFIX + JSON.stringify(head) + ',\n' + text.slice(1) : text);
+  if (table === 'warchess_rooms' || table === 'warchess_archive') {
+    const old = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (old && !old.isFile()) throw new Error('房间文件异常');
+    capacity.write(Buffer.byteLength(text) - (old?.size ?? 0), !old, () => atomicWrite(file, text));
+  } else atomicWrite(file, text);
   legacyHeads.delete(file);
   return row;
 }
@@ -170,6 +182,21 @@ function chatFile(code) {
 
 const liveRoomFile = code => rowFile('warchess_rooms', code);
 const archiveFile = code => rowFile('warchess_archive', code);
+const retirement = roomRetirement(dirOf('warchess_archive'), liveRoomFile, archiveFile, chatFile);
+const capacity = roomCapacity(DATA, ['warchess_rooms', 'warchess_archive', 'warchess_chat'].map(dirOf));
+export const hasRoomSpace = capacity.canCreate;
+export const requireRoomGrowth = capacity.requireGrowth;
+export const wasDisbanded = retirement.retired;
+
+export function disbandArchive(code) {
+  try {
+    retirement.disband(code);
+    legacyHeads.delete(archiveFile(code));
+    chatIndexes.delete(code);
+  } finally {
+    capacity.reset();
+  }
+}
 
 export function hasArchivedRoom(code) {
   return fs.existsSync(archiveFile(code));
@@ -181,7 +208,7 @@ export function roomActive(code) {
 
 // 旧号即使只剩聊天、损坏的原件或归档，也不能分给一局新棋。
 export function roomCodeInUse(code) {
-  return roomActive(code) || hasArchivedRoom(code) || fs.existsSync(chatFile(code));
+  return roomActive(code) || hasArchivedRoom(code) || fs.existsSync(chatFile(code)) || retirement.reserved(code);
 }
 
 // 两个目录在同一数据根下。只移动准入所需的房间原件，聊天无需跟着搬第二次。
@@ -309,7 +336,8 @@ export function appendChat(code, msg) {
   return withChatIndex(code, (_fd, index, size) => {
     const row = { ...msg, id: (index?.lastId ?? 0) + 1 };
     const prefix = index && index.offset < size ? '\n' : '';
-    fs.appendFileSync(chatFile(code), prefix + JSON.stringify(row) + '\n');
+    const line = prefix + JSON.stringify(row) + '\n';
+    capacity.write(Buffer.byteLength(line), false, () => fs.appendFileSync(chatFile(code), line));
     return row;
   });
 }

@@ -163,7 +163,7 @@ export async function handle(req, res) {
     }
 
     const lobby = pathname === '/api/rooms' ? 'create' : pathname === '/api/rooms/mine' ? 'mine' : null;
-    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore)$/i);
+    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore|disband)$/i);
     if (lobby || room) {
       if (req.method !== 'POST') return json(res, 405, { data: null, error: '只接受 POST' });
       const body = await readBody(req);

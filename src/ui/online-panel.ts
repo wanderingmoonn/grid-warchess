@@ -12,6 +12,8 @@ import {
   fetchRoomInfo,
   manageHostedRoom,
   type HostedRoom,
+  type RoomManagement,
+  type RoomSummary,
   type RoomInfo,
   loadSeat,
   normalizeCode,
@@ -104,35 +106,41 @@ export function openOnlinePanel(host: OnlineHost): void {
   // 名字只有一处定义（setup.ts 的默认名），这里不再抄一遍
   const seatName = (seat: PlayerId) => DEFAULT_PLAYER_NAMES[seat];
 
-  let hosted: HostedRoom[] | null = null;
+  let summary: RoomSummary | null = null;
   let hostError = '';
   let confirming: HostedRoom | null = null;
+  let confirmCode = '';
   let notice = '';
   let lookup = 0;
-  const occupied = () => hosted?.some(r => r.hosted && !r.archived) ?? false;
+  const occupied = () => summary?.rooms.some(r => r.hosted && !r.archived) ?? false;
+  const full = () => !!summary && summary.total >= summary.limit;
 
   const roomList = () => {
-    const heading = (count?: number) => `<div class="field-label room-history-head">
-      <strong>我的房间${count ? ' · ' + count : ''}</strong>
+    const heading = () => `<div class="field-label room-history-head">
+      <strong>我的房间</strong>
       <a href="./progress.html" target="_blank" rel="noopener noreferrer">找回旧站房间</a>
     </div>`;
     try {
-      const rooms = rememberedRooms(localStorage);
-      const status = new Map(hosted?.map(r => [r.code, r]));
+      const retired = new Set(summary?.disbanded);
+      const rooms = rememberedRooms(localStorage).filter(r => !retired.has(r.code));
+      const status = new Map(summary?.rooms.map(r => [r.code, r]));
       for (const item of status.values()) {
         if (!rooms.some(r => r.code === item.code)) rooms.push({ code: item.code });
       }
-      if (!rooms.length) return heading() + '<div class="field-hint">本机还没有房间记录。换到 HTTPS 后，可从旧站找回。</div>';
       const active: string[] = [], archived: string[] = [];
       for (const { code, seat, spectator } of rooms) {
         const item = status.get(code);
         const role = item?.owner ? '房主 · ' + seatName(item.owner) : spectator ? '观战' : seat ? seatName(seat) : '仅房间号';
         const button = (act: string, text: string, disabled = false) =>
-          `<button type="button" class="btn btn-sm" data-act="${act}" data-code="${escapeHtml(code)}"
+          `<button type="button" class="btn btn-sm${act === 'disband-room' ? ' btn-danger' : ''}" data-act="${act}" data-code="${escapeHtml(code)}"
             ${busy || disabled ? 'disabled' : ''}>${text}</button>`;
         if (item?.archived) {
-          const action = item.owner ? button('restore-room', '恢复原房', occupied()) : '待房主恢复';
-          archived.push(`<div><strong>${escapeHtml(code)}</strong><span>${escapeHtml(role)}</span>${action}</div>`);
+          const action = item.owner
+            ? `<div class="archive-actions">${button('restore-room', '恢复原房', occupied())}${button('disband-room', '解散')}</div>`
+            : item.hosted ? '需原房主凭证' : '待房主恢复';
+          const row = `<div><strong>${escapeHtml(code)}</strong><span>${escapeHtml(role)}</span>${action}</div>`;
+          if (item.hosted) archived.unshift(row);
+          else archived.push(row);
           continue;
         }
         const join = spectator ? button('rewatch', '继续观战') : seat ? button('rejoin', '回原席') : button('fill-code', '填入号码');
@@ -141,9 +149,17 @@ export function openOnlinePanel(host: OnlineHost): void {
         if (item?.hosted) active.unshift(row);
         else active.push(row);
       }
-      return heading(active.length)
+      const own = summary?.rooms.filter(r => r.hosted) ?? [];
+      const playing = own.filter(r => !r.archived).length;
+      const quota = summary ? `<div class="room-quota">
+        <strong>自建房 ${summary.total} / ${summary.limit}</strong>
+        <span>在用 ${playing} · 已归档 ${summary.total - playing}</span>
+      </div>` : '';
+      return heading() + quota
+        + (summary && summary.total > own.length ? '<div class="field-hint">部分归档缺少房主凭证，请在原浏览器中管理。</div>' : '')
+        + (!rooms.length && !summary?.total ? '<div class="field-hint">本机还没有房间记录。换到 HTTPS 后，可从旧站找回。</div>' : '')
         + (active.length ? `<div class="remembered-rooms">${active.join('')}</div>` : '')
-        + (archived.length ? `<details class="archived-rooms">
+        + (archived.length ? `<details class="archived-rooms"${full() ? ' open' : ''}>
             <summary>已归档 · ${archived.length}</summary>
             <div class="remembered-rooms">${archived.join('')}</div>
           </details>` : '');
@@ -152,13 +168,20 @@ export function openOnlinePanel(host: OnlineHost): void {
 
   const hosting = () => {
     if (hostError) return `<div class="field-hint">${escapeHtml(hostError)}</div><button class="btn btn-sm" data-act="retry-rooms">重新核对</button>`;
-    const count = hosted?.filter(r => r.hosted && !r.archived).length;
-    if (count) return `<div class="field-label">自建房名额已用</div>
-      <div class="field-hint">${count > 1 ? '本机有 ' + count + ' 个旧自建房，均可继续。' : ''}
-      先归档已有自建房，再新建或恢复。加入和观战不占名额。</div>`;
-    const disabled = !hosted || busy ? 'disabled' : '';
-    return `<div class="field-label">${hosted ? '创建房间' : '正在核对自建房…'}</div>
-      <div class="field-hint">本浏览器在本站可保留 1 个自建房。加入和观战不限。</div>
+    const count = summary?.rooms.filter(r => r.hosted && !r.archived).length ?? 0;
+    const rule = '本浏览器在本站限 1 间在用。归档计入总数，加入和观战不限。';
+    if (summary && (full() || count || !summary.hasSpace)) {
+      const title = !summary.hasSpace ? '本站空间不足，暂停新建' : full() ? '自建房总数已满' : '已有在用的自建房';
+      const hint = [
+        count > 1 ? '旧房均可继续。' : '',
+        count ? '归档后可切换房间。' : '可以恢复一间归档。',
+        !summary.hasSpace ? '已有棋局和聊天保留。' : full() ? '新建前需先解散不再需要的归档。' : '归档后也可新建。',
+      ].join('');
+      return `<div class="field-label">${title}</div><div class="field-hint">${hint}</div><div class="field-hint">${rule}</div>`;
+    }
+    const disabled = !summary || busy ? 'disabled' : '';
+    return `<div class="field-label">${summary ? '创建房间' : '正在核对自建房…'}</div>
+      <div class="field-hint">${rule}</div>
       <label><input type="checkbox" data-field="fog" ${roomFog ? 'checked' : ''}> 战争迷雾</label>
       <div class="online-current">当前这局：<b>${escapeHtml(host.describe())}</b></div>
       <button class="btn btn-primary btn-block" data-act="create" ${disabled}>创建标准双人局 12×12</button>
@@ -171,9 +194,9 @@ export function openOnlinePanel(host: OnlineHost): void {
     const id = ++lookup;
     const result = await fetchHostedRooms().catch((e: unknown) => e instanceof Error ? e.message : '核对房间失败');
     if (closed || busy || host.room() || confirming || id !== lookup) return;
-    hosted = typeof result === 'string' ? null : result;
+    summary = typeof result === 'string' ? null : result;
     hostError = typeof result === 'string' ? result : '';
-    const recovered = hosted?.find(r => r.pending && r.owner && loadSeat(r.code)?.token);
+    const recovered = summary?.rooms.find(r => r.pending && r.owner && loadSeat(r.code)?.token);
     if (recovered) {
       error = '';
       notice = recovered.archived
@@ -203,15 +226,23 @@ export function openOnlinePanel(host: OnlineHost): void {
     const room = host.room();
 
     if (!room && confirming) {
+      const disband = confirming.archived;
+      const code = escapeHtml(confirming.code);
       mask.innerHTML = `<div class="modal modal-narrow">
-        <div class="modal-head"><h2>归档房间 ${escapeHtml(confirming.code)}？</h2></div>
+        <div class="modal-head"><h2>${disband ? '永久解散' : '归档'}房间 ${code}？</h2></div>
         <div class="modal-body">
-          <p>所有人都会退出这局。房号、席位、棋局和聊天保留，腾出自建房名额。</p>
-          <p class="field-hint">名额空闲时，你可以在「我的房间 → 已归档」恢复。</p>
+          ${disband ? `<p>所有玩家将失去这局棋。服务器上的棋局、席位和全部聊天记录会被删除，无法恢复。</p>
+            <label class="field">输入房间号 <strong>${code}</strong> 确认解散
+              <input class="text-input room-input" type="text" data-field="confirm-code" maxlength="12" autocapitalize="characters"
+                autocomplete="off" spellcheck="false" value="${escapeHtml(confirmCode)}" ${busy ? 'disabled' : ''}>
+            </label>` : `<p>所有人都会退出这局。房号、席位、棋局和聊天保留。</p>
+            <p class="field-hint">归档仍计入自建房总数。没有在用房时，可在「已归档」里恢复原房。</p>`}
         </div>
         <div class="modal-foot">
           <button type="button" class="btn" data-act="cancel-archive" ${busy ? 'disabled' : ''}>取消</button>
-          <button type="button" class="btn btn-danger" data-act="confirm-archive" ${busy ? 'disabled' : ''}>确认归档</button>
+          ${disband ? `<button type="button" class="btn btn-danger" data-act="confirm-disband"
+              ${busy || confirmCode !== confirming.code ? 'disabled' : ''}>永久解散</button>`
+            : `<button type="button" class="btn btn-primary" data-act="confirm-archive" ${busy ? 'disabled' : ''}>确认归档</button>`}
         </div>
       </div>`;
       return;
@@ -338,7 +369,7 @@ export function openOnlinePanel(host: OnlineHost): void {
             <ul class="online-notes">
               <li>每步由服务器确认。等待方在回合交接时同步棋盘，也可点「刷新状态」查看最新局面。</li>
               <li>退出仍保留席位。连续 30 天无人活动后自动归档，棋局和聊天保留。</li>
-              <li>房主退出后可在「我的房间」归档或恢复自建房。</li>
+              <li>每服最多保留 3 间自建房，归档也算。房主退出后可在「我的房间」管理。</li>
               <li>切换设备前，请用存档槽导出本机棋局，用进度码备份章节与远征。</li>
             </ul>
           </section>
@@ -368,19 +399,21 @@ export function openOnlinePanel(host: OnlineHost): void {
     if (!closed) paint();
   };
 
-  const doManage = async (item: HostedRoom) => {
+  const doManage = async (item: HostedRoom, op: RoomManagement) => {
     if (busy || !item.owner) return;
     busy = true;
     notice = error = '';
     paint();
     try {
-      await manageHostedRoom(item);
-      notice = item.archived ? `房间 ${item.code} 已恢复，可回原席。` : `房间 ${item.code} 已归档，棋局和聊天已保留。`;
+      await manageHostedRoom(item, op, confirmCode);
+      notice = op === 'disband' ? `房间 ${item.code} 已永久解散。`
+        : item.archived ? `房间 ${item.code} 已恢复，可回原席。` : `房间 ${item.code} 已归档，棋局和聊天已保留。`;
     } catch (err) {
       error = err instanceof Error ? err.message : '房间状态未确认，请重新核对';
     } finally {
       busy = false;
-      confirming = hosted = null;
+      confirming = summary = null;
+      confirmCode = '';
       if (!closed) {
         paint();
         void refreshRooms();
@@ -390,7 +423,7 @@ export function openOnlinePanel(host: OnlineHost): void {
 
   /** 建房模式：standard = 现造一局标准双人局；current = 用房主本机这局 */
   const doCreate = async (mode: 'standard' | 'current') => {
-    if (busy || !hosted || occupied()) return;
+    if (busy || !summary?.hasSpace || occupied() || full()) return;
     busy = true;
     notice = error = '';
     paint();
@@ -454,26 +487,32 @@ export function openOnlinePanel(host: OnlineHost): void {
     const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
     if (!act || busy) return;
     if (act === 'retry-rooms') void refreshRooms();
-    if (act === 'archive-room' || act === 'restore-room') {
+    if (act === 'archive-room' || act === 'restore-room' || act === 'disband-room') {
       const code = target.closest<HTMLElement>('[data-code]')?.dataset.code;
-      const item = hosted?.find(r => r.code === code && r.owner);
+      const item = summary?.rooms.find(r => r.code === code && r.owner);
       if (!item) return;
-      if (act === 'archive-room' && !item.archived) {
+      if ((act === 'archive-room' && !item.archived) || (act === 'disband-room' && item.archived)) {
+        confirmCode = '';
         confirming = item;
         paint();
-        mask.querySelector<HTMLElement>('[data-act=cancel-archive]')?.focus();
+        mask.querySelector<HTMLElement>(item.archived ? '[data-field=confirm-code]' : '[data-act=cancel-archive]')?.focus();
       } else if (act === 'restore-room' && item.archived && !occupied()) {
-        void doManage(item);
+        void doManage(item, 'restore');
       }
       return;
     }
     if (act === 'cancel-archive') {
+      confirmCode = '';
       confirming = null;
       paint();
       return;
     }
-    if (act === 'confirm-archive' && confirming) {
-      void doManage(confirming);
+    if (act === 'confirm-disband' && confirming?.archived && confirmCode === confirming.code) {
+      void doManage(confirming, 'disband');
+      return;
+    }
+    if (act === 'confirm-archive' && confirming && !confirming.archived) {
+      void doManage(confirming, 'archive');
       return;
     }
 
@@ -542,6 +581,11 @@ export function openOnlinePanel(host: OnlineHost): void {
   });
   mask.addEventListener('input', (e) => {
     const input = e.target as HTMLInputElement;
+    if (input.dataset.field === 'confirm-code' && confirming?.archived && !busy) {
+      confirmCode = input.value.trim().toUpperCase();
+      const submit = mask.querySelector<HTMLButtonElement>('[data-act=confirm-disband]');
+      if (submit) submit.disabled = confirmCode !== confirming.code;
+    }
     if (input.dataset.field === 'code') codeInput = input.value.toUpperCase();
     if (input.dataset.field === 'fog') roomFog = input.checked;
   });

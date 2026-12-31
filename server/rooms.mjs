@@ -14,8 +14,8 @@ import { PLAYER_ORDER, seatsOf } from '../src/core/types.ts';
 import { trimChatBody } from '../src/net/chat.ts';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
 import {
-  allKeys, appendChat, hasArchivedRoom, moveRoomFile, readChatAfter, readRow,
-  roomActive, roomCodeInUse, roomFilesIdle, touchRoomFile, withRowHead, writeRow,
+  allKeys, appendChat, disbandArchive, hasArchivedRoom, hasRoomSpace, moveRoomFile, readChatAfter, readRow,
+  requireRoomGrowth, roomActive, roomCodeInUse, roomFilesIdle, touchRoomFile, wasDisbanded, withRowHead, writeRow,
 } from './store.mjs';
 import { roomView } from './room-view.mjs';
 
@@ -60,6 +60,7 @@ function authorizedSeat(room, token) {
 
 function checkedRoom(room, code) {
   if (!room && code && hasArchivedRoom(code)) fail(410, '房间已归档，房主可在「我的房间」中恢复原局');
+  if (!room && code && wasDisbanded(code)) fail(410, '房主已永久解散这间房');
   if (!room) fail(404, '房间不存在');
   if (room.protocol !== 2) fail(410, '这个房间使用旧版权限协议，请重新建房');
   return room;
@@ -145,9 +146,37 @@ function initialState(body) {
   return migrateBridges({ ...state, fog: typeof body.fog === 'boolean' ? body.fog : state.fog !== false, showAll: false, seeAllSeen: false, aiControl: undefined });
 }
 
-// 浏览器开房名额独立于每局的席位凭证。它不能用于入座、读盘或代房主归档。
-// 只在打开联机面板、建房或恢复时查在用房头。房头随棋局原子写入，重启不丢名额。
-function hostedRooms(body, list = false) {
+// 每服只有一个写进程。首次按房头重建归属索引，之后只查本机自建房和本机记得的旧房。
+// 名额归属不授予任何席位权限。索引不保存席位凭证、聊天或棋局。
+const HOST_LIMIT = 3;
+let hosts;
+function rememberHost(index, hostHash, code) {
+  if (!hostHash) return;
+  if (!index.has(hostHash)) index.set(hostHash, new Set());
+  index.get(hostHash).add(code);
+}
+function forgetHost(hostHash, code) {
+  const saved = hosts?.get(hostHash);
+  if (saved?.delete(code) && !saved.size) hosts.delete(hostHash);
+}
+function hostedCodes(hostHash) {
+  if (!hosts) {
+    const index = new Map();
+    for (const table of [TABLE, ARCHIVE]) {
+      for (const code of allKeys(table)) {
+        if (!ROOM_CODE.test(code)) continue;
+        withRowHead(table, code, (head, read) => {
+          const room = head ?? read();
+          if (room?.protocol === 2) rememberHost(index, room.hostHash, code);
+        });
+      }
+    }
+    hosts = index;
+  }
+  return hosts.get(hostHash) ?? [];
+}
+
+function hostedRooms(body, operation, restoring) {
   if (typeof body.hostKey !== 'string' || !TOKEN.test(body.hostKey)) fail(428, '请刷新网页后再管理自建房间');
   const hostHash = hash('host:' + body.hostKey.toLowerCase());
   const known = new Map();
@@ -156,25 +185,32 @@ function hostedRooms(body, list = false) {
       if (typeof row?.code === 'string' && ROOM_CODE.test(row.code)) known.set(row.code, row.token);
     }
   }
-  const active = new Set(allKeys(TABLE));
-  const rooms = [];
-  function inspect(code, archived) {
-    if (!ROOM_CODE.test(code)) return;
+  const rooms = [], disbanded = [];
+  const own = new Set();
+  for (const code of new Set([...hostedCodes(hostHash), ...known.keys()])) {
+    const archived = !roomActive(code);
+    if (archived && !hasArchivedRoom(code)) {
+      if (known.has(code) && wasDisbanded(code)) disbanded.push(code);
+      continue;
+    }
     withRowHead(archived ? ARCHIVE : TABLE, code, (head, read) => {
-      // 旧版房头无 owner，凭原房主席位认领，不能把其他人的房当成本机自建。
-      if (head && !head.hostHash && !known.has(code)) return;
+      // 旧版房头没有 owner，按原房主席位认领。仅保存号码、入座和观战均不占名额。
       const source = head?.owner && object(head.info) ? head : read();
       if (source?.protocol !== 2 || !SEATS.includes(source.owner) || !object(source.credentials)) return;
       const match = source.hostHash === hostHash;
       const saved = authorizedSeat(source, known.get(code)) === source.owner;
       const pending = !saved && match && authorizedSeat(source, body.pending) === source.owner;
-      // 未带房号的归档查询仅用于断线找回，须同时匹配开房标识及原房主凭证。
-      if (archived && !known.has(code) && !pending) return;
       if (!match && !saved) {
-        if (archived) rooms.push({ code, archived: true, hosted: false });
+        if (archived && known.has(code)) rooms.push({ code, archived: true, hosted: false });
         return;
       }
-      if (!list) fail(409, '已有自建房间 ' + code + '，请先继续原局或归档');
+      own.add(code);
+      if (operation !== 'mine') {
+        if (!archived) fail(409, '已有自建房间 ' + code + '，请先继续原局或归档');
+        return;
+      }
+      // 未带房号的归档仍占名额。只有在断线找回时，凭原席位才能取回房号。
+      if (archived && !known.has(code) && !pending) return;
       const data = source === head ? head.info : source;
       rooms.push({
         code, archived, hosted: true,
@@ -184,24 +220,23 @@ function hostedRooms(body, list = false) {
       });
     });
   }
-  for (const code of active) inspect(code, false);
-  if (!list) return hostHash;
-  for (const code of known.keys()) {
-    if (!active.has(code) && hasArchivedRoom(code)) inspect(code, true);
+  if (operation === 'mine') {
+    // 对仍打开旧页面的玩家保留原数组格式。
+    return body.summary === true
+      ? { rooms, disbanded, total: own.size, limit: HOST_LIMIT, hasSpace: hasRoomSpace() }
+      : rooms;
   }
-  // 刚建完房就断线，等到已自动归档才回来，浏览器还来不及记下房号。
-  if (typeof body.pending === 'string' && TOKEN.test(body.pending) &&
-      !rooms.some(r => r.pending || (r.hosted && !r.archived))) {
-    for (const code of allKeys(ARCHIVE)) {
-      if (!known.has(code) && !active.has(code)) inspect(code, true);
-      if (rooms.at(-1)?.pending) break;
-    }
+  // 原浏览器恢复旧局不增加总数。把另一浏览器的房间迁入时，不能借 known 里的凭证绕过总限。
+  const included = !!restoring && own.has(restoring.code);
+  const original = restoring && (restoring.hostHash === hostHash || (!restoring.hostHash && included));
+  if (!original && own.size - Number(included) >= HOST_LIMIT) {
+    fail(409, '自建房总数已满，含归档最多 ' + HOST_LIMIT + ' 间。可恢复原房，或由房主解散不再需要的归档。');
   }
-  return rooms;
+  return hostHash;
 }
 
 function newRoom(body) {
-  const hostHash = hostedRooms(body);
+  const hostHash = hostedRooms(body, 'create');
   const state = initialState(body);
   const seat = seatsOf(state).find((id) => !isAiSide(state, id));
   if (!seat) fail(400, '联机房间至少需要一个真人席位');
@@ -216,6 +251,7 @@ function newRoom(body) {
   };
   const data = snapshot(room, seat);
   persistRoom(room);
+  rememberHost(hosts, hostHash, code);
   return { seat, snapshot: data };
 }
 
@@ -357,6 +393,7 @@ function applyRoomAction(room, seat, raw, base) {
 
 // 一房一任务，最多两局并行。排队只记房号和版本，不持有整张大地图。
 const turns = new Map();
+const waitingForSpace = new Map();
 const queue = [];
 let running = 0;
 function runNext() {
@@ -391,6 +428,10 @@ async function computeTurn(code, revision, commander) {
 }
 
 function queueTurn(code, revision, commander) {
+  // 大局的 AI 可能计算数分钟。上次没地方落盘时，后续轮询先核对余量，再启动工作线程。
+  const blocked = waitingForSpace.get(code);
+  if (blocked?.revision === revision && blocked.commander === commander) requireRoomGrowth(blocked.bytes);
+  waitingForSpace.delete(code);
   const existing = turns.get(code);
   if (existing) {
     if (existing.revision !== revision || existing.commander !== commander) fail(409, '上一次电脑回合正在收尾');
@@ -398,7 +439,10 @@ function queueTurn(code, revision, commander) {
   }
   const done = new Promise((resolve, reject) => queue.push({ code, revision, commander, resolve, reject }));
   turns.set(code, { revision, commander, done });
-  done.catch(err => console.error('[room-ai]', err.message));
+  done.catch(err => {
+    if (err.storageGrowth) waitingForSpace.set(code, { revision, commander, bytes: err.storageGrowth });
+    else console.error('[room-ai]', err.message);
+  });
   runNext();
   return done;
 }
@@ -485,6 +529,7 @@ function recordVisit(code, seated) {
 function archiveRoom(code) {
   if (turns.has(code)) fail(409, '电脑仍在行动，结束后再归档');
   moveRoomFile(code, true);
+  waitingForSpace.delete(code);
   visitors.delete(code);
   dropViewBase(code);
 }
@@ -520,25 +565,35 @@ export function archiveIdleRooms() {
 }
 
 function manageRoom(code, op, body) {
-  const restore = op === 'restore';
-  if (restore && roomActive(code)) fail(409, '房间已恢复，请刷新房间列表');
-  const stored = readRow(restore ? ARCHIVE : TABLE, code);
-  const hadUndo = !!stored?.undo;
-  const room = decodeRoom(stored, true, restore ? undefined : code);
-  if (room.code !== code || !room.owner || authorizedSeat(room, body.token) !== room.owner) {
-    fail(403, '只有原房主可以归档或恢复房间');
+  const archived = op !== 'archive';
+  if (archived && roomActive(code)) fail(409, '此房间正在使用，请刷新房间列表');
+  if (turns.has(code)) fail(409, '电脑仍在行动，结束后再管理房间');
+  const stored = checkedRoom(readRow(archived ? ARCHIVE : TABLE, code), archived ? undefined : code);
+  if (stored.code !== code || !SEATS.includes(stored.owner) || authorizedSeat(stored, body.token) !== stored.owner) {
+    fail(403, '只有原房主可以管理房间');
   }
+  if (body.revision !== stored.revision || body.updatedAt !== stored.updated_at) fail(409, '房间状态有变化，请核对后重试');
+  const hadUndo = !!stored.undo;
+  const room = decodeRoom(stored);
   if (hadUndo && !room.undo) fail(422, '撤回记录无法读取，已保留原房间');
-  if (body.revision !== room.revision || body.updatedAt !== room.updated_at) fail(409, '房间状态有变化，请核对后重试');
-  if (!restore) {
+  if (op === 'disband') {
+    if (body.confirmCode !== code) fail(400, '请输入完整房间号确认永久解散');
+    disbandArchive(code);
+    forgetHost(room.hostHash, code);
+    return { disbanded: true };
+  }
+  if (!archived) {
     archiveRoom(code);
     return { archived: true };
   }
-  room.hostHash = hostedRooms(body);
+  const previous = room.hostHash;
+  room.hostHash = hostedRooms(body, 'restore', room);
   // 归档前尚在途的行动不得再落到恢复后的棋局上。
   room.revision++;
   room.updated_at = new Date().toISOString();
   persistRoom(room, ARCHIVE);
+  if (previous !== room.hostHash) forgetHost(previous, code);
+  rememberHost(hosts, room.hostHash, code);
   moveRoomFile(code, false);
   return { archived: false };
 }
@@ -583,8 +638,8 @@ function readRequest(code, op, body) {
 export async function roomRequest(code, op, body) {
   if (!object(body)) fail(400, '房间请求格式错误');
   if (op === 'create') return newRoom(body);
-  if (op === 'mine') return hostedRooms(body, true);
-  if (op === 'archive' || op === 'restore') return manageRoom(code, op, body);
+  if (op === 'mine') return hostedRooms(body, op);
+  if (op === 'archive' || op === 'restore' || op === 'disband') return manageRoom(code, op, body);
   if (op === 'info' || op === 'snapshot' || op === 'chat' || op === 'presence') {
     return readRequest(code, op, body);
   }

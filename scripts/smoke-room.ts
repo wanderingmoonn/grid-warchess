@@ -14,7 +14,7 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { modulesOf, setModulesOf } from '../src/core/armor.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
 import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
-import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
+import type { RoomInfo, RoomSnapshot, RoomSummary, RoomUpdate } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
 const folder = mkdtempSync(join(parent, 'warchess-room-test-'));
@@ -593,7 +593,7 @@ try {
     assert.deepEqual(modulesOf(restored!), ['wingpack']);
     assert.equal(state.players.A.gold, mech.players.A.gold);
   }
-  // 一个浏览器仅限一个在用自建房。归档释放名额，恢复仍须原房主，不能丢棋局和聊天。
+  // 归档只腾出在用名额。总数满时仍能恢复，只有房主明确解散归档才腾出总名额。
   {
     const hostKey = randomUUID(), token = randomUUID(), other = randomUUID();
     const request = { mode: 'standard', hostKey, token };
@@ -612,9 +612,23 @@ try {
     await post(route + '/chat', { message: '已归档' }, 410);
     const next = await post<Opened>('/rooms', { ...request, token: other });
     await post(route + '/restore', owner, 409);
-    await post('/rooms/' + next.snapshot.code + '/archive', {
-      token: other, revision: next.snapshot.revision, updatedAt: next.snapshot.updatedAt,
-    });
+    const second = '/rooms/' + next.snapshot.code;
+    const proof = { token: other, revision: next.snapshot.revision, updatedAt: next.snapshot.updatedAt, confirmCode: next.snapshot.code };
+    await post(second + '/disband', proof, 409);
+    await post(second + '/chat', { token: other, message: '只在这一局' });
+    await post(second + '/archive', proof);
+    const summary = () => post<RoomSummary>('/rooms/mine', { hostKey, summary: true });
+    const { total, limit } = await summary();
+    for (let i = total; i < limit; i++) {
+      const key = randomUUID();
+      const { snapshot: s } = await post<Opened>('/rooms', { ...request, token: key });
+      await post('/rooms/' + s.code + '/archive', { token: key, revision: s.revision, updatedAt: s.updatedAt });
+    }
+    assert.equal((await summary()).total, limit);
+    await post('/rooms', { ...request, token: randomUUID(), known: [] }, 409);
+    await post(second + '/disband', { ...proof, token }, 403);
+    await post(second + '/disband', { ...proof, confirmCode: opened.snapshot.code }, 400);
+    await post(second + '/disband', { ...proof, revision: proof.revision + 1 }, 409);
     await post(route + '/restore', { ...owner, token: other }, 403);
     await post(route + '/restore', owner);
     const after = await post<RoomSnapshot>(route + '/snapshot', { token: other });
@@ -637,6 +651,12 @@ try {
     await post(route + '/restore', { hostKey, token, revision: after.revision, updatedAt: after.updatedAt });
     const resumed = await post<RoomSnapshot>(route + '/snapshot', { token: other });
     assert.deepEqual(resumed.state, before.state);
+    assert.equal((await summary()).total, limit);
+    await post(second + '/disband', proof);
+    assert.equal((await summary()).total, limit - 1);
+    assert.ok(!fs.existsSync(join(folder, 'room-archive', next.snapshot.code + '.json')));
+    assert.ok(!fs.existsSync(join(folder, 'chat', next.snapshot.code + '.jsonl')));
+    await post(second + '/info', {}, 410);
     assert.deepEqual(await post(route + '/chat', { afterId: 0 }), [message]);
   }
   console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化、聚变存盘建房、自建房名额和归档恢复。');
