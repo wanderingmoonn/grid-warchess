@@ -71,10 +71,11 @@ export const ALL_ERA_RESOURCES: readonly ResourceDef[] = ERA_RESOURCES.flatMap((
 /* ── 中间产物（2026-12-31 19:54）：**不写进配方、不会被直接消耗**，只在线里流转（C 步用） ── */
 
 export const METAL_ORE = def('cw-metal-ore', '金属矿石', '矿', '#7d6b5a', '中间产物：从矿脉挖出的金属矿石，炼成各种金属。');
-export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '稀土矿石', '稀矿', '#9c8358', '中间产物：含稀土的矿石，进一步提炼成稀土。');
+export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。');
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
 export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。');
+export const BAUXITE = def('cw-bauxite', '铝土矿', '铝土', '#b0836a', '中间产物：铝土离心得到的铝土矿，电解成铝。');
 
 /** 中间产物清单（不进配方、不注册成消耗资源——等 C 步生产线接上） */
 export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
@@ -83,6 +84,7 @@ export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
   OIL,
   ALUMINUM,
   TUNGSTEN,
+  BAUXITE,
 ];
 
 /** 某个时代（1..8，越界取边缘）的主资源 / 次资源 */
