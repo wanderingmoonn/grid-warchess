@@ -17991,6 +17991,10 @@ check('关卡困难模式：未通关也可勾选 0~3 项星级要求并联动�
     assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 3, '未通关前简报也应展示 3 项困难通关要求');
     const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
     assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length,
+      doc.querySelectorAll('[data-challenge-id]').length, '首次进关也能一键全选可用挑战');
+    click('[data-act="challenge-all"]');
     click('[data-act="brief-cancel"]');
 
     // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选

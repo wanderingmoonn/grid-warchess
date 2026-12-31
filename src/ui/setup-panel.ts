@@ -4065,15 +4065,12 @@ export function openSetupPanel(
         return;
       }
       if (act === 'challenge-all' && config.level) {
-        const lvKey = progressKeyOfLevel(config.level.id);
-        const curProg = readProgress(localStorage);
-        if (curProg[lvKey]?.cleared) {
-          const all = resolveLevelChallenges(config.level);
-          const cur = new Set(config.levelChallenges ?? []);
-          const allOn = all.length > 0 && all.every((c) => cur.has(c.id));
-          config.levelChallenges = allOn ? undefined : all.map((c) => c.id);
-          paint();
-        }
+        // 与单项勾选共用可选范围，首次挑战也允许全选。
+        const all = resolveLevelChallenges(config.level);
+        if (!all.length) return;
+        const cur = new Set(config.levelChallenges ?? []);
+        config.levelChallenges = all.every(c => cur.has(c.id)) ? undefined : all.map(c => c.id);
+        paint();
         return;
       }
       if (act === 'brief-cancel') {
