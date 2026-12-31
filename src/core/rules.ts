@@ -6353,11 +6353,30 @@ function pickByWhich(
   return pool.filter((c) => c.era === era).slice(0, 1);
 }
 
+/** 原本属于敌方（非 `seat`）的城里，有没有哪一座「已经被打掉或占领」了（`takeCity` 同款归属口径） */
+function anyFoeCityGone(s: GameState, seat: PlayerId): boolean {
+  const foes = new Set<PlayerId>(seatsOf(s).filter((p) => p !== seat));
+  for (const p of Object.keys(s.players ?? {})) if (p !== seat) foes.add(p);
+  for (const u of s.units) if (u.owner && u.owner !== seat) foes.add(u.owner);
+  for (const c of s.cities) {
+    const origin = c.originOwner ?? c.formerOwner ?? c.owner;
+    if (origin === null || origin === undefined || !foes.has(origin)) continue;
+    if (!(c.owner !== null && !c.ruined && foes.has(c.owner))) return true;
+  }
+  return false;
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
     // （2026-12-30 C-3 第 3 星「直捣黄龙」用）
     if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurvive === true)) return null;
+    // `modifier.forbidSurviveOn: 'takeCity'`（2026-12-31 C-5a「围魏救赵」）：守到轮数照常算赢，
+    // 但**一旦敌方城被打掉/占领过**，就只认占城——这时 survive 不再成立。
+    // 口径和 `takeCity` 目标一致（看 `originOwner`：原本属于敌方的城「没塌且还归敌方」就算还在）。
+    if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurviveOn === 'takeCity') && anyFoeCityGone(s, goal.seat)) {
+      return null;
+    }
     // 还没到点
     if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;
     // 到点了。守方要是已经出局，那就轮不到它赢（这一手之前的 checkWinner 早该判完了）

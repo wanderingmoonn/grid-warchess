@@ -234,18 +234,52 @@ test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目�
   assert.ok(req.includes('halving'), '必须开半衰期子条目');
   assert.equal((lv.seats?.count ?? 2) >= 2, true, '两席对战（守城关要有敌人）');
   assert.ok(lv.goals.some((g) => g.kind === 'survive' && g.seat === 'A'), '胜利条件 = 守到轮数');
+  assert.ok(lv.goals.some((g) => g.kind === 'takeCity' && g.seat === 'A' && g.target === 'B'), '胜利条件 = 占领敌城提前取胜');
   const chals = lv.challenges ?? [];
   assert.equal(chals.length, 3, '三颗星');
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
-  assert.ok(chals.some((c) => c.check?.kind === 'holdHalfWall'), '一颗星：城防过半');
-  assert.ok(chals.some((c) => c.check?.kind === 'killWindow'), '一颗星：痛击来敌（killWindow）');
-  assert.ok(chals.some((c) => c.check?.kind === 'minGold'), '一颗星：备战充足（minGold）');
+  assert.ok(chals.some((c) => c.check?.kind === 'takeCityAll' && c.modifier?.forbidSurviveOn === 'takeCity'), '一颗星：围魏救赵（占城）');
+  assert.ok(chals.some((c) => c.check?.kind === 'killWindow' && c.check.withinTurns === 3), '一颗星：痛击来敌（一轮内杀 3 个）');
+  assert.ok(chals.some((c) => c.check?.kind === 'minGold' && c.check.min === 500), '一颗星：备战充足（守下时 ≥ 500 金）');
   /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
   const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
   assert.ok(s.config.expansionIds.includes('halving'), '建局后半衰期在');
   assert.ok(s.units.some((u) => u.owner === 'A'), '玩家有开局兵');
   assert.ok(s.units.some((u) => u.owner === 'B'), '敌人有开局兵');
   assert.ok(s.units.filter((u) => u.owner === 'A').some((u) => (s.unitTypes[u.type]?.abilities ?? []).some((a) => a === 'fly-over') || s.unitTypes[u.type]?.layer === 'air'), '玩家开局兵里有空军');
+});
+
+test('takeCityAll：敌方城都没了才算达成；通关时还有敌城 → 失星', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-take'] }, 12345);
+  assert.equal(evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-take')?.status, 'pending', '没打完 → 还没定星');
+  /* 通关时敌城还在 → 失星 */
+  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-take'] }, 12345);
+  s2.winner = 'A';
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-take')?.status, 'fail', '通关时敌城还在 → 失星');
+  /* 敌城被占（owner 变 A、没塌）→ 通过 */
+  for (const c of s2.cities) if (c.owner === 'B') { c.owner = 'A'; }
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-take')?.status, 'pass', '敌城没了 → 通过');
+});
+
+test('forbidSurviveOn: takeCity——守到轮数照常算赢；一旦占了敌城，就只认占城', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const mk = (chals) => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: chals }, 12345);
+  /* 没开挑战：守满 30 轮 → A 赢 */
+  const plain = mk([]);
+  plain.round = 30; plain.winner = null;
+  assert.equal(applyAction(plain, { type: 'END_TURN' }).state.winner, 'A', '普通模式守满轮数赢');
+  /* 开了「围魏救赵」：没占城时守满 30 轮也赢 */
+  const before = mk(['c05a-take']);
+  before.round = 30;
+  const r1 = applyAction(before, { type: 'END_TURN' });
+  assert.equal(r1.state.winner, 'A', '还没占城：守满 30 轮照常算赢');
+  /* 占了敌城 → 提前赢（本关的占城目标，不用等到第 30 轮） */
+  const capped = mk(['c05a-take']);
+  for (const c of capped.cities) if (c.owner === 'B') { c.owner = 'A'; c.ruined = false; }
+  capped.round = 5;
+  const r2 = applyAction(capped, { type: 'END_TURN' });
+  assert.equal(r2.state.winner, 'A', '占了敌城 → 提前取胜（还没到 30 轮）');
 });
 
 test('minGold：通关时手里留下的金币不够下限 → 失星；够 → 通过', () => {

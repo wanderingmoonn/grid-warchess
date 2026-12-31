@@ -152,6 +152,13 @@ export interface LevelChallengeModifier {
    * 卡片上显示的标签是「不能靠守赢」（`challengeModifierTags`）。
    */
   forbidSurvive?: boolean;
+  /**
+   * 这一类胜利目标**只在还没达成某些事时**才算（2026-12-31 加；C-5a 半衰期「围魏救赵」用：
+   * 「占领敌城提前取胜」——占领敌城之前照常能守到轮数赢，占了敌城就只认它）。
+   * 目前只认 `'survive'`：激活时，`survive` 目标只有在**还没达成任何 `takeCity` 目标**时才算成立。
+   * 由 `singleGoalWinner` 的 survive 分支读。
+   */
+  forbidSurviveOn?: 'takeCity';
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -171,6 +178,12 @@ export type LevelChallengeCheck =
   /** 我方城池全程未失守（没有被攻破/变废墟） */
   | { kind: 'noCityLost' }
   | { kind: 'holdHalfWall' }
+  /**
+   * 通关时敌方（非我方席位）的城**都没有了**（被打掉或占领都算）——2026-12-31 加；
+   * C-5a 半衰期「围魏救赵」用：配合 `modifier.forbidSurviveOn: 'takeCity'`，
+   * 占领敌城就提前赢、整颗星就是它。和 `takeCity` 目标同一套判法（看归属，不看坐标）。
+   */
+  | { kind: 'takeCityAll' }
   | { kind: 'waxHandover'; max: number }
   /** 通关时我方至少存活 `min` 个非建筑单位 */
   | { kind: 'minAlive'; min: number }
@@ -699,6 +712,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.bridgeToShallow) tags.push('桥变浅流');
   if (m.loseOnCityLost) tags.push('丢城即败');
   if (m.forbidSurvive) tags.push('不能靠守赢');
+  if (m.forbidSurviveOn === 'takeCity') tags.push('占城后只认占城');
   if (m.terrainBoost?.length) tags.push('路更难走');
   return tags;
 }
@@ -863,6 +877,24 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
+    if (check.kind === 'takeCityAll') {
+      /* 敌方（非我方席位）的城：还「属于他们、没塌」的剩下几座 */
+      const foes = Object.keys(state.players ?? {}).filter((p) => p !== me);
+      const foeCities = state.cities.filter((c) => {
+        const who = c.originOwner ?? c.formerOwner ?? c.owner;
+        return who !== null && who !== undefined && foes.includes(who);
+      });
+      const held = foeCities.filter((c) => c.owner !== null && !c.ruined && foes.includes(c.owner));
+      const ok = foeCities.length > 0 && held.length === 0;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      const total = foeCities.length;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: total === 0 ? '没有敌方城池' : `敌方城池剩 ${held.length}/${total} 座`,
+        meter: { label: '敌方失利城池', value: total - held.length, goal: total, met: ok },
+      };
+    }
+
     if (check.kind === 'noCityLost') {
       const lostCity = (state.cityLostSeats ?? []).includes(me);
       const status: ChallengeEvalStatus = lostCity || lost ? 'fail' : won ? 'pass' : 'pending';
@@ -1001,6 +1033,7 @@ export function validateLevelChallenges(
         ...(m.bridgeToShallow === true ? { bridgeToShallow: true } : {}),
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
+        ...(m.forbidSurviveOn === 'takeCity' ? { forbidSurviveOn: 'takeCity' as const } : {}),
         ...(Array.isArray(m.terrainBoost)
           ? {
               terrainBoost: (m.terrainBoost as unknown[])

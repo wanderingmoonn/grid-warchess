@@ -205,14 +205,25 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
 ### 8.1 C-5a「半衰期」：`src/levels/containment-05a-halving.ts`
 - 20×16 守城关：A 城西南 (2,12)、B 城东北 (16,2)，各 6 兵（照 C-4：坦克/重机枪/突击队/装甲车 + 强击机/活塞战斗机；敌人 5 兵），初始时代 5。
 - `expansions.require: ['halving', 'air', 'pack-contemporary']`（只开半衰期一条世界规则子条目；它会带回收容包本体），`forbid: ['dawn-time','normal','death-end']`。
-- 胜利：`survive` 30 轮（`C05A_SURVIVE_ROUNDS`）；负：城破/全灭。
-- 困难三星（全 4 字）：城防过半（`holdHalfWall`）/ **痛击来敌**（`killWindow` 8/3：任意 4 轮内击杀 3 个敌军）/ **备战充足**（`minGold`，`C05A_KEEP_MIN = 100` 金：守下时手里还留有不少于这么多钱）。
-  - 2026-12-31 用户二改：「『俭以持家』这个词条也不好，为了对抗半衰期玩家肯定会造很多经济单位，那么最后钱不可能少于 100，换一个攒钱的词条，胜利时手中有大于若干金币」→ 从 `goldMax`（不超过 100）反过来改成 `minGold`（不少于 100），删掉临时加的 `goldMax` 判据；简报只描述现状（去掉「攒着不花会被砍半」「每回合把钱花出去」这类提示）。
-  - 2026-12-31 用户：「这些能造兵的守城关不适合用这个『精兵少损』词条，换一个」→ 第二颗星从 `maxLosses 6` 换成 `killWindow`（AI 每局都能打出 4 轮 5~7 杀，有区分度、不钉阵亡数）。
+- 胜利：`survive` 30 轮（`C05A_SURVIVE_ROUNDS`）**或占领敌城提前取胜**（`takeCity` 目标，`capture: true`：必须占领、打塌不算）；负：城破/全灭。
+- 困难三星（全 4 字；2026-12-31 作者定）：
+  1. **围魏救赵**（`takeCityAll` 判据 + `modifier.forbidSurviveOn: 'takeCity'`）——**占领敌城提前取胜**；
+     守到轮数照常算赢；一旦占了敌城，就只认占城（`survive` 不再成立）；占城时丢原城也不判负
+     （`onlyGoals` 的目标方把 `takeCity` 的 `seat` 也算上）。
+  2. **痛击来敌**（`killWindow` count 3 / withinTurns 3）——**一轮内**击杀 3 个敌军。
+  3. **备战充足**（`minGold`，`C05A_KEEP_MIN = 500` 金）——守下时手里还留有不少于 500 金。
+- 调整经过：
+  - 2026-12-30 最初：城防过半 / 精兵少损（`maxLosses 6`）/ 俭以持家（`goldMax ≤ 100`，临时加的判据）。
+  - 2026-12-31：用户「这些能造兵的守城关不适合用这个『精兵少损』词条，换一个」→ 第二颗星换成 `killWindow`。
+    用户「『俭以持家』这个词条也不好…换一个攒钱的词条，胜利时手中有大于若干金币」→ 第三颗从 `goldMax` 反过来改成 `minGold`，
+    删掉 `goldMax` 判据；简报只描述现状（删战术提点）。
+  - 2026-12-31 09:16 三改：备战充足 → **≥ 500 金**；城防过半（`holdHalfWall`）→ **围魏救赵**（占领敌城提前取胜，
+    为此加了 `takeCity` 目标、`takeCityAll` 判据、`forbidSurviveOn` 修饰）；痛击来敌 → **一轮内**杀 3 个；
+    并清理文档里「拿 AI 自动打当难度标准」的说法（AI 算法不够聪明，不能当尺子）。
 - 章节分叉：C-4 `next: ['containment-5a','containment-5b']`；C-5a `requires: ['containment-4'] at (4,0)`；C-5b 占位节点 `levelId: ''` `requires: ['containment-4'] at (4,1)`。之后 C-6 汇合写 `requiresAny: ['containment-5a','containment-5b']`（打任意一条就能到后面）。
   - 占位节点：`nodeState` 永远 locked；`validateLevel` 的 `require` 里不能同时写包和子条目（所以 require 只写 `halving`）。
   - `gateAttr`/规则书校验容忍占位节点：关卡 id 按编号对上占位节点（`level:containment-05b-dawntime` → `containment-5b`）。
-- 模拟（5 种子，AI 对 AI）：普通 4 胜 1 负（30 轮守住）；三星：「痛击来敌」5/5 过、「城防过半」3/5、「俭以持家」4/5；数值待实机调。
+- 难度不看 AI 自动打（AI 算法不够聪明，不能当尺子）；数值以实机手感为准。
 
 ### 8.2 世界规则子条目「也是明牌」→ 和规则书一起变黑块
 - 根因：世界规则四条（半衰期/破晓之时/常态/死亡终结）在开局面板里是显形勾选框（名字+summary），而规则书里它们的补充规则是锁着的（`manualNotes` 标 `<!-- unlock: -->`）。

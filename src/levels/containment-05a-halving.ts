@@ -19,20 +19,19 @@
  *   胜：守到第 30 轮（`survive`，clock:round）。
  *   负：城被攻破、或玩家全灭（普通判负，`onlyGoals` 只关「我能赢」不关「我会输」）。
  *
- * ── 困难三星（2026-12-30；标题一律 4 字）──────────────────────────
- *   ① 城防过半：守下时城池全程损血不超过一半（`holdHalfWall`）；
- *   ② 痛击来敌：任意 4 轮内击杀 3 个敌军（`killWindow` 8/3）——守城关在用钱造兵的节奏里
- *      打出一次反击（原来这颗是「精兵少损」，能不停造兵的守城关里 AI 一局损几十个，不适用）；
- *   ③ 备战充足：守下时手里还**有**不少于 `C05A_KEEP_MIN` 金（`minGold`，现成判据）——
- *      半衰期每回合收入砍半，守到最后还留着这么多钱，说明平时有盈余、攒下来了。
+ * ── 困难三星（2026-12-31 作者定；标题一律 4 字）──────────────────────
+ *   ① 围魏救赵：**占领敌城**就提前取胜（`takeCity` 目标 + `takeCityAll` 判据）——
+ *      守到轮数照常算赢；可一旦敌方城被打掉/占领，就只认占城（`forbidSurviveOn: 'takeCity'`）；
+ *   ② 痛击来敌：**一轮内**击杀 3 个敌军（`killWindow` count 3 / withinTurns 3）；
+ *   ③ 备战充足：守下时手里还**有**不少于 `C05A_KEEP_MIN` 金（`minGold`）。
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C05A_SURVIVE_ROUNDS = 30;
 
-/** 「备战充足」：守下时手里剩下的金币下限（`minGold`）——半衰期每回合砍半，攒到这么多说明平时有盈余 */
-export const C05A_KEEP_MIN = 100;
+/** 「备战充足」：守下时手里剩下的金币下限（`minGold`）——半衰期每回合砍半，守到最后还留这么多说明攒下了 */
+export const C05A_KEEP_MIN = 500;
 
 /**
  * 20×16。`.` 平原 `f` 森林 `h` 丘陵。玩家城 2×2 占 (2,12)~(3,13)；
@@ -111,28 +110,35 @@ export const containment05aHalving: LevelDef = {
     A: PLAYER_OPEN,
     B: ENEMY_OPEN,
   },
+  /*
+   * 两个目标（组间 or）：
+   *   1. 守到第 30 轮（`survive`，clock:round）；
+   *   2. **占领敌城**（`takeCity`，`capture: true`：必须占领，打塌不算）→ 提前取胜。
+   */
   goals: [
-    { kind: 'survive', seat: 'A', untilTurn: C05A_SURVIVE_ROUNDS, clock: 'round' },
+    { kind: 'survive', seat: 'A', untilTurn: C05A_SURVIVE_ROUNDS, clock: 'round', group: 1 },
+    { kind: 'takeCity', seat: 'A', target: 'B', which: 'all', capture: true, label: '敌方城池', group: 2 },
   ],
   /*
    * 困难三星（标题一律 4 字）：
-   *   ① 城防过半：守下时城血全程没掉到一半以下（现成判据 holdHalfWall）；
-   *   ② 痛击来敌：任意 4 轮内击杀 3 个敌军（现成判据 killWindow）；
-   *   ③ 备战充足：守下时手里还留有不少于 C05A_KEEP_MIN 金（现成判据 minGold）——
-   *      半衰期每回合收入砍半，守到最后还能留着这么多钱，说明平时攒下了盈余。
+   *   ① 围魏救赵：占领敌城提前取胜（`takeCityAll` 判据 + `forbidSurviveOn: 'takeCity'`）——
+   *      占了敌城之后，守到第 30 轮不再算赢；
+   *   ② 痛击来敌：一轮内击杀 3 个敌军（`killWindow` 3 / 3）；
+   *   ③ 备战充足：守下时手里还留有不少于 C05A_KEEP_MIN 金（`minGold`）。
    */
   challenges: [
     {
-      id: 'c05a-hold',
-      title: '城防过半',
-      desc: '守下时城池全程损血不超过一半',
-      check: { kind: 'holdHalfWall' },
+      id: 'c05a-take',
+      title: '围魏救赵',
+      desc: '占领敌城：占领敌城提前取胜；占了敌城之后守到轮数不再算赢',
+      modifier: { forbidSurviveOn: 'takeCity' },
+      check: { kind: 'takeCityAll' },
     },
     {
       id: 'c05a-kill',
       title: '痛击来敌',
-      desc: '同一局里 4 轮内击杀 3 个敌军',
-      check: { kind: 'killWindow', count: 3, withinTurns: 8 },
+      desc: '一轮内击杀 3 个敌军',
+      check: { kind: 'killWindow', count: 3, withinTurns: 3 },
     },
     {
       id: 'c05a-keep',
