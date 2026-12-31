@@ -1101,7 +1101,7 @@ export function createMatch(
        * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
        * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
        */
-      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built })) {
+      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built, owner: p })) {
         state.log.push({
           turn: 1,
           player: p,

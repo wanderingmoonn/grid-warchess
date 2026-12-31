@@ -14489,8 +14489,10 @@ test('2×2 兵营：四格全占、贴边打得到、覆盖格放不下别人', 
   assert.equal(strikeDistance(s, foe, camp), 1, '按最近边算距离');
   assert.ok(canStrike(s, foe, camp), '贴着 2×2 的一边就该打得到');
 
-  // 碰撞：兵营覆盖的格子不能再站人
-  assert.equal(canStandAt(s, 6, 6, 'militia'), false, '兵营身上的格子放不下别人');
+  // 站位：自家建筑那一格能站人（和移动落点 blockedAnchor 同口径，2026-12-31）；
+  // 同层「非建筑」照旧占位（这里放敌方的人 → 不能站）
+  assert.equal(canStandAt(s, 6, 6, 'militia', { owner: 'A' }), true, '自家兵营的格子能站人');
+  assert.equal(canStandAt(s, 6, 6, 'militia', { owner: 'B' }), false, '敌方的兵营格子不能站');
   assert.equal(canStandAt(s, 7, 7, 'militia'), true, '出了体积就该能站');
 });
 

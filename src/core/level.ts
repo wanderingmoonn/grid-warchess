@@ -3330,9 +3330,15 @@ function normalizeDeploy(
  */
 function deployStackKey(x: number, y: number, type: string): string {
   const def = (UNIT_TYPES as Readonly<Record<string, UnitTypeDef>>)[type]
-    ?? expansionById('air')?.units?.find((u) => u.id === type);
+    ?? expansionById('air')?.units?.find((u) => u.id === type)
+    ?? expansionById('naval')?.units?.find((u) => u.id === type);
+  /* 规则层 `blockedAnchor`（rules.ts 移动落点）：同层「建筑」和别的单位**能同格**——
+   * 站在自家建筑上是可以的（塔、军营、工厂……，见 `buildingAt` / `garrisonBonus`）。
+   * 部署校验这里照它一个口径：建筑（`category: 'building'`）或非建筑各占一个槽位，
+   * 只有「非建筑叠非建筑」才算两处叠（C-5b 把「农业公司」摆在「工业园」上面就靠这条）。 */
+  const building = def?.category === 'building' ? 'building' : 'unit';
   const layer = def && (hasFlag(def, 'airLayer') || def.layer === 'air') ? 'air' : 'ground';
-  return `${layer}:${x},${y}`;
+  return `${layer}:${building}:${x},${y}`;
 }
 
 function normUnits(

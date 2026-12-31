@@ -330,17 +330,43 @@ test('C-5b「破晓之时」：世界规则守城关——开破晓之时子条�
   const w = 20;
   const water = s.tiles.some((t) => t.terrain === 'water' && Math.abs((s.tiles.indexOf(t) % w) - city.x) <= 3 && Math.abs(Math.floor(s.tiles.indexOf(t) / w) - city.y) <= 2);
   assert.ok(water, '城边有湖（水域格）');
-  /* 2026-12-31 用户三改：海军必开；玩家城附近有工厂（建筑，安全区）；重机枪组换成建筑队 */
+  /* 2026-12-31 用户三改：海军必开；重机枪组换成建筑队 */
   assert.ok(req.includes('naval'), '海军包必开');
   assert.ok(s.config.expansionIds.includes('naval'), '建局后海军包在');
-  const factories = s.units.filter((u) => u.owner === 'A' && u.type === 'factory');
-  assert.ok(factories.length >= 1, '玩家城附近有工厂');
-  for (const f of factories) {
-    assert.ok(Math.abs(f.x - city.x) <= 3 && Math.abs(f.y - city.y) <= 3, '工厂在城附近');
-  }
   const aTypes = inCity.map((u) => u.type);
   assert.ok(aTypes.includes('crew'), '开局用建筑队');
   assert.ok(!aTypes.includes('hmg'), '重机枪组被换掉');
+  /* 四改：3 工业园（每座上面一个农业公司）+ 3 碉堡 + 2 战列舰 2 战列巡洋舰，河宽 2 格、无桥、两城临水 >= 2 格 */
+  const parks = s.units.filter((u) => u.owner === 'A' && u.type === 'industrialpark');
+  assert.equal(parks.length, 3, '城边 3 座工业园（贸易区）');
+  const agros = s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness');
+  assert.equal(agros.length, 3, '每座工业园上面站一个农业公司');
+  for (const a of agros) {
+    assert.ok(parks.some((p) => p.x === a.x && p.y === a.y), '农业公司站在工业园那一格上');
+  }
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'bunker').length, 3, '3 个碉堡');
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'nv_battleship').length, 2, '2 艘战列舰');
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'nv_battlecruiser').length, 2, '2 艘战列巡洋舰');
+  /* 河：2 格宽、全线连通、无桥；两城 4 邻各至少 2 格水 */
+  const w2 = 20;
+  const waterSet = new Set<number>();
+  s.tiles.forEach((t, i) => { if (t.terrain === 'water') waterSet.add(i); });
+  assert.ok(waterSet.size > 30, '河比原来的湖宽得多（2 格宽）');
+  assert.equal(s.tiles.filter((t) => t.terrain === 'bridge').length, 0, '河上没有桥');
+  const waterAdj = (c: { x: number; y: number }) => {
+    const out = new Set<string>();
+    for (let cx = c.x; cx < c.x + 2; cx += 1) for (let cy = c.y; cy < c.y + 2; cy += 1) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = cx + dx, y = cy + dy;
+        if (s.tiles[y * w2 + x]?.terrain === 'water') out.add(`${x},${y}`);
+      }
+    }
+    return out;
+  };
+  assert.ok(waterAdj(city).size >= 2, '玩家城至少 2 格临水');
+  const cityB = s.cities.find((c) => c.owner === 'B');
+  assert.ok(cityB, 'B 有城');
+  assert.ok(waterAdj(cityB).size >= 2, '敌城至少 2 格临水');
 });
 
 run();

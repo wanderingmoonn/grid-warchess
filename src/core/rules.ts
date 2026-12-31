@@ -3697,6 +3697,11 @@ type StandOptions = {
    * 桥架在水上，不该能架在山顶上。
    */
   bridging?: boolean;
+  /**
+   * 问「某个兵种站这一格行不行」时，这个「将来要站的人」属于谁（2026-12-31）。
+   * 部署摆兵时还没有单位对象（`moving` 是空的），要靠它判「这一格上的建筑是不是自家/友军的」。
+   */
+  owner?: string;
 };
 
 /** 单格站位判定。桥面可供驻扎，桥上的其他同层单位照常占位。 */
@@ -3731,7 +3736,23 @@ function tileStandsOk(
   return !candidates.some((u) => {
     if (boardIdOf(u) !== board) return false;
     if (u.id === opts.moving?.id || !coversTile(s, u, x, y) || unitLayer(s, u) !== layer) return false;
-    return !!isBridgeDef(def) || !bridgeSupportedBy(tile, u);
+    /*
+     * 同层的**建筑**不占格（2026-12-31）：和移动落点 `blockedAnchor` 同一个口径——
+     * 自家/友军的建筑（塔、军营、工厂、工业园……）上可以站人；敌方的建筑照旧挡住。
+     * 没有这条，`canStandAt` 会把「农业公司站自家工业园上」判成站不住（部署时整段
+     * 被跳过）、也没法把兵停回自己刚建的建筑上。
+     *
+     * 桥是特例：只有「要站的这个人本身就是桥」时才看 `bridgeSupportedBy`（原样保留：
+     * 桥面被别的桥占掉就不行）；普通单位站在自家桥上照旧放行。
+     */
+    if (isBridgeDef(def)) return true;
+    const bd = utype(s, u.type);
+    if (bd.category === 'building') {
+      if (isBridgeDef(bd) && !bridgeSupportedBy(tile, u)) return true; // 桥面被占/被毁 → 挡住
+      if (hasFlag(bd, 'obstacle')) return true; // 墙：自己人也过不去
+      return !sameTeam(s, u.owner, opts.moving?.owner ?? opts.owner ?? u.owner); // 自家/友军设施能站，敌方的先打掉
+    }
+    return true; // 非建筑：同层照旧占位，不能站
   });
 }
 
