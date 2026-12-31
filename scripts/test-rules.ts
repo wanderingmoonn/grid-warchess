@@ -13912,14 +13912,14 @@ test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
   const cost = recruitResCost(s, 'A', militia);
   assert.ok((cost.gold ?? 0) > 0, '金币还是要的');
   assert.ok((cost.gold ?? 0) < militia.cost, `金币只占一部分：${JSON.stringify(cost)}`);
-  // 1 代兵吃 1 代的主资源（铜）和次资源（兽皮）
+  // 1 代兵吃 1 代的主资源（铜）和次资源（木头）
   assert.ok((cost['cw-copper'] ?? 0) > 0, '步兵要吃当时代的主资源（铜）');
-  assert.ok((cost['cw-pelt'] ?? 0) > 0, '步兵要吃当代的次资源（兽皮）');
+  assert.ok((cost['cw-wood'] ?? 0) > 0, '步兵要吃当代的次资源（木头）');
 
   // 建筑一样按时代折算，不按类别分
   const towerCost = recruitResCost(s, 'A', s.unitTypes.tower!);
   assert.ok((towerCost['cw-copper'] ?? 0) > 0, '建筑也要主资源');
-  assert.ok((towerCost['cw-pelt'] ?? 0) > 0, '建筑也要次资源');
+  assert.ok((towerCost['cw-wood'] ?? 0) > 0, '建筑也要次资源');
 
   // 主资源占大头：金币不是主成本
   for (const [name, c] of [['民兵', cost], ['箭塔', towerCost]] as const) {
@@ -13936,7 +13936,7 @@ test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
   const city = citiesOf(s, 'A')[0]!;
   const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'militia' });
   assert.equal(r.ok, false, '资源不够就该失败');
-  assert.match((r as { reason: string }).reason, /铜|兽皮/, '失败原因要说清缺什么');
+  assert.match((r as { reason: string }).reason, /铜|木头/, '失败原因要说清缺什么');
 });
 
 test('经济单位按脚下地形出货：平地打粮、林地出材', () => {

@@ -1,10 +1,12 @@
 /**
- * 「城郭与物料」——新资源表（2026-12-31 立）。
+ * 「城郭与物料」——新资源表（2026-12-31 立，19:54 改过一版）。
  *
- * 每个时代 2 个新资源：一个**主要资源**、一个**次要资源**（§四 草案，名字占位、边做边改）。
+ * 三类资源：
+ *   1. **每代主/次资源**（8 代 × 2 = 16 个）：写进配方，会被直接消耗（`Expansion.resources` 注册）；
+ *   2. **中间产物**（不直接消耗，只在线里流转）：矿石、铝、钨、石油……C 步（生产线）用；
+ *   3. **联动资源**（钛合金 / 玄铁 / 元素水晶）：细节未定，**先只在文档里，不实现**（§四）。
+ *
  * 资源 id 用 `cw-` 前缀，避免和核心（食物/建材）或别的扩展（灵石）撞。
- *
- * 读取方：`era-table.ts` 的配方算法按时代取主/次资源；`Expansion.resources` 注册它们。
  */
 
 import type { ResourceDef } from '../resources.ts';
@@ -25,46 +27,63 @@ const def = (id: string, name: string, short: string, color: string, summary: st
   summary,
 });
 
-/* ── 8 个时代（名字占位，用户说「先用着这个占位，属于细节可以边做边改」） ── */
+/* ── 8 个时代（2026-12-31 19:54 用户改过一版；名字仍可再改） ── */
 
 export const COPPER = def('cw-copper', '铜', '铜', '#b87333', '青铜时代的主要资源：铜矿炼出的铜，是所有铜器的底料。');
-export const PELT = def('cw-pelt', '兽皮', '皮', '#a0714f', '青铜时代的次要资源：猎物与牲畜身上的皮。');
+export const WOOD = def('cw-wood', '木头', '木', '#8b6f47', '青铜时代的次要资源：砍伐来的木料。');
 
 export const IRON = def('cw-iron', '铁', '铁', '#6b7280', '铁器时代的主要资源：铁矿石炼出的铁。');
 export const COAL = def('cw-coal', '煤', '煤', '#3f3f46', '铁器时代的次要资源：炼铁烧的煤。');
 
-export const NITER = def('cw-niter', '硝石', '硝', '#d6cf6a', '火器时代的主要资源：火药的主料。');
+export const COAL_3 = def('cw-coal3', '煤', '煤', '#3f3f46', '火器时代的主要资源：火药与火器的燃料。');
 export const LEAD = def('cw-lead', '铅', '铅', '#8a8f98', '火器时代的次要资源：弹丸与枪管的料。');
 
 export const STEEL = def('cw-steel', '钢', '钢', '#9aa4b0', '蒸汽时代的主要资源：铁进一步炼成的钢。');
 export const RUBBER = def('cw-rubber', '橡胶', '胶', '#3b4a3a', '蒸汽时代的次要资源：密封与轮胎用的橡胶。');
 
-export const OIL = def('cw-oil', '石油', '油', '#14181c', '机械化时代的主要资源：内燃机的燃料。');
-export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '机械化时代的次要资源：飞机与轻结构用的铝。');
+export const ALUMINUM_ALLOY = def('cw-aluminum-alloy', '铝合金', '铝', '#c6cdd4', '机械化时代的主要资源：飞机与轻结构用的铝合金。');
+export const PLASTIC = def('cw-plastic', '塑料', '塑', '#7a6b9e', '机械化时代的次要资源：注塑与绝缘用的塑料。');
 
 export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。');
 export const RARE_EARTH = def('cw-rare-earth', '稀土', '稀', '#8c6f3f', '信息化时代的次要资源：磁材与荧光粉用的稀土。');
 
-export const TITANIUM = def('cw-titanium', '钛', '钛', '#a8b3bd', '装甲时代的主要资源：钛合金的底料（与太空时代联动）。');
-export const HELIUM = def('cw-helium', '氦', '氦', '#c2e6f0', '装甲时代的次要资源：低温与升力用的氦。');
+export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨', '#6e7b86', '装甲时代的主要资源：钨合金炼成的硬钢。');
+export const URANIUM = def('cw-uranium', '铀', '铀', '#8bd17c', '装甲时代的次要资源：核能用的铀。');
 
-export const NUCLEAR_FUEL = def('cw-nuclear-fuel', '核燃料', '核', '#7bd389', '聚变时代的主要资源：聚变堆吃的燃料。');
+export const SUPERCONDUCTING_ALLOY = def('cw-superconducting-alloy', '超导合金', '超', '#7fd0e8', '聚变时代的主要资源：超导材料做的合金。');
 export const LITHIUM = def('cw-lithium', '锂', '锂', '#9fd7e8', '聚变时代的次要资源：电池与储能用的锂。');
 
 /** 时代 1..8 的两个资源（下标 0 = 时代 1） */
 export const ERA_RESOURCES: readonly EraResources[] = [
-  { primary: COPPER, secondary: PELT },
+  { primary: COPPER, secondary: WOOD },
   { primary: IRON, secondary: COAL },
-  { primary: NITER, secondary: LEAD },
+  { primary: COAL_3, secondary: LEAD },
   { primary: STEEL, secondary: RUBBER },
-  { primary: OIL, secondary: ALUMINUM },
+  { primary: ALUMINUM_ALLOY, secondary: PLASTIC },
   { primary: SILICON, secondary: RARE_EARTH },
-  { primary: TITANIUM, secondary: HELIUM },
-  { primary: NUCLEAR_FUEL, secondary: LITHIUM },
+  { primary: TUNGSTEN_STEEL, secondary: URANIUM },
+  { primary: SUPERCONDUCTING_ALLOY, secondary: LITHIUM },
 ];
 
-/** 全部新资源（注册用） */
+/** 全部主/次资源（注册用） */
 export const ALL_ERA_RESOURCES: readonly ResourceDef[] = ERA_RESOURCES.flatMap((e) => [e.primary, e.secondary]);
+
+/* ── 中间产物（2026-12-31 19:54）：**不写进配方、不会被直接消耗**，只在线里流转（C 步用） ── */
+
+export const METAL_ORE = def('cw-metal-ore', '金属矿石', '矿', '#7d6b5a', '中间产物：从矿脉挖出的金属矿石，炼成各种金属。');
+export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '稀土矿石', '稀矿', '#9c8358', '中间产物：含稀土的矿石，进一步提炼成稀土。');
+export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
+export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
+export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。');
+
+/** 中间产物清单（不进配方、不注册成消耗资源——等 C 步生产线接上） */
+export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
+  METAL_ORE,
+  RARE_EARTH_ORE,
+  OIL,
+  ALUMINUM,
+  TUNGSTEN,
+];
 
 /** 某个时代（1..8，越界取边缘）的主资源 / 次资源 */
 export function eraResourceOf(era: number): EraResources {
