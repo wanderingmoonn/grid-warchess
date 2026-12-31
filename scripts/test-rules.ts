@@ -5159,6 +5159,30 @@ test('击退：把目标推开一格，推不动时就只是普通一击', () =>
   assert.equal(r2.state.units.find((u) => u.id === tgt2.id)!.y, 4);
 });
 
+test('海妖拖拽逐格判定落点，落水幸存者留在最后的岸格，水面同层不可叠位', () => {
+  const drag = (type: string, sea: number[], block = false) => {
+    const s = fresh({ expansionIds: FANTASY });
+    clearArea(s, 3, 3, 7, 5);
+    for (const x of sea) s.tiles[idx(s, x, 4)].terrain = 'water';
+    const siren = place2(s, 'A', 'siren', 4, 4);
+    if (block) place2(s, 'A', 'siren', 5, 4);
+    const target = place2(s, 'B', type, 6, 4);
+    const result = applyAction(s, { type: 'ATTACK', unitId: siren.id, targetId: target.id });
+    assert.ok(result.ok);
+    const survivor = result.state.units.find(u => u.id === target.id);
+    assert.ok(survivor, '耐久足够的单位和飞行单位应当存活');
+    assert.ok(canStandAt(result.state, survivor.x, survivor.y, type, { moving: survivor }));
+    return survivor;
+  };
+  const near = drag('royal-cavalry', [4]);
+  const far = drag('royal-cavalry', [4, 5]);
+  assert.equal(near.x, 5, '第一步上岸格，第二步落水后仍在岸格');
+  assert.equal(far.x, 6, '第一步就落水则退回原格');
+  assert.equal(near.hp, far.hp, '两种距离均只结算一次落水损耗');
+  assert.equal(drag('siren', [4, 5, 6], true).x, 6, '同层水格被占用，不能拉上另一艘船');
+  assert.equal(drag('griffin-rider', [4, 5]).x, 5, '飞行层可以停在水面上空');
+});
+
 test('阵列：免疫溅射，但被当成主目标时照吃伤害', () => {
   const s = fresh({ expansionIds: FANTASY });
   for (const [x, y] of [[5, 5], [5, 4], [4, 4], [6, 4]]) s.tiles[idx(s, x, y)].terrain = 'plain';

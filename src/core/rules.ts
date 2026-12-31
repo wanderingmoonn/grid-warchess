@@ -9402,7 +9402,7 @@ function doAttack(
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.afterStatus, to: STRIKE_STAGE.postStatus });
   // 击退之后
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.postStatus });
-  const pushed = sctx.result.pushed;
+  const { pushed, pulled } = sctx.result;
   const splashNameOf = (v: { unit: Unit }): string =>
     isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : unitDisplayName(s, v.unit);
   const splashText =
@@ -9410,7 +9410,7 @@ function doAttack(
       ? `，溅射 ${splashed.map(splashNameOf).join('、')}`
       : '';
   const statusText = statusTouched.length > 0 ? `，附带 ${statusTouched.join('、')}` : '';
-  const pushText = pushed ? '，被推开 1 格' : '';
+  const pushText = (pushed ? '，被推开 1 格' : '') + (pulled ? `，被拖近 ${pulled} 格` : '');
   pushLog(
     s,
     attacker.owner,

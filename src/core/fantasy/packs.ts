@@ -718,13 +718,12 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     /*
      * 拖入深海（海妖，2026-11-22）。
      *
-     * 攻击之后把目标**朝自己方向拉两格**。它是"击退"的反向版本，但多一条判据：
-     * 目标格如果是水，地面单位就直接淹死——这正是海妖的用法，"站在岸边的人
-     * 被拖下水"。水域单位（船）和飞行单位不受这一条影响，它们本来就站得住。
+     * 每一步都先检查目标本身的落点。陆军落水受伤，扛住则留在刚才的岸格；
+     * 船和飞兵等能在水上停留的单位仍须遵守占位规则。
      */
     id: 'drag-to-sea',
     name: '拖入深海',
-    summary: '攻击后把目标朝自己拉两格；地面单位被拉进水里会淹死。',
+    summary: '攻击后向自己拖拽至多两格。无法在水上停留的陆军落水受伤，幸存者留在岸边。',
     group: 'attack',
     hooks: {
       onStrike: [
@@ -733,7 +732,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
           apply: (c) => {
             if (c.target.hp <= 0) return;
             const targetDef = c.api.utype(c.state, c.target.type);
-            const canFloat = isNaval(targetDef) || targetDef.layer === 'air';
+            const board = boardIdOf(c.target);
             let pulled = 0;
             for (let i = 0; i < 2; i += 1) {
               const dx = Math.sign(c.self.x - c.target.x);
@@ -741,31 +740,29 @@ const FANTASY_ABILITIES: AbilityDef[] = [
               if (dx === 0 && dy === 0) break;
               const nx = c.target.x + dx;
               const ny = c.target.y + dy;
-              const tile = c.api.tileAt(c.state, boardIdOf(c.target), nx, ny);
+              const tile = c.api.tileAt(c.state, board, nx, ny);
               if (!tile) break;
-              const water = tile.terrain === 'water' || tile.terrain === 'deep';
-              if (water) {
-                // 水里：船和飞行照常站，地面单位拖进去就淹死
-                c.target.x = nx;
-                c.target.y = ny;
-                pulled += 1;
-                if (!canFloat) {
-                  c.api.drown(c.state, c.target);
-                  c.api.pushLog(
-                    c.state,
-                    c.self.owner,
-                    `${c.api.utype(c.state, c.self.type).name}把 ${targetDef.name} 拖进了水里`,
-                  );
+              const water = !tile.bridge && (tile.terrain === 'water' || tile.terrain === 'deep');
+              // 能否浮在水上只看地形。船只挡路不能让原本会水的单位受到落水伤害。
+              if (water && !isNaval(targetDef) && c.api.unitLayer(c.state, c.target) === 'ground' &&
+                  !c.api.canStandAt(c.state, board, nx, ny, c.target.type, { moving: c.target, ignoreUnits: true })) {
+                const alive = c.api.drown(c.state, c.target);
+                if (!alive) {
+                  // 阵亡位置仍为落水格，保留原有死亡触发和掉落位置。
+                  c.target.x = nx;
+                  c.target.y = ny;
                 }
+                c.api.pushLog(c.state, c.self.owner,
+                  `${c.api.utype(c.state, c.self.type).name}把 ${targetDef.name} 拖进了水里${alive ? '，目标退回岸边' : ''}`);
                 break;
               }
-              // 陆地：这一格要能站（没被占、地形可站），否则拉不动
-              if (!c.api.canStandAt(c.state, boardIdOf(c.target), nx, ny, c.target.type)) break;
+              if (!c.api.canStandAt(c.state, board, nx, ny, c.target.type, { moving: c.target })) break;
               c.target.x = nx;
               c.target.y = ny;
               pulled += 1;
+              if (water) break;
             }
-            if (pulled > 0) c.result.pushed = true;
+            if (pulled > 0) c.result.pulled = pulled;
           },
         },
       ],
@@ -2158,7 +2155,7 @@ const BEASTS: Expansion = {
     },
     {
       // 海妖：射程 3 的水面炮台，攻击后把目标往自己这边拖两格；
-      // 地面单位被拖进水里直接淹死（能力见 drag-to-sea）。
+      // 陆军落水受伤，幸存者留在岸边（能力见 drag-to-sea）。
       id: 'siren',
       name: '海妖',
       short: '妖',
