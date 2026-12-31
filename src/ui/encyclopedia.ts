@@ -16,7 +16,7 @@ import type { Terrain, UnitTypeDef } from '../core/types.ts';
 import { manualBooks } from './books.ts';
 import { unitThumbHtml } from './unit-thumb.ts';
 import { uiIcon } from './icons.ts';
-import { manualGateOpen, allManualTermGates, allManualUnitGates, type ManualGate } from '../core/manual-lock.ts';
+import { manualGateOpen, allManualUnitGates, type ManualGate, manualUnitLocked, manualUnitColLocked, manualUnitTraitLines, manualTerrainNoteLocked, manualTermLocked } from '../core/manual-lock.ts';
 
 export interface EncyclopediaOptions {
   /** 当前对局已启用的扩展包 ID 列表 */
@@ -224,23 +224,38 @@ function lockHtml(gate: ManualGate | undefined, raw: string, cleared: ReadonlySe
 }
 
 /**
- * 被锁住的一段内容：涂黑 + 原文放 `<template>`。`state` 决定怎么显示：
- *   · 'open'   = 解锁了（或压根没锁）→ 原文 
- *   · 'locked' = 没解锁 → 只有一块黑
+ * 被锁住的一段内容：涂黑 + 原文放 `<template>`。判定 **唯一来源** 是 core/manual-lock.ts
+ * （规则书也用这一把尺子，2026-12-31 用户：「让百科直接读取规则书内容，而不是自己独立实现」）。
  */
 function termLocked(termKey: string, cleared: ReadonlySet<string>): boolean {
-  if (cleared.has('*')) return false;
-  const gate = allManualTermGates()[termKey];
-  return !!gate && !manualGateOpen(gate, cleared);
+  return manualTermLocked(termKey, cleared);
 }
 
 /**
- * 这个兵种在该扩展的解锁表里被锁住的列：
- * 规则书的兵种表按列锁（名称/攻/甲/血/移/射/视/图标/特性），百科的详情卡/列表也要照同一张表涂黑。
- * 只认**自己来源包**的 manualUnlocks（雕像/蜡像/老人/孽蜥都在收容包名下）。
+ * 地形说明（`note`）要不要锁。判据在 core/manual-lock.ts 的 `manualTerrainNoteLocked`：
+ * 地形上挂的**非异常场**能力还有锁着的 → 整句说明锁着（异常场永远锁不算）。
+ */
+function terrainNoteLocked(abilities: readonly string[], cleared: ReadonlySet<string>): boolean {
+  return manualTerrainNoteLocked(abilities, cleared);
+}
+
+/**
+ * 兵种这一列要不要锁：和规则书兵种表同一张表（`allManualUnitGates`）。
+ * 有任何一个列锁且没通关时，整张卡片都按「未解锁」处理（名称/图标/数值/特性说明全黑，
+ * 2026-12-31 用户：「百科里面遮挡也不够，好多未登场关卡模式的也都解锁了」）。
  */
 function unitGatesOf(defId: string): Record<string, ManualGate> | undefined {
   return allManualUnitGates()[defId] as Record<string, ManualGate> | undefined;
+}
+
+/** 整张兵种卡是否被锁（任一列锁着）——列表卡、详情卡共用 */
+function unitWholeLocked(defId: string, cleared: ReadonlySet<string>): boolean {
+  return manualUnitLocked(defId, cleared);
+}
+
+/** 兵种某一列是否锁（列标题：名称/图标/攻/甲/血/移/射/视/特性） */
+function unitColLocked(defId: string, col: string, cleared: ReadonlySet<string>): boolean {
+  return manualUnitColLocked(defId, col, cleared);
 }
 
 function thumbOf(def: UnitTypeDef): string {
@@ -318,29 +333,41 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     if (!entry) return '<div class="wiki-empty">点击左侧任意兵种查看详情</div>';
     const d = entry.def;
     const inCmp = compareIds.includes(d.id);
-    const gates = unitGatesOf(d.id);
-    const g = (col: string): ManualGate | undefined => gates?.[col];
-    /* 百科也要涂黑（按扩展的 manualUnlocks 表，和规则书同一套条件） */
-    const colName = lockHtml(g('名称'), esc(d.name), cleared);
-    const colIcon = lockHtml(g('图标'), thumbOf(d), cleared);
-    const abs = (d.abilities ?? []).map((id) => abilityById(id)).filter((a): a is NonNullable<typeof a> => Boolean(a));
-    const absHtml = abs.length > 0
+    /*
+     * 百科的遮挡与规则书同一把尺子（2026-12-31 用户）：
+     *   · 整行有列锁（名称/图标/数值/特性任一没通关）→ 卡片上的名字、图标、数值、
+     *     特性说明 **全黑**，像规则书兵种表那一行长满黑块一样（不是只黑名字/数值、
+     *     却把「特性词条」那列说出的效果全露出来）；
+     *   · 数值逐列锁（某列有门且没通关 → 只有那块黑）；
+     *   · 特性词条：每个能力一项，锁着的那项黑着，解锁的显示原文。
+     */
+    const wholeLocked = unitWholeLocked(d.id, cleared);
+    const lockWrap = (raw: string): string =>
+      wholeLocked ? `<span class="wiki-locked" title="通关后解锁"><span class="m-black" aria-label="未解锁"></span><template>${raw}</template></span>` : raw;
+    /* 名字/图标/数值：同一张列锁表（规则书兵种表）；整行有锁 → 全部当锁着处理 */
+    const colName = lockWrap(lockHtml(unitGatesOf(d.id)?.['名称'], esc(d.name), wholeLocked ? new Set() : cleared));
+    const colIcon = lockWrap(lockHtml(unitGatesOf(d.id)?.['图标'], thumbOf(d), wholeLocked ? new Set() : cleared));
+    const stat = (col: string, raw: string): string => {
+      if (wholeLocked || unitColLocked(d.id, col, cleared)) return lockWrap(raw);
+      return raw;
+    };
+    /* 特性词条：名字+说明（规则书兵种表「特性」的同一份，来自 manualAbilityText） */
+    const traitLines = manualUnitTraitLines(d, cleared);
+    const absHtml = traitLines.length > 0
       ? `
           <div class="wiki-ability-list">
             <h4>特性词条</h4>
-            ${abs.map((a) => {
-              /* 词条被锁：整条只出一块黑，原文放 template 里 */
-              if (termLocked(`ab-${a.id}`, cleared)) {
-                return `<div class="wiki-ab-item" data-term-locked="1"><b>${maskText(a.name)}</b><p>${maskText(a.summary || '')}</p><template><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></template></div>`;
+            ${traitLines.map((a) => {
+              if (wholeLocked || a.locked) {
+                return `<div class="wiki-ab-item" data-term-locked="1"><b>${maskText(a.name)}</b><p>${maskText(a.summary)}</p><template><b>${esc(a.name)}</b><p>${esc(a.summary)}</p></template></div>`;
               }
-              return `<div class="wiki-ab-item"><b>${esc(a.name)}</b><p>${esc(a.summary || '')}</p></div>`;
+              return `<div class="wiki-ab-item"><b>${esc(a.name)}</b><p>${esc(a.summary)}</p></div>`;
             }).join('')}
           </div>
         `
-      : (g('特性') && !manualGateOpen(g('特性'), cleared)
+      : (unitColLocked(d.id, '特性', cleared)
         ? '<p class="wiki-muted"><span class="wiki-locked" title="通关后解锁"><span class="m-black" aria-label="未解锁"></span></p>'
         : '<p class="wiki-muted">该单位无额外特殊词条。</p>');
-    const stat = (col: string, raw: string): string => lockHtml(g(col), raw, cleared);
     return `
       <div class="wiki-detail-card">
         <div class="wiki-detail-head">
@@ -388,10 +415,11 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
     const row = (label: string, va: number, vb: number, lowerBetter = false) => {
       const [ca, cb] = diff(va, vb, lowerBetter);
       const key = colKey[label];
-      const ga = key ? unitGatesOf(a!.def.id)?.[key] : undefined;
-      const gb = key ? unitGatesOf(b!.def.id)?.[key] : undefined;
-      const sa = ga && !manualGateOpen(ga, cleared) ? maskText(String(va)) : String(va);
-      const sb = gb && !manualGateOpen(gb, cleared) ? maskText(String(vb)) : String(vb);
+      /* 整行有锁的兵种：数值也按未解锁处理（和详情卡同一把尺子） */
+      const lockA = (key ? unitColLocked(a!.def.id, key, cleared) : false) || unitWholeLocked(a!.def.id, cleared);
+      const lockB = (key ? unitColLocked(b!.def.id, key, cleared) : false) || unitWholeLocked(b!.def.id, cleared);
+      const sa = lockA ? maskText(String(va)) : String(va);
+      const sb = lockB ? maskText(String(vb)) : String(vb);
       const caFinal = sa === String(va) ? ca : '';
       const cbFinal = sb === String(vb) ? cb : '';
       return `<div class="wiki-cmp-row"><span class="${caFinal}">${sa}</span><small>${label}</small><span class="${cbFinal}">${sb}</span></div>`;
@@ -451,6 +479,15 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
         if (scope === 'match' && !u.inMatch) return false;
         if (eraFilter > 0 && u.def.era !== eraFilter) return false;
         if (!q) return true;
+        /*
+         * 被锁的兵种（整行有锁）：名字、编号、特性说明都不参与搜索——否则搜「凝视」
+         * 能反推出「雕」那行；只能靠来源名/包名匹配（和规则书同一把尺子：
+         * 锁着的行在页面上是一串黑块）。2026-12-31 用户：「让规则书的解锁状态能
+         * 控制百科的解锁状态」。
+         */
+        if (unitWholeLocked(u.def.id, cleared)) {
+          return u.source.toLowerCase().includes(q);
+        }
         if (u.def.name.toLowerCase().includes(q) || u.def.id.toLowerCase().includes(q) || u.source.toLowerCase().includes(q)) return true;
         return (u.def.abilities ?? []).some((id) => {
           const ab = abilityById(id);
@@ -478,14 +515,25 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
         <div class="wiki-split">
           <div class="wiki-unit-grid">
             ${filtered.length === 0 ? '<div class="wiki-empty">没有找到匹配的兵种</div>' : filtered.map((u) => {
-              const ug = unitGatesOf(u.def.id);
-              const lg = (k: string, raw: string): string => lockHtml(ug?.[k], raw, cleared);
+              /*
+               * 列表卡：和规则书兵种表同一把尺子——整行有锁（名称/图标/数值/特性任一
+               * 没通关）就不露任何字（连图标/名称/攻血也涂黑，下面是规则书同款逐字黑块）。
+               * 2026-12-31 用户：「百科里面遮挡也不够，好多未登场关卡模式的也都解锁了」。
+               */
+              const whole = unitWholeLocked(u.def.id, cleared);
+              const lg = (k: string, raw: string): string => {
+                if (whole) return `<span class="wiki-locked" title="通关后解锁"><span class="m-black" aria-label="未解锁"></span><template>${raw}</template></span>`;
+                return lockHtml(unitGatesOf(u.def.id)?.[k], raw, cleared);
+              };
+              /* 整行有锁时每段各自涂黑后拼起来（别把已经含 HTML 黑块的串再包成转义文本） */
+              const seg = (inner: string): string => (whole ? [...inner].map((ch) => (/[\p{L}\p{N}]/u.test(ch) ? '<span class="m-black"></span>' : esc(ch))).join('') : inner);
+              const listStats = `E${seg(String(u.def.era))} · ${seg(u.def.cost > 0 ? `${u.def.cost}金` : '特殊')} · 攻${seg(String(u.def.atk))} 血${seg(String(u.def.maxHp))}`;
               return `
               <button type="button" class="wiki-unit-card ${u.def.id === selectedUnitId ? 'is-selected' : ''} ${compareIds.includes(u.def.id) ? 'is-compared' : ''}" data-wiki-unit="${esc(u.def.id)}">
                 <div class="wiki-unit-thumb">${lg('图标', thumbOf(u.def))}</div>
                 <div class="wiki-unit-info">
                   <b>${lg('名称', esc(u.def.name))}</b>
-                  <small>E${u.def.era} · ${u.def.cost > 0 ? `${u.def.cost}金` : '特殊'} · 攻${lg('攻', String(u.def.atk))} 血${lg('血', String(u.def.maxHp))}</small>
+                  <small>${listStats}</small>
                 </div>
               </button>`;
             }).join('')}
@@ -582,7 +630,21 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
 
     if (tab === 'terrain') {
       const scoped = terrains.filter((t) => scope === 'all' || t.inMatch);
-      const filtered = scoped.filter(({ info: t, sourceName }) => !q || t.name.toLowerCase().includes(q) || sourceName.toLowerCase().includes(q) || t.note.toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q));
+      /* 被锁的地形（有**会露给玩家**的能力还锁着）说明正文不能参与搜索——否则搜「逆时针」也能把螺旋路翻出来。
+       * 「异常场」永远是 GATE_NEVER（不给玩家看），它不算这把尺子：否则献祭池通了 C-4 也永远锁着。 */
+      const noteSearchable = (id: Terrain, t: TerrainEntry['info']): string => {
+        const abs = (TERRAIN_DEFS[id] as { abilities?: string[] } | undefined)?.abilities ?? [];
+        return terrainNoteLocked(abs, cleared) ? '' : t.note;
+      };
+      const filtered = scoped.filter(({ id, info: t, sourceName }) => {
+        if (!q) return true;
+        const abs = (TERRAIN_DEFS[id] as { abilities?: string[] } | undefined)?.abilities ?? [];
+        if (terrainNoteLocked(abs, cleared)) {
+          /* 被锁的地形：名字/说明/数值都不参与搜索，只能靠来源名匹配（和规则书一把尺子） */
+          return sourceName.toLowerCase().includes(q);
+        }
+        return t.name.toLowerCase().includes(q) || sourceName.toLowerCase().includes(q) || noteSearchable(id, t).toLowerCase().includes(q) || t.cost.toLowerCase().includes(q) || t.defense.toLowerCase().includes(q);
+      });
 
       const grouped = new Map<string, { name: string; items: TerrainEntry[] }>();
       for (const item of filtered) {
@@ -609,7 +671,24 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
                 <span>${g.items.length} 种</span>
               </header>
               <div class="wiki-group-grid">
-                ${g.items.map(({ id, info: t }) => `
+                ${g.items.map(({ id, info: t }) => {
+                  /* 地形说明与规则书同一把尺子（2026-12-31 收口到 core/manual-lock）：
+                   * 地形上挂的**非异常场**能力还有锁着的 → 整张地貌卡（名字 + 数值 + 说明）
+                   * 都不露字（规则书里那一节也全是黑块）。异常场不算（它永远锁着，不该拖死整条）。 */
+                  const noteLocked = terrainNoteLocked((TERRAIN_DEFS[id] as { abilities?: string[] } | undefined)?.abilities ?? [], cleared);
+                  if (noteLocked) {
+                    return `
+                  <div class="wiki-term-card wiki-terrain-card wiki-term-locked" data-term-locked="1">
+                    <div class="wiki-terrain-head">
+                      <i class="wiki-swatch" style="background:${TERRAIN_SWATCH[id] ?? 'var(--plain)'}"></i>
+                      <b>${maskText(t.name)}</b>
+                      <span class="wiki-terrain-badges"><em>${maskText(t.cost)}</em><em>${maskText(t.defense)}</em></span>
+                    </div>
+                    <p>${maskText(t.note)}</p>
+                    <template><b>${esc(t.name)}</b><p>${esc(t.note)}</p></template>
+                  </div>`;
+                  }
+                  return `
                   <div class="wiki-term-card wiki-terrain-card">
                     <div class="wiki-terrain-head">
                       <i class="wiki-swatch" style="background:${TERRAIN_SWATCH[id] ?? 'var(--plain)'}"></i>
@@ -618,7 +697,8 @@ export function openEncyclopedia(opts: EncyclopediaOptions): () => void {
                     </div>
                     <p>${esc(t.note)}</p>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             </section>
           `).join('')}

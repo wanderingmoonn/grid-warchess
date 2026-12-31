@@ -14,7 +14,7 @@ export const TOASTER_AURA_ABILITY_DEF: AbilityDef = {
   name: '烤面包机光环',
   summary:
     `半径 ${TOASTER_AURA_RADIUS} 格：每个单位的回合开始时，光环内的单位被贴 2 层「我是一个烤面包机」` +
-    '（层数 = 剩余回合数）；层数超过 10 时改属「烤面包机」阵营（随机乱走、不攻击）。信息深度 26。',
+    '（层数 = 剩余回合数）；层数超过 10 时改属「烤面包机」阵营（随机乱走、不攻击）。',
   group: 'support',
   infoDepth: TOASTER_AURA_DEPTH,
 };

@@ -30,7 +30,7 @@ import { produceEveryTurns, produceOf } from '../src/core/produce.ts';
 import { CAMPAIGN_ECONOMY_PERCENT } from '../src/core/campaign-economy.ts';
 import { BASE_MAX_ERA, CATEGORY_NAME, CITY, CONFIG, ERAS, UNIT_TYPES } from '../src/core/config.ts';
 import { BLOOD_TURN, EXPANSIONS, availableExpansions, conflictIdsOf, ruleOnIds } from '../src/core/expansions.ts';
-import { type ManualGate, type ManualUnlocks } from '../src/core/manual-lock.ts';
+import { type ManualGate, type ManualUnlocks, takeUnlockMark, itemManualGate } from '../src/core/manual-lock.ts';
 import { nodeOfLevel } from '../src/core/chapter.ts';
 import { CHAPTERS } from '../src/levels/chapters.ts';
 import { cycleOfDef, elementOfDef, magicAtkOfDef, magicResOfDef, resistOfDef, weakOfDef } from '../src/core/magic-fields.ts';
@@ -276,7 +276,7 @@ const GENERIC_TERMS: Term[] = [
   {
     key: 'auto',
     name: '反应射击',
-    brief: '只向手动攻击能选中的敌人开火，和手动攻击共用次数。',
+    brief: '在敌人进入射程时立刻攻击，和手动攻击共用当轮攻击次数。',
     more: `地面建筑对空多算 1 格距离，正上方按 1 格算。地形高差、目标占地和视野也和手动攻击相同。
       优先打刚进入射程的敌人，它倒下后有余弹就转向最近的可攻击目标，同距离优先打血少的。
       对方站在射程里不动时（比如贴上来的兵原地砍塔），你的回合开始会补一轮，那一轮也算在这份次数里。`,
@@ -284,12 +284,12 @@ const GENERIC_TERMS: Term[] = [
   {
     key: 'building',
     name: '建筑',
-    brief: '移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。',
+    brief: '移动力 0。',
   },
   {
     key: 'carry',
     name: '装载',
-    brief: '能把贴身的单位装进货舱运过去；船沉了，舱里的人一起没。数字是舱位数。',
+    brief: '能把贴身的单位装进货舱。',
     more: '装卸各花掉一次行动，所以每回合只能装卸一次；装完仍然可以开走。正常情况下下船的单位当回合不能再动、不能再打；但「加强渡船」放开了一条：下船那一刻还没行动过的兵，可以照常行动一次（同一个兵一回合只免一次）。',
   },
   {
@@ -592,10 +592,9 @@ const lockState: ManualLockState = {
  * `gateAttr()` 换成节点 id。
  */
 function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
-  const m = /<!--\s*unlock\s*:([^>]*)-->/.exec(src);
-  if (!m) return { text: src, gate: undefined };
-  const gate = m[1]!.split('|').map((x) => x.trim()).filter(Boolean);
-  return { text: src.replace(m[0], '').replace(/\s+$/, ''), gate };
+  /* 解析本身在 `manual-lock.ts`（`takeUnlockMark`）——开局面板锁子条目（`subRuleManualLocked`）
+   * 也要用同一份，两边各写一套迟早对不上。 */
+  return takeUnlockMark(src);
 }
 
 
@@ -610,12 +609,29 @@ function takeMark(src: string): { text: string; gate: ManualGate | undefined } {
  * 直接报错——写错一个 id 的后果是"这内容永远锁着"，不会有人在页面上喊疼，
  * 不如让 `npm run manual` 当场失败。
  */
+/**
+ * 占位节点（`levelId` 空串，还没做的岔路，如 C-5b 破晓之时）：解锁标记里写的关卡 id
+ * （`level:containment-05b-dawntime`）现在还不存在，按**编号**（`5b`）对上占位节点。
+ * 门槛先按占位节点自己的 id 算——页面脚本判通关记录里有没有它，现在永远没有 = 永远锁着；
+ * 等关卡做好、节点填上 levelId，`nodeOfLevel` 就会换成真正的节点。找不到 → undefined（写错）。
+ */
+function placeholderNodeFor(levelId: string): { id: string } | undefined {
+  const tag = /-(\d+[a-z])-/i.exec(levelId)?.[1];
+  if (!tag) return undefined;
+  const short = tag.replace(/^0+/, '');
+  return CHAPTERS.flatMap((c) => c.nodes).find(
+    (n) => !n.levelId && (n.num === `C-${tag}` || n.id.includes(`-${tag}`) || n.id.includes(`-${short}`)),
+  );
+}
+
 function gateAttr(gate: ManualGate): string {
   if (gate.length === 0) return '';
   const nodeIds = gate.map((levelId) => {
     const hit = nodeOfLevel(CHAPTERS, levelId);
-    if (!hit) throw new Error(`规则书解锁条件指向了不存在的关卡：${levelId}`);
-    return hit.node.id;
+    if (hit) return hit.node.id;
+    const ph = placeholderNodeFor(levelId);
+    if (ph) return ph.id;
+    throw new Error(`规则书解锁条件指向了不存在的关卡：${levelId}`);
   });
   return [...new Set(nodeIds)].join('|');
 }
@@ -648,6 +664,8 @@ function maskHtml(html: string): string {
  * `lockedHtml` 可覆盖（比如词条整行锁）。
  */
 function lockHtml(gate: ManualGate, inner: string, lockedHtml: string = maskHtml(inner)): string {
+  /* 开发版（`forceOpen`）：不涂黑，直接给原文 */
+  if (lockState.forceOpen) return inner;
   return `<span class="m-gate" data-gate="${esc(gateAttr(gate))}">${lockedHtml}<template>${inner}</template></span>`;
 }
 
@@ -1492,6 +1510,11 @@ const MANUAL_CSS = `
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -1858,6 +1881,11 @@ const GATE_SCRIPT = `
     var parent = el.parentNode;
     while (tpl.content.firstChild) parent.insertBefore(tpl.content.firstChild, el);
     parent.removeChild(el);
+  }
+  /* 整行锁（规则书物品表）：.m-gate 都解开了 → 把 <tr class="is-locked"> 的标记去掉 */
+  var lockedRows = document.querySelectorAll('tr.is-locked');
+  for (var r = 0; r < lockedRows.length; r++) {
+    if (!lockedRows[r].querySelector('.m-gate')) lockedRows[r].classList.remove('is-locked');
   }
   /*
    * 词条锁：dt 是名字（原文就在 data-orig 里，转义过无所谓），dd 的原文藏在
@@ -3070,6 +3098,19 @@ const SMALL_NOTES: Record<string, string> = {
         E 不够就走不动，够打一次就不给第二次。</p>`,
 };
 
+/**
+ * 一条子条目在规则书里的解锁条件：从它自己的 `manualNotes` 里取 `<!-- unlock: … -->`。
+ * 没写标记 → undefined（不锁，像 tactics 的 12 条那样照常显示）。
+ * 写了多条取第一条（子条目的所有行本来就是同一把锁）。
+ */
+function subRuleNoteGate(r: Exp): ManualGate | undefined {
+  for (const n of r.manualNotes ?? []) {
+    const g = takeMark(n).gate;
+    if (g) return g;
+  }
+  return undefined;
+}
+
 function smallSection(e: Exp, num: number): string {
   /*
    * 2026-12-20 R2 / B 步：包带子条目（`Expansion.subRules`，如 tactics 的 12 条）时，
@@ -3077,12 +3118,21 @@ function smallSection(e: Exp, num: number): string {
    */
   const subsHtml = (e.subRules ?? [])
     .map(
-      (r) => `
+      (r) => {
+        /* 子条目的引言（名字 / summary）也要按它的 manualNotes 解锁标记锁：
+         * 世界规则型收容物（半衰期等）在规则书里是黑块，不能在这露出名字和一句话。
+         * 判据和 `manual-lock.ts` 的 `subRuleManualLocked` 同一把尺子：
+         * 子条目在 manualNotes 里写了 `<!-- unlock: … -->` 且没通关 → 整块涂黑。 */
+        const gate = subRuleNoteGate(r);
+        const head = gate ? lockHtml(gate, esc(r.name)) : esc(r.name);
+        const sum = gate ? lockHtml(gate, rich(r.summary)) : rich(r.summary);
+        return `
       <div class="subrule" id="exp-${esc(r.id)}">
-        <h3>${esc(r.name)}</h3>
-        <p>${rich(r.summary)}</p>
+        <h3>${head}</h3>
+        <p>${sum}</p>
 ${SMALL_NOTES[r.id] ? '        ' + SMALL_NOTES[r.id] : ''}
-      </div>`,
+      </div>`;
+      },
     )
     .join('');
   return `
@@ -3463,17 +3513,37 @@ function itemsTableOnly(items: readonly ItemDef[]): string {
     const needsCond = !!d.useProblem || !!abilityById(d.ability ?? '')?.hooks?.canUse;
     const note = [needsCond ? '需条件' : '', d.consume ? '用后消失' : '', d.visible === 'never' ? '对手不可见' : '']
       .filter(Boolean).join(' · ');
+    const slot = MANUAL_SLOT_NAMES[d.slot] ?? d.slot;
+    const active = d.activate === 'active' ? '主动生效' : '被动生效';
+    const desc = `${[mods, d.summary].filter(Boolean).join(' · ')}${note ? `（${note}）` : ''}`;
+    /*
+     * 物品行的锁（2026-12-31 用户：「物品表……也没有'锁住'」）：
+     * 这个物品所属扩展的 `manualNotes` 里有 `## <物品名> <!-- unlock: … -->` 且没通关
+     * → 整行都涂黑（名字/槽位/生效/说明），开发版不涂黑。
+     */
+    const gate = lockState.forceOpen ? undefined : itemManualGate(d, new Set());
+    if (gate) {
+      /* 2026-12-31 用户：「物品表……也没有'锁住'」——整行黑着，**名称格也要锁**（原来
+       * 只有槽位/生效/说明三格锁，名字原样露着）；解锁后由页面脚本按 `.m-gate` 换回原文。 */
+      const cell = (html: string) => `<td>${lockHtml(gate, html)}</td>`;
+      return `<tr data-item="${esc(d.id)}" class="is-locked">
+      <td class="name">${lockHtml(gate, esc(d.name))}</td>
+      ${cell(esc(slot))}
+      ${cell(esc(active))}
+      <td class="traits">${lockHtml(gate, esc(desc))}</td>
+    </tr>`;
+    }
     return `<tr data-item="${esc(d.id)}">
       <td class="name">${esc(d.name)}</td>
-      <td>${esc(MANUAL_SLOT_NAMES[d.slot] ?? d.slot)}</td>
-      <td>${d.activate === 'active' ? '点一下生效' : '被动生效'}</td>
-      <td class="traits">${esc([mods, d.summary].filter(Boolean).join(' · '))}${note ? `（${esc(note)}）` : ''}</td>
+      <td class="nowrap">${esc(slot)}</td>
+      <td class="nowrap">${esc(active)}</td>
+      <td class="traits">${esc(desc)}</td>
     </tr>`;
   };
   const table = (title: string, list: ItemDef[]): string => (list.length === 0 ? '' : `
       <h4>${title}（${list.length} 件）</h4>
       <table class="item-table">
-        <thead><tr><th>名称</th><th>槽位</th><th>生效</th><th>说明</th></tr></thead>
+        <thead><tr><th>名称</th><th class="nowrap">槽位</th><th class="nowrap">生效</th><th>说明</th></tr></thead>
         <tbody>${list.map(row).join('')}</tbody>
       </table>`);
   return `${table('装备类', equip)}${table('丹药 / 藏书 / 法器', rest)}`;
@@ -3569,12 +3639,40 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
    *   `## 增殖蜡像 <!-- unlock: level:containment-02-wax -->`
    * 没写标记的标题永远显示。标题里的标记取出来再渲染；带标记就整块锁。
    */
+  /*
+   * 2026-12-31：包 `manualNotes` 里同名小节的**解锁门由子条目接管**——
+   * 包那边只剩「## 破晓之时 <!-- unlock: -->」（空锁=永远锁，旧文案），
+   * 真正的门写在世界规则子条目自己的 `manualNotes`（`<!-- unlock: level:containment-05b-dawntime -->`）。
+   * 同一个小节名两边都有时，标题和每一条都用**子条目的门**（子条目的 `noteBody` 已各自带标记）。
+   */
+  const subRuleGateByTitle = new Map<string, ManualGate | undefined>();
+  for (const r of e.subRules ?? []) {
+    const first = (r.manualNotes ?? [])[0] ?? '';
+    if (!first.trim().startsWith('## ')) continue;
+    const t = takeMark(first).text.replace(/^##\s*/, '').trim();
+    if (t) subRuleGateByTitle.set(t, takeMark(first).gate);
+  }
   const notesHtml = noteSections.length > 0
     ? noteSections
         .map((sec) => {
-          const head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+          const title = sec.title ? takeMark(sec.title).text.replace(/^##\s*/, '').trim() : '';
+          const takeover = title ? subRuleGateByTitle.get(title) : undefined;
+          let head = sec.title ? `<h4>${headingBody(sec.title)}</h4>` : '';
+          if (takeover !== undefined && title) {
+            head = lockState.forceOpen
+              ? `<h4>${rich(title)}</h4>`
+              : `<h4>${lockHtml(takeover, rich(title))}</h4>`;
+          }
           const list = sec.lines.length
-            ? `<ul class="pack-notes">${sec.lines.map((l) => `<li>${noteBody(l)}</li>`).join('')}</ul>`
+            ? `<ul class="pack-notes">${sec.lines.map((l) => {
+                if (takeover !== undefined && !lockState.forceOpen) {
+                  // 同名小节的门以子条目为准：整条按那个门锁（空锁=永远锁放行）
+                  const { text } = takeMark(l);
+                  const html = rich(text);
+                  return `<li>${takeover.length ? lockHtml(takeover, html) : html}</li>`;
+                }
+                return `<li>${noteBody(l)}</li>`;
+              }).join('')}</ul>`
             : '';
           return `${head}${list}`;
         })
@@ -3587,10 +3685,48 @@ function packBookHtml(e: Exp, dev = false): { book: Book; hasGate: boolean } {
    * 每条一个小标题（h4，跟包自己的 `## 标题` 同一套 `headingBody` / `noteBody`、
    * 同一套 `<!-- unlock: … -->` 标记）；不带 `manualNotes` 的子条目不出任何东西。
    */
-  const subNotesHtml = (e.subRules ?? [])
-    .map((r) => subRuleNotesHtml(r))
+  /*
+   * 子条目（`Expansion.subRules`，世界规则型收容物）的补充规则：
+   * 2026-12-30 用户：世界规则类也是明牌——子条目的**引言（名字+summary）**和它的
+   * `manualNotes` 都按同一个解锁标记锁（锁着时名字、引言、每一条都是黑块）；
+   * 没写 `manualNotes` 的子条目不出任何东西（不印引言）。
+   *
+   * 2026-12-31 用户：「破晓之时的描述分散在两个位置了」——同一个 `## 破晓之时` 小节
+   * 在规则书里出现了两次（一次来自包 `manualNotes`，一次来自子条目自己的
+   * `manualNotes` + 引言）。现在**子条目有 `manualNotes` 时只由子条目出**（引言 +
+   * 它的补充规则），包 `manualNotes` 里同名的 `## 标题` 小节不再重复印；
+   * 包 `manualNotes` 里没登记同名小节的（如 `tactics` 子条目）照旧走 `lockedSubIntro` + `subRuleNotesHtml`。 */
+  const noteSectionTitles = new Set(
+    noteSections.map((s) => (s.title ? takeMark(s.title).text.replace(/^##\s*/, '').trim() : '')).filter(Boolean),
+  );
+  const subRuleSections = (e.subRules ?? [])
+    .filter((r) => (r.manualNotes ?? []).length > 0)
+    .map((r) => {
+      /*
+       * 只出**包 `manualNotes` 里没登记同名小节**的子条目（带引言 + 它的补充规则）。
+       * 同名小节已在包里（如「半衰期」「破晓之时」）→ 由包那一条负责出
+       * （`headingBody` / `noteBody`），这里仅把子条目带来的**不带 `##` 标题**的补充行
+       * 接在同名小节后面（不重复印标题/引言）；`tactics` 这类包 `manualNotes` 没写的
+       * 照旧走「引言 + 自己的补充规则」那一套。
+       */
+      const first = (r.manualNotes ?? [])[0] ?? '';
+      const ownTitle = takeMark(first).text.replace(/^##\s*/, '').trim();
+      const hasTitle = first.trim().startsWith('## ');
+      const gate = subRuleNoteGate(r);
+      const nameHtml = gate ? lockHtml(gate, esc(r.name)) : esc(r.name);
+      const sumHtml = gate ? lockHtml(gate, rich(r.summary)) : rich(r.summary);
+      if (hasTitle && ownTitle && noteSectionTitles.has(ownTitle)) {
+        // 只补子条目里没有标题的补充行（包的同名小节已经出了标题）
+        const extra = (r.manualNotes ?? []).slice(1).filter((l) => !l.trim().startsWith('## '));
+        if (extra.length === 0) return '';
+        const lines = extra.map((l) => `<li>${noteBody(l)}</li>`).join('');
+        return `<ul class="pack-notes subrule-extra">${lines}</ul>`;
+      }
+      const notes = subRuleNotesHtml(r);
+      return `<h4>${nameHtml}</h4><p>${sumHtml}</p>${notes}`;
+    })
     .join('');
-  const allNotesHtml = `${notesHtml}${subNotesHtml}`;
+  const allNotesHtml = `${notesHtml}${subRuleSections}`;
 
   // 装甲两包多一节装备表：装配坞里能看，但开局前查数值也得有地方
   const armorMods = e.id.startsWith('armor-') ? armorModuleSection() : '';
@@ -4815,18 +4951,23 @@ for (const { b, html } of rendered) {
  * --------------------------------------------------------------------------- */
 /* 旧的 notes 键表已不再使用：解锁条件写在 manualNotes 行尾的 `<!-- unlock: … -->` 标记里 */
 for (const e of EXPANSIONS) {
-  for (const raw of e.manualNotes ?? []) {
-    const { gate } = takeMark(raw);
-    for (const lv of gate ?? []) {
-      if (!nodeOfLevel(CHAPTERS, lv)) {
-        throw new Error(`${e.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+  /* 子条目（世界规则型收容物）自己的 manualNotes 也有解锁标记（如半衰期 → C-5a），一起校验 */
+  for (const r of [e, ...(e.subRules ?? [])]) {
+    for (const raw of r.manualNotes ?? []) {
+      const { gate } = takeMark(raw);
+      for (const lv of gate ?? []) {
+        /* 占位节点（还没做的岔路）的关卡 id 允许现在还不存在：gateAttr 会按编号对上占位节点 */
+        if (!nodeOfLevel(CHAPTERS, lv) && !placeholderNodeFor(lv)) {
+          throw new Error(`${r.name} 的 manualNotes 解锁标记指向了不存在的关卡：${lv}`);
+        }
       }
     }
   }
   const u = e.manualUnlocks;
   if (!u) continue;
   for (const [unitId, cols] of Object.entries(u.units ?? {})) {
-    const def = (e.units ?? []).find((x) => x.id === unitId);
+    /* 子条目带来的兵种也算（「破晓之时」的凝胶团块写在 subRules 里）——`liveUnits` 同一口径 */
+    const def = liveUnits(e).find((x) => x.id === unitId);
     if (!def) throw new Error(`${e.name} 的 manualUnlocks.units 写了不存在的兵种：${unitId}`);
     for (const [col, gate] of Object.entries(cols ?? {})) {
       if (!['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '魔攻', '魔抗', '射', '视', '移', '溅射', '属性', '特性'].includes(col)) {

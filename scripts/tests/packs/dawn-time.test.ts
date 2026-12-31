@@ -13,7 +13,7 @@
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/dawn-time.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, abilityApi } from '../../../src/core/rules.ts';
+import { applyAction, abilityApi, attackableCellsOf, threatTiles, visibleTilesOn } from '../../../src/core/rules.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
 import {
@@ -291,6 +291,54 @@ export function run() {
     const r2 = endTurn(s2);
     const a2 = r2.units.find((x) => x.id === air2.id);
     assert.ok(a2 && a2.hp < max, '对照：空气里单独一个空中单位照常挨');
+  });
+
+  test('破晓的呼唤不刷脸：新长出来的凝胶团块不在任何非收容物阵营的可攻击格里（视野并集 ∩ 射程并集）', () => {
+    /* 铺满 AI 可见的「可攻击范围」：给 A 摆一排民兵（视野/射程都小），再让破晓之时连转几回合。
+       每次新长出来的凝胶团块，都不应该在 A 此刻的可攻击格里。 */
+    const s = flat();
+    /* A 是真人阵营（非收容物）：摆几个兵围成一小片，让它的可攻击范围明确 */
+    for (let i = 0; i < 6; i++) place2(s, 'A', 'militia', 4 + i, 8);
+    /* 破晓之时席位：用一只凝胶建席 */
+    abilityApi.spawn(s, 'A', GEL, 14, 14);
+    let cur = s;
+    let born = 0;
+    for (let round = 0; round < 10 && cur.current !== '@dawn-time'; round++) cur = endTurn(cur);
+    assert.equal(cur.current, '@dawn-time', '轮到破晓之时席位');
+    const before = new Set(cur.units.map((u) => u.id));
+    /* 跑几轮（每次结束回合都有可能长一只） */
+    for (let k = 0; k < 12; k++) {
+      cur = endTurn(cur);
+      const atk = attackableCellsOf(cur, 'A', 'earth');
+      for (const u of cur.units) {
+        if (u.type !== GEL || before.has(u.id)) continue;
+        before.add(u.id);
+        born += 1;
+        const cell = u.y * cur.w + u.x;
+        assert.equal(atk.has(cell), false, `新长出的凝胶 (${u.x},${u.y}) 不该落在 A 的可攻击格里`);
+      }
+    }
+    assert.ok(born > 0, '这几回合里破晓的呼唤确实长出了新凝胶');
+    /* 可攻击格的定义是「看得见 ∩ 够得着」：拿可见格与射程圈再验一遍口径。
+       射程圈 = 每个单位从**当前位置**按射程能覆盖的格（不算走位）；可见 = visibleTilesOn。 */
+    const atk = attackableCellsOf(cur, 'A', 'earth');
+    const visible = visibleTilesOn(cur, 'A', 'earth');
+    for (const i of atk) {
+      assert.equal(visible.has(i), true, '可攻击格里每一格都在 A 的视野里');
+    }
+    const ring = new Set<number>();
+    for (const u of cur.units) {
+      if (u.owner !== 'A' || u.hp <= 0) continue;
+      const rr = cur.unitTypes[u.type]?.range ?? 1; // 这组都是民兵，射程 1
+      for (let dy = -rr; dy <= rr; dy++) for (let dx = -rr; dx <= rr; dx++) {
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d === 0 || d > rr) continue;
+        const x = u.x + dx, y = u.y + dy;
+        if (x < 0 || y < 0 || x >= cur.w || y >= cur.h) continue;
+        ring.add(y * cur.w + x);
+      }
+    }
+    for (const i of atk) assert.equal(ring.has(i), true, '可攻击格里每一格都在 A 的原地射程并集里');
   });
 
   test('破晓之时席位带上自己的颜色（肉色），不是没上色的默认灰', () => {

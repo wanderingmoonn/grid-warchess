@@ -420,11 +420,11 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '重壳在中路，炮架在东，炉心在西。拆一层，向下一条路转移火力。',
   },
 
-  /* ── 收容章节（2 关） ── */
+  /* ── 收容章节（C-1 ～ C-5b） ── */
   'level:containment-01-evac': {
     levelId: 'level:containment-01-evac',
     theme: 'containment',
-    code: 'Site-19 密电 · 容-1',
+    code: 'Site-19 密电 · C-1',
     commander: 'O5-简报员',
     quote: '站点发生收容失效，高危异常正在逼近。不要按常规交火硬拼——优先护送人员撤出。',
     tip: '先读清异常体的触发规则，规避致命机制，尽快护送目标抵达撤离区。',
@@ -434,12 +434,52 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
   'level:containment-02-wax': {
     levelId: 'level:containment-02-wax',
     theme: 'containment',
-    code: 'Site-19 密电 · 容-2',
+    code: 'Site-19 密电 · C-2',
     commander: 'O5-简报员',
     quote: '增殖蜡像会自我复制并同化破防单位，且场上仅剩 1 只时彻底锁血——挨打、毒烧都不掉血。地图东北角有一把东西，也许能破它。',
     tip: '先控数量、把局面做成只剩一只，再去拿法棍，用它补最后一刀。',
     victoryLine: '全部增殖蜡像已被杀光，站点收容状态恢复稳定。',
     defeatLine: '别让受伤的守军落单，否则会被蜡像化变成新的蜡像。最后一只蜡像锁血，普通手段打不动它。',
+  },
+  'level:containment-03-aircandy': {
+    levelId: 'level:containment-03-aircandy',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-3',
+    commander: 'O5-简报员',
+    quote: '城边有两样东西：一颗糖，一个瓶子。它们不是摆设——捡起来，用起来。奇想的兵正从东北方向压过来，靠普通兵硬扛扛不住。',
+    tip: '把糖和药瓶拿在手里，别让它们在地上放着。',
+    victoryLine: '守住了。站点收容状态恢复稳定。',
+    defeatLine: '收容物摆在你手边，不用它，就只能硬扛奇想兵。',
+  },
+  'level:containment-04-pool': {
+    levelId: 'level:containment-04-pool',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-4',
+    commander: 'O5-简报员',
+    quote: '城东多了一片血红色的池子。它在自己往外长——别让你的兵在池子上过夜，也看着它别长到城下来。',
+    tip: '站在池子上的地面单位，回合结束会死；走过再走出来就没事。池子没人喂就会变多。',
+    victoryLine: '守住了。血池没有吞掉这座城。',
+    defeatLine: '池子会自己长，没人喂它就一圈一圈往外扩。别把自己的兵留在池子上过夜。',
+  },
+  'level:containment-05a-halving': {
+    levelId: 'level:containment-05a-halving',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-5a',
+    commander: 'O5-简报员',
+    /* 2026-12-31 用户：简报只描述现状，不教怎么处理（「攒着不花会被砍半」这类提示删掉） */
+    quote: '世界换了一套规矩：每方回合开始、收入结算之后，手里的资源会减半。敌我两边都一样。',
+    victoryLine: '守住了。',
+    defeatLine: '城没守住。',
+  },
+  'level:containment-05b-dawntime': {
+    levelId: 'level:containment-05b-dawntime',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-5b',
+    commander: 'O5-简报员',
+    /* 照 C-5a：简报只描述现状，不教怎么处理 */
+    quote: '太阳升起来了。不在城里、不在建筑上的兵，每回合都会被晒掉一半。晒死的会就地变成凝胶团块，去拆城。',
+    victoryLine: '太阳落山了',
+    defeatLine: '城没了。',
   },
 };
 

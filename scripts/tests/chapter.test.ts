@@ -400,6 +400,8 @@ export function run() {
   test('章里的每一个 levelId 都查得到关卡（两处对得上）', () => {
     for (const ch of CHAPTERS) {
       for (const node of ch.nodes) {
+        /* 占位节点（还没做的岔路，levelId 是空串，如 C-5b 破晓之时）：不算错 */
+        if (!node.levelId) continue;
         assert.ok(
           levelById(node.levelId),
           `章「${ch.title}」的节点「${node.id}」指向 ${node.levelId}，但查不到这张关`,
@@ -679,17 +681,33 @@ export function run() {
     assert.deepEqual(Object.keys(clearChapter(progress, ids)), ['main-1']);
   });
 
-  test('无双连续转关使用目标关的扩展和开局配置，保留自选扩展，重置困难项', () => {
-    const initial = { ...DEFAULT_CONFIG, expansionIds: [...DEFAULT_CONFIG.expansionIds, 'armor-era7'] };
+  test('无双连续转关使用目标关的扩展和开局配置，重置困难项；选关时扩展从零起算（不继承上一局/上帝模式选的包）', () => {
+    /* 2026-12-30 用户：「每次进入关卡的默认配置都不仅仅包含关卡自己要求的扩展配置以及所有模式
+     * 默认开的血战、先后手补偿扩展，还有一个固定的错误配置」——上一局（上帝模式测试）乱勾的
+     * 扩展被带进了关卡。规则改成：选关时 expansionIds = 默认节奏包 ∪ 这一关 require（去掉 forbid），
+     * 不再继承 base.expansionIds。 */
+    const initial = {
+      ...DEFAULT_CONFIG,
+      expansionIds: [...DEFAULT_CONFIG.expansionIds, 'armor-era7', 'fantasy', 'cultivation', 'space-age'],
+    };
     let prior = initial;
     for (const node of chapterById('musou')!.nodes) {
       const level = levelById(node.levelId)!;
       const next = applyLevelToConfig(prior, level);
       assert.equal(next.levelChallenges, undefined);
       const s = createMatch(next, 1212);
-      const fresh = createMatch({ ...initial, level }, 1212);
-      assert.deepEqual(s.config.expansionIds, fresh.config.expansionIds);
-      assert.ok(s.config.expansionIds.includes('armor-era7'));
+      /* 不继承上一局：上一局自选的 armor-era7、修真、太空都不该带进来（奇幻若是这一关 require 的除外） */
+      const required = new Set(level.expansions?.require ?? []);
+      for (const extra of ['armor-era7', 'cultivation', 'space-age']) {
+        if (!required.has(extra)) assert.equal(s.config.expansionIds.includes(extra), false, `上一局乱勾的「${extra}」不该被带进关卡`);
+      }
+      const allowed = new Set([...DEFAULT_CONFIG.expansionIds, ...required]);
+      for (const id of s.config.expansionIds) assert.ok(allowed.has(id), `关卡里出现了不该有的扩展「${id}」`);
+      /* 默认节奏包还在，关卡要求也在 */
+      for (const id of DEFAULT_CONFIG.expansionIds) assert.ok(s.config.expansionIds.includes(id), `默认节奏包「${id}」应在`);
+      for (const id of level.expansions?.require ?? []) assert.ok(s.config.expansionIds.includes(id), `关卡要求「${id}」应在`);
+      const fresh = createMatch({ ...DEFAULT_CONFIG, level }, 1212);
+      assert.deepEqual(new Set(s.config.expansionIds), new Set(fresh.config.expansionIds), '与「按默认配置直接进这关」完全一致');
       assert.deepEqual(s.unitTypes, fresh.unitTypes);
       assert.deepEqual(new Set(s.config.enabledUnits), new Set(fresh.config.enabledUnits));
       assert.equal(s.players.A.gold, level.setup.gold.A);
@@ -756,8 +774,13 @@ export function run() {
     for (const ch of CHAPTERS) {
       if (ch.kind === 'tutorial') continue;
       for (const node of ch.nodes) {
+        /* 占位节点（还没做的岔路）：没有关卡可查，跳过 */
+        if (!node.levelId) continue;
         const lv = levelById(node.levelId);
         assert.ok(lv, `${ch.id}/${node.id} 指向的关卡应该存在`);
+        /* 1 席关卡（只有 A 一家，如 C-4「血池」）没有敌人——敌人是收容物自己刷的
+         * （@reaper 等独立席位，controller 也是 ai），不需要在 seats.ai 里声明 */
+        if ((lv.seats?.count ?? 2) === 1) continue;
         const aiSeats = lv.seats?.ai ?? [];
         assert.ok(
           aiSeats.length > 0,

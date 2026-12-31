@@ -115,12 +115,13 @@ await checkAsync('开局面板展示新手路线条、入口主推角标、扩�
     assert.deepEqual(presets, ['classic', 'historical', 'fantasy', 'xianxia', 'scifi']);
     assert.equal(doc.querySelector('[data-exp-preset="classic"]')?.getAttribute('aria-pressed'), 'true');
 
-    // 4. 所有带兵种的可见扩展卡片均展示「全动效」品质标
+    // 4. 所有带兵种的可见扩展卡片都带兵种数量标（文案 2026-12-31 起只写「N 兵」，不再钉说法）
     const unitBearing = availableExpansions().filter((e) => (e.units?.length ?? 0) > 0);
     for (const e of unitBearing) {
       const card = doc.querySelector<HTMLElement>(`[data-exp="${e.id}"]`)?.closest('.expansion-item');
       assert.ok(card, `缺少扩展卡: ${e.id}`);
-      assert.ok(card.querySelector('.exp-tier.is-art')?.textContent?.includes('全动效'), `扩展卡缺少全动效标: ${e.id}`);
+      const chip = card.querySelector('.exp-tier.is-art')?.textContent ?? '';
+      assert.ok(chip.includes(String(e.units!.length)), `扩展卡的兵种数量标应写明有几个兵: ${e.id}`);
     }
 
     // 5. 一键切换「修真黑潮」快捷组合并再一键切回「纯净经典」

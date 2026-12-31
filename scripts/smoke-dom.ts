@@ -1386,11 +1386,15 @@ check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能
   const u = st.units.find((x) => x.owner === 'A');
   assert.ok(u, '建局该有 A 方单位');
   addItem(st, u!, 'dossier');
+  /* 2026-12-30：技能区在「动作」页（base 页以前靠能力 hovertip 里带出「翻阅」字样；
+   * 现在没解锁的能力词条「完全隐形」，要把 base 页的 hovertip 当断言就测不到技能区了）。
+   * 改到「动作」页验：捡了资料卷的牧民能看到真正能点的「翻阅」技能按钮。 */
   const host = doc.createElement('div');
   renderPanel(host, {
     view: playerView(st, 'A'),
     me: 'A',
     selectedUnit: st.units.find((x) => x.id === u!.id)!,
+    unitTab: 'action',
     selectedCityId: null,
     selectedTile: null,
   });
@@ -4947,6 +4951,73 @@ check('普通对局点格子：面板里显示地上的物品；只有单位站�
     assert.equal(savedSt.drops?.length ?? 0, 0, '点「拾取」后地上那件没了');
   } finally {
     w2.close();
+  }
+});
+
+check('地面物品掉在城格上：连点同一格能翻到「地形」，面板里能看到地上的物品', () => {
+  /* 2026-12-30 用户：物品掉在城里时玩家根本看不到（城格命中给了城市/单位）——
+     循环点同一格要能翻到「地形」看到地上的物品。 */
+  const st = godArena(8411);
+  godPut(st, 'p1', 'A', 'militia', 3, 3);
+  godPut(st, 'e1', 'B', 'militia', 8, 8);
+  const cityA = {
+    id: 'c1', owner: 'A', x: 2, y: 2, size: 2, era: 1, hp: 100, maxHp: 100, armor: 2, name: '城',
+  };
+  st.cities.push(cityA as never);
+  for (let y = 2; y < 4; y += 1) {
+    for (let x = 2; x < 4; x += 1) {
+      st.tiles[y * st.w + x] = { terrain: 'city', cityId: 'c1' } as never;
+    }
+  }
+  st.drops = [{ x: 2, y: 2, board: 'earth' as never, fromType: 'item:sling', left: 1 } as never];
+  st.lootOwner = undefined;
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tile = d.querySelector<HTMLElement>('.tile[data-x="2"][data-y="2"]');
+    assert.ok(tile, '城格渲染出来了');
+    let sawDrops = false;
+    for (let k = 0; k < 8 && !sawDrops; k += 1) {
+      tile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      if ((d.querySelector('#side')?.textContent ?? '').includes('地上的物品')) sawDrops = true;
+    }
+    assert.ok(sawDrops, '连点城格能翻到「地形」，面板里显示地上的物品');
+    assert.ok(d.querySelector('.unit-floor-drops .unit-floor-drop'), '城格上的地面物品有覆盖层（画在城市之上，不被城块压住）');
+  } finally {
+    w.close();
+  }
+});
+
+check('城格里站着兵时，连点同一格也能翻到城市（2026-12-31 用户：反复点格子要能循环到城市）', () => {
+  /* 城格上放一个兵（城 4 格只占 1 格——不是 cityOccupied），连点同一格：
+     第 1 下选兵，再点就能翻到城市，城市面板（生产）出现。 */
+  const st = godArena(8423);
+  /* 清掉随机开局兵，只留自己的一兵 */
+  st.units = [];
+  const cityA = {
+    id: 'c1', owner: 'A', x: 2, y: 2, size: 2, era: 1, hp: 100, maxHp: 100, armor: 2, name: '城',
+  };
+  st.cities = [cityA as never];
+  for (let y = 2; y < 4; y += 1) {
+    for (let x = 2; x < 4; x += 1) {
+      st.tiles[y * st.w + x] = { terrain: 'city', cityId: 'c1' } as never;
+    }
+  }
+  godPut(st, 'p1', 'A', 'militia', 2, 2);
+  godPut(st, 'e1', 'B', 'militia', 9, 9);
+  const w = bootWith(st);
+  const d = w.document;
+  try {
+    const tile = d.querySelector<HTMLElement>('.tile[data-x="2"][data-y="2"]');
+    assert.ok(tile, '城格渲染出来了');
+    let sawCity = false;
+    for (let k = 0; k < 6 && !sawCity; k += 1) {
+      tile!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+      if ((d.querySelector('#side')?.textContent ?? '').includes('驻军休整')) sawCity = true;
+    }
+    assert.ok(sawCity, '连点城格（上面有兵）能翻到城市面板');
+  } finally {
+    w.close();
   }
 });
 
@@ -8695,6 +8766,51 @@ check('百科也要涂黑：收容场没通关时词条是黑块（不泄题）�
     assert.ok(text2.includes('增殖') || text2.includes('蜡'), '通关第二关：蜡像词条放出来了');
     assert.ok(!text2.includes('粉末雨'), '恐怖老人等仍锁着');
     close2();
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+    doc.querySelector('.wiki-mask')?.remove();
+  }
+});
+
+check('百科：规则书还锁着的收容物兵种（整行锁）在列表与详情里全黑，名字/数值/特性说明都不露；通关对应关卡才放出来', () => {
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    /* 一关没通：雕像、凝胶团块等收容物兵种连「名字 / 攻 / 血 / 特性说明」都不露 */
+    const close1 = openEncyclopedia({ enabledExpansions: ['containment'], host: doc.body, initialTab: 'units' });
+    const mask1 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text1 = mask1.textContent ?? '';
+    for (const hidden of ['雕像', '凝胶团块', '增殖蜡像', '恐怖老人', '巨型海鳗', '收割者']) {
+      assert.ok(!text1.includes(hidden), `没通关前百科不该露出「${hidden}」`);
+    }
+    const statueCard = mask1.querySelector<HTMLElement>('.wiki-unit-card[data-wiki-unit="statue"]')!;
+    assert.ok(statueCard, '雕像的卡片还在（只是被涂黑）');
+    assert.ok(statueCard.querySelectorAll('.m-black').length > 0, '没通关时雕像卡片整张黑着');
+    close1();
+    /* 通关第二关 → 增殖蜡像整只放出来（规则书兵种表那一行没锁了） */
+    const close2 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'units',
+      clearedLevels: new Set(['level:containment-02-wax']),
+    });
+    const mask2 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text2 = mask2.textContent ?? '';
+    assert.ok(text2.includes('增殖蜡像'), '通关 C-2：增殖蜡像放出来');
+    assert.ok(!text2.includes('凝胶团块'), '没通 C-5b：凝胶团块仍黑着');
+    close2();
+    /* 通关 C-5b → 破晓之时的词条（含凝胶团块的三条）放出来；凝胶团块兵种本身的列锁
+       还是「永远锁」（它没有自己的关卡，见 manual-unlocks.ts —— 和恐怖老人/孽蜥同档），
+       不是这一关放出来的东西 */
+    const close3 = openEncyclopedia({
+      enabledExpansions: ['containment'], host: doc.body, initialTab: 'abilities',
+      clearedLevels: new Set(['level:containment-05b-dawntime']),
+    });
+    const mask3 = doc.querySelector<HTMLElement>('.wiki-mask')!;
+    const text3 = mask3.textContent ?? '';
+    assert.ok(text3.includes('破晓之光'), '通关 C-5b：破晓之光词条放出来');
+    assert.ok(text3.includes('破晓的呼唤'), '通关 C-5b：破晓的呼唤词条放出来');
+    assert.ok(!text3.includes('半衰期'), '没通 C-5a：半衰期词条仍黑着');
+    close3();
   } finally {
     if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
     else window.localStorage.setItem(PROGRESS_KEY, prevProg);
@@ -13541,11 +13657,20 @@ check('左侧导航只有关卡 / 战役 / 远征 / 编辑器；收容章节永�
   assert.ok(doc.querySelector('[data-chapter="containment"]'), '收容章节一直在');
   click('[data-tab="battle"]');
   click('[data-act="configure-packs"]');
-  /* 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）要出现 */
-  assert.ok(
-    [...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="containment"]')].some((el) => el.dataset.exp === 'halving'),
-    '收容包下面出现正式子条目「半衰期」',
-  );
+  /*
+   * 验收子条目已清理（F 步）；正式的世界规则子条目（半衰期等）在收容包下面——
+   * 2026-12-30 用户：世界规则也是明牌 → 没通关前它们画成黑块（`.expansion-subitem.is-redacted`，
+   * 里面没有可勾的 input、一个字都不露），不是显形的勾选框。
+   */
+  const redactedSubs = [...doc.querySelectorAll<HTMLElement>('.expansion-subitem.is-redacted')];
+  assert.ok(redactedSubs.length >= 4, '收容包下面的四条世界规则（未通关时）都要做成黑块（.expansion-subitem.is-redacted）');
+  for (const el of redactedSubs) {
+    assert.equal((el.textContent ?? '').trim(), '', '黑块里不许露出名字/说明文字');
+    assert.equal(el.querySelector('input'), null, '黑块不能勾');
+  }
+  assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('半衰期'), '未通关时世界规则的名字不露出来');
+  /* 没锁的子条目（如 tactics 的 12 条）照常是能勾的勾选框 */
+  assert.ok([...doc.querySelectorAll<HTMLInputElement>('.setup-packs [data-subrule="tactics"]')].length > 0, '没锁的子条目照常显示成勾选框');
   assert.ok(!(doc.querySelector('.setup-packs')?.textContent ?? '').includes('验收探针'), '扩展配置里不该有「验收探针」字样');
   click('[data-exp="containment"]');
   click('[data-act="packs-done"]');
@@ -14331,7 +14456,7 @@ await checkAsync('通关记录里的回合数是「轮」（round）：两家局
   /*
    * 2026-12-29 用户：「这里显示的『回合』是错的，回合数统计的是 round 不是 turn」。
    * 通关记录 `turns` 以前写的是 `state.turn`（每次行动 +1，两家局里一轮 +2）——
-   * 卡片上容-2 的「83 回合」就是这么来的。这条守的是：通关时记的是 round。
+   * 卡片上C-2 的「83 回合」就是这么来的。这条守的是：通关时记的是 round。
    */
   const level = levelById('level:containment-02-wax')!;
   let st = createMatch({ ...DEFAULT_CONFIG, level, expansionIds: ['containment'] }, 424242);
@@ -14647,9 +14772,9 @@ check('困难详情弹层里有「重新开始」：挑战失败时不用等打�
   assert.equal(info.querySelector('[data-act="restart-challenge"]'), null, '没有困难挑战就不该有「重新开始」');
 });
 
-await checkAsync('容-2「蜡」：轮到蜡像 AI 时，不必点任何格子它也会自己把这一手走完', async () => {
+await checkAsync('C-2「蜡」：轮到蜡像 AI 时，不必点任何格子它也会自己把这一手走完', async () => {
   /*
-   * 2026-12-28 用户报：容-2 的蜡像 AI 每走一步都要玩家点一下格子才动（开 ?debug=1 反而正常）。
+   * 2026-12-28 用户报：C-2 的蜡像 AI 每走一步都要玩家点一下格子才动（开 ?debug=1 反而正常）。
    * 这条把它钉住：带历史回合的局面（蜡像已经增殖过）开机、轮到蜡像席，
    * 不做任何点击，只等时间过去，AI 必须自己走完并把回合交回给玩家。
    * 同时用 __aiLoopState 确认 AI 循环确实在跑并在合理时间内落回（没有半路消失）。
@@ -15827,7 +15952,8 @@ check('席位面板：开局时代、几家、每家的托管/晚登场/城的�
   assert.ok(doc.querySelector('[data-start-era]'), '要有开局时代的下拉');
   const chips = [...doc.querySelectorAll<HTMLElement>('[data-count-btn]')].map((el) => el.dataset.countBtn);
   // 2026-12-01：席位上限放到 6。5/6 席只走关卡/手绘地图（随机生成器不摆第 5 家）
-  assert.deepEqual(chips, ['2', '3', '4', '5', '6'], `几家应该是 2~6，实际 ${chips.join(',')}`);
+  // 2026-12-30：下限放到 1（C-4「血池」没有敌人，只有 A 一席）
+  assert.deepEqual(chips, ['1', '2', '3', '4', '5', '6'], `几家应该是 1~6，实际 ${chips.join(',')}`);
   assert.ok(doc.querySelector('[data-ai-for="A"]'), '每家要有托管开关');
   // 第 4 步：`hidden` 删了——「晚登场」开关不再有（改用事件里的 addSeat）
   assert.equal(doc.querySelector('[data-hidden-for="A"]'), null, '不再有「晚登场」开关');
@@ -18114,13 +18240,30 @@ check('地形卡：地形上有能力（TerrainDef.abilities）时，像单位�
     canUndo: true,
     canEndTurn: true,
   }) as never;
-  const html = detailCardHtml(input(), true);
-  assert.ok(html.includes('data-act="wiki-term"'), '地形卡上要有可点的能力词条（和单位卡一样）');
-  assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
-  // 用户 2026-12-26 报：地形能力词条没有 hovertip（只有 title 属性，悬停不出来）。
-  // 和单位卡一样：宿主 `data-hover-tip` + 里面一份 `.hover-tip` 数据。
-  assert.ok(html.includes('data-hover-tip'), '地形能力词条要挂 hovertip 宿主（悬停出说明）');
-  assert.ok(html.includes('class="hover-tip"'), '地形能力词条里要藏一份 .hover-tip 说明数据');
+  /*
+   * 2026-12-30 用户：规则书还锁着的词条（献祭池要通 C-4 才显示）在游戏 UI 里
+   * 也要**完全隐形**（连名字、悬停提示都不露）。所以这里按通关记录分两次验：
+   * 没通 C-4 不出现能力词条；通了 C-4 才有可点的词条 + hovertip。
+   */
+  const prevProg = window.localStorage.getItem(PROGRESS_KEY);
+  try {
+    window.localStorage.removeItem(PROGRESS_KEY);
+    const htmlLocked = detailCardHtml(input(), true);
+    assert.ok(!htmlLocked.includes('data-act="wiki-term"'), '没通 C-4：地形卡不显示被锁的能力词条');
+    assert.ok(!htmlLocked.includes('data-hover-tip'), '没通 C-4：被锁词条不挂 hovertip');
+    window.localStorage.setItem(PROGRESS_KEY, JSON.stringify({ 'containment-4': { cleared: true, at: 1 } }));
+    const html = detailCardHtml(input(), true);
+    assert.ok(html.includes('data-act="wiki-term"'), '通了 C-4：地形卡上要有可点的能力词条（和单位卡一样）');
+    assert.ok(html.includes('献祭'), `词条里要有「献祭」：${html.slice(0, 200)}`);
+    // 用户 2026-12-26 报：地形能力词条没有 hovertip（只有 title 属性，悬停不出来）。
+    // 和单位卡一样：宿主 `data-hover-tip` + 里面一份 `.hover-tip` 数据。
+    assert.ok(html.includes('data-hover-tip'), '地形能力词条要挂 hovertip 宿主（悬停出说明）');
+    assert.ok(html.includes('class="hover-tip"'), '地形能力词条里要藏一份 .hover-tip 说明数据');
+    assert.ok(!html.includes('异常场'), '「异常场」永远不显示（C-4 不涉及它）');
+  } finally {
+    if (prevProg === null) window.localStorage.removeItem(PROGRESS_KEY);
+    else window.localStorage.setItem(PROGRESS_KEY, prevProg);
+  }
 });
 
 /*

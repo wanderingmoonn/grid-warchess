@@ -15,6 +15,7 @@ interface Layers {
   grid: HTMLElement;
   units: HTMLElement;
   cities: HTMLElement;
+  unitDrops: HTMLElement;
   cols: number;
   rows: number;
 }
@@ -45,7 +46,10 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       board.append(node);
       return node;
     };
-    layers = { grid: layer('tiles'), units: layer('units'), cities: layer('cities'), cols: 0, rows: 0 };
+    layers = {
+      grid: layer('tiles'), units: layer('units'), cities: layer('cities'),
+      unitDrops: layer('unit-floor-drops'), cols: 0, rows: 0,
+    };
     board.classList.add('board-fallback');
     boards.set(board, layers);
   }
@@ -223,6 +227,48 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       node.appendChild(mark);
     }
   }
+  /*
+   * 2026-12-30 用户：「城市美术永远在地形美术之上的最底层」——物品掉进城里时，格子里那块
+   * 小图标会被城块（`.cities` 层，画在格子之后）压住看不见。这里再给城格上的地面物品补一块
+   * 覆盖层（放在城市层之后、棋子层之前），保证它们画在城块之上、也不会盖住兵。
+   */
+  const dropOverlay = doc.createDocumentFragment();
+  for (const city of state.cities) {
+    for (const ct of cityTiles(city)) {
+      const ti = ct.y * w + ct.x;
+      const out = state.fog && !visible.has(ti);
+      const here = out ? [] : (state.drops ?? []).filter(
+        (d) => (d.board ?? 'earth') === view.board && d.x === ct.x && d.y === ct.y &&
+          (d.fromType.startsWith('item:') || state.lootOwner !== undefined),
+      );
+      if (here.length === 0) continue;
+      const node = doc.createElement('div');
+      node.className = 'unit-floor-drop';
+      node.style.left = `${ct.x / w * 100}%`;
+      node.style.top = `${ct.y / h * 100}%`;
+      node.style.width = `${1 / w * 100}%`;
+      node.style.height = `${1 / h * 100}%`;
+      const badge = doc.createElement('span');
+      badge.className = 'tile-drop tile-drop-art';
+      const cell = 44;
+      const canvas = doc.createElement('canvas');
+      canvas.width = cell;
+      canvas.height = cell;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      const c2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+      if (c2d) {
+        if (paintFloorDrops(c2d, cell / 2, cell / 2, cell, here, { window: doc.defaultView ?? undefined })) {
+          badge.appendChild(canvas);
+        }
+      } else {
+        badge.textContent = String(here.length);
+      }
+      node.append(badge);
+      dropOverlay.append(node);
+    }
+  }
+  layers.unitDrops.replaceChildren(dropOverlay);
   board.style.setProperty('--cols', String(w));
   board.style.setProperty('--rows', String(h));
 }

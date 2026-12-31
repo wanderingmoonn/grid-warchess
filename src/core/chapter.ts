@@ -53,7 +53,13 @@ export interface ChapterNode {
    * 而且不报错——表现是"打通了另一章的关"。
    */
   id: string;
-  /** 打哪张关卡（`LevelDef.id`） */
+  /**
+   * 打哪张关卡（`LevelDef.id`）。
+   *
+   * **2026-12-30：分叉先占位**——还没做出来的岔路（如 C-5b 破晓之时）先摆一个节点占住路线图，
+   * 不写 `levelId`（或写空串 `''`；类型仍是 `string`，脚本测试里到处按 string 用）。
+   * `levelId === ''` = 占位节点（不能点，显示「还没做」）。
+   */
   levelId: string;
   /** 卡片上的名字。不写＝取关卡的 `name` */
   title?: string;
@@ -183,6 +189,8 @@ export function requiredNodes(chapter: Chapter, node: ChapterNode): string[] {
  * @param cleared 已经通关的节点 id 集合
  */
 export function nodeState(chapter: Chapter, node: ChapterNode, cleared: ReadonlySet<string>): NodeState {
+  /* 占位节点（还没做的岔路，`levelId` 是空串）：永远不能点 */
+  if (!node.levelId) return 'locked';
   if (cleared.has(node.id)) return 'done';
   const need = requiredNodes(chapter, node);
   // "与"：每一个都要打过
@@ -275,7 +283,7 @@ export function clearedLevelIds(
   const out = new Set<string>();
   for (const chapter of chapters) {
     for (const node of chapter.nodes) {
-      if (cleared.has(node.id)) out.add(node.levelId);
+      if (cleared.has(node.id) && node.levelId) out.add(node.levelId);
     }
   }
   return out;
@@ -328,7 +336,7 @@ export function viewChapter(chapter: Chapter, cleared: ReadonlySet<string>): Cha
 export function titleOfNode(chapter: Chapter, id: string, titles: ReadonlyMap<string, string>): string {
   const node = chapter.nodes.find((n) => n.id === id);
   if (!node) return id;
-  return node.title ?? titles.get(node.levelId) ?? node.levelId;
+  return node.title ?? (node.levelId ? titles.get(node.levelId) ?? node.levelId : node.id);
 }
 
 /**
@@ -384,9 +392,11 @@ export function lintChapters(chapters: readonly Chapter[]): string[] {
        * 界面上会出现两个"已通关"标记，而且进度按节点 id 存、不按关卡存，
        * 打完一个另一个还是没亮——看起来像 bug。
        */
-      const owner = usedLevels.get(node.levelId);
-      if (owner) out.push(`关卡「${node.levelId}」同时是节点「${owner}」和「${node.id}」，一章一关一节点`);
-      else usedLevels.set(node.levelId, node.id);
+      if (node.levelId) {
+        const owner = usedLevels.get(node.levelId);
+        if (owner) out.push(`关卡「${node.levelId}」同时是节点「${owner}」和「${node.id}」，一章一关一节点`);
+        else usedLevels.set(node.levelId, node.id);
+      }
 
       for (const id of [...(node.next ?? []), ...(node.requires ?? []), ...(node.requiresAny ?? [])]) {
         if (!ids.has(id)) out.push(`节点「${node.id}」指向了本章不存在的节点「${id}」`);

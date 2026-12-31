@@ -9,7 +9,8 @@
  * 2. `dawnTimeReject`（挂在 `DAWN_TIME_RULE.hooks.rejectEffect`）：
  *    目标是带「破晓造物」的单位 且 来源 = `dawn-time-strike` → 返回 `true`（无效化）。
  * 3. `dawnCallOnTurnStart`（挂在 `onTurnStart` 的**破晓之时席位**分支）：
- *    破晓之时阵营的回合开始时 → 在场上**随机陆地**生成 1 只凝胶团块（「破晓的呼唤」）。
+ *    破晓之时阵营的回合开始时 → 在场上**随机陆地**生成 1 只凝胶团块（「破晓的呼唤」；
+ *    不刷在非收容物阵营的可攻击范围里——视野并集 ∩ 射程并集）。
  * 4. `dawnAssimilateOnKilled`（挂在 `onUnitKilled`）：
  *    凝胶团块击杀的**非建筑**单位 → 原地生成 1 只凝胶团块（「破晓的同化」）。
  */
@@ -21,6 +22,8 @@ import { coversTile } from '../../query.ts';
 import { terrainPassable } from '../../terrain-defs.ts';
 import { surfaceTerrain } from '../../bridges.ts';
 import { forcedWalkDeps } from '../common/forced-walk-hook.ts';
+import { attackableCellsFor } from '../common/attackable-cells-hook.ts';
+import { isContainmentSeat } from '../../ai-meta.ts';
 import {
   DAWN_ASSIMILATE_ABILITY,
   DAWN_BORN_ABILITY,
@@ -170,11 +173,31 @@ export function dawnTimeReject(c: {
  *
  * 陆地 = `terrainPassable` 且没有单位站着的格子（任何棋盘都算）；
  * 随机用 `api.hashPick`（确定性，回放/联机一致，不用 Math.random）。
+ *
+ * **不刷脸**（2026-12-31 用户定）：破晓的呼唤**不会**长在任何**非收容物阵营**的
+ * 「可攻击范围」里——那一方的视野并集 ∩ 射程并集（= 它此刻看得见也打得着的格）。
+ * 可攻击格由 `rules.attackableCellsOf` 注入进来（`common/attackable-cells-hook.ts`）；
+ * 某个非收容物阵营的可攻击格在这一张图上直接排除掉，再从剩下的陆地格里随机挑。
+ * 若全被排除（剩下的候选为空）→ 这次不长（没有别的地方可长）。
  */
 export function dawnCallOnTurnStart(s: GameState, api: AbilityApi, player: PlayerId): boolean {
   if (!isDawnSeat(player)) return false;
   const def = s.unitTypes[GEL];
   if (!def) return false;
+
+  /* 各「非收容物阵营」在这张图上的可攻击格（没注入就当作空集 = 不排除任何格，退回旧行为） */
+  const attackableFn = attackableCellsFor();
+  const attackableByBoard = new Map<string, Set<number>>();
+  if (attackableFn) {
+    for (const seat of s.seats ?? []) {
+      if (seat.id.startsWith('@') || isContainmentSeat(s, seat.id)) continue;
+      for (const b of boardIds(s)) {
+        let set = attackableByBoard.get(b);
+        if (!set) { set = new Set<number>(); attackableByBoard.set(b, set); }
+        for (const cell of attackableFn(s, seat.id, b)) set.add(cell);
+      }
+    }
+  }
 
   const taken = new Set<string>();
   for (const u of s.units) {
@@ -184,6 +207,7 @@ export function dawnCallOnTurnStart(s: GameState, api: AbilityApi, player: Playe
   const spots: Array<{ board: string; x: number; y: number }> = [];
   for (const b of boardIds(s)) {
     const g = boardOf(s, b);
+    const noGo = attackableByBoard.get(b);
     for (let i = 0; i < g.tiles.length; i++) {
       const t = g.tiles[i];
       if (!t) continue;
@@ -191,6 +215,7 @@ export function dawnCallOnTurnStart(s: GameState, api: AbilityApi, player: Playe
       const x = i % g.w;
       const y = Math.floor(i / g.w);
       if (taken.has(`${b}:${x},${y}`)) continue;
+      if (noGo?.has(i)) continue; // 在某个非收容物阵营的可攻击范围里 → 不刷
       spots.push({ board: b, x, y });
     }
   }

@@ -138,7 +138,7 @@ function boardNavHintText(): string {
 export function settingsHtml(o: SettingsOptions): string {
   const customKeys = customizedKeybindingCount();
   return `
-  <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-label="设置">
+  <div class="modal modal-narrow modal-settings" role="dialog" aria-modal="true" aria-label="设置">
     <div class="modal-head">
       <h2 class="modal-title-ico">${uiIcon('settings')}<span>设置</span></h2>
     </div>
@@ -265,11 +265,6 @@ export function settingsHtml(o: SettingsOptions): string {
         <div class="set-row">
           <div class="set-label">键盘选格
             <span class="set-hint" data-kb-board-hint>${esc(boardNavHintText())}</span>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-label">战场标记
-            <span class="set-hint">空心圆是可移动格，斜纹是威胁范围。己方血条旁的三角表示已走仍可攻，对勾表示本轮行动用完。</span>
           </div>
         </div>
       </section>`}

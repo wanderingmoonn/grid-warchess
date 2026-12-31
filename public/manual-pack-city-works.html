@@ -233,6 +233,11 @@
   td.name { font-weight: 500; white-space: nowrap; }
   td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
   /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
   table.overview { table-layout: fixed; }
   table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
@@ -523,7 +528,7 @@
 
     <section id="pack-terms">
       <h2><span class="sec-num">03</span>机制词条</h2>
-      <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0，永远不换位置；军事建筑会反应射击，经济建筑按地形产金，桥把水面变成可通行的桥面，兵营是能推到前线的产兵点。</dd><dt id="t-ab-terrain-income">地形产金</dt><dd>按所站地形产出金币；站在相邻水域时额外加金（战役2.0 临水翻倍）。</dd></dl>
+      <dl class="terms"><dt id="t-income">产出</dt><dd>回合结束时结算金币；写「地形+数」的，站对地形拿全额，站错只拿保底。 <span class="more">地形不对不是&quot;打零折&quot;，是拿该兵种的保底收入——所以经济单位也值得带出门。</span></dd><dt id="t-building">建筑</dt><dd>移动力 0。</dd><dt id="t-ab-terrain-income">地形产金</dt><dd>按所站地形产出金币；站在相邻水域时额外加金（战役2.0 临水翻倍）。</dd></dl>
     </section>
   
     <footer>

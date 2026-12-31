@@ -1905,3 +1905,18 @@ html[data-ui='modern'] .mm-toggle {
   outline-offset: 2px;
   box-shadow: 0 0 0 2px #fffdf4;
 }
+
+/* 2026-12-30：平面棋盘里「城格上的地面物品」覆盖层。
+   城市层（.cities）画在棋子层（.units）之后、只画边框不挡点击；城格里的物品小图原本属于格子
+   （.tiles），会被城块盖住 → 这里在城市层之后、棋子层之前再画一遍，城市上可以看见物品、又不挡兵。 */
+.unit-floor-drops {
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+}
+.unit-floor-drop {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

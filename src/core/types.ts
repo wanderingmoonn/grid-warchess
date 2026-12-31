@@ -46,7 +46,8 @@ export type SeatState = 'active' | 'passive' | 'dormant';
 /** 关卡/手绘地图里「额外的」席位：A/B 用地图自带城位，C~F 要单独给 */
 export type ExtraSeat = 'C' | 'D' | 'E' | 'F';
 /** 一局坐几家：2~4 可以随机生成，5~6 必须由关卡/手绘地图给城位 */
-export type SeatCount = 2 | 3 | 4 | 5 | 6;
+/** 席位数量：1 = 只有 A 一方（C-4「血池」：没有敌人，敌人就是献祭池自己） */
+export type SeatCount = 1 | 2 | 3 | 4 | 5 | 6;
 /**
  * 一个**席位**：这一局里"一家"的全部资料。
  *
@@ -147,7 +148,8 @@ export interface SeatInit {
  */
 export function defaultSeats(s: { config: { playerCount?: number } }): Seat[] {
   const n = s.config.playerCount ?? 2;
-  const count = Math.max(2, Math.min(PLAYER_ORDER.length, Math.round(n)));
+  /* 1 席（只有 A 一家）是合法配置（C-4「血池」没有敌人）：别再夹到 2 */
+  const count = Math.max(1, Math.min(PLAYER_ORDER.length, Math.round(n)));
   return PLAYER_ORDER.slice(0, count).map((id, i) => ({
     id,
     controller: { kind: 'human', playerId: 'local' } as SeatController,
@@ -3598,6 +3600,11 @@ export interface GameState {
       waxAtHandover?: number;
       /** 仅同回合挑战记录指定事件的首次触发。未触发时不存在。 */
       challengeEvents?: Record<string, { turn: number; seat: PlayerId }>;
+      /**
+       * 某种地形在**整局里的历史最高格数**（2026-12-30，C-4 的 `terrainMax` 判据用）。
+       * 每手动作结算完由规则层记一次（地球那张图）；地形只可变多也可变少，所以看峰值而不是只看结算那一刻。
+       */
+      terrainPeak?: Record<string, number>;
     };
     /**
      * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。
@@ -3805,6 +3812,14 @@ export interface GameState {
    * 在 `creditKill` 里记 `s.turn`，读数时按窗口滑一遍。
    */
   killTurns?: Partial<Record<PlayerId, number[]>>;
+  /**
+   * 每方**单回合金币收入的最高值**（2026-12-31 加，C-5a「备战充足」用）。
+   *
+   * 记的是 `settleIncome` 当场结算的那一笔金（**增量**），不是手里剩下的存量——
+   * 半衰期这类「收入结算后再动资源」的规则砍的是存量，砍不到这里。
+   * 旧存档没有这个字段，读出来是 undefined，按 0 处理。
+   */
+  incomeTally?: Partial<Record<PlayerId, number>>;
   /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
   cityLostSeats?: PlayerId[];
   /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */

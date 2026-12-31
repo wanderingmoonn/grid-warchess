@@ -61,6 +61,8 @@ export function buildAllClearedProgress(
   let next: ChapterProgress = { ...base };
   for (const chapter of CHAPTERS) {
     for (const node of chapter.nodes) {
+      /* 占位节点（还没做的岔路，levelId 空串）：没有关卡，也没有星级可点亮，跳过 */
+      if (!node.levelId) continue;
       const level = levelById(node.levelId);
       const challenges =
         withGoldStars && chapter.kind !== 'tutorial' && level

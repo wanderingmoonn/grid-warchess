@@ -124,7 +124,7 @@ export const REALITY_ANCHOR_CART_DEF: UnitTypeDef = {
 export const PERSONAL_ANCHOR_ITEM: ItemDef = {
   id: PERSONAL_ANCHOR,
   name: PERSONAL_ANCHOR_NAME,
-  summary: `携带后获得一个半径 1 格的光环：光环内所有信息深度大于 0 且小于光环深度（初始 ${ANCHOR_AURA_DEPTH}，可提升）的机制被无效化。`,
+  summary: `携带后获得一个半径 1 格的光环：光环内所有「异常影响」被无效化（初始现实稳定度 ${ANCHOR_AURA_DEPTH}，可提升）——普通攻击、普通状态等照常，比它更强的异常不受影响。`,
   owner: CONTAINMENT_ID,
   slot: 'anomaly',
   activate: 'passive',

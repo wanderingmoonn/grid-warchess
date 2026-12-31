@@ -143,7 +143,7 @@ export function unpackAnchor(s: GameState, u: Unit): boolean {
   return false;
 }
 
-/** 单位动作按钮（建筑 → 「装车」；可移动形态 → 「变成建筑」；两者都可以「提升信息深度」） */
+/** 单位动作按钮（建筑 → 「装车」；可移动形态 → 「变成建筑」；两者都可以「提高现实稳定度」） */
 export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: PlayerId }): Array<{
   id: string; label: string; detail?: string; group?: string; note?: string; disabled?: boolean;
 }> {
@@ -154,8 +154,8 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
   const gold = c.state.players[u.owner]?.gold ?? 0;
   const upgrade = {
     id: ANCHOR_ACT_UPGRADE,
-    label: '提高信息深度',
-    detail: `花 ${cost} 金把光环的信息深度从 ${curDepth} 提到 ${curDepth + ANCHOR_DEPTH_STEP}（可一回合多次）`,
+    label: '提高现实稳定度',
+    detail: `花 ${cost} 金把光环的现实稳定度从 ${curDepth} 提到 ${curDepth + ANCHOR_DEPTH_STEP}（可一回合多次）`,
     group: '现实稳定锚',
     note: gold >= cost ? `${cost} 金` : `金币不足（需 ${cost} 金）`,
     disabled: gold < cost,
@@ -183,7 +183,7 @@ export function anchorUnitActions(c: { state: GameState; unit: Unit; viewer: Pla
   return [];
 }
 
-/** 处理 `UNIT_ACTION`：装车 / 变成建筑 / 提高信息深度 / 制造单兵现实稳定锚 */
+/** 处理 `UNIT_ACTION`：装车 / 变成建筑 / 提高现实稳定度 / 制造单兵现实稳定锚 */
 export function anchorOnUnitAction(c: { state: GameState; unit: Unit; actionId: string }): string | null {
   if (c.actionId === ANCHOR_ACT_PACK) {
     if (!packAnchor(c.state, c.unit)) return '现在不能装车';

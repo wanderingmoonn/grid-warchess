@@ -5,6 +5,9 @@ import { refreshMemory, applyAction } from '../../../src/core/rules.ts';
 import { levelById, validateLevel } from '../../../src/core/level.ts';
 import { isAiSide } from '../../../src/core/ai-meta.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
+import { BASE } from '../support.ts';
+import { createMatch } from '../../../src/core/setup.ts';
+import { evaluateChallenges } from '../../../src/core/level-challenges.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'] });
@@ -88,13 +91,58 @@ function run() {
     assert.ok(flat.includes('s'), '有浅滩渡口');
   });
 
-  test('关卡「放物品」是通用动作：事件 drop 把物品摆到地上，容-2 的法棍由它摆出（不是关卡特例）', () => {
+  test('关卡「放物品」是通用动作：事件 drop 把物品摆到地上，C-2 的法棍由它摆出（不是关卡特例）', () => {
     /* 2026-12-27 用户：关卡放物品做成通用动作，不要每关写特例。 */
     const lv = levelById('level:containment-02-wax');
-    assert.ok(lv!.events?.some((e) => e.do.some((a) => a.kind === 'drop')), '容-2 用 drop 事件摆法棍');
+    assert.ok(lv!.events?.some((e) => e.do.some((a) => a.kind === 'drop')), 'C-2 用 drop 事件摆法棍');
     const s = fresh({ level: lv, expansionIds: ['containment'] });
     assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette'), '法棍落在地上（drops）');
     assert.ok(s.drops?.some((d) => d.fromType === 'item:sharpest-baguette' && d.x === 20 && d.y === 1), '法棍在东北角 (20,1)');
+  });
+
+  test('C-4「血池」：validateLevel 通过 + 在收容章里 + 三个挑战都是规则判据', () => {
+    const lv = levelById('level:containment-04-pool');
+    assert.ok(lv, '关卡存在');
+    const v = validateLevel(lv);
+    assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+    const ch = CHAPTERS.find((c) => c.id === 'containment');
+    assert.ok(ch.nodes.some((n) => n.levelId === 'level:containment-04-pool' && n.num === 'C-4'), '收容章含 C-4');
+    const chals = lv.challenges ?? [];
+    assert.equal(chals.length, 3, '三颗星');
+    for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
+    assert.ok(chals.some((c) => c.check?.kind === 'terrainMax' && c.check.terrain === 'sacrifice-pool'), '一颗星看献祭池格数（terrainMax）');
+    assert.ok(chals.some((c) => (c.modifier?.extraEnemyUnits ?? []).some((u) => u.type === 'reaper')), '一颗星开局多一只收割者');
+    const rough = chals.find((c) => (c.modifier?.terrainBoost ?? []).length > 0);
+    assert.ok(rough, '一颗星把路改得更难走（terrainBoost）');
+    const tos = new Set((rough.modifier.terrainBoost ?? []).map((t) => t.to));
+    for (const terr of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(tos.has(terr), `崎岖难行里应包含 ${terr}`);
+    assert.ok((rough.modifier.terrainBoost ?? []).every((t) => t.ring), '围着血池的方环（ring），不是整张图');
+  });
+
+  test('C-4「血池」：开局地图上有 4×4 献祭池、只有 A 一席（没有敌人）、普通模式守到轮数才赢', () => {
+    const lv = levelById('level:containment-04-pool');
+    /* 用 createMatch 原样建局（fresh 会把城重新钉到角落，测不到真实城位） */
+    const s = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
+    const W = lv.map.w;
+    const poolIdx = s.tiles.map((t, i) => (t.terrain === 'sacrifice-pool' ? i : -1)).filter((i) => i >= 0);
+    assert.equal(poolIdx.length, 16, '献祭池是 4×4 = 16 格');
+    const xs = poolIdx.map((i) => i % W), ys = poolIdx.map((i) => Math.floor(i / W));
+    assert.equal(Math.min(...xs), 19, '池子 x 从 19 开始');
+    assert.equal(Math.max(...xs), 22, '池子 x 到 22 结束');
+    assert.equal(Math.min(...ys), 5, '池子 y 从 5 开始');
+    assert.equal(Math.max(...ys), 8, '池子 y 到 8 结束');
+    assert.equal(s.units.some((u) => u.type === 'reaper'), false, '普通模式开局没有收割者');
+    /* 只有 A 一席（没有敌人）：敌人是献祭池自己刷的收割者（@reaper 独立席位） */
+    const owners = new Set(s.units.map((u) => u.owner));
+    assert.deepEqual([...owners].sort(), ['A'], '开局只有 A 一席（没有敌人、没有 C 席）');
+    assert.equal(s.seats.map((x) => x.id).join(','), 'A', '席位表只有 A');
+    assert.equal(s.cities.length, 1, '只有玩家一座城');
+    assert.equal(s.cities[0].x, 2, '城在 x=2（离左边缘 2 格，不是贴边）');
+    /* 2026-12-30 用户：非「崎岖难行」时初始地形不要全平原——零星点缀森林和沼泽 */
+    const cnt = (t: string) => s.tiles.filter((x) => x.terrain === t).length;
+    assert.ok(cnt('forest') > 0, '基线地图要有零星森林');
+    assert.ok(cnt('marsh') > 0, '基线地图要有零星沼泽');
+    assert.ok(cnt('plain') > 0, '大部分还是平原');
   });
 
   test('第 2 关「蜡」新版：杀光蜡像才算赢、不交权、地上有法棍', () => {
@@ -106,6 +154,241 @@ function run() {
     assert.ok(s.units.some((u) => u.type === 'wax-effigy'), '场上有蜡像');
   });
 }
+
+test('新判据 terrainMax：献祭池格数超过上限即失星；没超过则等结算', () => {
+  const lv = levelById('level:containment-04-pool');
+  const s = fresh({ level: lv, expansionIds: ['containment'], levelChallenges: ['c04-pool'] });
+  // 开局池子不超过上限 → pending（还没打完）
+  const before = evaluateChallenges(s, 'A').find((e) => e.id === 'c04-pool');
+  assert.equal(before?.status, 'pending', '开局没超上限 → 还没定星');
+  // 把一堆格子改成献祭池直到超过上限 → fail（不用等结算）
+  let n = s.tiles.filter((t) => t.terrain === 'sacrifice-pool').length;
+  const limit = lv.challenges.find((c) => c.id === 'c04-pool').check.max;
+  for (const t of s.tiles) {
+    if (n > limit) break;
+    if (t.terrain !== 'city' && t.terrain !== 'sacrifice-pool') { t.terrain = 'sacrifice-pool'; n += 1; }
+  }
+  refreshMemory(s);
+  const after = evaluateChallenges(s, 'A').find((e) => e.id === 'c04-pool');
+  assert.equal(after?.status, 'fail', '超过上限 → 失星');
+});
+
+test('新修饰 terrainBoost（ring）：围着血池往外 5 层全变成难走地形，墙外平原不动', () => {
+  const lv = levelById('level:containment-04-pool');
+  /* 用 createMatch 建局（fresh 会 pinCities 之类地动地图，这里要的是原样开局） */
+  const base = createMatch({ ...BASE, level: lv, expansionIds: ['containment'] }, 12345);
+  const boosted = createMatch({ ...BASE, level: lv, expansionIds: ['containment'], levelChallenges: ['c04-rough'] }, 12345);
+  const W = lv.map.w;
+  const at = boosted.tiles;
+  const dOf = (i: number) => {
+    const x = i % W, y = Math.floor(i / W);
+    return Math.max(Math.abs(x - 21), Math.abs(y - 7)); // 池心 (21,7)
+  };
+  const hard = new Set(['hill', 'forest', 'marsh', 'shallow']);
+  /* 5 层里（d 2..6）除了池子/城，全变难走 */
+  let ringHard = 0, ringBad = 0;
+  for (let i = 0; i < at.length; i++) {
+    const d = dOf(i);
+    if (d < 2 || d > 6) continue;
+    const t = at[i]!.terrain;
+    if (t === 'sacrifice-pool' || t === 'city') continue;
+    if (hard.has(t)) ringHard++; else ringBad++;
+  }
+  assert.equal(ringBad, 0, '5 层里没有留下平原（全被难走地形盖住）');
+  assert.ok(ringHard > 100, '5 层确实铺了很多难走地形');
+  /* 墙外（d > 6）不动：和基线地图逐格一样（2026-12-30 起基线地图有零星的森林/沼泽点缀，
+   * 所以判据是「没被 terrainBoost 改过」而不是「只有平原」） */
+  let outsidePlain = 0, outsideChanged = 0;
+  for (let i = 0; i < at.length; i++) {
+    const d = dOf(i);
+    if (d <= 6) continue;
+    const t = at[i]!.terrain;
+    if (t === 'plain') outsidePlain++;
+    if (t !== base.tiles[i]!.terrain) outsideChanged++;
+  }
+  assert.ok(outsidePlain > 0, '墙外还有平原');
+  assert.equal(outsideChanged, 0, '墙外不动（和基线地图逐格一样）');
+  /* 四种难走地形都在环里出现 */
+  const cnt = (s: typeof base, t: string) => s.tiles.filter((x) => x.terrain === t).length;
+  for (const t of ['hill', 'forest', 'marsh', 'shallow']) assert.ok(cnt(boosted, t) > cnt(base, t), `环里变出了${t}`);
+});
+
+test('C-5a「半衰期」：世界规则守城关——开了半衰期子条目、两席对战、守 30 轮；章节分叉 C-5a / C-5b', () => {
+  const lv = levelById('level:containment-05a-halving');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const ch = CHAPTERS.find((c) => c.id === 'containment');
+  const node4 = ch.nodes.find((n) => n.id === 'containment-4');
+  assert.deepEqual(node4?.next, ['containment-5a', 'containment-5b'], 'C-4 之后分叉去 C-5a / C-5b');
+  const node5a = ch.nodes.find((n) => n.id === 'containment-5a');
+  const node5b = ch.nodes.find((n) => n.id === 'containment-5b');
+  assert.ok(node5a && node5b, '两条岔路都在章里');
+  assert.equal(node5a.num, 'C-5a');
+  assert.equal(node5b.num, 'C-5b');
+  assert.ok(node5a.requires?.includes('containment-4'), 'C-5a 的前置是 C-4');
+  assert.ok(node5b.requires?.includes('containment-4'), 'C-5b 的前置是 C-4（显式写，不然会被串成一条链）');
+  assert.equal(node5b.levelId, 'level:containment-05b-dawntime', 'C-5b 破晓之时已挂上关卡');
+  /* 关卡本身：开半衰期、两席、守 30 轮、三星 */
+  const req = lv.expansions?.require ?? [];
+  assert.ok(req.includes('halving'), '必须开半衰期子条目');
+  assert.equal((lv.seats?.count ?? 2) >= 2, true, '两席对战（守城关要有敌人）');
+  assert.ok(lv.goals.some((g) => g.kind === 'survive' && g.seat === 'A'), '胜利条件 = 守到轮数');
+  assert.ok(lv.goals.some((g) => g.kind === 'takeCity' && g.seat === 'A' && g.target === 'B'), '胜利条件 = 占领敌城提前取胜');
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三颗星');
+  for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
+  assert.ok(chals.some((c) => c.check?.kind === 'takeCityAll' && c.modifier?.forbidSurviveOn === 'takeCity'), '一颗星：围魏救赵（占城）');
+  assert.ok(chals.some((c) => c.check?.kind === 'killWindow' && c.check.withinTurns === 3), '一颗星：痛击来敌（一轮内杀 3 个）');
+  assert.ok(chals.some((c) => c.check?.kind === 'incomeMin' && c.check.min === 500), '一颗星：备战充足（任一回合收入 ≥ 500 金，看增量）');
+  /* 建局：半衰期真在生效（收入结算后资源减半）、有敌人、开局兵都在 */
+  const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
+  assert.ok(s.config.expansionIds.includes('halving'), '建局后半衰期在');
+  assert.ok(s.units.some((u) => u.owner === 'A'), '玩家有开局兵');
+  assert.ok(s.units.some((u) => u.owner === 'B'), '敌人有开局兵');
+  assert.ok(s.units.filter((u) => u.owner === 'A').some((u) => (s.unitTypes[u.type]?.abilities ?? []).some((a) => a === 'fly-over') || s.unitTypes[u.type]?.layer === 'air'), '玩家开局兵里有空军');
+});
+
+test('takeCityAll：敌方城都没了才算达成；通关时还有敌城 → 失星', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-take'] }, 12345);
+  assert.equal(evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-take')?.status, 'pending', '没打完 → 还没定星');
+  /* 通关时敌城还在 → 失星 */
+  const s2 = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-take'] }, 12345);
+  s2.winner = 'A';
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-take')?.status, 'fail', '通关时敌城还在 → 失星');
+  /* 敌城被占（owner 变 A、没塌）→ 通过 */
+  for (const c of s2.cities) if (c.owner === 'B') { c.owner = 'A'; }
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-take')?.status, 'pass', '敌城没了 → 通过');
+});
+
+test('forbidSurviveOn: takeCity——守到轮数照常算赢；一旦占了敌城，就只认占城', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const mk = (chals) => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: chals }, 12345);
+  /* 没开挑战：守满 30 轮 → A 赢 */
+  const plain = mk([]);
+  plain.round = 30; plain.winner = null;
+  assert.equal(applyAction(plain, { type: 'END_TURN' }).state.winner, 'A', '普通模式守满轮数赢');
+  /* 开了「围魏救赵」：没占城时守满 30 轮也赢 */
+  const before = mk(['c05a-take']);
+  before.round = 30;
+  const r1 = applyAction(before, { type: 'END_TURN' });
+  assert.equal(r1.state.winner, 'A', '还没占城：守满 30 轮照常算赢');
+  /* 占了敌城 → 提前赢（本关的占城目标，不用等到第 30 轮） */
+  const capped = mk(['c05a-take']);
+  for (const c of capped.cities) if (c.owner === 'B') { c.owner = 'A'; c.ruined = false; }
+  capped.round = 5;
+  const r2 = applyAction(capped, { type: 'END_TURN' });
+  assert.equal(r2.state.winner, 'A', '占了敌城 → 提前取胜（还没到 30 轮）');
+});
+
+test('incomeMin：看单回合收入（增量）不看手里剩下的钱；任一回合收入够 → 通关得星', () => {
+  const lv = levelById('level:containment-05a-halving');
+  const chk = lv.challenges.find((c) => c.id === 'c05a-keep').check;
+  const floor = chk.min;
+  const mk = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05a-keep'] }, 12345);
+  const s = mk();
+  assert.equal(evaluateChallenges(s, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pending', '没打完 → 还没定星');
+  /* 手里钱再多也不算（存量不算数）：收入没达标 → 失星 */
+  const s2 = mk();
+  s2.winner = 'A';
+  s2.players.A.gold = floor * 10;
+  s2.incomeTally = { A: floor - 1 };
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'fail', '手里钱多但单回合收入不够 → 失星');
+  /* 手里钱不多（半衰期砍完），但单回合收入够 → 通过 */
+  s2.players.A.gold = 0;
+  s2.incomeTally = { A: floor };
+  assert.equal(evaluateChallenges(s2, 'A').find((e) => e.id === 'c05a-keep')?.status, 'pass', '单回合收入到下限 → 通过');
+  /* 真打一回合：收入结算记进 incomeTally，半衰期砍完存量不影响这笔记录 */
+  const s3 = mk();
+  const before = s3.players.A.gold;
+  s3.round = 1;
+  const r = applyAction(s3, { type: 'END_TURN' }).state;
+  const earned = r.players.A.gold - before; // 半衰期砍半后剩下的存量（可能比收入小）
+  assert.ok((r.incomeTally?.A ?? 0) > 0, '收入结算后记下了本回合收入');
+  assert.ok((r.incomeTally?.A ?? 0) >= earned, '记的是挣到的增量，不会被半衰期砍掉');
+});
+
+test('C-5b「破晓之时」：世界规则守城关——开破晓之时子条目、两席对战（B 电脑）、守 30 轮、城边有湖、开局兵在城里', () => {
+  const lv = levelById('level:containment-05b-dawntime');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const req = lv.expansions?.require ?? [];
+  assert.ok(req.includes('dawn-time'), '必须开破晓之时子条目');
+  assert.equal((lv.seats?.count ?? 2) >= 2, true, '两席对战（B 是正常电脑）');
+  assert.ok((lv.seats?.ai ?? []).includes('B'), 'B 席是电脑');
+  assert.ok(lv.goals.some((g) => g.kind === 'survive' && g.seat === 'A'), '胜利条件 = 守到轮数');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: req }, 12345);
+  assert.ok(s.config.expansionIds.includes('dawn-time'), '建局后破晓之时在');
+  const city = s.cities.find((c) => c.owner === 'A');
+  assert.ok(city, '玩家有城');
+  const inCity = s.units.filter((u) => u.owner === 'A' && Math.abs(u.x - city.x) <= 1 && Math.abs(u.y - city.y) <= 1);
+  assert.ok(inCity.length >= 4, '玩家开局兵在城里（城 2×2 的格子上）');
+  assert.ok(s.units.some((u) => u.owner === 'B'), 'B 席开局有兵（正常电脑）');
+  /* 城边有湖：城 2×2 的边上有水域格（tiles 按下标存，不存 x/y） */
+  const w = 20;
+  const water = s.tiles.some((t) => t.terrain === 'water' && Math.abs((s.tiles.indexOf(t) % w) - city.x) <= 3 && Math.abs(Math.floor(s.tiles.indexOf(t) / w) - city.y) <= 2);
+  assert.ok(water, '城边有湖（水域格）');
+  /* 2026-12-31 用户三改：海军必开；重机枪组换成建筑队 */
+  assert.ok(req.includes('naval'), '海军包必开');
+  assert.ok(s.config.expansionIds.includes('naval'), '建局后海军包在');
+  const aTypes = inCity.map((u) => u.type);
+  assert.ok(aTypes.includes('crew'), '开局用建筑队');
+  assert.ok(!aTypes.includes('hmg'), '重机枪组被换掉');
+  /* 四改：3 工业园（每座上面一个农业公司）+ 3 碉堡 + 2 战列舰 2 战列巡洋舰，河宽 2 格、无桥、两城临水 >= 2 格 */
+  const parks = s.units.filter((u) => u.owner === 'A' && u.type === 'industrialpark');
+  assert.equal(parks.length, 3, '城边 3 座工业园（贸易区）');
+  const agros = s.units.filter((u) => u.owner === 'A' && u.type === 'agribusiness');
+  assert.equal(agros.length, 3, '每座工业园上面站一个农业公司');
+  for (const a of agros) {
+    assert.ok(parks.some((p) => p.x === a.x && p.y === a.y), '农业公司站在工业园那一格上');
+  }
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'bunker').length, 3, '3 个碉堡');
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'nv_battleship').length, 2, '2 艘战列舰');
+  assert.equal(s.units.filter((u) => u.owner === 'A' && u.type === 'nv_battlecruiser').length, 2, '2 艘战列巡洋舰');
+  /* 河：2 格宽、全线连通、无桥；两城 4 邻各至少 2 格水 */
+  const w2 = 20;
+  const waterSet = new Set<number>();
+  s.tiles.forEach((t, i) => { if (t.terrain === 'water') waterSet.add(i); });
+  assert.ok(waterSet.size > 30, '河比原来的湖宽得多（2 格宽）');
+  assert.equal(s.tiles.filter((t) => t.terrain === 'bridge').length, 0, '河上没有桥');
+  const waterAdj = (c: { x: number; y: number }) => {
+    const out = new Set<string>();
+    for (let cx = c.x; cx < c.x + 2; cx += 1) for (let cy = c.y; cy < c.y + 2; cy += 1) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = cx + dx, y = cy + dy;
+        if (s.tiles[y * w2 + x]?.terrain === 'water') out.add(`${x},${y}`);
+      }
+    }
+    return out;
+  };
+  assert.ok(waterAdj(city).size >= 2, '玩家城至少 2 格临水');
+  const cityB = s.cities.find((c) => c.owner === 'B');
+  assert.ok(cityB, 'B 有城');
+  assert.ok(waterAdj(cityB).size >= 2, '敌城至少 2 格临水');
+  /* 困难三星（2026-12-31 用户）：第一颗 = 胜利时手里有 2 座时代 6 的城市；另两颗照默认 */
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三星 3 条');
+  assert.ok(chals.some((c) => c.check?.kind === 'cityEraCount' && c.check.count === 2 && c.check.era === 6), '一颗星：胜利时 2 座时代 6 城市');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：精兵少损（照默认）');
+  assert.ok(chals.some((c) => c.modifier?.enemyHpPct === 25 && c.modifier?.enemyAtkPct === 15), '一颗星：精锐敌军（照默认）');
+});
+
+test('cityEraCount：通关时至少 N 座时代 >= M 的我方城市才算达成；没打完 pending', () => {
+  const lv = levelById('level:containment-05b-dawntime');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05b-era6'] }, 12345);
+  const st = () => evaluateChallenges(s, 'A').find((e) => e.id === 'c05b-era6')?.status;
+  assert.equal(st(), 'pending', '没打完 → 还没定星');
+  s.winner = 'A';
+  assert.equal(st(), 'fail', '通关时只有 1 座时代 5 的城 → 失星');
+  s.cities[0].era = 6;
+  assert.equal(st(), 'fail', '只有 1 座时代 6 的城 → 失星（要 2 座）');
+  s.cities[1].era = 6; s.cities[1].owner = 'A';
+  assert.equal(st(), 'pass', '2 座时代 6 的城 → 通过');
+  s.cities[1].ruined = true;
+  assert.equal(st(), 'fail', '其中一座变废墟 → 不算');
+});
 
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

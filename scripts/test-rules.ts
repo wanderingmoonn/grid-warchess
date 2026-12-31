@@ -14489,8 +14489,10 @@ test('2×2 兵营：四格全占、贴边打得到、覆盖格放不下别人', 
   assert.equal(strikeDistance(s, foe, camp), 1, '按最近边算距离');
   assert.ok(canStrike(s, foe, camp), '贴着 2×2 的一边就该打得到');
 
-  // 碰撞：兵营覆盖的格子不能再站人
-  assert.equal(canStandAt(s, 6, 6, 'militia'), false, '兵营身上的格子放不下别人');
+  // 站位：自家建筑那一格能站人（和移动落点 blockedAnchor 同口径，2026-12-31）；
+  // 同层「非建筑」照旧占位（这里放敌方的人 → 不能站）
+  assert.equal(canStandAt(s, 6, 6, 'militia', { owner: 'A' }), true, '自家兵营的格子能站人');
+  assert.equal(canStandAt(s, 6, 6, 'militia', { owner: 'B' }), false, '敌方的兵营格子不能站');
   assert.equal(canStandAt(s, 7, 7, 'militia'), true, '出了体积就该能站');
 });
 
@@ -18070,7 +18072,7 @@ test('逐回合摘要：按回合采帧、按方计数、封顶之后抽稀', ()
 });
 
 test('扩展/收容物席位（不在 A~F 里的动态席位）一行动，时间线记账不能崩、账要记在它自己名下', () => {
-  // 2026-12-29 排查「关卡读档」时发现：容-1/容-2 的收容物席（@statue / @wax-effigy）
+  // 2026-12-29 排查「关卡读档」时发现：C-1/C-2 的收容物席（@statue / @wax-effigy）
   // 不在 A~F 预置表里，以前 noteAction 一写 tl.acts['@statue'] 就是 undefined 而抛
   // TypeError——AI 一行动就崩，整回合卡死。这条守的是「动态席位也能记账」。
   const s = fresh();
@@ -28471,7 +28473,7 @@ test('限时挑战按轮判：行动次数翻倍（一轮走两次）但轮数�
 test('收容第 1 关困难三星：10 轮速战、零损通关、多一尊雕像（词条名不剧透）', () => {
   const lv = levelById('level:containment-01-evac')!;
   const chals = resolveLevelChallenges(lv);
-  assert.equal(chals.length, 3, '容-1 有 3 颗困难星');
+  assert.equal(chals.length, 3, 'C-1 有 3 颗困难星');
   assert.ok(chals.some((c) => c.title === '速战速决'), '有速战速决');
   assert.equal(chals.find((c) => c.title === '速战速决')!.check?.kind, 'maxRounds', '速战速决按轮数限时');
   assert.equal((chals.find((c) => c.title === '速战速决')!.check as { max: number }).max, 10, '10 轮');

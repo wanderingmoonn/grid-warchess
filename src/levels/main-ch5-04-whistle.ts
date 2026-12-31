@@ -88,7 +88,7 @@ export const mainCh5Whistle: LevelDef = {
       check: { kind: 'sameTurnEvents', first: 'first-tower', last: 'silence' },
     },
     {
-      id: 'spare', title: '留出担架道',
+      id: 'spare', title: '留担架道',
       desc: '保住 E7、R7 的两支敌方救护队。', hint: '两支救护队存活',
       check: { kind: 'avoidEvent', eventId: 'lost-medics', progress: ['救护队在场', '救护队遇难'] },
     },

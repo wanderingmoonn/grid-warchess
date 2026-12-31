@@ -25,7 +25,7 @@ export const SUPER_SENSE_DEPTH = 100;
 export const SUPER_SENSE_ABILITY: AbilityDef = {
   id: SUPER_SENSE,
   name: '超感知',
-  summary: '视野不被遮挡；并可在信息深度上**看穿**能力造成的隐形（深度高于隐形的深度才看得穿）。',
+  summary: '视野不被遮挡；并能**看穿**能力造成的隐形（比隐形更强的能力才看得穿）。',
   group: 'move',
   infoDepth: SUPER_SENSE_DEPTH,
   hooks: {

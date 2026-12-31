@@ -41,7 +41,7 @@ export function anchorUpgradeCost(depth: number): number {
  * 只要有钱可以一回合内多次调用（没有次数上限）。
  */
 export function upgradeAnchorDepth(s: GameState, u: Unit): string | null {
-  if (u.type !== REALITY_ANCHOR && u.type !== REALITY_ANCHOR_CART) return '只有现实稳定锚才能提升信息深度';
+  if (u.type !== REALITY_ANCHOR && u.type !== REALITY_ANCHOR_CART) return '只有现实稳定锚才能提升现实稳定度';
   if (u.hp <= 0) return '现实稳定锚已经报废了';
   const depth = anchorDepthOf(u);
   const cost = anchorUpgradeCost(depth);

@@ -27,10 +27,10 @@ import { createDraft } from './draft.ts';
 import { initDeclaredBoards } from './space/planets.ts';
 import { generateLayout, generateMultiLayout, layoutFromRows, terrainFromChar, twoCityMinSize } from './mapgen.ts';
 import { validateFixedMap, type MapPoint } from './fixed-maps.ts';
-import { validateLevel, goalText } from './level.ts';
+import { validateLevel, goalText, DEFAULT_RHYTHM_PACKS } from './level.ts';
 import { openingObjective } from './level-objective.ts';
 import { prepareFirstLessonWall } from './tutorial-basics.ts';
-import { earthTiles } from './query.ts';
+import { earthTiles, earthW } from './query.ts';
 import { supportsCampaignV2 } from './campaign-economy.ts';
 import { placeCampaignMines } from './campaign-mines.ts';
 import { evolutionsFrom } from './musou/rules.ts';
@@ -142,8 +142,10 @@ export const DEFAULT_CONFIG: MatchConfig = {
    * 默认 = 「战术与规则机制」包本体 + 血战、先后手补偿两条子条目。
    * 2026-12-24 起包 id 和子条目 id 各是各的：包本体开着只带包自己的内容（tactics 包本体不带钩子），
    * 两条子条目是写出来的那两条（同包其余 10 条不开）。
+   * 2026-12-30：这份清单挪到 `level.ts` 的 `DEFAULT_RHYTHM_PACKS`（选关时扩展从零起算要用它，
+   * 而 level.ts 不能反过来 import setup.ts）——这里引用同一份，保证两处永远一致。
    */
-  expansionIds: ['tactics', 'bloodbath', 'turn-order-comp'],
+  expansionIds: [...DEFAULT_RHYTHM_PACKS],
   enabledUnits: Object.keys(UNIT_TYPES),
 };
 
@@ -1099,7 +1101,7 @@ export function createMatch(
        * 判据跟着 `built` 走：**只有明说"这是成品桥"的那一刻才放行**，
        * 别的场合它们照样不能站水——不然普通摆兵也能把桥塞进河里。
        */
-      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built })) {
+      if (!canStandAt(state, d.x, d.y, d.type, { bridging: d.built, owner: p })) {
         state.log.push({
           turn: 1,
           player: p,
@@ -1354,7 +1356,10 @@ export function createMatch(
       for (const c of activeChallenges) {
         for (const e of c.modifier?.extraEnemyUnits ?? []) {
           const def = state.unitTypes[e.type];
-          const owner = foeSeat;
+          /* 1 席关卡（没有敌方席位，C-4「血池」）：若这个兵种带收容物席位（`def.seat`
+           * 声明了 `@<type>`，如收割者 `@reaper`），照样能摆——它自己认领收容物席位，
+           * 不用“敌方席位”。`fireUnitSpawnedForNew` 结尾会把 owner 收编到那个席位。 */
+          const owner = foeSeat ?? (def?.seat !== undefined ? firstSeat : undefined);
           if (!def || !owner) {
             state.log.push({
               turn: 1,
@@ -1447,6 +1452,45 @@ export function createMatch(
         open: true,
         system: true,
       });
+    }
+    /*
+     * 困难词条「崎岖难行」（2026-12-30，C-4 用）：开局把整张图（地球）上某种地形改成另一种
+     * （例如 平原 → 丘陵）。和「涉水而过」同一时段（建局最后、摆完兵之后）；
+     * 只改 `terrain` 字段，城/桥不动；改完刷新视野记忆。
+     */
+    for (const c of activeChallenges) {
+      for (const tb of c.modifier?.terrainBoost ?? []) {
+        const earth = earthTiles(state);
+        const area = tb.area;
+        const ring = tb.ring;
+        const mod = tb.when?.mod;
+        let changed = 0;
+        for (let i = 0; i < earth.length; i += 1) {
+          const tile = earth[i];
+          if (!tile || tile.terrain !== tb.from) continue;
+          const width = earthW(state);
+          const x = i % width;
+          const y = Math.floor(i / width);
+          if (area && (x < area.x0 || x > area.x1 || y < area.y0 || y > area.y1)) continue;
+          if (ring) {
+            /* 切比雪夫距离（方圈）：`max(|dx|, |dy|)` 在 [min, max] 之间才改 */
+            const d = Math.max(Math.abs(x - ring.at[0]), Math.abs(y - ring.at[1]));
+            if (d < (ring.min ?? 0) || d > ring.max) continue;
+          }
+          if (mod && (((x + 2 * y) % mod[0]) + mod[0]) % mod[0] !== mod[1]) continue;
+          earth[i] = { ...tile, terrain: tb.to as Tile['terrain'] };
+          changed += 1;
+        }
+        if (changed > 0) {
+          state.log.push({
+            turn: 1,
+            player: firstSeat,
+            text: `困难要求：${changed} 格${tb.from}变成了${tb.to}`,
+            open: true,
+            system: true,
+          });
+        }
+      }
     }
     if (state.config.level && activeChallenges.some(c => c.check?.kind === 'holdHalfWall')) {
       const owner = primaryPlayerSeatOfLevel(state.config.level);

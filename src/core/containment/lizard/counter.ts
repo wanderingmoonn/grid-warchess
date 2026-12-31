@@ -116,7 +116,7 @@ export const LIZARD_COUNTER_ABILITIES: AbilityDef[] = [
   {
     id: LIZARD_COUNTER_DEBUFF,
     name: '负面状态抗性',
-    summary: '被施加负面状态时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。',
+    summary: '被施加负面状态时自身长出的抗性：从最弱起步，每次没挡住都会翻倍变强。',
     group: 'defense',
     hooks: {
       diffStatusEffect: (c: StatusApplyGateCtx) => {
@@ -130,7 +130,7 @@ export const LIZARD_COUNTER_ABILITIES: AbilityDef[] = [
   {
     id: LIZARD_COUNTER_DISPLACE,
     name: '空间抗性',
-    summary: '被别人强行挪动（拖进口袋 / 甩回地球…）时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。',
+    summary: '被别人强行挪动（拖进口袋 / 甩回地球…）时自身长出的抗性：从最弱起步，每次没挡住都会翻倍变强。',
     group: 'defense',
     hooks: {
       diffDisplace: (c: DisplaceGateCtx) => {
@@ -146,13 +146,13 @@ export const LIZARD_COUNTER_ABILITIES: AbilityDef[] = [
   {
     id: LIZARD_COUNTER_RESIST,
     name: '单位抗性',
-    summary: '对某个兵种的伤害抗性（每次被该兵种打出伤害长 25%，最多 100%）；每次在信息深度裁决中被无效化，深度翻倍。',
+    summary: '对某个兵种的伤害抗性（每次被该兵种打出伤害长 25%，最多 100%）；每次被更强的能力无效化，抗性翻倍变强。',
     group: 'defense',
   },
   {
     id: LIZARD_COUNTER_MIND,
     name: '心灵坚壁',
-    summary: '被心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营…）时自身长出的抗性：深度 1 起步，每次没挡住都会翻倍，封顶 10000。',
+    summary: '被心智扭曲（恐惧吓跑 / 勾魂拉走 / 记忆修改改阵营…）时自身长出的抗性：从最弱起步，每次没挡住都会翻倍变强。',
     group: 'defense',
     hooks: {
       diffMind: (c: MindGateCtx) => {

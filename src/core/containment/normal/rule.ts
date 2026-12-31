@@ -38,5 +38,13 @@ export const NORMAL_RULE: Expansion = {
       normalOnRuleEnabled(c.state);
     },
   },
+  /*
+   * 规则书「补充规则」 + 开局面板锁（`subRuleManualLocked`）：标记现在是空的（永远锁），
+   * 等对应关卡做好再把关卡 id 填进 `<!-- unlock: ... -->`。
+   */
+  manualNotes: [
+    '## 常态 <!-- unlock: -->',
+    '**常态**：连续 10 圈里既没有城市升时代、也没有任何一方的单位种类数刷新历史最高，就进入「常态」：此后每个 round 开始时随机召唤一只未进场的收容物进场；再出现一次时代升级或单位种类数新高就解除，并重新数 10 圈。 <!-- unlock: -->',
+  ],
   /* 归并到「常态」这只收容物名下（和破晓之时同一做法） */
 } as Expansion;
