@@ -38,9 +38,15 @@ import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE } from '../r
 import {
   CRUCIBLE_DEF,
   CRUCIBLE_ID,
+  BLAST_FURNACE_DEF,
+  BLAST_FURNACE_ID,
+  COAL_MINE_DEF,
+  COAL_MINE_ID,
   settleCrucibles,
-  BRONZE_RECIPES,
   setCrucibleRecipe,
+  smeltRecipesForEra,
+  crucibleRecipeOf,
+  isSmelter,
   CITY_WORKS_ABILITIES,
   smeltSpeedOf,
   smeltBonusOf,
@@ -426,7 +432,7 @@ export const CITY_WORKS: Expansion = {
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
   // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
   abilities: CITY_WORKS_ABILITIES,
-  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF],
+  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF],
   hooks: {
     /*
      * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
@@ -438,8 +444,11 @@ export const CITY_WORKS: Expansion = {
      * `recipeShares` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
      */
     modifyCost: ({ unitType, cost }) => {
-      // 坩埚炉走定制价（10 金整价，用户 2026-12-31 20:43 定）——不压 20%，否则会变成 2 金
-      if (unitType.id === CRUCIBLE_ID) return cost;
+      // 坩埚炉 / 土高炉 / 煤矿场走**定制价**（金 + 料整价，用户 20:43 / 21:19 定）——
+      // 不压 20%，否则坩埚炉会变成 2 金、土高炉会变成 4 金。
+      if (unitType.id === CRUCIBLE_ID || unitType.id === BLAST_FURNACE_ID || unitType.id === COAL_MINE_ID) {
+        return cost;
+      }
       // 金币那一份：原价 × 20%（和 `recipeShares` 的 gold 份额同一口径）。
       return Math.max(0, Math.round(Math.max(0, Math.round(cost)) * 0.2));
     },
@@ -663,12 +672,13 @@ export const CITY_WORKS: Expansion = {
      * 免得玩家来回翻设备信息。换配方没有代价。
      */
     unitActions: ({ state, unit }) => {
-      if (unit.type !== CRUCIBLE_ID) return [];
       const def = state.unitTypes[unit.type];
+      if (!isSmelter(def)) return [];
       const n = smeltSpeedOf(def);
       const m = smeltBonusOf(def);
-      const cur = (unit.custom?.['cw:recipe'] as string | undefined) ?? 'copper';
-      return BRONZE_RECIPES.map((r) => {
+      const cur = crucibleRecipeOf(unit, def);
+      // 按这座炉的时代取能选的配方（青铜只有铜；铁器有铜/煤铜/木铁/煤铁 4 条）
+      return smeltRecipesForEra(def!.era).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
         let detail: string;
         if (stopped) {
@@ -685,14 +695,15 @@ export const CITY_WORKS: Expansion = {
           id: `cw-recipe:${r.id}`,
           label: r.name,
           group: `冶炼配方（速度 ${n} · 产能 +${m}%）`,
-          detail: cur === r.id ? `[当前] ${detail}` : detail,
+          detail: cur.id === r.id ? `[当前] ${detail}` : detail,
         };
       });
     },
-    onUnitAction: ({ unit, actionId }) => {
-      if (unit.type !== CRUCIBLE_ID || !actionId.startsWith('cw-recipe:')) return null;
+    onUnitAction: ({ state, unit, actionId }) => {
+      if (!actionId.startsWith('cw-recipe:')) return null;
       const rid = actionId.slice('cw-recipe:'.length);
-      const found = BRONZE_RECIPES.find((r) => r.id === rid);
+      const def = state.unitTypes[unit.type];
+      const found = smeltRecipesForEra(def?.era ?? 1).find((r) => r.id === rid);
       if (!found) return `没有这条配方：${rid}`;
       setCrucibleRecipe(unit, rid);
       return null;

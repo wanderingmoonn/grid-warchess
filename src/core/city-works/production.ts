@@ -20,10 +20,14 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { COPPER, METAL_ORE, WOOD } from './resources.ts';
+import { COAL, COPPER, IRON, METAL_ORE, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
+/** 土高炉（时代 2 的冶炼设施，借用砖窑的美术） */
+export const BLAST_FURNACE_ID = 'blast-furnace';
+/** 煤矿场（时代 2：专职产煤，借旧砖窑/煤矿一类的建筑底子） */
+export const COAL_MINE_ID = 'coal-mine';
 /** 采矿场（旧采石场改） */
 export const MINING_SITE_ID = 'quarry';
 
@@ -112,10 +116,56 @@ export function smeltBonusAbilityId(m: number): string {
   return `${SMELT_BONUS_PREFIX}${m}`;
 }
 
-/** 本包注册的能力清单（目前只有青铜这一档：速度 5 / 产能 0） */
+/** 铁器时代（时代 2）冶炼设施：土高炉。比坩埚炉快，还有产能加成（用户 2026-12-31 21:19 定）。 */
+export const BLAST_FURNACE_SPEED = 8;
+export const BLAST_FURNACE_BONUS = 20;
+
+/** 土高炉：时代 2 冶炼设施（借用砖窑的美术）。 */
+export const BLAST_FURNACE_DEF: UnitTypeDef = {
+  id: BLAST_FURNACE_ID,
+  name: '土高炉',
+  short: '炉',
+  era: 2,
+  category: 'building',
+  cost: 20,
+  costRes: { [METAL_ORE.id]: 20, [WOOD.id]: 10, [COAL.id]: 10 },
+  move: 0,
+  atk: 0,
+  armor: 5,
+  maxHp: 48,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(BLAST_FURNACE_SPEED), smeltBonusAbilityId(BLAST_FURNACE_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: BLAST_FURNACE_SPEED,
+    [SMELT_BONUS_TRAIT]: BLAST_FURNACE_BONUS,
+  },
+};
+
+/** 煤矿场：时代 2 的专职产煤建筑（不产金，每回合固定出煤）。 */
+export const COAL_MINE_DEF: UnitTypeDef = {
+  id: COAL_MINE_ID,
+  name: '煤矿场',
+  short: '煤',
+  era: 2,
+  category: 'building',
+  cost: 120,
+  costRes: { [METAL_ORE.id]: 40, [COPPER.id]: 10 },
+  move: 0,
+  atk: 0,
+  armor: 5,
+  maxHp: 46,
+  range: 0,
+  vision: 3,
+  yield: { [COAL.id]: 8 },
+};
+
+/** 本包注册的能力清单：青铜（速度 5 / 产能 0）+ 铁器（速度 8 / 产能 20） */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
+  smeltSpeedAbility(BLAST_FURNACE_SPEED),
+  smeltBonusAbility(BLAST_FURNACE_BONUS),
 ];
 
 /** 这个单位是不是坩埚炉 */
@@ -144,6 +194,45 @@ export const RECIPE_COPPER: CrucibleRecipe = {
   make: [{ resource: COPPER.id, n: 2 }],
 };
 
+/**
+ * 煤冶炼铜（时代 2 新配方，用户 21:19 定）：3 金属矿石 + 1 煤 → 4 铜。
+ * 烧煤比烧木头更省矿（同投料次数下产更多的铜）。
+ */
+export const RECIPE_COPPER_COAL: CrucibleRecipe = {
+  id: 'copper-coal',
+  name: '煤冶炼铜',
+  eat: [
+    { resource: METAL_ORE.id, n: 3 },
+    { resource: COAL.id, n: 1 },
+  ],
+  make: [{ resource: COPPER.id, n: 4 }],
+};
+
+/**
+ * 木冶炼铁（时代 2 新配方）：3 金属矿石 + 2 木头 → 2 铁。
+ * 铁器时代早期烧木炭炼铁——比烧煤费料。
+ */
+export const RECIPE_IRON_WOOD: CrucibleRecipe = {
+  id: 'iron-wood',
+  name: '木冶炼铁',
+  eat: [
+    { resource: METAL_ORE.id, n: 3 },
+    { resource: WOOD.id, n: 2 },
+  ],
+  make: [{ resource: IRON.id, n: 2 }],
+};
+
+/** 冶炼铁（时代 2 新配方）：2 金属矿石 + 1 煤 → 2 铁。 */
+export const RECIPE_IRON: CrucibleRecipe = {
+  id: 'iron',
+  name: '冶炼铁',
+  eat: [
+    { resource: METAL_ORE.id, n: 2 },
+    { resource: COAL.id, n: 1 },
+  ],
+  make: [{ resource: IRON.id, n: 2 }],
+};
+
 /** 停止生产：什么都不消耗、什么都不产出 */
 export const RECIPE_STOP: CrucibleRecipe = {
   id: 'stop',
@@ -155,14 +244,25 @@ export const RECIPE_STOP: CrucibleRecipe = {
 /** 青铜时代坩埚炉能选的配方：冶炼铜 + 停止生产 */
 export const BRONZE_RECIPES: readonly CrucibleRecipe[] = [RECIPE_COPPER, RECIPE_STOP];
 
-/** 坩埚炉当前选的配方 id（存在 unit.custom 里；没选就是默认的第一条） */
-export function crucibleRecipeOf(u: Unit, def?: UnitTypeDef): CrucibleRecipe {
-  const chosen = (u.custom?.['cw:recipe'] as string | undefined) ?? RECIPE_COPPER.id;
-  void def;
-  return BRONZE_RECIPES.find((r) => r.id === chosen) ?? RECIPE_COPPER;
+/** 铁器时代土高炉能选的配方：4 条冶炼 + 停止生产（多配方，换配方无代价） */
+export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
+  1: BRONZE_RECIPES,
+  2: [RECIPE_COPPER, RECIPE_COPPER_COAL, RECIPE_IRON_WOOD, RECIPE_IRON, RECIPE_STOP],
+};
+
+/** 按时代取这座炉能选的配方 */
+export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
+  return SUITABLE_RECIPES_BY_ERA[era] ?? BRONZE_RECIPES;
 }
 
-/** 给坩埚炉选配方 */
+/** 坩埚炉 / 土高炉当前选的配方 id（存在 unit.custom 里；没选就是默认的第一条） */
+export function crucibleRecipeOf(u: Unit, def?: UnitTypeDef): CrucibleRecipe {
+  const eras = def ? smeltRecipesForEra(def.era) : BRONZE_RECIPES;
+  const chosen = (u.custom?.['cw:recipe'] as string | undefined) ?? eras[0]!.id;
+  return eras.find((r) => r.id === chosen) ?? eras[0]!;
+}
+
+/** 给坩埚炉 / 土高炉选配方 */
 export function setCrucibleRecipe(u: Unit, recipeId: string): void {
   u.custom = { ...(u.custom ?? {}), 'cw:recipe': recipeId };
 }
@@ -177,9 +277,9 @@ export function smeltTurnOutput(perCraft: number, n: number, bonusPct: number): 
 }
 
 /**
- * 每回合的扣料结算：对某位玩家的每个坩埚炉，按配方的**原始配方**投 `速度 n` 次：
- *   每次扣 `eat` 的全部原料、产 `make` 的全部产物；产出再乘 ⌈n × (1+m%)⌉。
- * **原料不足就不产**（也不扣）。
+ * 每回合的扣料结算：对某位玩家的每个冶炼设施（坩埚炉 / 土高炉），按所选配方的
+ * **原始配方**投 `速度 n` 次：每次扣 `eat` 的全部原料、产 `make` 的全部产物；
+ * 产出再乘 ⌈n × (1+m%)⌉。**原料不足就不产**（也不扣）。
  *
  * 挂在 `onIncomeSettled`（收入结算之后、回合开始之前）。
  * 返回这一回合产了多少铜（给战报/测试看）。
@@ -189,11 +289,12 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
   if (!p) return 0;
   let total = 0;
   for (const u of s.units) {
-    if (u.owner !== player || !isCrucible(u) || u.hp <= 0) continue;
+    if (u.owner !== player || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
+    if (!isSmelter(def)) continue;
     const n = smeltSpeedOf(def);
     if (n <= 0) continue;
-    const recipe = crucibleRecipeOf(u);
+    const recipe = crucibleRecipeOf(u, def);
     if (recipe.eat.length === 0 && recipe.make.length === 0) continue; // 停止生产
     // 一次投料乘 n 次：看原料够不够
     const need = recipe.eat.map((e) => ({ id: e.resource, n: e.n * n }));

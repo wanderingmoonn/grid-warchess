@@ -14087,6 +14087,58 @@ test('青铜时代生产线：坩埚炉按原始配方×速度投料，缺料就
   assert.equal(cost['cw-wood'], 10, '坩埚炉 10 木头');
 });
 
+test('铁器时代生产线：土高炉多配方（含煤铜/木铁/煤铁），比坩埚炉更快还有产能', () => {
+  /*
+   * 2026-12-31 21:19 时代 2 先行版：
+   *   · 土高炉（时代 2，速度 8、产能 20%）能选的配方比坩埚炉多（4 条冶炼 + 停止生产），换配方无代价；
+   *   · 配方是「原始配方」：煤冶炼铜 = 3 矿 + 1 煤 → 4 铜；木冶炼铁 = 3 矿 + 2 木 → 2 铁；
+   *     冶炼铁 = 2 矿 + 1 煤 → 2 铁；
+   *   · 煤矿场专职产煤。
+   * 断言趋势/关系：土高炉的速度与产能都高于坩埚炉；多配方可选、换配方生效；缺料不产不扣。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const crucible = s.unitTypes.crucible!;
+  const blast = s.unitTypes['blast-furnace']!;
+  assert.ok(blast, '应该带来土高炉');
+  assert.ok(crucible, '应该有坩埚炉');
+
+  // 速度快、产能高（趋势：铁器比青铜快）
+  const blastSpeed = Number(blast.traits?.['city-works:smeltSpeed'] ?? 0);
+  const crucibleSpeed = Number(crucible.traits?.['city-works:smeltSpeed'] ?? 0);
+  assert.ok(blastSpeed > crucibleSpeed, `土高炉速度 ${blastSpeed} 应高于坩埚炉 ${crucibleSpeed}`);
+  assert.ok(Number(blast.traits?.['city-works:smeltBonusPct'] ?? 0) > 0, '土高炉应有产能加成');
+
+  // 多配方：土高炉能选的配方比坩埚炉多
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const blastActions = cw!.hooks.unitActions({ state: s, unit: { id: 'bt', type: 'blast-furnace', owner: 'A', x: 5, y: 5, hp: 48, custom: {} } as never, viewer: 'A' }) ?? [];
+  const crucibleActions = cw!.hooks.unitActions({ state: s, unit: { id: 'ct', type: 'crucible', owner: 'A', x: 5, y: 5, hp: 40, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(blastActions.length > crucibleActions.length, `土高炉配方数 ${blastActions.length} 应多于坩埚炉 ${crucibleActions.length}`);
+  assert.ok(blastActions.some((a) => a.label.includes('铁')), '土高炉能炼铁');
+  assert.ok(blastActions.some((a) => a.label.includes('停止生产')), '有停止生产');
+
+  // 配方生效：选「冶炼铁」扣料产铁；煤不够则不产不扣
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 200, 'cw-coal': 50, 'cw-wood': 50, 'cw-copper': 0, 'cw-iron': 0 };
+  place2(s, 'A', 'blast-furnace', 5, 5);
+  const bf = s.units.find((u) => u.type === 'blast-furnace')!;
+  bf.custom = { ...(bf.custom ?? {}), 'cw:recipe': 'iron' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-iron'] ?? 0) > 0, '矿和煤都够时应该出铁');
+  assert.equal(p.res['cw-copper'] ?? 0, 0, '选冶炼铁不该出铜');
+  const iron1 = p.res['cw-iron'] ?? 0;
+
+  p.res['cw-coal'] = 0; // 煤不够
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-iron'], iron1, '煤不够时不该产铁');
+  const ore1 = p.res['cw-metal-ore'];
+  assert.ok(ore1 > 0, '煤不够时不该扣矿（矿还留着）');
+
+  // 煤矿场：专职产煤
+  const coalMine = s.unitTypes['coal-mine']!;
+  assert.ok(coalMine, '应该带来煤矿场');
+  assert.ok((coalMine.yield?.['cw-coal'] ?? 0) > 0, '煤矿场应产煤');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
   const chain = [
