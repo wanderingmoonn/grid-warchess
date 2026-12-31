@@ -2,8 +2,8 @@ import type { createWorkBuddyCloud } from '@tencent-ai/workbuddy-cloud-sdk';
 
 import { restoreView, viewParts, type ViewChanges, type ViewParts } from './room-delta.ts';
 import { PLAYER_ORDER } from '../core/types.ts';
-import { apiPath } from '../core/channel.ts';
-import { seatStorageKey } from '../storage/room-memory.ts';
+import { apiPath, appChannel } from '../core/channel.ts';
+import { rememberedRooms, seatStorageKey } from '../storage/room-memory.ts';
 export { seatStorageKey };
 import type { Action, CombatDefeats, GameState, PlayerId } from '../core/types.ts';
 import type { RoomChatRow } from './chat.ts';
@@ -117,7 +117,7 @@ export function normalizeCode(raw: string): string {
   return text.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12);
 }
 
-type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence';
+type RoomOperation = 'info' | 'snapshot' | 'claim' | 'action' | 'auto' | 'undo' | 'chat' | 'presence' | 'archive' | 'restore';
 
 class RoomError extends Error {
   readonly status: number;
@@ -161,13 +161,100 @@ export function roomApi<T>(code: string, operation: RoomOperation, body: unknown
   return request<T>(`/api/rooms/${encodeURIComponent(code)}/${operation}`, body);
 }
 
+export interface HostedRoom {
+  code: string;
+  hosted: boolean;
+  archived: boolean;
+  /** 服务器核实了本机的原房主凭证后才会返回。 */
+  owner?: Seat;
+  revision?: number;
+  updatedAt?: string;
+  pending?: boolean;
+}
+
+const hostKeyName = () => 'warchess:host-key:' + appChannel();
+const pendingName = () => hostKeyName() + ':pending';
+
+// 同一浏览器的多个标签页共享开房名额。锁只串行化管理操作，不挡入座、轮询或聊天。
+async function withHostLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (globalThis.navigator?.locks) return await navigator.locks.request(hostKeyName(), fn);
+  return fn();
+}
+
+function hostProfile() {
+  try {
+    const key = hostKeyName();
+    if (!localStorage.getItem(key)) localStorage.setItem(key, newToken());
+    const hostKey = localStorage.getItem(key);
+    if (!hostKey) throw new Error();
+    // 旧房间没有浏览器标识，用原席凭证单独核实。号码书签不会取得任何权限。
+    const known = rememberedRooms(localStorage).map(({ code, token, spectator }) => ({
+      code, token: spectator ? undefined : token,
+    }));
+    return { hostKey, known, pending: localStorage.getItem(pendingName()) ?? undefined };
+  } catch {
+    throw new Error('无法保存开房信息，请允许浏览器使用本地存储。仍可加入和观战。');
+  }
+}
+
+function saveHostSeat(seat: RoomSeat): void {
+  saveSeat(seat);
+  try {
+    if (loadSeat(seat.code)?.token === seat.token && localStorage.getItem(pendingName()) === seat.token) {
+      localStorage.removeItem(pendingName());
+    }
+  } catch { /* 保留待确认记录，稍后可重试 */ }
+}
+
+export function fetchHostedRooms(): Promise<HostedRoom[]> {
+  return withHostLock(async () => {
+    const profile = hostProfile();
+    const rooms = await request<HostedRoom[]>('/api/rooms/mine', profile);
+    // 创建回包丢失时，用请求前保留的这一次席位凭证接回原房。
+    const found = rooms.find(r => r.pending && r.owner);
+    if (profile.pending && found?.owner) saveHostSeat({ code: found.code, seat: found.owner, token: profile.pending });
+    return rooms;
+  });
+}
+
+export function manageHostedRoom(room: HostedRoom): Promise<void> {
+  return withHostLock(async () => {
+    const seat = loadSeat(room.code);
+    if (!room.owner || !seat?.token || seat.spectator || seat.seat !== room.owner) {
+      throw new Error('缺少房主凭证，请在原浏览器中管理房间。');
+    }
+    try {
+      await roomApi(room.code, room.archived ? 'restore' : 'archive', {
+        ...(room.archived ? hostProfile() : {}),
+        token: seat.token, revision: room.revision, updatedAt: room.updatedAt,
+      });
+    } catch (err) {
+      // 请求到达后才断线时，核实结果即可，不重发可能已经生效的操作。
+      if (!roomInterrupted(err)) throw err;
+      const rooms = await request<HostedRoom[]>('/api/rooms/mine', hostProfile()).catch(() => []);
+      if (!rooms.some(r => r.code === room.code && r.owner === room.owner && r.archived !== room.archived)) throw err;
+    }
+  });
+}
+
 export async function createRoom(mode: 'standard' | 'current', state?: GameState, fog = true): Promise<{
   seat: RoomSeat;
   snapshot: RoomSnapshot;
 }> {
-  const token = newToken();
-  const data = await request<{ seat: Seat; snapshot: RoomSnapshot }>('/api/rooms', { mode, state, token, fog });
-  return { seat: { code: data.snapshot.code, seat: data.seat, token }, snapshot: data.snapshot };
+  return withHostLock(async () => {
+    const { hostKey, known, pending } = hostProfile();
+    const token = pending ?? newToken();
+    try {
+      localStorage.setItem(pendingName(), token);
+      if (localStorage.getItem(pendingName()) !== token) throw new Error();
+    } catch {
+      throw new Error('无法保存房主凭证，请检查本地存储或关闭其他开房页面。');
+    }
+    const data = await request<{ seat: Seat; snapshot: RoomSnapshot }>('/api/rooms', { hostKey, known, mode, state, token, fog });
+    const seat = { code: data.snapshot.code, seat: data.seat, token };
+    saveHostSeat(seat);
+    return { seat, snapshot: data.snapshot };
+  });
 }
 
 export async function fetchRoom(code: string, seat?: RoomSeat): Promise<RoomSnapshot | null> {

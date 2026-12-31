@@ -174,6 +174,18 @@
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
+.archived-rooms {
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.archived-rooms summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+[data-room-host] .btn-block + .btn-block {
+  margin-top: 6px;
+}
 .online-notes {
   margin: 0;
   padding-left: 18px;

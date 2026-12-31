@@ -4512,9 +4512,10 @@ await checkAsync('自检结论要么"通"，要么说清楚断在哪（不能只
   );
 });
 
-check('面板写清了房间码就是钥匙', () => {
+check('联机面板区分邀请用的房间码和管理原房所需的凭证', () => {
   const text = doc.querySelector('.modal')?.textContent ?? '';
-  assert.ok(text.includes('房间码就是钥匙'), '应该有这句说明');
+  assert.ok(/房间[码号]|邀请码/.test(text) && /加入|进入/.test(text), '说明如何进入朋友的房间');
+  assert.ok(/凭证|原席/.test(text) && /房主/.test(text), '提醒房主保留管理房间所需的身份信息');
 });
 
 check('邀请链接：保留 sharecode、换成当前房间、去掉旧席位参数', () => {
