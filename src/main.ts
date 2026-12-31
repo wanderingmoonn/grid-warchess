@@ -35,6 +35,8 @@ import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
+import { ASCEND, SEND } from './core/gods/data.ts';
+import { owns as hasGateAbility } from './core/gods/faith.ts';
 import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
@@ -914,7 +916,7 @@ function syncTopbarBadges(): void {
   }
   for (const e of activeExpansions(state)) {
     if (!e.hooks.topbarBadges) continue;
-    badges.push(...e.hooks.topbarBadges({ state }));
+    badges.push(...e.hooks.topbarBadges({ state, viewer: me() ?? state.current }));
   }
   const sig = badges.map((b) => `${b.id}:${b.text}:${b.hint}`).join('|');
   if (box.dataset.sig === sig) return;
@@ -3785,8 +3787,13 @@ function activeBoardView(view: PlayerView): PlayerView {
  * 选中自己的产兵建筑（军营 / 宗门大殿……）：和普通选中一样，但默认页签落在「动作」页
  *（产兵列表、扩展包/时代筛选、搜索都在动作页）。
  */
+function opensActionTab(u: Unit): boolean {
+  return u.owner === me() && !godMode() && (isProducer(utype(state, u.type))
+    || hasGateAbility(state, u, ASCEND) || hasGateAbility(state, u, SEND));
+}
 function selectCampDefault(u: Unit): void {
   selectUnit(u);
+  recruitQuery = '';
   unitTab = 'action';
   unitTabFor = u.id;
   render();
@@ -5033,7 +5040,7 @@ function inspectAt(coords: BoardHit | null): void {
   if (u) {
     // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
     // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
-    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+    if (opensActionTab(u)) selectCampDefault(u);
     else selectUnit(u);
     return;
   }
@@ -5672,7 +5679,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+      if (opensActionTab(u)) selectCampDefault(u);
       else selectUnit(u);
       return;
     }

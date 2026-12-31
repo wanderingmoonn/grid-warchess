@@ -30,6 +30,8 @@ import { isProducer } from './produce.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from './types.ts';
 import type { ResourceCost } from './resources.ts';
+import { hasAbility } from './abilities.ts';
+import { OFFERING } from './gods/data.ts';
 import { seatsOf } from './types.ts';
 import { isBioUnit } from './resources.ts';
 
@@ -450,6 +452,7 @@ export const CITY_WORKS: Expansion = {
   hooks: {
     // ── 造价：金币三成、资源七成；经济建筑另有减免 ──
     modifyCost: ({ unitType, cost }) => {
+      if (hasAbility(unitType, OFFERING)) return cost;
       // 前期经济建筑只吃粮食，一分金币都不要——这是"起步靠粮"的那一段
       if (isEarlyEcoBuilding(unitType)) return 0;
       // 经济建筑：金币只占两成（普通单位是三成）。
@@ -459,6 +462,7 @@ export const CITY_WORKS: Expansion = {
       return Math.max(5, Math.round(cost * share));
     },
     modifyResourceCost: ({ unitType, baseCost }) => {
+      if (hasAbility(unitType, OFFERING)) return {};
       // 经济建筑：产什么就吃什么（粮仓吃粮、采石场吃材），建材线因此是自洽的。
       // 时代 1-2 只要六成，而且金币那一份在 modifyCost 里已经免了——
       // 第一座粮仓必须是"攒几回合粮就能盖"，不然没人会在开局押这笔钱。

@@ -3267,7 +3267,17 @@ function mergedTable(
     ? ['名称', '图标', '来源', '时代', '造价', '血', '甲', '魔攻', '魔抗', '攻', '射', '视', '移', '溅射', '属性', '特性']
     : ['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
   // 单册只有一个包时"来源"恒等于包名，多这一列只是把数值挤窄
-  const useCols = withSource ? cols : cols.filter((c) => c !== '来源');
+  const useCols = withSource ? [...cols] : cols.filter((c) => c !== '来源');
+  // 分册和合订表共用一套插列顺序。同名列只印一次，未声明该列的包留空。
+  const inserts: Array<{ at: number; label: string }> = [];
+  const tail = { atk: '攻', armor: '甲', hp: '血', move: '移', range: '射', vision: '视' };
+  for (const column of packs.flatMap(p => p.manualColumns ?? [])) {
+    if (useCols.includes(column.label)) continue;
+    const at = column.after ? useCols.indexOf(tail[column.after]) + 1 : useCols.length - 1;
+    useCols.splice(at, 0, column.label);
+    if (column.after) tail[column.after] = column.label;
+    inserts.push({ at, label: column.label });
+  }
 
   const rows: string[] = [];
   for (const p of packs) {
@@ -3306,6 +3316,10 @@ function mergedTable(
       raw.push(['num', u.splash ? String(u.splash) : '—']);
       if (magic) raw.push(['traits', elementCell(u)]);
       raw.push(['traits', magic ? fantasyTraits(u) : traitsOf(u)]);
+      for (const { at, label } of inserts) {
+        const column = p.manualColumns?.find(c => c.label === label);
+        raw.splice(at, 0, [column?.cls ?? 'num', esc(column?.cell(u) || '—')]);
+      }
       /* 列标题按 useCols 的顺序对：单元格数组和 useCols 一一对应（跳过「来源」时也成立） */
       const cells = raw.map(([cls, html], i) => {
         const col = useCols[i] ?? '';
@@ -3332,7 +3346,7 @@ function mergedTable(
   return `
     <div class="scroll-x${tall}">
       <table class="wide">
-        <thead><tr>${useCols.map((c) => `<th>${c}</th>`).join('')}</tr></thead>
+        <thead><tr>${useCols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
         <tbody>${rows.join('')}</tbody>
       </table>
     </div>`;

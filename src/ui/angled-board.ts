@@ -2,6 +2,7 @@ import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { paintActivity, unitActivity, type UnitActivity } from './tactical-marks.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
+import { ASCENDED } from '../core/gods/data.ts';
 import { terrainRecordOf } from '../core/terrain-defs.ts';
 import type { BoardGrid } from '../core/board.ts';
 import { mountainCrests, type MountainCrest, type MountainVertex as CrestVertex } from './mountain-crest.ts';
@@ -4505,6 +4506,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
         isMine,
         activity,
         airborne,
+        ascended: unit.extraAbilities?.includes(ASCENDED),
         scale: pScale * artScale,
         fitToCell: cam.topDown ? BASE_SCALE * artScale : undefined,
         x,

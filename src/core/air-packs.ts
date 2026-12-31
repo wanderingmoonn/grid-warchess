@@ -30,6 +30,7 @@ import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { boardIdOf } from './board.ts';
+import { ASCENDED } from './gods/data.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
 import {
   CARRIER_LAUNCH_ABILITY_ID,
@@ -619,7 +620,11 @@ const AIRWING_OPS: AirwingOps = {
       owner: carrier.owner,
       x: spot.x,
       y: spot.y,
-      hp: Math.min(def.maxHp, Math.max(1, plane.hp)),
+      hp: Math.min(def.maxHp + (plane.ascension?.maxHpBonus ?? 0), Math.max(1, plane.hp)),
+      ...(plane.ascension ? {
+        layer: 'air' as const, extraAbilities: [ASCENDED, 'fly-over'],
+        atkBonus: plane.ascension.atkBonus, maxHpBonus: plane.ascension.maxHpBonus,
+      } : {}),
       kills: plane.kills ?? 0,
       moved: true, // 起飞始终占用移动。回收再放飞不返还已用的攻击与反击。
       acted: plane.sortie?.acted ?? false,
@@ -689,7 +694,7 @@ const AIRWING_OPS: AirwingOps = {
     // 现在残血机进甲板两回合就能再战，甲板才真的能当机库用。
     for (const p of deckOf(carrier)) {
       delete p.sortie;
-      const max = state.unitTypes[p.type]?.maxHp ?? p.hp;
+      const max = (state.unitTypes[p.type]?.maxHp ?? p.hp) + (p.ascension?.maxHpBonus ?? 0);
       p.hp = Math.min(max, p.hp + Math.ceil(max / 2));
     }
   },

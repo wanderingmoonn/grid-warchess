@@ -22,6 +22,8 @@ import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
+import { GATE, GODS, SEND, SUMMON, TEMPLE } from '../src/core/gods/data.ts';
+import { faith, requiredFaith } from '../src/core/gods/faith.ts';
 import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
@@ -3241,6 +3243,45 @@ function stackOn(s: GameState, owner: 'A' | 'B', type: string, x: number, y: num
   s.units.push(u);
   return u;
 }
+
+test('诸神之门按信仰解锁、只付金币，送回己神要到下个己方回合才可换神', () => {
+  let s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.fog = false;
+  const [first, second] = GODS;
+  assert.ok(first && second);
+  const altar = place2(s, 'A', SUMMON, 6, 6);
+  const sender = place2(s, 'A', SEND, 6, 8);
+  const ask = (unitType: string) => applyAction(s, { type: 'RECRUIT', unitId: altar.id, unitType });
+  const budget = first.cost + first.maxHp + second.cost;
+  s.players.A.gold = budget;
+  assert.ok(!ask(first.id).ok);
+  const need = Math.max(requiredFaith(first), requiredFaith(second));
+  for (let x = 0; x < s.w && faith(s, 'A') < need; x++) place2(s, 'A', TEMPLE, x, 0);
+  const before = faith(s, 'A');
+  const arrival = ask(first.id);
+  assert.ok(arrival.ok);
+  s = arrival.state;
+  const deity = s.units.find(u => u.type === first.id);
+  assert.ok(deity);
+  assert.equal(faith(s, 'A'), before);
+  assert.equal(s.players.A.gold, budget - first.cost);
+  assert.ok(!ask(second.id).ok);
+  const left = applyAction(s, { type: 'UNIT_ACTION', unitId: sender.id, actionId: 'gate:send:' + deity.id });
+  assert.ok(left.ok);
+  assert.ok(left.state.players.A.gold < s.players.A.gold);
+  s = left.state;
+  assert.equal(faith(s, 'A'), before);
+  assert.ok(!s.units.some(u => u.id === deity.id));
+  assert.ok(!ask(second.id).ok);
+  do {
+    const end = applyAction(s, { type: 'END_TURN' });
+    assert.ok(end.ok);
+    s = end.state;
+  } while (s.current !== 'A');
+  assert.ok(ask(second.id).ok);
+});
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {
   // 2026-11-04 之前是「法则 + 骑士团/荒兽/秘法/英雄」五个包，后四个 requires 法则。

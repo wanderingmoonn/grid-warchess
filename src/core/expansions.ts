@@ -16,7 +16,7 @@
 
 import { earthW, earthH, earthTiles } from './query.ts';
 import { isNaval } from './naval.ts';
-import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, FallenRecord, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { isExpansionHidden } from './channel.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
@@ -68,6 +68,7 @@ import { ARMOR_ERA7, ARMOR_ERA8 } from './armor-expansion.ts';
 // 海军两包（海战 / 现代海军）。舰船数值与两条海权规则都在 naval-packs.ts，
 // 航母甲板那道"留给空军扩展"的接口在 naval-carrier.ts。这里只负责注册。
 import { NAVAL } from './naval-packs.ts';
+import { GATE_OF_THE_GODS } from './gods/index.ts';
 // 空军两包（空军 / 现代空军）。兵种与能力在 air-packs.ts，
 // 航母甲板的空军侧实现在同一个文件的 AIRWING_OPS 里（模块加载即注册）。
 import { AIR } from './air-packs.ts';
@@ -721,6 +722,15 @@ export interface ExpansionHooks {
     source: ProduceSource;
     target: UnitTypeDef;
   }) => string | null;
+  /** 只在正常落点已满或产线处于冷却时询问。价格和名单仍由 produceAt 决定。 */
+  extraProduction?: (c: { state: GameState; source: ProduceSource }) => boolean;
+  /** 实际扣费落子后才记账。预览、空格不足和支付失败都不触发。 */
+  onProduced?: (c: { state: GameState; source: ProduceSource; extra: boolean }) => void;
+  /** 对局动作全部结算完成后，统一维护进出光环的实例状态。 */
+  afterAction?: (c: { state: GameState; previous: GameState; action: Action; api: AbilityApi }) => void;
+  /** 只影响复活候选名单，不能抹掉本次战损。返回 false 表示不留下可供复生的遗体。 */
+  recordFallen?: (c: { state: GameState; unit: Unit; record: FallenRecord }) => boolean;
+  disbandProblem?: (c: { state: GameState; unit: Unit }) => string | null;
 
   /**
    * 护盾：在扣血之前先把伤害吃掉一部分。返回**吸收了多少点**。
@@ -962,7 +972,7 @@ export interface ExpansionHooks {
     killer?: Unit;
     /** 凶手那条能力的 id（信息深度裁决用；不传 = 深度 0） */
     killerAbility?: string;
-  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean };
+  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean; reviveFraction?: number };
   /**
    * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
    * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
@@ -1094,6 +1104,8 @@ export interface ExpansionHooks {
    * 的初始化，挂这里。现在没人用，先把口子留着。
    */
   onRuleEnabled?: (c: MatchStartCtx) => void;
+  /** 停用时只撤销持续效果，保留单位和已结算的数值。 */
+  onRuleDisabled?: (c: { state: GameState; api: AbilityApi }) => void;
   /**
    * 纯函数：后手开局额外金币的**比例**（0.05 = 多拿 5% 起始金）。
    *
@@ -1299,7 +1311,7 @@ export interface ExpansionHooks {
    *
    * 返回空数组 = 这局没有常驻徽章，顶栏那块整块不占位。
    */
-  topbarBadges?: (c: { state: GameState }) => Array<{
+  topbarBadges?: (c: { state: GameState; viewer?: PlayerId }) => Array<{
     /** 稳定 id：换局重建、diff 都用它 */
     id: string;
     /** 徽章上的字，短 */
@@ -1340,6 +1352,7 @@ export interface ExpansionHooks {
     state: GameState;
     unit: Unit;
     actionId: string;
+    api: AbilityApi;
   }) => string | null;
 
   /**
@@ -2587,6 +2600,7 @@ export const EXPANSIONS: Expansion[] = [
   // 「奇想」：法则 + 骑士团 + 荒兽 + 秘法 + 英雄，一个包（2026-11-04 合并）。
   // 兵种数据在 fantasy-packs.ts 里——七十多个单位摆在这里会把钩子表淹掉。
   FANTASY,
+  GATE_OF_THE_GODS,
   /*
    * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
    *

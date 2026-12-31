@@ -33,6 +33,7 @@ import { ERA6_MOD_UNIT_SPECS } from './angled-units-era6-mod.ts';
 import { ERA7_UNIT_SPECS } from './angled-units-era7.ts';
 import { SPACE_UNIT_SPECS } from './angled-units-space.ts';
 import { FANTASY_UNIT_SPECS } from './angled-units-fantasy.ts';
+import { GATE_UNIT_SPECS, paintAscension } from './angled-units-gods.ts';
 import { NAVAL_UNIT_SPECS } from './angled-units-naval.ts';
 import { AIR_UNIT_SPECS } from './angled-units-air.ts';
 import { CITY_WORKS_UNIT_SPECS } from './angled-units-city-works.ts';
@@ -54,6 +55,7 @@ export interface AngledUnitPaintOpts {
   /** 也参与静态轮廓缓存，攻击后仍可移动和完全待命的剪影不同。 */
   activity: UnitActivity;
   airborne: boolean;
+  ascended?: boolean;
   /** 透视缩放系数（近大远小） */
   scale: number;
   /**
@@ -207,6 +209,7 @@ const BUILTIN_UNIT_SPECS = {
   ...E8_MECHA_UNIT_SPECS,
   ...E8_SUPPORT_UNIT_SPECS,
   ...FANTASY_UNIT_SPECS,
+  ...GATE_UNIT_SPECS,
   ...NAVAL_UNIT_SPECS,
   ...AIR_UNIT_SPECS,
   ...CITY_WORKS_UNIT_SPECS,
@@ -823,6 +826,7 @@ export function paintAngledUnit(
   }
 
   // 3. 受击目标红色角标准星
+  if (opts.ascended) paintAscension(ctx, hitTop);
   const topEdge = -hitTop + 0.5;
   const bracketHalfW = Math.max(13.2, (spec?.ringRx ?? 13) + 0.5);
   if (target) {

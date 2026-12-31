@@ -222,6 +222,10 @@ export const PACK_PLANS: Record<string, PackPlan> = {
     kind: 'system',
     reason: '需要海图与临水城；三层地图是平原（无水）',
   },
+  'gate-of-the-gods': {
+    kind: 'system',
+    reason: '请神需要建造祭台并经营信仰，肉鸽前三层没有这条产线',
+  },
   'space-age': {
     kind: 'system',
     reason: '需要月球图与星图；肉鸽是地面战场',

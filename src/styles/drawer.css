@@ -1707,6 +1707,47 @@ html[data-motion='reduced'] .board-wrap::after {
   font-size: var(--fs-sm);
 }
 
+.gate-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.gate-ledger, .gate-label, .gate-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.gate-ledger { color: var(--ok-deep); font-size: var(--fs-sm); }
+.gate-ledger b { font-size: var(--fs-md, 14px); }
+.gate-choice { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.gate-invoke {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: start;
+  padding: 10px;
+  gap: 9px;
+  text-align: left;
+  border: none;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+}
+.gate-invoke:hover:enabled { cursor: pointer; background: var(--ok-bg); }
+.gate-invoke:focus-visible { outline-offset: -3px; }
+.gate-invoke:disabled { opacity: 1; color: var(--text-2); background: var(--panel); }
+.gate-invoke:disabled .gate-art { opacity: .65; }
+.gate-art { display: grid; place-items: center; height: 44px; }
+.gate-art img { width: 40px; height: 40px; }
+.gate-copy { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.gate-label { font-size: var(--fs-md, 14px); }
+.gate-label strong { font-size: var(--fs-sm); color: var(--ok-deep); }
+.gate-meta, .gate-power { font-size: var(--fs-sm); color: var(--text-2); }
+.gate-meta { font-weight: 600; }
+.gate-why { color: var(--danger-strong); font-size: var(--fs-sm); }
+.gate-choice > .gate-stats { padding: 0 11px; margin: 0; border-top: 1px solid var(--line); }
+.gate-choice .gate-stats > .fold-head { padding: 4px 0; margin: 0; font-size: var(--fs-xs); }
+.gate-choice .gate-stats[open] { padding-bottom: 8px; }
+
 .recruit-wrap .meta {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1792,6 +1833,11 @@ html[data-motion='reduced'] .board-wrap::after {
  */
 .action-btn {
   align-items: flex-start;
+}
+.action-btn[data-action^="gate:"] .price {
+  max-width: 9em;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /*

@@ -287,6 +287,8 @@ export interface StatusDef {
 
   /** 修正攻击力（可以留给未来的面板和使用，目前先挂着） */
   modifyAtk?: (s: GameState, u: Unit, val: number, atk: number) => number;
+  /** 临时改变上限，与永久成长和装备分开。进出状态的当前生命由状态来源维护。 */
+  modifyMaxHp?: (s: GameState, u: Unit, val: number, hp: number) => number;
 
   /**
    * 修正射程。
