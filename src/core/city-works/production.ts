@@ -351,8 +351,12 @@ export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly Cruc
 /** 坩埚炉 / 土高炉 / 化铁炉 当前选的配方 id（存在 unit.custom 里；没选就是默认的第一条） */
 export function crucibleRecipeOf(u: Unit, def?: UnitTypeDef): CrucibleRecipe {
   const eras = smeltRecipesForUnit(def);
-  const chosen = (u.custom?.['cw:recipe'] as string | undefined) ?? eras[0]!.id;
-  return eras.find((r) => r.id === chosen) ?? eras[0]!;
+  // 默认配方 = **停止生产**（用户 2026-12-31 22:32 定）：刚造出来 / 没选过配方时停产，
+  // 免得一放下去就莫名其妙把玩家的矿木头吞掉。
+  const stop = eras.find((r) => r.id === RECIPE_STOP.id);
+  const fallback = stop ?? eras[0]!;
+  const chosen = (u.custom?.['cw:recipe'] as string | undefined) ?? RECIPE_STOP.id;
+  return eras.find((r) => r.id === chosen) ?? fallback;
 }
 
 /** 给坩埚炉 / 土高炉选配方 */

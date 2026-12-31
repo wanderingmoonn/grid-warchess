@@ -14058,7 +14058,9 @@ test('青铜时代生产线：坩埚炉按原始配方×速度投料，缺料就
   assert.ok(speed > 0, '坩埚炉要有冶炼速度');
 
   p.res = { ...(p.res ?? {}), 'cw-metal-ore': 30, 'cw-wood': 30, 'cw-copper': 0 };
-  place2(s, 'A', 'crucible', 5, 5);
+  const f0 = place2(s, 'A', 'crucible', 5, 5);
+  // 默认配方 = 停止生产（2026-12-31 22:32 用户定）→ 先选「冶炼铜」再结算
+  f0.custom = { ...(f0.custom ?? {}), 'cw:recipe': 'copper' };
 
   // 一次结算：5 次投料 → 扣 10 矿 + 5 木，产 10 铜
   settleCrucibles(s, 'A');
