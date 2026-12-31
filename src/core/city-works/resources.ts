@@ -35,8 +35,8 @@ export const WOOD = def('cw-wood', '木头', '木', '#8b6f47', '青铜时代的�
 export const IRON = def('cw-iron', '铁', '铁', '#6b7280', '铁器时代的主要资源：铁矿石炼出的铁。');
 export const COAL = def('cw-coal', '煤', '煤', '#3f3f46', '铁器时代的次要资源：炼铁烧的煤。');
 
-export const COAL_3 = def('cw-coal3', '煤', '煤', '#3f3f46', '火器时代的主要资源：火药与火器的燃料。');
-export const LEAD = def('cw-lead', '铅', '铅', '#8a8f98', '火器时代的次要资源：弹丸与枪管的料。');
+export const LEAD = def('cw-lead', '铅', '铅', '#8a8f98', '火器时代的主要资源：弹丸与枪管的料。');
+export const CARBON = def('cw-carbon', '碳', '炭', '#2c2c30', '火器时代的次要资源：把煤或木头烧成的碳。');
 
 export const STEEL = def('cw-steel', '钢', '钢', '#9aa4b0', '蒸汽时代的主要资源：铁进一步炼成的钢。');
 export const RUBBER = def('cw-rubber', '橡胶', '胶', '#3b4a3a', '蒸汽时代的次要资源：密封与轮胎用的橡胶。');
@@ -57,7 +57,7 @@ export const LITHIUM = def('cw-lithium', '锂', '锂', '#9fd7e8', '聚变时代�
 export const ERA_RESOURCES: readonly EraResources[] = [
   { primary: COPPER, secondary: WOOD },
   { primary: IRON, secondary: COAL },
-  { primary: COAL_3, secondary: LEAD },
+  { primary: LEAD, secondary: CARBON },
   { primary: STEEL, secondary: RUBBER },
   { primary: ALUMINUM_ALLOY, secondary: PLASTIC },
   { primary: SILICON, secondary: RARE_EARTH },

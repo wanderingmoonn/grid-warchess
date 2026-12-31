@@ -20,12 +20,14 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { COAL, COPPER, IRON, METAL_ORE, WOOD } from './resources.ts';
+import { CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
 /** 土高炉（时代 2 的冶炼设施，借用砖窑的美术） */
 export const BLAST_FURNACE_ID = 'blast-furnace';
+/** 化铁炉（时代 3 的冶炼设施，下放一个时代：era=2 就能造） */
+export const CUPOLA_ID = 'cupola';
 /** 煤矿场（时代 2：专职产煤，借旧砖窑/煤矿一类的建筑底子） */
 export const COAL_MINE_ID = 'coal-mine';
 /** 采矿场（旧采石场改） */
@@ -142,6 +144,36 @@ export const BLAST_FURNACE_DEF: UnitTypeDef = {
   },
 };
 
+/** 化铁炉（时代 3 冶炼设施）：速度 11、产能 35%（比土高炉更快更会产）。 */
+export const CUPOLA_SPEED = 11;
+export const CUPOLA_BONUS = 35;
+
+/**
+ * 化铁炉：时代 3 冶炼设施。
+ *
+ * 用户 2026-12-31 21:55 定：**从时代 3 的冶炼设施开始，下放一个时代**（era 写 2，时代 2 就能造），
+ * 且**造价走默认配比**（不写 `costRes`，由配方算法按时代折）——不再专门给配方防死锁。
+ */
+export const CUPOLA_DEF: UnitTypeDef = {
+  id: CUPOLA_ID,
+  name: '化铁炉',
+  short: '炉',
+  era: 2,
+  category: 'building',
+  cost: 60,
+  move: 0,
+  atk: 0,
+  armor: 6,
+  maxHp: 56,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(CUPOLA_SPEED), smeltBonusAbilityId(CUPOLA_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: CUPOLA_SPEED,
+    [SMELT_BONUS_TRAIT]: CUPOLA_BONUS,
+  },
+};
+
 /** 煤矿场：时代 2 的专职产煤建筑（不产金，每回合固定出煤）。 */
 export const COAL_MINE_DEF: UnitTypeDef = {
   id: COAL_MINE_ID,
@@ -160,12 +192,14 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
-/** 本包注册的能力清单：青铜（速度 5 / 产能 0）+ 铁器（速度 8 / 产能 20） */
+/** 本包注册的能力清单：青铜（速度 5 / 产能 0）+ 铁器（速度 8 / 产能 20）+ 火器（速度 11 / 产能 35） */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
   smeltSpeedAbility(BLAST_FURNACE_SPEED),
   smeltBonusAbility(BLAST_FURNACE_BONUS),
+  smeltSpeedAbility(CUPOLA_SPEED),
+  smeltBonusAbility(CUPOLA_BONUS),
 ];
 
 /** 这个单位是不是坩埚炉 */
@@ -241,13 +275,59 @@ export const RECIPE_STOP: CrucibleRecipe = {
   make: [],
 };
 
+/** 冶炼铅（时代 3 新配方，用户 21:51 定）：3 金属矿石 + 2 煤 → 3 铅。 */
+export const RECIPE_LEAD: CrucibleRecipe = {
+  id: 'lead',
+  name: '冶炼铅',
+  eat: [
+    { resource: METAL_ORE.id, n: 3 },
+    { resource: COAL.id, n: 2 },
+  ],
+  make: [{ resource: LEAD.id, n: 3 }],
+};
+
+/** 烧炭（时代 3 新配方）：3 煤 → 2 碳。 */
+export const RECIPE_CHARCOAL: CrucibleRecipe = {
+  id: 'carbon-coal',
+  name: '烧炭',
+  eat: [{ resource: COAL.id, n: 3 }],
+  make: [{ resource: CARBON.id, n: 2 }],
+};
+
+/** 烧木炭（时代 3 新配方）：5 木头 → 2 碳。 */
+export const RECIPE_WOOD_CHARCOAL: CrucibleRecipe = {
+  id: 'carbon-wood',
+  name: '烧木炭',
+  eat: [{ resource: WOOD.id, n: 5 }],
+  make: [{ resource: CARBON.id, n: 2 }],
+};
+
 /** 青铜时代坩埚炉能选的配方：冶炼铜 + 停止生产 */
 export const BRONZE_RECIPES: readonly CrucibleRecipe[] = [RECIPE_COPPER, RECIPE_STOP];
 
 /** 铁器时代土高炉能选的配方：4 条冶炼 + 停止生产（多配方，换配方无代价） */
+export const IRON_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_COPPER,
+  RECIPE_COPPER_COAL,
+  RECIPE_IRON_WOOD,
+  RECIPE_IRON,
+  RECIPE_STOP,
+];
+
+/** 火器时代化铁炉能选的配方：铁器那 4 条 + 冶炼铅 / 烧炭 / 烧木炭 + 停止生产 */
+export const GUNPOWDER_RECIPES: readonly CrucibleRecipe[] = [
+  ...IRON_RECIPES.slice(0, -1),
+  RECIPE_LEAD,
+  RECIPE_CHARCOAL,
+  RECIPE_WOOD_CHARCOAL,
+  RECIPE_STOP,
+];
+
+/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 …） */
 export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
   1: BRONZE_RECIPES,
-  2: [RECIPE_COPPER, RECIPE_COPPER_COAL, RECIPE_IRON_WOOD, RECIPE_IRON, RECIPE_STOP],
+  2: IRON_RECIPES,
+  3: GUNPOWDER_RECIPES,
 };
 
 /** 按时代取这座炉能选的配方 */
@@ -255,9 +335,22 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
   return SUITABLE_RECIPES_BY_ERA[era] ?? BRONZE_RECIPES;
 }
 
-/** 坩埚炉 / 土高炉当前选的配方 id（存在 unit.custom 里；没选就是默认的第一条） */
+/**
+ * 按**炉子类型**取能选的配方。
+ *
+ * 化铁炉是「时代 3 的炉子下放一个时代造」（era=2）——所以不能按 `def.era` 找配方表
+ * （era=2 会拿到铁器那档）。这里按 id 认：坩埚炉=青铜、土高炉=铁器、化铁炉=火器。
+ */
+export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
+  if (!def) return BRONZE_RECIPES;
+  if (def.id === CUPOLA_ID) return GUNPOWDER_RECIPES;
+  if (def.id === BLAST_FURNACE_ID) return IRON_RECIPES;
+  return BRONZE_RECIPES;
+}
+
+/** 坩埚炉 / 土高炉 / 化铁炉 当前选的配方 id（存在 unit.custom 里；没选就是默认的第一条） */
 export function crucibleRecipeOf(u: Unit, def?: UnitTypeDef): CrucibleRecipe {
-  const eras = def ? smeltRecipesForEra(def.era) : BRONZE_RECIPES;
+  const eras = smeltRecipesForUnit(def);
   const chosen = (u.custom?.['cw:recipe'] as string | undefined) ?? eras[0]!.id;
   return eras.find((r) => r.id === chosen) ?? eras[0]!;
 }

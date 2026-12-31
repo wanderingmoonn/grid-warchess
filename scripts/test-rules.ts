@@ -14139,6 +14139,47 @@ test('铁器时代生产线：土高炉多配方（含煤铜/木铁/煤铁），
   assert.ok((coalMine.yield?.['cw-coal'] ?? 0) > 0, '煤矿场应产煤');
 });
 
+test('火器时代生产线：化铁炉下放一个时代可造，新增冶炼铅/烧炭/烧木炭配方', () => {
+  /*
+   * 2026-12-31 21:57 时代 3 先行版：
+   *   · 从时代 3 的冶炼设施开始**下放一个时代**（era 2 就能造）+ 造价走默认配比；
+   *   · 资源对调：时代 3 主=铅、次=碳（煤只有一种，不再有煤3）；
+   *   · 新配方：冶炼铅 3矿+2煤→3铅；烧炭 3煤→2碳；烧木炭 5木→2碳。
+   * 断言规则：化铁炉时代 < 3（下放）；有这几条配方且能产出；缺料不产。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const cupola = s.unitTypes.cupola!;
+  assert.ok(cupola, '应该带来化铁炉');
+  assert.ok(cupola.era < 3, `化铁炉下放一个时代（实际 era=${cupola.era}）`);
+  // 时代3 的兵吃的是铅 + 碳（不是煤）
+  const musk = recruitResCost(s, 'A', s.unitTypes.musketeer!);
+  assert.ok((musk['cw-lead'] ?? 0) > 0, '时代3 兵要吃铅');
+  assert.ok((musk['cw-carbon'] ?? 0) > 0, '时代3 兵要吃碳');
+  assert.ok(!('cw-coal3' in musk), '时代3 不再用单独的煤3');
+
+  // 能选这些配方（动作可读）
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'ct', type: 'cupola', owner: 'A', x: 5, y: 5, hp: 56, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('铅')), '化铁炉能冶炼铅');
+  assert.ok(acts.some((a) => a.label.includes('烧炭')), '化铁炉能烧炭');
+  assert.ok(acts.some((a) => a.label.includes('烧木炭')), '化铁炉能烧木炭');
+
+  // 冶炼铅能产出（缺料就不产）
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 200, 'cw-coal': 200, 'cw-wood': 200, 'cw-lead': 0, 'cw-carbon': 0 };
+  place2(s, 'A', 'cupola', 5, 5);
+  const cu = s.units.find((u) => u.type === 'cupola')!;
+  cu.custom = { ...(cu.custom ?? {}), 'cw:recipe': 'lead' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-lead'] ?? 0) > 0, '矿和煤都够时应该出铅');
+
+  cu.custom = { ...(cu.custom ?? {}), 'cw:recipe': 'carbon-coal' };
+  p.res['cw-coal'] = 0; // 煤不够
+  const before = p.res['cw-carbon'] ?? 0;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-carbon'] ?? 0, before, '煤不够时不该产碳');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 

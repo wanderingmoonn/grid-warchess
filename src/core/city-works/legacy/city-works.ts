@@ -40,12 +40,13 @@ import {
   CRUCIBLE_ID,
   BLAST_FURNACE_DEF,
   BLAST_FURNACE_ID,
+  CUPOLA_DEF,
   COAL_MINE_DEF,
   COAL_MINE_ID,
   settleCrucibles,
   setCrucibleRecipe,
   type CrucibleRecipe,
-  smeltRecipesForEra,
+  smeltRecipesForUnit,
   crucibleRecipeOf,
   isSmelter,
   CITY_WORKS_ABILITIES,
@@ -444,7 +445,7 @@ export const CITY_WORKS: Expansion = {
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
   // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
   abilities: CITY_WORKS_ABILITIES,
-  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF],
+  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF, CUPOLA_DEF],
   hooks: {
     /*
      * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
@@ -706,7 +707,7 @@ export const CITY_WORKS: Expansion = {
       // 先算当前配方的实际产出（放分组标题那一行，换行显示）
       const curNow = smeltNowText(cur, n, m);
       // 按这座炉的时代取能选的配方（青铜只有铜；铁器有铜/煤铜/木铁/煤铁 4 条）
-      return smeltRecipesForEra(def!.era).map((r) => {
+      return smeltRecipesForUnit(def).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
         // detail = 原始配方（不乘速度）：`每回合扣 2 金属矿石 + 1 木头 → 产 2 铜`
         // （它其实是一次投料；写「每回合」会和上面的速度口径打架，改成「每次」）
@@ -730,7 +731,7 @@ export const CITY_WORKS: Expansion = {
       if (!actionId.startsWith('cw-recipe:')) return null;
       const rid = actionId.slice('cw-recipe:'.length);
       const def = state.unitTypes[unit.type];
-      const found = smeltRecipesForEra(def?.era ?? 1).find((r) => r.id === rid);
+      const found = smeltRecipesForUnit(def).find((r) => r.id === rid);
       if (!found) return `没有这条配方：${rid}`;
       setCrucibleRecipe(unit, rid);
       return null;
