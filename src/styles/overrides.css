@@ -1979,7 +1979,8 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
     max-width: calc(100% - 28px);
   }
 
-  #replay:not([hidden]) + .main:not(.board-docked) > .side-drawer {
+  /* 复盘条会换行。停靠侧栏也从棋盘区顶部起算，避免结算面板挡住播放和退出。 */
+  #replay:not([hidden]) + .main > .side-drawer {
     position: absolute;
     top: 12px;
   }
