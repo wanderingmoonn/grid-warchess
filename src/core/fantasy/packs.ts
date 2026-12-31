@@ -50,7 +50,7 @@ import { numUnitStat, rawUnitStat } from '../unit-stats.ts';
 import { amplifyMagic, fantasyExtraTrueDamage, magicAtkOfUnitNow, magicResOfUnitNow } from './magic.ts';
 import type { AbilityDef } from '../abilities.ts';
 import type { Expansion } from '../expansions.ts';
-import { addMark, markCountOf, marksAt } from '../marks.ts';
+import { addMark, marksAt } from '../marks.ts';
 import type { MarkKindDef } from '../marks.ts';
 import { registerStatus, claimStatuses, purgeDebuffs } from '../statuses.ts';
 import { addSkillPart } from '../skill-decl.ts';
@@ -1003,9 +1003,9 @@ const FANTASY_ABILITIES: AbilityDef[] = [
     id: 'curse-aura',
     aiValue: { bonus: 0.08 },
     name: '咒域',
-    summary: '相邻敌军护甲 −2。',
+    summary: '相邻敌军护甲 −2（可无限叠加）。',
     group: 'support',
-    hooks: { aura: { foeArmor: -2, maxLayers: 2 } },
+    hooks: { aura: { foeArmor: -2 } },
   },
   {
     id: 'heal-aura',
@@ -1148,15 +1148,13 @@ const FANTASY_ABILITIES: AbilityDef[] = [
      */
     id: 'trap',
     name: '布雷',
-    summary: '自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱（全场最多 6 枚，只炸敌人）。',
+    summary: '自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱（不限总量，只炸敌人）。',
     group: 'support',
     hooks: {
       onTurnStart: [
         {
           stage: TURN_START.support,
           apply: (c) => {
-            const CAP = 6;
-            if (markCountOf(c.state, 'gb-mine', c.owner) >= CAP) return;
             const s = c.state;
             const spots: Array<{ x: number; y: number }> = [];
             for (let dy = -1; dy <= 1; dy += 1) {

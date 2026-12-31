@@ -120,7 +120,7 @@ const STEALTH: AbilityDef = {
 };
 
 /**
- * 空中指挥：半径 3 格内友军攻击 +15%。
+ * 空中指挥：半径 3 格内友军攻击 +25%。
  *
  * 预警机自己一发子弹都没有，价值全在"看得远 + 空中火控数据链让整支编队打得更准"。
  * 这条也解释了为什么它该被护航——打掉一架预警机，整支编队的输出都掉一档。
@@ -128,13 +128,13 @@ const STEALTH: AbilityDef = {
 const AIR_COMMAND: AbilityDef = {
   id: 'af-command',
   name: '空中指挥',
-  summary: '3 格内的友军攻击 +15%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。',
+  summary: '3 格内的友军攻击 +25%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。',
   group: 'support',
-  hooks: { aura: { label: '空中指挥', allyAtkPct: 0.15, radius: 3 } },
+  hooks: { aura: { label: '空中指挥', allyAtkPct: 0.25, radius: 3 } },
 };
 
 /**
- * 电子压制：半径 3 格内敌军攻击 −18%、护甲 −3（最多叠 2 层）。
+ * 电子压制：半径 3 格内敌军攻击 −18%（取最强）、护甲 −3（可无限叠加）。
  *
  * 和「空中指挥」正好相反的一侧：一个加自己人，一个压制整片敌军火控与防线。
  * 摆在一起就是"要不要为了两支部队都带一架支援机"这个取舍。
@@ -142,9 +142,9 @@ const AIR_COMMAND: AbilityDef = {
 const JAMMING: AbilityDef = {
   id: 'af-jam',
   name: '电子压制',
-  summary: '3 格内的敌军攻击 −18%（取最强）、护甲 −3（最多叠 2 层）。',
+  summary: '3 格内的敌军攻击 −18%（取最强）、护甲 −3（可无限叠加）。',
   group: 'support',
-  hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, maxLayers: 2, radius: 3 } },
+  hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, radius: 3 } },
 };
 
 /**

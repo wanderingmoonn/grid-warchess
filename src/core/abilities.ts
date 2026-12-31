@@ -206,7 +206,7 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'shield-wall',
     name: '盾墙',
-    summary: '本回合没有移动过时，受到的伤害 −2。',
+    summary: '本回合没有移动过时，受到的伤害降低 20%（至少 −3）。',
     group: 'defense',
     hooks: {
       damage: [
@@ -214,7 +214,9 @@ export const CORE_ABILITIES: AbilityDef[] = [
           stage: DAMAGE_STAGE.defenderFlat,
           apply: (c) => {
             if (c.side !== 'defender') return;
-            if (!c.self.moved) c.damage -= 2;
+            if (!c.self.moved && c.damage > 0) {
+              c.damage -= Math.max(3, Math.round(c.damage * 0.2));
+            }
           },
         },
       ],
@@ -271,11 +273,9 @@ export const CORE_ABILITIES: AbilityDef[] = [
   {
     id: 'aura-command',
     name: '指挥光环',
-    summary: '2 格内的友军攻击 +4。',
+    summary: '2 格内的友军攻击 +6，且额外 +15%（多道攻击百分比光环取最强）。',
     group: 'support',
-    // 2026-11-03：相邻 +2 → 2 格 +4。原来必须贴着才吃得到，等于逼着"光环兵"
-    // 站到最前面去送；而 +2 在 3 代之后连"隔一层护甲的差别"都补不回来。
-    hooks: { aura: { allyAtk: 4, radius: 2 } },
+    hooks: { aura: { allyAtk: 6, allyAtkPct: 0.15, radius: 2 } },
   },
   /*
    * 两条"会飞"的能力，2026-11-08 对调了**名字**（id 没动）。
