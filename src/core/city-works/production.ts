@@ -20,7 +20,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, WOOD } from './resources.ts';
+import { CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, RUBBER, STEEL, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -174,6 +174,64 @@ export const CUPOLA_DEF: UnitTypeDef = {
   },
 };
 
+/** 高炉（时代 4 冶炼设施，用户 22:46 定名「高炉」）：速度 14、产能 45%。 */
+export const HIGH_FURNACE_ID = 'high-furnace';
+export const HIGH_FURNACE_SPEED = 14;
+export const HIGH_FURNACE_BONUS = 45;
+
+/**
+ * 高炉：时代 4（蒸汽时代）冶炼设施。
+ * 按 21:55 定的规矩：从时代 3 起**下放一个时代**（era 写 3，火器就能造）；造价走默认配比。
+ */
+export const HIGH_FURNACE_DEF: UnitTypeDef = {
+  id: HIGH_FURNACE_ID,
+  name: '高炉',
+  short: '炉',
+  era: 3,
+  category: 'building',
+  cost: 80,
+  move: 0,
+  atk: 0,
+  armor: 7,
+  maxHp: 64,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(HIGH_FURNACE_SPEED), smeltBonusAbilityId(HIGH_FURNACE_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: HIGH_FURNACE_SPEED,
+    [SMELT_BONUS_TRAIT]: HIGH_FURNACE_BONUS,
+  },
+};
+
+/**
+ * 化工作坊（用户 22:46 定）：**不是冶炼配方，而是化工配方**，机制和冶炼设施一样
+ * （速度 n / 产能 m% 两个能力 + 每回合扣料结算）。处理「橡胶制造」这类化工配方。
+ * 时代 4 的设施 → 同样下放一个时代（era 3）。
+ */
+export const CHEMISTRY_WORKSHOP_ID = 'chemistry-workshop';
+export const CHEMISTRY_SPEED = 10;
+export const CHEMISTRY_BONUS = 30;
+
+export const CHEMISTRY_WORKSHOP_DEF: UnitTypeDef = {
+  id: CHEMISTRY_WORKSHOP_ID,
+  name: '化工作坊',
+  short: '工',
+  era: 3,
+  category: 'building',
+  cost: 70,
+  move: 0,
+  atk: 0,
+  armor: 6,
+  maxHp: 52,
+  range: 0,
+  vision: 3,
+  abilities: [smeltSpeedAbilityId(CHEMISTRY_SPEED), smeltBonusAbilityId(CHEMISTRY_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: CHEMISTRY_SPEED,
+    [SMELT_BONUS_TRAIT]: CHEMISTRY_BONUS,
+  },
+};
+
 /** 煤矿场：时代 2 的专职产煤建筑（不产金，每回合固定出煤）。 */
 export const COAL_MINE_DEF: UnitTypeDef = {
   id: COAL_MINE_ID,
@@ -192,7 +250,7 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
-/** 本包注册的能力清单：青铜（速度 5 / 产能 0）+ 铁器（速度 8 / 产能 20）+ 火器（速度 11 / 产能 35） */
+/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
@@ -200,6 +258,10 @@ export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltBonusAbility(BLAST_FURNACE_BONUS),
   smeltSpeedAbility(CUPOLA_SPEED),
   smeltBonusAbility(CUPOLA_BONUS),
+  smeltSpeedAbility(HIGH_FURNACE_SPEED),
+  smeltBonusAbility(HIGH_FURNACE_BONUS),
+  smeltSpeedAbility(CHEMISTRY_SPEED),
+  smeltBonusAbility(CHEMISTRY_BONUS),
 ];
 
 /** 这个单位是不是坩埚炉 */
@@ -217,7 +279,13 @@ export interface CrucibleRecipe {
   make: { resource: string; n: number }[];
 }
 
-/** 冶炼铜（原始配方，不乘速度）：2 金属矿石 + 1 木头 → 2 铜 */
+/**
+ * 冶炼铜（原始配方，不乘速度）：2 金属矿石 + 1 木头 → 2 铜。
+ *
+ * 2026-12-31 22:45 用户：**用木头当燃料的配方全部去掉，只能用煤或碳**。
+ * 但「冶炼铜」是青铜时代（1 代）**唯一**的产铜配方（煤是 2 代的），删了青铜就断粮——
+ * 先保留它（青铜专用），其它用木头的配方（木冶炼铁）去掉。
+ */
 export const RECIPE_COPPER: CrucibleRecipe = {
   id: 'copper',
   name: '冶炼铜',
@@ -240,20 +308,6 @@ export const RECIPE_COPPER_COAL: CrucibleRecipe = {
     { resource: COAL.id, n: 1 },
   ],
   make: [{ resource: COPPER.id, n: 4 }],
-};
-
-/**
- * 木冶炼铁（时代 2 新配方）：3 金属矿石 + 2 木头 → 2 铁。
- * 铁器时代早期烧木炭炼铁——比烧煤费料。
- */
-export const RECIPE_IRON_WOOD: CrucibleRecipe = {
-  id: 'iron-wood',
-  name: '木冶炼铁',
-  eat: [
-    { resource: METAL_ORE.id, n: 3 },
-    { resource: WOOD.id, n: 2 },
-  ],
-  make: [{ resource: IRON.id, n: 2 }],
 };
 
 /** 冶炼铁（时代 2 新配方）：2 金属矿石 + 1 煤 → 2 铁。 */
@@ -305,16 +359,37 @@ export const RECIPE_WOOD_CHARCOAL: CrucibleRecipe = {
 /** 青铜时代坩埚炉能选的配方：冶炼铜 + 停止生产 */
 export const BRONZE_RECIPES: readonly CrucibleRecipe[] = [RECIPE_COPPER, RECIPE_STOP];
 
-/** 铁器时代土高炉能选的配方：4 条冶炼 + 停止生产（多配方，换配方无代价） */
+/** 冶炼钢（时代 4 新配方，用户 22:45 定）：10 铁 + 1 碳 → 8 钢。 */
+export const RECIPE_STEEL: CrucibleRecipe = {
+  id: 'steel',
+  name: '冶炼钢',
+  eat: [
+    { resource: IRON.id, n: 10 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: STEEL.id, n: 8 }],
+};
+
+/** 煤冶炼钢（时代 4 新配方）：10 铁 + 1 煤 → 6 钢。 */
+export const RECIPE_STEEL_COAL: CrucibleRecipe = {
+  id: 'steel-coal',
+  name: '煤冶炼钢',
+  eat: [
+    { resource: IRON.id, n: 10 },
+    { resource: COAL.id, n: 1 },
+  ],
+  make: [{ resource: STEEL.id, n: 6 }],
+};
+
+/** 铁器时代土高炉能选的配方：冶炼铜（青铜留下的）/ 煤冶炼铜 / 冶炼铁 + 停止生产 */
 export const IRON_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_COPPER,
   RECIPE_COPPER_COAL,
-  RECIPE_IRON_WOOD,
   RECIPE_IRON,
   RECIPE_STOP,
 ];
 
-/** 火器时代化铁炉能选的配方：铁器那 4 条 + 冶炼铅 / 烧炭 / 烧木炭 + 停止生产 */
+/** 火器时代化铁炉能选的配方：铁器那 3 条 + 冶炼铅 / 烧炭 / 烧木炭 + 停止生产 */
 export const GUNPOWDER_RECIPES: readonly CrucibleRecipe[] = [
   ...IRON_RECIPES.slice(0, -1),
   RECIPE_LEAD,
@@ -323,11 +398,36 @@ export const GUNPOWDER_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_STOP,
 ];
 
-/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 …） */
+/**
+ * 蒸汽时代高炉能选的配方：火器配方里**去掉用木头当燃料的** + 冶炼钢 / 煤冶炼钢 + 停止生产。
+ *
+ * 用户 2026-12-31 22:45 定：**高炉以及以上时代的冶炼炉，把用木头作燃料的配方全部去掉，
+ * 只能用煤或者碳**。所以这里滤掉「冶炼铜」（2 矿 + 1 木头）和「烧木炭」（5 木头）。
+ */
+export const STEAM_RECIPES: readonly CrucibleRecipe[] = [
+  ...GUNPOWDER_RECIPES.filter((r) => r.id !== RECIPE_STOP.id && !r.eat.some((e) => e.resource === WOOD.id)),
+  RECIPE_STEEL,
+  RECIPE_STEEL_COAL,
+  RECIPE_STOP,
+];
+
+/** 橡胶制造（时代 4 化工作坊配方）：10 木头 → 3 橡胶 */
+export const RECIPE_RUBBER: CrucibleRecipe = {
+  id: 'rubber',
+  name: '橡胶制造',
+  eat: [{ resource: WOOD.id, n: 10 }],
+  make: [{ resource: RUBBER.id, n: 3 }],
+};
+
+/** 化工作坊能选的配方：橡胶制造 + 停止生产 */
+export const CHEMISTRY_RECIPES: readonly CrucibleRecipe[] = [RECIPE_RUBBER, RECIPE_STOP];
+
+/** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 …） */
 export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
   1: BRONZE_RECIPES,
   2: IRON_RECIPES,
   3: GUNPOWDER_RECIPES,
+  4: STEAM_RECIPES,
 };
 
 /** 按时代取这座炉能选的配方 */
@@ -343,6 +443,8 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
  */
 export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
   if (!def) return BRONZE_RECIPES;
+  if (def.id === HIGH_FURNACE_ID) return STEAM_RECIPES;
+  if (def.id === CHEMISTRY_WORKSHOP_ID) return CHEMISTRY_RECIPES;
   if (def.id === CUPOLA_ID) return GUNPOWDER_RECIPES;
   if (def.id === BLAST_FURNACE_ID) return IRON_RECIPES;
   return BRONZE_RECIPES;

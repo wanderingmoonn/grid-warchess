@@ -14089,12 +14089,11 @@ test('青铜时代生产线：坩埚炉按原始配方×速度投料，缺料就
   assert.equal(cost['cw-wood'], 10, '坩埚炉 10 木头');
 });
 
-test('铁器时代生产线：土高炉多配方（含煤铜/木铁/煤铁），比坩埚炉更快还有产能', () => {
+test('铁器时代生产线：土高炉多配方（含煤铜/煤铁），比坩埚炉更快还有产能', () => {
   /*
-   * 2026-12-31 21:19 时代 2 先行版：
-   *   · 土高炉（时代 2，速度 8、产能 20%）能选的配方比坩埚炉多（4 条冶炼 + 停止生产），换配方无代价；
-   *   · 配方是「原始配方」：煤冶炼铜 = 3 矿 + 1 煤 → 4 铜；木冶炼铁 = 3 矿 + 2 木 → 2 铁；
-   *     冶炼铁 = 2 矿 + 1 煤 → 2 铁；
+   * 2026-12-31 21:19 时代 2 先行版（22:45 改：用木头当燃料的配方去掉，只剩煤/碳）：
+   *   · 土高炉（时代 2，速度 8、产能 20%）能选的配方比坩埚炉多（铜/煤铜/铁 + 停止生产），换配方无代价；
+   *   · 配方是「原始配方」：煤冶炼铜 = 3 矿 + 1 煤 → 4 铜；冶炼铁 = 2 矿 + 1 煤 → 2 铁；
    *   · 煤矿场专职产煤。
    * 断言趋势/关系：土高炉的速度与产能都高于坩埚炉；多配方可选、换配方生效；缺料不产不扣。
    */
@@ -14180,6 +14179,47 @@ test('火器时代生产线：化铁炉下放一个时代可造，新增冶炼�
   const before = p.res['cw-carbon'] ?? 0;
   settleCrucibles(s, 'A');
   assert.equal(p.res['cw-carbon'] ?? 0, before, '煤不够时不该产碳');
+});
+
+test('蒸汽时代生产线：高炉能炼钢、化工作坊能出橡胶，高炉不再有木头燃料配方', () => {
+  /*
+   * 2026-12-31 22:45 时代 4 先行版：
+   *   · 高炉（时代 4 冶炼设施，**下放一个时代** era 3、默认配比、速度 14 / 产能 45%）；
+   *   · 冶炼钢 10 铁 + 1 碳 → 8 钢；煤冶炼钢 10 铁 + 1 煤 → 6 钢；
+   *   · 化工作坊（化工配方，机制和冶炼一样）：橡胶制造 10 木头 → 3 橡胶；默认停止生产；
+   *   · **高炉及以上**的冶炼炉：用木头作燃料的配方全去掉（只能用煤或碳）。
+   * 断言规则：高炉 era<4（下放）、能炼钢出钢、化工作坊能出橡胶、高炉配方里没有木头燃料。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const hf = s.unitTypes['high-furnace']!;
+  assert.ok(hf, '应该带来高炉');
+  assert.ok(hf.era < 4, `高炉下放一个时代（实际 era=${hf.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const hfActs = cw!.hooks.unitActions({ state: s, unit: { id: 'hf', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 64, custom: {} } as never, viewer: 'A' }) ?? [];
+  // 高炉能不选木头燃料的配方（冶炼铜/烧木炭 已去掉）
+  assert.ok(!hfActs.some((a) => a.label.includes('烧木炭')), '高炉不该再有烧木炭（木头燃料）');
+  assert.ok(hfActs.some((a) => a.label.includes('钢')), '高炉能炼钢');
+
+  // 炼钢能出钢
+  p.res = { ...(p.res ?? {}), 'cw-iron': 500, 'cw-carbon': 500, 'cw-coal': 500, 'cw-steel': 0 };
+  place2(s, 'A', 'high-furnace', 5, 5);
+  const hfu = s.units.find((u) => u.type === 'high-furnace')!;
+  hfu.custom = { ...(hfu.custom ?? {}), 'cw:recipe': 'steel' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-steel'] ?? 0) > 0, '铁和碳都够时应该出钢');
+
+  // 化工作坊：默认停止生产 → 先选橡胶制造才出橡胶
+  const ws = s.unitTypes['chemistry-workshop']!;
+  assert.ok(ws, '应该带来化工作坊');
+  p.res = { ...(p.res ?? {}), 'cw-wood': 500, 'cw-rubber': 0 };
+  const wu = place2(s, 'A', 'chemistry-workshop', 6, 5);
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-rubber'] ?? 0, 0, '化工作坊默认停止生产：不该出橡胶');
+  wu.custom = { ...(wu.custom ?? {}), 'cw:recipe': 'rubber' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-rubber'] ?? 0) > 0, '选了橡胶制造后应该出橡胶');
 });
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
