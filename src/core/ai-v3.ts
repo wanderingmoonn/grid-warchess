@@ -10319,6 +10319,18 @@ export function aiNextAction(
   primeUnitClaims(s);
 
   const me = s.current;
+  // 无城且本方所有存活单位都已由单兵接管层处理完毕时，全局 AI 无可决策动作，直接收手避免白跑一次全图视野与三套距离场。
+  if (
+    !s.pendingEgg &&
+    !s.config.commanderMode &&
+    citiesOf(s, me).length === 0
+  ) {
+    const idle = claimedIdleIds(s);
+    const mine = unitsOf(s, me);
+    if (mine.length === 0 || mine.every((u) => idle.has(u.id) || (u.moved && u.acted))) {
+      return null;
+    }
+  }
   if (orderDirectiveOf(s, me).strategy !== 'hold') {
     const a = aiNextActionCore(s, budget, rejected, depth, strategist);
     if (a) return a;

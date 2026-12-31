@@ -23,7 +23,7 @@
     "probe:save": "node --experimental-strip-types scripts/probe-save.ts",
     "probe:level": "node --experimental-strip-types scripts/probe-level.ts",
     "probe:level-editor": "node --experimental-strip-types scripts/probe-level-editor.ts",
-    "test:rules": "node --experimental-strip-types scripts/test-rules.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts && node --experimental-strip-types scripts/tests/stowed-units.test.ts",
+    "test:rules": "node --experimental-strip-types scripts/test-rules.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts && node --experimental-strip-types scripts/tests/stowed-units.test.ts && node --experimental-strip-types scripts/tests/musou-perf-and-stonefall.test.ts",
     "test:css": "node --experimental-strip-types scripts/check-css.ts",
     "lint:boards": "node --experimental-strip-types scripts/lint-boards.ts",
     "test:boot": "node --experimental-strip-types scripts/smoke-boot.ts",

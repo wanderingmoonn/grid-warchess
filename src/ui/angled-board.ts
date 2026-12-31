@@ -1,4 +1,4 @@
-import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type UnitStamp } from './idle.ts';
+import { createIdleBudget, idleCycle, idlePainter, stampPadding, touchesViewport, unitStamp, type IdleFrames, type IdlePose, type IdleReuse, type UnitStamp } from './idle.ts';
 import { reactionAt, type Reaction } from './combat-reaction.ts';
 import { paintActivity, unitActivity, type UnitActivity } from './tactical-marks.ts';
 import { boardIdOf, boardOf } from '../core/board.ts';
@@ -4719,7 +4719,8 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   const idleBudget = createIdleBudget();
   const idleBounds: FaceBounds[] = [];
   let idleTime: number | undefined;
-  let unitSymbols = new Map<string, { dynamic?: boolean; idle?: ReturnType<typeof idlePainter>; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
+  let lastIdleEnvKey = '';
+  let unitSymbols = new Map<string, { dynamic?: boolean; idle?: ReturnType<typeof idlePainter>; idleKey?: string; at: OverlaySite; paint: (ctx: CanvasRenderingContext2D, selected: boolean, target: boolean) => void }>();
   let orbitSymbols: {
     poses: Map<string, UnitStamp>;
     still: Map<AngledUnitOutline, UnitStamp>;
@@ -5753,6 +5754,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       return;
     }
     frameRequested = false;
+    const prevUnitSymbols = unitSymbols;
     sceneCache = orbitSymbols ? undefined : { idle, pixels, art: unitArtRevision, view, camera: { ...cam }, ui };
     stillWater = false;
     cellSurfaces = new Map();
@@ -5773,6 +5775,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     const step = orbitSymbols && grid.w * grid.h > 1024 ? 32 : 1;
     const width = Math.ceil(scene.w * resolution / step) * step;
     const height = Math.ceil(scene.h * resolution / step) * step;
+    const idleEnvKey = `${width}x${height}|${cam.yaw}|${cam.tilt}|${cam.topDown}|${unitArtRevision}|${ui?.me ?? ''}|${terrainRelief ?? ''}`;
+    // 换局面（如 AI 逐个移动或刷出新波次）时复用未变化单位的离屏待机画布与贴图，避免每步重建全军几十张 <canvas>。
+    const prevIdlePool = new Map<string, { key: string; reuse: IdleReuse }>();
+    if (!orbitSymbols && idle && idleEnvKey === lastIdleEnvKey) {
+      for (const [id, sym] of prevUnitSymbols) {
+        const reused = sym.idle?.reuse;
+        if (reused && sym.idleKey) prevIdlePool.set(id, { key: sym.idleKey, reuse: reused });
+      }
+    }
+    lastIdleEnvKey = !orbitSymbols && idle ? idleEnvKey : '';
     /*
      * 画布尺寸一变，**所有位图缓存必须立刻作废**（2026-12-12 用户第二次报
      * 「依旧有缩放后所有单位贴图全部消失的情况」）。
@@ -5992,6 +6004,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     orderedCells.sort((a, b) => b.distSq - a.distSq);
 
     const idleFrames = new Map<AngledUnitOutline, IdleFrames>();
+    const unitIdleKeyOf = (unit: Unit, art: string): string => {
+      const isMine = ui?.me !== undefined && unit.owner === ui.me;
+      const act = isMine ? activityFor(terrain, unit) : 'r';
+      const mods = modulesOf(unit);
+      const off = mods.length ? [...offlineModules(terrain, unit)].sort().join(',') : '';
+      const layer = unitLayer(terrain, unit);
+      const h = heightAt(terrain, unit.x, unit.y);
+      const extra = unitArtUsesInstance(art) ? JSON.stringify([unit.status, unit.hatchLeft, unit.custom]) : '';
+      return `${unit.type}|${art}|${unit.owner}|${unit.x},${unit.y},${h}|${unit.hp}/${maxHpOf(terrain, unit)}/${extraHpOf(unit)}|${act}|${layer}|${mods.join(',')}|${off}|${extra}`;
+    };
     const drawUnit = (unit: Unit): void => {
       // 血核的轮廓会随时间缩放。静态层只能登记命中面，首次合成和后续帧均在前景画一次，避免残影。
       const art = unitArtIdOf(unit.type, state.unitTypes[unit.type]?.artId, unit.custom);
@@ -6015,10 +6037,16 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           const outline = grouped && !clip ? faces[at.order]!.sprite?.outline : undefined;
           const frames: IdleFrames | undefined = outline && (idleFrames.get(outline) ?? new Map());
           if (outline && frames) idleFrames.set(outline, frames);
+          const idleKey = !frames ? unitIdleKeyOf(unit, art) : undefined;
+          const prev = idleKey ? prevIdlePool.get(unit.id) : undefined;
+          const spawning = !frames && !!heroFx.unitSpawnPose(unit.id, performance.now());
+          const reuse: IdleReuse | undefined = prev && !spawning
+            ? (prev.key === idleKey ? prev.reuse : (prev.reuse.layer ? { layer: prev.reuse.layer } : undefined))
+            : undefined;
           const brush = idlePainter(cycle, (c, selected, target, pose) =>
             paintUnit(c, unit, terrain, selected, target, ui?.me, false, undefined, undefined, undefined, pose),
-            bounds(at.points), at.order, resume?.get(unit.id), frames, idleBudget);
-          unitSymbols.set(unit.id, { dynamic: true, idle: brush, at, paint: (c, selected, target) =>
+            bounds(at.points), at.order, resume?.get(unit.id), frames, idleBudget, reuse);
+          unitSymbols.set(unit.id, { dynamic: true, idle: brush, idleKey, at, paint: (c, selected, target) =>
             brush.draw(c, selected, target, idleTime, heroFx.isUnitHighFps(unit.id, performance.now()) ? 1 : idleBounds.length) });
         }
         return;
@@ -6646,6 +6674,7 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       cellSurfaces.clear();
       cityWalkSurfaces.clear();
       unitSymbols.clear();
+      lastIdleEnvKey = '';
       idleBounds.length = 0;
       idleBudget.start();
       citySymbols.clear();

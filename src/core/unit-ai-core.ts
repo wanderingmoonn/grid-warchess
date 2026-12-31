@@ -39,11 +39,23 @@
  *    一回合被拒几次就等于"站着不动"——这正是这一层要避免的。
  */
 
-import { EARTH } from './board.ts';
+import { boardOf, EARTH } from './board.ts';
 import { earthH, earthW, tileAtOn } from './query.ts';
 import type { UnitAiCtx, UnitAiResult } from './expansions.ts';
 import type { Action, GameState, Unit } from './types.ts';
 import { attackableTargets, canMove, canSeeTile, canSiegeAt, effectiveRange, footprintOf, isArmed, reachableTiles, terrainWalkableOn, underConstruction } from './rules.ts';
+
+/** 同一步内共享「到敌城步数场」，避免 30~50 名同兵种敌军各自重跑全图 BFS。每次 applyAction 会克隆 tiles，零跨步污染。 */
+const CITY_FIELD_CACHE = new WeakMap<object, Map<string, Map<number, number>>>();
+function cityFieldCacheOf(s: GameState): Map<string, Map<number, number>> {
+  const tiles = boardOf(s, EARTH).tiles;
+  let map = CITY_FIELD_CACHE.get(tiles);
+  if (!map) {
+    map = new Map();
+    CITY_FIELD_CACHE.set(tiles, map);
+  }
+  return map;
+}
 
 /** 一个能走到的落点，以及走过去的步数 */
 interface Spot {
@@ -251,32 +263,45 @@ function visibleAt(c: UnitAiCtx, x: number, y: number): boolean {
  * 搜索前进（无城市的时候只能这样了）」。
  *
  * 这里做的是后者：挑一个"附近没探开的格子最多"的落点走过去。
- * 判据用 `canSeeTile` 数一圈——**不用 `view.visible`**，因为 handler
- * 只拿到 `state`（投影），拿不到 `PlayerView` 外层。
+ * 直接读取调用方已算好的 `c.visible`（O(1)），不再对每个候选格 × 25 邻格重扫全军视野。
  *
  * 走不动就原地等（被围住时这是对的）。
  */
 function unexploredStep(c: UnitAiCtx, reason: string): UnitAiResult {
+  if (c.unit.moved) {
+    return { claim: { actions: [], reason: `${reason}：本回合已移动，原地等` } };
+  }
   const target = c.unit.custom?.raidTarget as { x: number; y: number } | undefined;
   if (target && c.state.config.extractZoneId) {
     return approach(c, (_, x, y) => Math.abs(x - target.x) + Math.abs(y - target.y), '向撤离点推进');
   }
   const s = c.state;
+  const w = earthW(s);
+  const h = earthH(s);
+  // 全图已可见时，所有格子 darkness 都为 0，直接原地等，不必算可达格
+  if (c.visible && c.visible.size >= w * h) {
+    return { claim: { actions: [], reason: `${reason}：视野内无暗区，原地等` } };
+  }
+  const moves = spotsOf(c);
+  if (moves.length === 0) {
+    return { claim: { actions: [], reason: `${reason}：无路可走，原地等` } };
+  }
   /** 这一格附近有几格是黑的（越多越值得去）——半径 2 的一圈 */
   const darkness = (x: number, y: number): number => {
     let dark = 0;
     for (let dy = -2; dy <= 2; dy += 1) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= h) continue;
       for (let dx = -2; dx <= 2; dx += 1) {
         const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= earthW(s) || ny >= earthH(s)) continue;
-        if (!canSeeTile(s, c.unit.owner, nx, ny)) dark += 1;
+        if (nx < 0 || nx >= w) continue;
+        const seen = c.visible ? c.visible.has(ny * w + nx) : canSeeTile(s, c.unit.owner, nx, ny);
+        if (!seen) dark += 1;
       }
     }
     return dark;
   };
   const here = darkness(c.unit.x, c.unit.y);
-  const moves = spotsOf(c);
   /* 只有"走过去能多看到东西"才值得走；否则会在两个同分格之间来回横跳 */
   const best = moves
     .map((sp) => ({ sp, dark: darkness(sp.x, sp.y) }))
@@ -423,10 +448,11 @@ function nearestFoeDist(c: UnitAiCtx, x: number, y: number): number {
 function stepsToCityField(
   c: UnitAiCtx,
   city: { id: string; x: number; y: number; size?: number },
-  cache?: Map<string, Map<number, number>>,
+  cache: Map<string, Map<number, number>> = cityFieldCacheOf(c.state),
 ): Map<number, number> {
-  const key = `${city.id}:${c.unit.type}`;
-  const hit = cache?.get(key);
+  const fp = footprintOf(c.state, c.unit);
+  const key = `${city.id}:${city.x},${city.y},${city.size ?? 2}:${c.unit.type}:${fp}`;
+  const hit = cache.get(key);
   if (hit) return hit;
   const s = c.state;
   const width = earthW(s);
@@ -589,28 +615,33 @@ export function marcher(c: UnitAiCtx): UnitAiResult {
       },
     };
   }
+  if (c.unit.moved) {
+    return { claim: { actions: [], reason: '本回合已移动且打不到目标，原地等' } };
+  }
+  const moves = spotsOf(c);
+  if (moves.length === 0) {
+    return { claim: { actions: [], reason: '没有可打的，也走不动' } };
+  }
   /* ② 走得过去就能打 → 走过去打 */
-  if (!c.unit.moved) {
-    for (const sp of spotsOf(c)) {
-      const probe: Unit = { ...c.unit, x: sp.x, y: sp.y };
-      const ts = attackableTargets(c.state, probe);
-      if (ts.length > 0) {
-        return {
-          claim: {
-            actions: [
-              { type: 'MOVE', unitId: c.unit.id, x: sp.x, y: sp.y } as Action,
-              { type: 'ATTACK', unitId: c.unit.id, targetId: ts[0]!.id } as Action,
-            ],
-            reason: '走过去打',
-          },
-        };
-      }
+  for (const sp of moves) {
+    const probe: Unit = { ...c.unit, x: sp.x, y: sp.y };
+    const ts = attackableTargets(c.state, probe);
+    if (ts.length > 0) {
+      return {
+        claim: {
+          actions: [
+            { type: 'MOVE', unitId: c.unit.id, x: sp.x, y: sp.y } as Action,
+            { type: 'ATTACK', unitId: c.unit.id, targetId: ts[0]!.id } as Action,
+          ],
+          reason: '走过去打',
+        },
+      };
     }
   }
   /* ③ 没得打 → 朝敌方最近的城走（寻路，会绕渡口）*/
   const cities = enemyCitiesByDistance(c);
-  if (cities.length > 0 && !c.unit.moved) {
-    const cache = new Map<string, Map<number, number>>();
+  if (cities.length > 0) {
+    const cache = cityFieldCacheOf(c.state);
     const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
     const bestSteps = (x: number, y: number): number => {
       let best = Infinity;
@@ -618,7 +649,7 @@ export function marcher(c: UnitAiCtx): UnitAiResult {
       return best;
     };
     const here = bestSteps(c.unit.x, c.unit.y);
-    const forward = spotsOf(c)
+    const forward = moves
       .map((sp) => ({ sp, score: bestSteps(sp.x, sp.y) }))
       .filter((v) => Number.isFinite(v.score))
       .sort((a, b) => a.score - b.score || a.sp.cost - b.sp.cost || a.sp.y - b.sp.y || a.sp.x - b.sp.x)[0];
@@ -788,23 +819,10 @@ export function siegeRunner(c: UnitAiCtx): UnitAiResult {
    * 提了也必被拒）。这时只剩"原地等"——它是来拆城的，拆不着就没别的事可做。
    */
   const moves = c.unit.moved ? [] : spotsOf(c);
-  /*
-   * ── 用**寻路步数**推进，不用直线距离（2026-12-08 改）──────────────
-   *
-   * 用户报：「`core:siege-runner` 不会绕渡口的问题是这个单兵 ai 行为的问题，
-   * 应该改成寻路而不是直线。」
-   *
-   * 原来是 `nearestCityDist`（曼哈顿直线）——兵站在河对岸时，
-   * 直线距离在缩短，但它**一步也走不了**（前面全是水），实测 50 手不动。
-   *
-   * 现在对每座敌城建一张"走几步能到"的步数场（从城往外 BFS，
-   * 只走这个兵种站得住的格子），推进时挑步数最小的落点——
-   * **它会自己绕到渡口去**。
-   *
-   * 走不到（步数是 Infinity）的落点直接排除：那是被水/山隔死的区域，
-   * 走过去只会更远。
-   */
-  const cache = new Map<string, Map<number, number>>();
+  if (moves.length === 0) {
+    return { claim: { actions: [], reason: '城就在脸上却走不动，原地等' } };
+  }
+  const cache = cityFieldCacheOf(c.state);
   const fields = enemyCitiesByDistance(c).map(({ city }) => ({
     city,
     field: stepsToCityField(c, city, cache),
@@ -892,7 +910,7 @@ export function siegeChaser(c: UnitAiCtx): UnitAiResult {
       }
     }
     if (!moveTo) {
-      const cache = new Map<string, Map<number, number>>();
+      const cache = cityFieldCacheOf(c.state);
       const fields = cities.map(({ city }) => ({ city, field: stepsToCityField(c, city, cache) }));
       const bestSteps = (x: number, y: number): number => {
         let best = Infinity;

@@ -1,5 +1,5 @@
 import type { LevelEvent } from '../core/level.ts';
-import { besieger, marcher, musouDefense, recruitWave } from './musou-defense.ts';
+import { marcher, musouDefense, recruitWave, siegeChaser } from './musou-defense.ts';
 
 const RAID = 'stone-rear';
 const DEADLINE = 'stone-missed';
@@ -43,8 +43,8 @@ export const musouStonefall = musouDefense({
   deploy: {
     A: [{ type: 'anc_chariot', x: 5, y: 5 }, { type: 'anc_slinger', x: 4, y: 10 }, { type: 'anc_ballista', x: 3, y: 7 }],
     B: [
-      besieger('militia', 10, 4), marcher('spearman', 11, 5), besieger('militia', 13, 4),
-      besieger('militia', 10, 11), marcher('archer', 12, 10), besieger('militia', 13, 11),
+      siegeChaser('militia', 10, 4), marcher('spearman', 11, 5), siegeChaser('militia', 13, 4),
+      siegeChaser('militia', 10, 11), marcher('archer', 12, 10), siegeChaser('militia', 13, 11),
     ],
   },
   challenges: [
@@ -77,36 +77,36 @@ export const musouStonefall = musouDefense({
     {
       at: 4, text: '第二波。盾兵护着弓手穿峡。',
       units: [
-        besieger('spearman', 14, 4), marcher('archer', 15, 5), besieger('militia', 16, 4),
-        besieger('spearman', 14, 11), marcher('archer', 15, 10), besieger('militia', 16, 11),
+        siegeChaser('spearman', 14, 4), marcher('archer', 15, 5), siegeChaser('militia', 16, 4),
+        siegeChaser('spearman', 14, 11), marcher('archer', 15, 10), siegeChaser('militia', 16, 11),
       ],
     },
     {
       at: 7, text: '第三波。骑兵冲在前面，弩手跟上。',
       units: [
-        besieger('knight', 16, 5), marcher('crossbow', 17, 4), besieger('spearman', 18, 5),
-        besieger('scout', 15, 10), besieger('knight', 17, 11), marcher('crossbow', 18, 10),
+        siegeChaser('knight', 16, 5), marcher('crossbow', 17, 4), siegeChaser('spearman', 18, 5),
+        siegeChaser('scout', 15, 10), siegeChaser('knight', 17, 11), marcher('crossbow', 18, 10),
       ],
       effects: [{
         kind: 'branch', when: { kind: 'challenge', id: RAID },
         then: [
-          { kind: 'spawn', owner: 'B', units: [besieger('knight', 1, 2), besieger('knight', 1, 13)] },
-          { kind: 'card', title: '绕山小径', text: '两骑已绕到城后。' },
+          { kind: 'spawn', owner: 'B', units: [siegeChaser('knight', 1, 2), siegeChaser('knight', 1, 13)] },
+          { kind: 'card', title: '绕山小径', text: '两骑已绕到城后。', highlight: { kind: 'unitType', owner: 'B', type: 'knight' } },
         ],
       }],
     },
     {
       at: 10, text: '第四波。南道是火枪，北道是重骑。',
       units: [
-        besieger('gp_cuirassier', 16, 4), besieger('knight', 17, 5), marcher('longbow', 18, 4),
-        marcher('musketeer', 15, 10), marcher('musketeer', 16, 11), besieger('halberdier', 17, 10), besieger('scout', 18, 11),
+        siegeChaser('gp_cuirassier', 16, 4), siegeChaser('knight', 17, 5), marcher('longbow', 18, 4),
+        marcher('musketeer', 15, 10), marcher('musketeer', 16, 11), siegeChaser('halberdier', 17, 10), siegeChaser('scout', 18, 11),
       ],
     },
     {
       at: 14, text: '第五波。装甲车从南北两道同时突进。',
       units: [
-        besieger('armoredcar', 16, 5), marcher('rifleman', 17, 4), marcher('musketeer', 18, 5), besieger('knight', 19, 4),
-        besieger('armoredcar', 16, 10), marcher('rifleman', 17, 11), marcher('musketeer', 18, 10), besieger('knight', 19, 11),
+        siegeChaser('armoredcar', 16, 5), marcher('rifleman', 17, 4), marcher('musketeer', 18, 5), siegeChaser('knight', 19, 4),
+        siegeChaser('armoredcar', 16, 10), marcher('rifleman', 17, 11), marcher('musketeer', 18, 10), siegeChaser('knight', 19, 11),
       ],
     },
     recruitWave(17, '第六波。两道新兵挤进峡口，清掉余敌。', [

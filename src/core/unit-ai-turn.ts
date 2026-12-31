@@ -53,6 +53,12 @@ import type { Action, GameState, PlayerId, Unit } from './types.ts';
 export interface UnitClaim {
   actions: Action[];
   reason?: string;
+  /** 产出这条接管结果时的单位快照（坐标/移动/攻击状态），未变前不重复重算 */
+  stamp?: string;
+}
+
+function claimStamp(u: Unit): string {
+  return `${u.x},${u.y},${u.moved ? 1 : 0},${u.acted ? 1 : 0},${u.attacksLeft ?? ''}`;
 }
 
 /**
@@ -173,13 +179,13 @@ function liveView(s: GameState, view: GameState, u: Unit): GameState {
  */
 function claimOf(s: GameState, view: GameState, u: Unit, sides: { foes: Unit[]; allies: Unit[]; visible: ReadonlySet<number> }): UnitClaim | null {
   const t = tableOf(s);
-  // 动过的兵要按剩余行动和当前位置重算。未动的先沿用本轮决定，
+  // 动过的兵在位置或剩余行动变化时按新状态重算一次；状态未变（含已移动待命）沿用本轮决定，
   // 缓存的通用待命指令由 nextClaimedAction 在交回指挥权前统一复查。
   // 只记问过谁，绝不能把同一个 ID 按行动次数反复写进每次试走和联机存档。
   if (!t.asked.includes(u.id)) t.asked.push(u.id);
   const known = t.claims[u.id];
-  const untouched = !u.moved && !u.acted;
-  if (known && untouched) return known;
+  const stamp = claimStamp(u);
+  if (known && (known.stamp === stamp || (!known.stamp && !u.moved && !u.acted))) return known;
   return reask(s, view, u, sides, t);
 }
 
@@ -212,7 +218,7 @@ function reask(
     visible: sides.visible,
   });
   if (claim === null) return null;
-  const rec: UnitClaim = { actions: claim.actions, reason: claim.reason };
+  const rec: UnitClaim = { actions: claim.actions, reason: claim.reason, stamp: claimStamp(u) };
   t.claims[u.id] = rec;
   return rec;
 }
@@ -259,14 +265,21 @@ function hasClaimCandidates(s: GameState): boolean {
  */
 export function primeUnitClaims(s: GameState): void {
   if (!hasClaimCandidates(s)) return;
+  const t = tableOf(s);
   const me = s.current;
+  const asked = new Set(t.asked);
+  const unasked: Unit[] = [];
+  for (const u of s.units) {
+    if (u.owner !== me || u.hp <= 0) continue;
+    if (asked.has(u.id) || doneForTurn(u)) continue;
+    if (!unitAiOf(s, u)) continue;
+    unasked.push(u);
+  }
+  if (unasked.length === 0) return;
   const pv = playerView(s, me, false, true);
   const view = pv.state;
   const sides = sidesOf(view, me, new Set(pv.visible));
-  const byId = new Map(s.units.map(unit => [unit.id, unit]));
-  for (const u of view.units) {
-    if (u.owner !== me || u.hp <= 0) continue;
-    const real = byId.get(u.id) ?? u;
+  for (const real of unasked) {
     claimOf(s, view, real, sides);
   }
 }

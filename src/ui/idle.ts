@@ -122,6 +122,7 @@ export function unitStamp(
 
 type StampFrame = { stamp?: UnitStamp; layer?: CanvasRenderingContext2D; tick?: number; flags?: number };
 export type IdleFrames = Map<number, StampFrame>;
+export type IdleReuse = StampFrame;
 
 export function touchesViewport(box: Box, area: Box): boolean {
   return box.r >= area.l && box.l <= area.r && box.b >= area.t && box.t <= area.b;
@@ -184,10 +185,13 @@ export function idlePainter(
   initial?: UnitStamp,
   frames?: IdleFrames,
   budget?: ReturnType<typeof createIdleBudget>,
+  reuse?: IdleReuse,
 ) {
   // 同一批普通兵只在造型、朝向、血条、行动标记和待机相位都相同时共用位图。
   // 选中、被瞄准和技能特效始终独立绘制，不能改写别的兵还在用的画布。
-  const own: StampFrame = { stamp: initial };
+  const own: StampFrame = reuse
+    ? { stamp: initial ?? reuse.stamp, layer: reuse.layer, tick: initial ? undefined : reuse.tick, flags: initial ? undefined : reuse.flags }
+    : { stamp: initial };
   let plain = own;
   if (frames) {
     plain = frames.get(cycle.phaseId) ?? { stamp: initial };
@@ -219,5 +223,12 @@ export function idlePainter(
     if (frame.stamp) frame.stamp(c, box);
     else paint(c, selected, target, cycle(time));
   };
-  return { draw, get stamp() { return plain.flags ? undefined : plain.stamp; } };
+  return {
+    draw,
+    get stamp() { return plain.flags ? undefined : plain.stamp; },
+    get reuse(): IdleReuse | undefined {
+      if (frames) return undefined;
+      return plain.flags ? (plain.layer ? { layer: plain.layer } : undefined) : plain;
+    },
+  };
 }
