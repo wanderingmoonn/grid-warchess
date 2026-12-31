@@ -739,6 +739,20 @@ export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
 }
 
 /**
+ * 把「城郭与物料」的新资源给 A 席塞满（测试用）。
+ *
+ * 2026-12-31 A 步起，兵种造价按「时代 → 资源」表折算成新资源（`cw-*`）——
+ * 只塞旧粮/材不够了。这个 helper 把本局所有新资源都填成 `n`。
+ */
+function fillCityWorksRes(s: GameState, n: number, seat: 'A' | 'B' = 'A'): void {
+  const p = s.players[seat];
+  const roster = p.res ?? (p.res = {});
+  for (const r of RESOURCES) {
+    if (r.id.startsWith('cw-')) roster[r.id] = n;
+  }
+}
+
+/**
  * 三/四人局的开局：只清装饰地形，**不钉城市**。
  *
  * 钉城市那一步是给两人局里那些写死坐标的用例（奴隶站 (5,5)、河在 x=8）准备的，
@@ -6267,36 +6281,19 @@ test('多个扩展可以同时生效', () => {
   assert.equal(computeDamage(s, cav, b), UNIT_TYPES.scout.atk - UNIT_TYPES.militia.armor);
 });
 
-test('扩展冲突：互斥的两包不能同时生效，先勾的赢', () => {
+test('扩展关系：没有声明冲突的两包可以同时生效', () => {
   /*
-   * 城郭把造价换成粮/材、修真整套经济长在金币与灵石上——两套规则互相拆台，
-   * 一起开会在"造兵几乎不花钱"和"修士靠金币堆"之间得到一个解释不通的中间态。
-   *
-   * 冲突只在城郭那一侧写一次（`conflicts`），所以这条同时验"双向判"。
+   * 2026-12-31 重置（A 步）：城郭不再覆盖配方表（改成只把金币折算成资源），
+   * 所以它和修真**不再互斥**——两包一起开都进场，配方互不覆盖。
    */
-  assert.equal(expansionsClash('city-works', 'cultivation'), true, '写在一侧也要认');
-  assert.equal(expansionsClash('cultivation', 'city-works'), true, '反方向同样成立');
-  assert.equal(expansionsClash('city-works', 'seasons'), false, '无关的包不算冲突');
+  assert.equal(expansionsClash('city-works', 'cultivation'), false, '改完配方后不再互斥');
+  assert.equal(expansionsClash('cultivation', 'city-works'), false, '反方向也一样');
 
-  const a = enabledExpansionIds(['city-works', 'cultivation']);
-  assert.equal(a.has('city-works'), true, '配置里排前面的留下');
-  assert.equal(a.has('cultivation'), false, '排后面的被剔掉');
-
-  const b = enabledExpansionIds(['cultivation', 'city-works']);
-  assert.equal(b.has('cultivation'), true, '换个顺序，赢的也换人');
-  assert.equal(b.has('city-works'), false);
-
-  // 面板要在**两个包**的卡片上都写出这层关系（只写一侧的话另一张卡是空的）
-  assert.deepEqual(conflictIdsOf('cultivation'), ['city-works']);
-  assert.deepEqual(conflictIdsOf('city-works'), ['cultivation']);
-  // 勾选时用来"指名道姓"的那个查询
-  assert.deepEqual(conflictsWith(['city-works', 'seasons'], 'cultivation'), ['city-works']);
-
-  // 真开一局：只有先勾的那包进场
+  // 真开一局：两包都进场
   const s = fresh({ expansionIds: ['city-works', 'cultivation'] });
   const live = activeExpansions(s).map((e) => e.id);
   assert.ok(live.includes('city-works'), '城郭生效');
-  assert.ok(!live.includes('cultivation'), '修真整包不进场');
+  assert.ok(live.includes('cultivation'), '修真也进场');
 });
 
 test('扩展联动：只是提示，不参与门控', () => {
@@ -11680,9 +11677,9 @@ test('编队模板：一屋子近战之后，AI 会去补远程和支援', () =>
   }
   assert.equal(placed, 5, `城边应该摆得下五个民兵，只摆下 ${placed} 个`);
 
-  // 城郭与物料下粮/材才是主成本，只给金币等于没给钱
+  // 城郭与物料这一局也开了：造价已折算成新资源（`cw-*`），只塞金币等于没给钱
   s.players.A.gold = 3000;
-  s.players.A.res = { food: 3000, material: 3000 };
+  fillCityWorksRes(s, 3000);
   s.current = 'A';
   refreshMemory(s);
 
@@ -13905,36 +13902,41 @@ test('空中层的推进图不把深水当墙：AI 的飞机会飞过海', () =>
   );
 });
 
-test('多资源：活人吃粮、建筑耗材，缺粮就造不出来', () => {
+test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
+  /*
+   * 2026-12-31 A 步：造价 = 金币 2 成 + 当代次要 2 成 + 主资源（往代累加、2/3 递减、<10 截断）。
+   * 不再按「活人吃粮 / 建筑吃材」分——而是每个兵种按它的**时代**拿那一代的资源。
+   */
   const s = fresh({ expansionIds: ['city-works'] });
   const militia = s.unitTypes.militia!;
   const cost = recruitResCost(s, 'A', militia);
   assert.ok((cost.gold ?? 0) > 0, '金币还是要的');
   assert.ok((cost.gold ?? 0) < militia.cost, `金币只占一部分：${JSON.stringify(cost)}`);
-  assert.ok((cost.food ?? 0) > 0, '活人要吃粮');
+  // 1 代兵吃 1 代的主资源（铜）和次资源（兽皮）
+  assert.ok((cost['cw-copper'] ?? 0) > 0, '步兵要吃当时代的主资源（铜）');
+  assert.ok((cost['cw-pelt'] ?? 0) > 0, '步兵要吃当代的次资源（兽皮）');
 
+  // 建筑一样按时代折算，不按类别分
   const towerCost = recruitResCost(s, 'A', s.unitTypes.tower!);
-  assert.ok((towerCost.material ?? 0) > 0, '建筑要建材');
-  assert.equal(towerCost.food ?? 0, 0, '建筑不吃粮');
+  assert.ok((towerCost['cw-copper'] ?? 0) > 0, '建筑也要主资源');
+  assert.ok((towerCost['cw-pelt'] ?? 0) > 0, '建筑也要次资源');
 
-  // 粮/材必须是主成本，金币只是零头。
-  // 上一版是金币六成、粮材四成，实战里金币直接见底——因为经济单位的
-  // 金币产出有六成被转成了粮/材，收入结构和支出结构反着来。
+  // 主资源占大头：金币不是主成本
   for (const [name, c] of [['民兵', cost], ['箭塔', towerCost]] as const) {
-    const res = (c.food ?? 0) + (c.material ?? 0);
+    const res = Object.entries(c).filter(([id]) => id !== 'gold').reduce((n, [, v]) => n + (v ?? 0), 0);
     const gold = c.gold ?? 0;
-    assert.ok(res > gold, `${name}：粮/材应该比金币贵，实际 金 ${gold} / 粮材 ${res}`);
+    assert.ok(res > gold, `${name}：资源应该比金币贵，实际 金 ${gold} / 资源 ${res}`);
     const ratio = res / (res + gold);
-    assert.ok(ratio > 0.6, `${name}：粮/材占比应该超过六成，实际 ${(ratio * 100).toFixed(0)}%`);
+    assert.ok(ratio > 0.6, `${name}：资源占比应该超过六成，实际 ${(ratio * 100).toFixed(0)}%`);
   }
 
-  // 钱够、粮不够：造不出来，而且理由要点名缺的是粮不是钱
+  // 钱够、资源不够：造不出来，而且理由要点名缺的是哪种资源
   s.players.A.gold = 5000;
-  s.players.A.res = { food: 0, material: 0 };
+  s.players.A.res = {};
   const city = citiesOf(s, 'A')[0]!;
   const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'militia' });
-  assert.equal(r.ok, false, '没粮就该失败');
-  assert.match((r as { reason: string }).reason, /粮食/, '失败原因要说清缺什么');
+  assert.equal(r.ok, false, '资源不够就该失败');
+  assert.match((r as { reason: string }).reason, /铜|兽皮/, '失败原因要说清缺什么');
 });
 
 test('经济单位按脚下地形出货：平地打粮、林地出材', () => {
@@ -14029,34 +14031,19 @@ test('城郭与物料：主城 3×3，经济建筑更值钱但不再当墙', () 
   assert.ok(hits <= 4, `骑士拆粮仓要 ${hits} 下，应该不超过 4 下`);
 });
 
-test('经济建筑：造价降下来，回本压到四五个回合', () => {
+test('经济建筑也按时代配方折算，不再免金币', () => {
+  /*
+   * 2026-12-31 A 步：经济建筑不再有「时代 1-2 免金币 / 只吃粮材」的特例——
+   * 它和普通单位走同一张「时代 → 资源」配方表（金币 2 成 + 次 2 成 + 主 6 成）。
+   * 旧版「产什么就吃什么」的特例已取消（那是旧粮材体系的东西）。
+   */
   const s = fresh({ expansionIds: ['city-works'] });
-
-  // 粮仓：55 的六成 = 33 粮，一分金币都不要（"起步靠粮"那一段）
-  const granary = s.unitTypes.granary!;
-  const gc = recruitResCost(s, 'A', granary);
-  assert.equal(gc.gold ?? 0, 0, '前期经济建筑不收金币');
-  assert.equal(gc.food, 33, '粮仓只花 33 粮');
-  const gPayback = gc.food / (granary.yield?.food ?? 1);
-  assert.ok(gPayback <= 4, `粮仓回本要 ${gPayback.toFixed(1)} 回合，应该 ≤ 4`);
-
-  // 采石场：产什么就吃什么——它吃建材，不吃粮
-  const qc = recruitResCost(s, 'A', s.unitTypes.quarry!);
-  assert.equal(qc.gold ?? 0, 0, '前期经济建筑不收金币');
-  assert.equal(qc.food ?? 0, 0, '采石场是建材建筑，不该吃粮');
-  assert.equal(qc.material, 54, '采石场 90 的六成 = 54 材');
-  assert.ok(54 / (s.unitTypes.quarry!.yield?.material ?? 1) <= 4.5, '采石场回本 ≤ 4.5 回合');
-
-  // 后期经济建筑仍要金币，但只有两成（普通兵是三成）
-  const brick = s.unitTypes.brickworks!;
-  const bc = recruitResCost(s, 'A', brick);
-  assert.equal(bc.gold, Math.round(brick.cost * 0.2), '后期经济建筑金币占两成');
-  assert.equal(bc.material, Math.round(brick.cost * 0.55), '建材占五成半');
-  assert.ok(bc.material / (brick.yield?.material ?? 1) <= 5, '砖窑回本 ≤ 5 回合');
-
-  // 降价只给经济建筑：普通兵的金币/资源结构一个字没动
-  const militia = recruitResCost(s, 'A', s.unitTypes.militia!);
-  assert.equal(militia.gold, Math.round(s.unitTypes.militia!.cost * 0.3), '普通兵还是三成金币');
+  for (const id of ['granary', 'quarry', 'brickworks']) {
+    const d = s.unitTypes[id]!;
+    const c = recruitResCost(s, 'A', d);
+    assert.ok((c.gold ?? 0) > 0, `${id} 也要金币（不再有免金币特例）`);
+    assert.ok((c['cw-copper'] ?? 0) > 0 || Object.keys(c).some((k) => k.startsWith('cw-')), `${id} 要吃新资源`);
+  }
 });
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
@@ -14244,7 +14231,7 @@ test('箭塔：两回合施工，工地开不了火', () => {
   // 清出一块确定的平地：测试不该赌生成器给出的地形
   s.tiles[7 * s.w + 8]!.terrain = 'plain';
   s.players.A.gold = 5000;
-  s.players.A.res = { food: 999, material: 999 };
+  fillCityWorksRes(s, 999);
   const built = applyAction(s, {
     type: 'BUILD',
     unitId: laborer.id,
@@ -14373,6 +14360,10 @@ test('AI 不会对着施工现场开炮，开了城郭的整局也走得下去',
     );
     seedBuilder(state, 'A');
     seedBuilder(state, 'B');
+    // 2026-12-31：开了城郭的局要多资源才盖得起东西（造价已折算成新资源）——给两边塞满，
+    // 不然 AI 一路没钱盖工地，这条测试就什么都没考到。
+    fillCityWorksRes(state, 9999, 'A');
+    fillCityWorksRes(state, 9999, 'B');
     const budget = { maxRecruit: 2, maxUpgrade: 1, recruited: 0, upgraded: 0 };
     let turns = 0;
     while (turns < 18 && !state.winner) {
@@ -14421,7 +14412,7 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   const mk = () => {
     const st = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
     st.players.A.gold = 9999;
-    st.players.A.res = { food: 9999, material: 9999 };
+    fillCityWorksRes(st, 9999);
     // 试验台上的地形不一定平，抹出一块确定的空地，别赌生成器
     for (const [x, y] of [[5, 5], [6, 5]]) st.tiles[y * st.w + x]!.terrain = 'plain';
     return st;
@@ -14454,7 +14445,7 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
 test('建造光环：两个工兵的光环罩同一座工地，每回合各加各的（合力）', () => {
   const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
   s.players.A.gold = 9999;
-  s.players.A.res = { food: 9999, material: 9999 };
+  fillCityWorksRes(s, 9999);
   for (const [x, y] of [[4, 5], [5, 5], [6, 5], [7, 5]]) s.tiles[y * s.w + x]!.terrain = 'plain';
 
   const first = place2(s, 'A', 'laborer', 5, 5);
@@ -17287,11 +17278,12 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.ok(activeExpansions(r3.state).some((e) => e.id === 'armor-era7'), '目标包生效');
   assert.ok(activeExpansions(r3.state).some((e) => e.id === 'pack-contemporary'), '前置也一起开了');
 
-  // ④ 冲突拒绝
+  // ④ 2026-12-31 重置：城郭与修真不再互斥 → 中途开修真可以成功
   const s4 = fresh({ expansionIds: ['city-works'] });
   const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'cultivation', on: true });
-  assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
-  assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
+  assert.equal(r4.ok, true, '已开的城郭不和修真冲突，能开');
+  assert.ok(activeExpansions(r4.state).some((e) => e.id === 'cultivation'), '修真进场');
+  assert.ok(activeExpansions(r4.state).some((e) => e.id === 'city-works'), '城郭还在');
 
   // ⑤ 关还有依赖的前置 → 连带把依赖它的包一起关掉（2026-12-24 作者要求：不拦住，级联关）
   const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });

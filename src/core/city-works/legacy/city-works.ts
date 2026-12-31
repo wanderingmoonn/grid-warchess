@@ -31,48 +31,20 @@ import type { Expansion } from '../../expansions.ts';
 import type { GameState, PlayerId, Terrain, UnitTypeDef } from '../../types.ts';
 import type { ResourceCost } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
-import { isBioUnit } from '../../resources.ts';
+import { recipeShares } from '../era-table.ts';
+import { eraResourceOf } from '../resources.ts';
+import { ALL_ERA_RESOURCES } from '../resources.ts';
 
 /**
- * 生物兵吃粮、机械与建筑耗材：造价里非金币的那一份占原价的比例。
+ * 2026-12-31 A 步重置：旧的造价采购系数（RES_SHARE / GOLD_SHARE /
+ * ECO_GOLD_SHARE / EARLY_ECO_RES_SHARE…）已随「只折金币」取代——
+ * 现在造价由 `../era-table.ts` 的 `recipeShares` 按「时代 → 资源」表算（见 modifyCost）。
+ * 只留产出侧的 ECO_OUTPUT_SHARE 和耐久侧的 ECO_HP（未动）。
  *
- * 7:3 —— 粮和材是主要成本，金币是零头。
- *
- * 上一版是 4:6（金币六成），实战里金币严重短缺——那时的解法是把**支出**改成
- * 三成金币，而不是给收入加金币：加产出会把"经营"这件事抹平，玩家只要多盖几座
- * 磨坊就完事，而粮和材本来才是这个扩展要人操心的东西。
- *
- * 2026-11-04 曾把平原/丘陵/森林上的经济单位对调过一次（六成留金、四成折粮材），
- * **2026-11-06 回撤**：那三种地形是建材主产地，对调让建材掉三分之一，
- * 而金币并没有变宽——短缺只是从金币挪到了建材。现在全地形统一按
- * ECO_UNIT_OUTPUT_SHARE 折算，原因见 modifyYield 里那段注释。
+ * 上一版的教训留在这儿（别重走）：7:3 把粮材当主成本、金币只占零头，
+ * 实战里金币短缺只是被挪给了粮材；11-04 把比例对调也一样没用。
  */
-const RES_SHARE = 0.7;
-/** 金币那一份：剩下的三成 */
-const GOLD_SHARE = 0.3;
-
-/**
- * 经济建筑的四个专用系数。
- *
- * 这一组数只作用于**建筑**，不碰经济单位。原因很直接：经济单位是"人"，
- * 它会走、会被抓、会占编制，本身就有代价；建筑不会动，代价只有造价——
- * 所以它的性价比必须靠数字压住，而不能靠"用起来麻烦"。
- *
- *   ECO_RES_SHARE / ECO_GOLD_SHARE
- *     造价结构：资源 55%、金币 20%（原来 70/30）。全时期的经济建筑都更便宜，
- *     回本从"八九个回合"压到"四五个回合"。
- *   ECO_OUTPUT_SHARE
- *     金币收入里转成粮/材的比例：0.8（原来 0.6）。同样的磨坊，粮食多三成。
- *   EARLY_ECO_RES_SHARE
- *     时代 1-2 的经济建筑还要更便宜（资源 60%），而且一分金币都不要——
- *     那一段玩家手里粮材都还少，把门票（金币）免掉，才敢在第一座粮仓上押钱。
- *
- * 耐久那一条单独拎出来写成 ECO_HP：普通建筑 1.35，经济建筑只有 1.1。
- */
-const ECO_RES_SHARE = 0.55;
-const ECO_GOLD_SHARE = 0.2;
 const ECO_OUTPUT_SHARE = 0.8;
-const EARLY_ECO_RES_SHARE = 0.6;
 /**
  * 经济建筑的耐久系数。
  *
@@ -95,11 +67,6 @@ export function isEcoBuilding(def: UnitTypeDef): boolean {
   // 早先漏了这一条，"经济建筑"的整套待遇（不还手、造价减免、削耐久）
   // 全都没落到这两个建筑身上——而它们恰恰是隘口堵路的主角。
   return def.category === 'building' && (!!def.incomeByTerrain || !!def.income || !!def.yield);
-}
-
-/** 前期经济建筑（时代 1-2）：造价里一分金币都不要 */
-function isEarlyEcoBuilding(def: UnitTypeDef): boolean {
-  return isEcoBuilding(def) && def.era <= 2;
 }
 
 /**
@@ -433,41 +400,43 @@ export const CITY_WORKS: Expansion = {
     '同步引入全时代建材产线与可驻军的施工箭塔。',
   scale: 'large',
   /*
-   * 和修真互斥。
+   * 2026-12-31 重置（A 步）：**不再和修真互斥**。
    *
-   * 这一包把造价从"金币为主"整个换成"粮/材为主、金币只占零头"，
-   * 而修真那套经济（灵石收入、修炼、炼丹）全建立在金币与灵石上。
-   * 两个一起开，玩家会在"造兵几乎不花钱"和"修士要靠金币堆出来"之间
-   * 得到一个既不平衡也解释不通的中间态——不是数值差一点，是两套经济互相拆台。
-   *
-   * 只写在这一侧：冲突是双向判的（见 `expansionsClash`），两边各写一遍
-   * 改 id 时必然漏一个。
+   * 旧版用 `modifyResourceCost` 把原配方表整个换掉（返回全新表），和修真那套
+   * 「金币折灵石」一起开会互相拆台。新规矩：**只把金币折算成资源、原配方表原样保留**
+   * （见 `modifyResourceCost` 的「叠加不覆盖」），两个包可以一起开、互不覆盖。
    */
-  conflicts: ['cultivation'],
   // 主城 3×3：地图生成时就要知道，所以写在扩展上而不是开局钩子里
   citySize: 3,
+  // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局
+  resources: [...ALL_ERA_RESOURCES],
   units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS],
   hooks: {
-    // ── 造价：金币三成、资源七成；经济建筑另有减免 ──
-    modifyCost: ({ unitType, cost }) => {
-      // 前期经济建筑只吃粮食，一分金币都不要——这是"起步靠粮"的那一段
-      if (isEarlyEcoBuilding(unitType)) return 0;
-      // 经济建筑：金币只占两成（普通单位是三成）。
-      // "少要资源"落在两个地方：金币那一份更小，资源那一份也更小——
-      // 只减一半的话，回本周期还是被卡在同一个量级。
-      const share = isEcoBuilding(unitType) ? ECO_GOLD_SHARE : GOLD_SHARE;
-      return Math.max(5, Math.round(cost * share));
+    /*
+     * ── 造价（2026-12-31 A 步重置）──
+     *
+     * 新规矩（计划 §二·二）：**只把金币折算成资源**，原配方表原样保留——
+     *   总价 100% = 20% 金币 + 20% 当代次要资源 + 60% 主资源（从 n 代往前按 2/3 递减、<10 截断）。
+     * 两个钩子各管一半：
+     *   · `modifyCost`        → 金币那一份（20%，留 2 成）；
+     *   · `modifyResourceCost` → 把「被折掉的那 80%」变成资源**叠加**进原表（不覆盖别人的）。
+     * `recipeShares` / `recipeCost` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
+     */
+    modifyCost: ({ cost }) => {
+      // 金币那一份：原价 × 20%（和 `recipeShares` 的 gold 份额同一口径）。
+      return Math.max(0, Math.round(Math.max(0, Math.round(cost)) * 0.2));
     },
-    modifyResourceCost: ({ unitType, baseCost }) => {
-      // 经济建筑：产什么就吃什么（粮仓吃粮、采石场吃材），建材线因此是自洽的。
-      // 时代 1-2 只要六成，而且金币那一份在 modifyCost 里已经免了——
-      // 第一座粮仓必须是"攒几回合粮就能盖"，不然没人会在开局押这笔钱。
-      if (isEcoBuilding(unitType)) {
-        const share = unitType.era <= 2 ? EARLY_ECO_RES_SHARE : ECO_RES_SHARE;
-        return { [ecoResOf(unitType)]: Math.max(20, Math.round(baseCost * share)) };
-      }
-      const share = Math.max(1, Math.round(baseCost * RES_SHARE));
-      return isBioUnit(unitType) ? { food: share } : { material: share };
+    modifyResourceCost: ({ unitType, baseCost, cost }) => {
+      // **叠加不覆盖**：先原样保留当前的资源表（来自 costRes 或别的扩展），
+      // 再把本次折算出来的资源加进去。别人的配方一个字都不动（§二·三 第 8 条）。
+      const out: ResourceCost = { ...cost };
+      const folded = recipeShares(unitType.era, baseCost);
+      const add = (id: string, n: number) => {
+        if (n > 0) out[id] = (out[id] ?? 0) + n;
+      };
+      add(eraResourceOf(unitType.era).secondary.id, folded.secondary);
+      for (const p of folded.primaries) add(p.resourceId, p.amount);
+      return out;
     },
 
     // ── 产出：经济单位按地形定产什么，税官把粮材换回金币 ──

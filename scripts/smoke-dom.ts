@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
 import { CITY, UNIT_TYPES } from '../src/core/config.ts';
+import { RESOURCES, resourceShort } from '../src/core/resources.ts';
 import { CAMPAIGN_ECONOMY_PERCENT, campaignRuleName } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
@@ -3202,21 +3203,23 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     '太空包不依赖别人，不该有前置标签',
   );
 
-  // 测试服解禁城郭与物料后，城郭 ↔ 修真的双向冲突红标完整呈现
+  // 2026-12-31 重置：城郭不再跟修真互斥 → 测试服两边都不该有「冲突」红标
   (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
   setChannelForTest('beta');
   try {
     click('[data-act="packs-done"]');
     click('[data-act="configure-packs"]');
     const city = chipsOf('city-works');
-    const clash = city.find((c) => c.classList.contains('is-clash'));
-    assert.ok(clash, '测试服城郭要标出冲突');
-    assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
-
+    assert.equal(
+      city.some((c) => c.classList.contains('is-clash')),
+      false,
+      '城郭与修真不再互斥，不该有冲突红标',
+    );
     const cult = chipsOf('cultivation');
-    assert.ok(
+    assert.equal(
       cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
-      '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+      false,
+      '修真那一侧也不该再标「城郭」冲突',
     );
   } finally {
     delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
@@ -3224,11 +3227,10 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   }
 });
 
-check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
+check('2026-12-31 重置：城郭与修真不再互斥，可以一起勾上', () => {
   /*
-   * 规则层会把冲突的那一包剔掉（`enabledExpansionIds`），但那对玩家是**静默**的：
-   * 他勾了、开局了，才发现少了一整包。所以面板要在勾选这一刻就拒绝，
-   * 并写出挡路的那一个——玩家自己决定撤哪个。
+   * 城郭改完后不再覆盖配方表，也就和修真不冲突了——
+   * 两包可以同时勾上（面板不再拒绝、不给「被挡住」提示）。
    */
   (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
   setChannelForTest('beta');
@@ -3244,16 +3246,17 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
     if (!box('city-works').checked) box('city-works').click();
     assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
 
-    // 勾修真：应当被拒（paint 之后要重新查节点）
+    // 勾修真：不再被拦
     box('cultivation').click();
-    assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-    const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
-    assert.ok(note, '该给一行提示');
-    assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
+    assert.equal(box('cultivation').checked, true, '修真现在可以和城郭一起勾上');
+    const badNote = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
+    assert.equal(badNote, null, '不该再给「冲突被挡」的提示');
 
-    // 收尾：把城郭取消，别把这一局的配置留给后面的用例
+    // 收尾：把两包都取消，别把这一局的配置留给后面的用例
+    box('cultivation').click();
     box('city-works').click();
     assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+    assert.equal(box('cultivation').checked, false, '取消之后能正常关掉');
   } finally {
     delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
     setChannelForTest(null);
@@ -8946,7 +8949,7 @@ check('地址栏带 ?fresh=1 能清掉本机存档重开', () => {
   );
 });
 
-check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与驻军', () => {
+check('城郭与物料：HUD 显示新资源，建造清单写明施工回合与驻军', () => {
   const st = createMatch(
     {
       size: 12,
@@ -8987,21 +8990,20 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
   });
   const html = host.innerHTML;
 
-  // 资源行：金币之外还有粮和材，而且写的是余额
-  // 余额取真实值，别写死：起步资源是按时代给的
-  const food = st.players.A.res?.food ?? 0;
-  const material = st.players.A.res?.material ?? 0;
-  assert.ok(food > 0 && html.includes(`粮 ${food}`), `HUD 要显示粮食余额 ${food}`);
-  assert.ok(material > 0 && html.includes(`材 ${material}`), 'HUD 要显示建材余额');
+  // 资源行：金币之外还有这局注册的新资源（`cw-*`），而且写的是余额
+  const cwIds = RESOURCES.filter((r) => r.id.startsWith('cw-')).map((r) => r.id);
+  assert.ok(cwIds.length > 0, '城郭局要注册新资源');
+  const shown = cwIds.filter((id) => html.includes(`${resourceShort(id)} ${st.players.A.res?.[id] ?? 0}`));
+  assert.ok(shown.length > 0, `HUD 要显示新资源余额，一个都没显示：${cwIds.join('/')}`);
 
   // 建造清单：塔要两回合、能驻军——这两条不写在按钮上，玩家第一回合就会以为它坏了
   assert.ok(html.includes('施工 2 回合'), '建造按钮要写明施工回合');
   assert.ok(html.includes('可驻军'), '塔要写明可以驻军');
-  // 造价必须是"金币 + 建材"，只写一个数字等于骗人
+  // 造价必须是"金币 + 资源"，只写一个数字等于骗人
   const towerBtn = host.querySelector('[data-act="build"][data-type="tower"]');
   assert.ok(towerBtn, '建造清单里应该有箭塔');
   const priceText = towerBtn.querySelector('.price')?.textContent ?? '';
-  assert.ok(priceText.includes('金') && priceText.includes('材'), `箭塔造价要拆成金+材：${priceText}`);
+  assert.ok(priceText.includes('金') && /铜|皮/.test(priceText), `箭塔造价要拆成金+资源：${priceText}`);
 });
 
 console.log('\n强制键');
