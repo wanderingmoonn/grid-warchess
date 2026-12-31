@@ -451,3 +451,22 @@ C-4 血池 ──→ C-5a 半衰期 ──┐
     敌方兵营不能站）；`wax.test.ts` 的「四邻格都被占」原用塔占格，改成用民兵占格。
 - 验证：tsc 0；lint:boards ✓；test:rules 2115/0；containment-levels 16/0；dawn-time 18/0；
   containment-manual 18/0；chapter 73/0；smoke-dom 532/0；test:css/contrast ✓；manual 已重生成。
+
+### 10.6 2026-12-31 困难三星上第一颗 + 胜利简报（用户实机反馈）
+
+> 用户原话：「困难3星把第一个星改成胜利时拥有2座时代6城市即可，其他不用改。胜利后的简报改成"太阳落山了"」
+
+- **困难三星（`containment-05b-dawntime.ts` 的 `challenges`）**：
+  - ① **信息化**（`c05b-era6`）：胜利时手里有 2 座时代 6 的城市 —— 新判据 `{ kind: 'cityEraCount', count: 2, era: 6 }`
+    （`level-challenges.ts`：只数还归我方、没变废墟的城，`era >= era`；没打完 pending，通关才定星；
+    显示「信息化时代城池 x/2 座」）。校验器加 `count/era` 正整数检查。
+  - ② **精兵少损**（`c05b-losses`）：照关卡默认第 2 颗 —— `maxLosses 2`；
+  - ③ **精锐敌军**（`c05b-elite`）：照关卡默认第 3 颗 —— 敌血 +25%、敌攻 +15%。
+  - 「其他不用改」→ 原默认三星的后两颗原样搬进来（原来 C-5b 没手写 `challenges`，走的是
+    默认三星：城池不失 / 精兵少损 / 精锐敌军 —— 只有第一颗被换掉）。
+- **胜利简报**：`campaign-briefing.ts` 的 C-5b `victoryLine` 从「熬到天亮了。」改成「**太阳落山了**」
+  （无句号，按用户引号里的写法）。
+- 测试：`containment-levels.test.ts` 加 C-5b 三星断言（3 条、cityEraCount 2/6、maxLosses、
+  精锐敌军）+ `cityEraCount` 规则用例（pending → 1 座 fail → 2 座 pass → 废墟不算）。
+- 验证：tsc 0；test:rules 2116/0；containment-levels 17/0；smoke-dom 532/0；chapter 73/0；
+  juice-briefing 6/0；beta-devtools 5/0；containment-manual 18/0；lint:boards ✓；test:css/contrast ✓。

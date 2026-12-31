@@ -367,6 +367,27 @@ test('C-5b「破晓之时」：世界规则守城关——开破晓之时子条�
   const cityB = s.cities.find((c) => c.owner === 'B');
   assert.ok(cityB, 'B 有城');
   assert.ok(waterAdj(cityB).size >= 2, '敌城至少 2 格临水');
+  /* 困难三星（2026-12-31 用户）：第一颗 = 胜利时手里有 2 座时代 6 的城市；另两颗照默认 */
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三星 3 条');
+  assert.ok(chals.some((c) => c.check?.kind === 'cityEraCount' && c.check.count === 2 && c.check.era === 6), '一颗星：胜利时 2 座时代 6 城市');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：精兵少损（照默认）');
+  assert.ok(chals.some((c) => c.modifier?.enemyHpPct === 25 && c.modifier?.enemyAtkPct === 15), '一颗星：精锐敌军（照默认）');
+});
+
+test('cityEraCount：通关时至少 N 座时代 >= M 的我方城市才算达成；没打完 pending', () => {
+  const lv = levelById('level:containment-05b-dawntime');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c05b-era6'] }, 12345);
+  const st = () => evaluateChallenges(s, 'A').find((e) => e.id === 'c05b-era6')?.status;
+  assert.equal(st(), 'pending', '没打完 → 还没定星');
+  s.winner = 'A';
+  assert.equal(st(), 'fail', '通关时只有 1 座时代 5 的城 → 失星');
+  s.cities[0].era = 6;
+  assert.equal(st(), 'fail', '只有 1 座时代 6 的城 → 失星（要 2 座）');
+  s.cities[1].era = 6; s.cities[1].owner = 'A';
+  assert.equal(st(), 'pass', '2 座时代 6 的城 → 通过');
+  s.cities[1].ruined = true;
+  assert.equal(st(), 'fail', '其中一座变废墟 → 不算');
 });
 
 run();

@@ -40,7 +40,11 @@
  *   胜：守到第 `C05B_SURVIVE_ROUNDS`（=30）轮（`survive`，clock:round）。
  *   负：城被拆掉、或玩家全灭。
  *
- * ── 第一版先不做困难三星 ──────────────────────────────────────────
+ * ── 困难三星（2026-12-31 用户定）─────────────────────────────────
+ *   ① 信息化   ：胜利时手里有 >= 2 座时代 6 的城市（`cityEraCount` 2 座、时代 6）；
+ *   ② 精兵少损 ：通关时我方阵亡单位不超过 2 个（`maxLosses` 2）；
+ *   ③ 精锐敌军 ：敌军全员生命 +25%、攻击 +15%（`enemyHpPct`/`enemyAtkPct`，默认 `clearWithModifier`）。
+ *   后两颗沿用关卡默认三星的第 2、3 颗（用户：「其他不用改」）。
  */
 import type { LevelDef } from '../core/level.ts';
 
@@ -191,9 +195,33 @@ export const containment05bDawnTime: LevelDef = {
     ],
     B: ENEMY_OPEN,
   },
-  /* 第一版先只做「守 30 轮」一条胜利条件（困难三星等实机看过再定） */
+  /* 第一版先只做「守 30 轮」一条胜利条件 */
   goals: [
     { kind: 'survive', seat: 'A', untilTurn: C05B_SURVIVE_ROUNDS, clock: 'round' },
+  ],
+  /*
+   * 困难三星（2026-12-31 用户）：第一颗改成「胜利时拥有 2 座时代 6 的城市」，
+   * 另外两颗照关卡默认（精兵少损 `maxLosses 2` / 精锐敌军 +25% 血 +15% 攻）。
+   */
+  challenges: [
+    {
+      id: 'c05b-era6',
+      title: '信息化',
+      desc: '胜利时手里有 2 座时代 6 的城市',
+      check: { kind: 'cityEraCount', count: 2, era: 6 },
+    },
+    {
+      id: 'c05b-losses',
+      title: '精兵少损',
+      desc: '通关时我方阵亡单位不超过 2 个',
+      check: { kind: 'maxLosses', max: 2 },
+    },
+    {
+      id: 'c05b-elite',
+      title: '精锐敌军',
+      desc: '敌军全员生命 +25%、攻击 +15%',
+      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
+    },
   ],
   onlyGoals: true,
 };

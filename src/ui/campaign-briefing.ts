@@ -478,7 +478,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     commander: 'O5-简报员',
     /* 照 C-5a：简报只描述现状，不教怎么处理 */
     quote: '太阳升起来了。不在城里、不在建筑上的兵，每回合都会被晒掉一半。晒死的会就地变成凝胶团块，去拆城。',
-    victoryLine: '熬到天亮了。',
+    victoryLine: '太阳落山了',
     defeatLine: '城没了。',
   },
 };

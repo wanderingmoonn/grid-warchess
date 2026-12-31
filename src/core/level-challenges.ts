@@ -19,6 +19,7 @@ import type { LevelDef } from './level.ts';
 import { terrainNameOf } from './terrain-defs.ts';
 import { boardOf, EARTH } from './board.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
+import { eraDef } from './config.ts';
 
 /** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
 export interface LevelChallengeModifier {
@@ -184,6 +185,12 @@ export type LevelChallengeCheck =
    * 占领敌城就提前赢、整颗星就是它。和 `takeCity` 目标同一套判法（看归属，不看坐标）。
    */
   | { kind: 'takeCityAll' }
+  /**
+   * 通关时我方**至少有 `count` 座时代 ≥ `era` 的城市**（2026-12-31 加；C-5b「破晓之时」的
+   * 困难三星第一颗「信息化」用：胜利时手里有 ≥ 2 座时代 6 的城市）。
+   * 只数还归我方、没变废墟（`!ruined`）的城；没打完显示进度，通关才定星。
+   */
+  | { kind: 'cityEraCount'; count: number; era: number }
   | { kind: 'waxHandover'; max: number }
   /** 通关时我方至少存活 `min` 个非建筑单位 */
   | { kind: 'minAlive'; min: number }
@@ -902,6 +909,19 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
+    if (check.kind === 'cityEraCount') {
+      /* 通关时我方时代 >= check.era 的城市数（还归我方、没废墟） */
+      const mine = state.cities.filter((c) => c.owner === me && c.ruined !== true && c.era >= check.era).length;
+      const ok = mine >= check.count;
+      const status: ChallengeEvalStatus = lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      const eraName = eraDef(check.era).name;
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `${eraName}城池 ${mine}/${check.count} 座`,
+        meter: { label: '时代城池', value: mine, goal: check.count, met: ok },
+      };
+    }
+
     if (check.kind === 'noCityLost') {
       const lostCity = (state.cityLostSeats ?? []).includes(me);
       const status: ChallengeEvalStatus = lostCity || lost ? 'fail' : won ? 'pass' : 'pending';
@@ -1159,6 +1179,11 @@ export function validateLevelChallenges(
         (typeof check.first !== 'string' || !check.first.trim() ||
          typeof check.last !== 'string' || !check.last.trim() || check.first === check.last)) {
         return { ok: false, error: '同步挑战需要两个不同的事件' };
+      }
+      if (check.kind === 'cityEraCount' &&
+        (!(typeof check.count === 'number') || !Number.isFinite(check.count) || check.count <= 0 ||
+         !(typeof check.era === 'number') || !Number.isFinite(check.era) || check.era <= 0)) {
+        return { ok: false, error: 'cityEraCount 需要正整数 count 和 era' };
       }
       clone.check = structuredClone(check);
     }
