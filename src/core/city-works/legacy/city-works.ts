@@ -557,7 +557,8 @@ export const CITY_WORKS: Expansion = {
       } else {
         out[res] = (out[res] ?? 0) + converted;
       }
-      // ── 青铜时代生产线（2026-12-31 C 步；20:55 改）：按 **gold 的比例** 加出 木头 / 金属矿石
+      // ── 经济单位按地形额外出货（2026-12-31 C 步起）：按 **gold 的比例** 加出 木头 / 金属矿石
+      //    （平原→木头、森林→木头翻倍、丘陵/台地/坡地→金属矿石；见 addTerrainProduction）
       addTerrainProduction(def, terrain, gold, out);
       return out;
     },
@@ -686,22 +687,22 @@ export const CITY_WORKS: Expansion = {
     onRuleEnabled: ({ state }) => writeCostRecipes(state),
 
     /*
-     * ── 青铜时代生产线：坩埚炉每回合扣料结算（2026-12-31 C 步）──
-     * 挂在 `onIncomeSettled`（收入结算之后、回合开始之前）：每个坩埚炉扣 10 金属矿石 → 产 10 铜；
-     * 原料不足 10 就**不产**（也不扣）。见 `../production.ts`。
+     * ── 生产线：冶炼 / 化工设施每回合扣料结算（2026-12-31 C 步起）──
+     * 挂在 `onIncomeSettled`（收入结算之后）：每个冶炼/化工设施按所选**原始配方**投「速度 n」次，
+     * 喂缺料就**不产**（也不扣）；**默认「停止生产」**。见 `../production.ts`（settleCrucibles）。
      */
     onIncomeSettled: ({ state, player }) => {
       settleCrucibles(state, player);
     },
 
     /*
-     * ── 配方选择：坩埚炉 / 土高炉的「动作」页按钮（2026-12-31 C 步；21:31 改）──
+     * ── 配方选择：冶炼 / 化工设施的「动作」页按钮（2026-12-31 C 步起；21:31 改）──
      *
      * 玩家看到的：
      *   · 按钮的 detail 写**原始配方**（配方本身，不乘速度）；
      *   · 分组标题「（速度 n · 产能 +m%）」那一行**换行**显示**当前这条配方
      *     经过速度与产能算完的实际产出**（免得来回翻设备信息）。
-     * 换配方没有代价。
+     * 换配方没有代价；**默认「停止生产」**。
      */
     unitActions: ({ state, unit }) => {
       const def = state.unitTypes[unit.type];
@@ -711,7 +712,7 @@ export const CITY_WORKS: Expansion = {
       const cur = crucibleRecipeOf(unit, def);
       // 先算当前配方的实际产出（放分组标题那一行，换行显示）
       const curNow = smeltNowText(cur, n, m);
-      // 按这座炉的时代取能选的配方（青铜只有铜；铁器有铜/煤铜/木铁/煤铁 4 条）
+      // 按**炉子类型**取能选的配方（不是按时代：下放一个时代后 era 和配方档对不上）
       return smeltRecipesForUnit(def).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
         // detail = 原始配方（不乘速度）：`每回合扣 2 金属矿石 + 1 木头 → 产 2 铜`
