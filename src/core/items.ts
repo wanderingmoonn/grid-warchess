@@ -263,9 +263,12 @@ export function slotCapsOf(s: GameState, u: Unit): Array<{ slot: string; cap: nu
 
   // 3) 默认 gear 3
   if (!caps.has('gear')) caps.set('gear', DEFAULT_GEAR_SLOTS);
-  /* 4) 「不占槽」的槽（收容物物品，2026-12-22）：永远不设上限、任何单位都有——
-   *    背包视图按它单独分一组（`slotNameOf('anomaly')` = 收容物）。 */
-  caps.set(SLOT_ANOMALY, Number.POSITIVE_INFINITY);
+  /* 4) 「不占槽」的槽（收容物物品，2026-12-22）：不设上限、任何单位都有——
+   *    背包视图按它单独分一组（`slotNameOf('anomaly')` = 收容物）。
+   *
+   *    2027-01-01：**只在收容扩展开着时才给**。以前无条件塞给每个单位，
+   *    没开包的对局里背包也挂着一个空的「收容物」组，看着很怪（玩家反馈）。 */
+  if (on.has('containment')) caps.set(SLOT_ANOMALY, Number.POSITIVE_INFINITY);
   return [...caps.entries()].map(([slot, cap]) => ({ slot, cap }));
 }
 

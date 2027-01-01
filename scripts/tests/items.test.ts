@@ -234,7 +234,7 @@ export function run(): void {
 
   /* ── A 步：物品层地基 ───────────────────── */
 
-  test('不占槽的物品（slot: anomaly）：槽满也放得进，不挤 gear 的 3 格，任何单位都有这类槽', () => {
+  test('不占槽的物品（slot: anomaly）：槽满也放得进，不挤 gear 的 3 格，开着收容包的单位都有这类槽', () => {
     const id = 'item-probe-anomaly';
     EXPANSIONS.push({
       id, name: '收容物物品探针', summary: '测试用', hooks: {},
@@ -244,7 +244,7 @@ export function run(): void {
       ],
     });
     try {
-      const s = fresh({ expansionIds: [id] });
+      const s = fresh({ expansionIds: [id, 'containment'] });
       const u = place2(s, 'A', 'militia', 5, 5);
       /* 先把 gear 塞满（3 格）——不占槽的东西照样放得进 */
       for (let i = 0; i < DEFAULT_GEAR_SLOTS; i += 1) assert.equal(typeof addItem(s, u, 'gear-item'), 'object');
@@ -263,6 +263,16 @@ export function run(): void {
       const at = EXPANSIONS.findIndex((e) => e.id === id);
       if (at >= 0) EXPANSIONS.splice(at, 1);
     }
+  });
+
+  test('没开收容包时背包没有收容物槽；开着的对局才有', () => {
+    /* 2027-01-01 玩家反馈：没开扩展包，背包里还挂着空的「收容物」槽，看着很怪 */
+    const off = fresh({ expansionIds: [] });
+    const u1 = place2(off, 'A', 'militia', 5, 5);
+    assert.ok(!bagOf(off, u1).some((g) => g.slot === SLOT_ANOMALY), '没开收容包不出现收容物槽');
+    const on = fresh({ expansionIds: ['containment'] });
+    const u2 = place2(on, 'A', 'militia', 5, 5);
+    assert.ok(bagOf(on, u2).some((g) => g.slot === SLOT_ANOMALY), '开了收容包才有收容物槽');
   });
 
   test('物品的 traits 沙盒：和兵种/地形同一个写法，组装时原样带出来；写 containment:anomaly 的物品在未进场扫描里按 anomaly id 归并', () => {
@@ -310,7 +320,7 @@ export function run(): void {
       ],
     });
     try {
-      const s = fresh({ expansionIds: [id] });
+      const s = fresh({ expansionIds: [id, 'containment'] });
       const u = place2(s, 'A', 'militia', 5, 5);
       assert.equal(abilityApi.hasAbility(s, u, 'stealth'), false, '背包里没有 → 没有能力');
       const inst = addItem(s, u, 'grant-item');
@@ -345,7 +355,7 @@ export function run(): void {
       }],
     });
     try {
-      const s = fresh({ expansionIds: [id], fog: true });
+      const s = fresh({ expansionIds: [id, 'containment'], fog: true });
       /* 挑一个不带隐身能力的兵，放在林子上（stealth 的成立条件是站在森林/丘陵上）
        * ——`fresh` 的 clearDecor 把森林全刷成平原了，这里手动铺一格。 */
       assert.ok(s.tiles.every((t) => t.terrain !== 'forest'), 'clearDecor 后没有森林');
