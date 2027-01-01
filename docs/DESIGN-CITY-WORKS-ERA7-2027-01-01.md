@@ -26,8 +26,8 @@
 | 资源 | 主资源 `cw-modular-part` **模块化构件**（挂 `armor-era7`）；中间产物新增 **钨钢** `cw-tungsten-steel`、**碳纤维** `cw-carbon-fiber`、**铀矿** `cw-uranium-ore`（都挂 `armor-era7`）；钨 `cw-tungsten` 挂 `armor-era7` |
 | 设施 1 | **真空熔炼炉** `vacuum-furnace`（era 6 下放、`requiresPack: armor-era7`、速度 22 / 产能 60%、**耗电 30**）。配方：复合冶炼 / 电离炼钢 / 钨冶炼 / 钨钢冶炼 + 停止生产；**不继承**前代配方 |
 | 设施 2 | **化工装配厂** `assembly-plant`（era 6 下放、`requiresPack: armor-era7`、速度 18 / 产能 52%）。配方：碳纤维固化 / 烧制石油焦 / 组装模块化构件 + 停止生产 |
-| 耗电 | 设备耗电记在 `traits['city-works:smeltPower']`；**余电 = 装甲电站供电（`armorPower`）+ 模块供电 − 装甲素体/模块耗电 − 本回合已开工设施的电**。规则层在回合交接（收入结算前）先按设施顺序预扣一遍，记进 `s.cwPowerUsed`；`settleCrucibles` 按同一顺序判断：电不够 → 停工（不产、不扣料）；停产（没选配方 = stop）的设施不占电 |
-| 建电站才能造 | 没电站（`armor_coal`）时，耗电设施在 `produceBlocked` 被拦：「电不够…」 |
+| 耗电 | **分工**：装甲时代（`armor.ts` / `expansions.ts`）开放两条扩展钩子——`hooks.powerDraw`（告诉电表这座设备开工会吃多少电，`energyReport`/`energyBreakdown` 把它算进需求）与 `hooks.onPowerSettled`（回合开始、收入结算前叫一声）；城郭这边在 `legacy/city-works.ts` 实现这两条：`powerDraw` 只对「上一轮开着（`cw:powered`）」的设备报耗电，`onPowerSettled` 按顺序给本方耗电设施分电（分到的 `cw:powered=true`，分不到的 `false`）。`settleCrucibles` 只读 `cw:powered`，没电 → 停工（不产、不扣料）。停产设施不占电 |
+| 建电站才能造 | `produceBlocked` 里看装甲电表余量（没开装甲时代/没有电站 → 余量 0）：「电不够…」 |
 | 工程机组 | `onMatchStart` 里：本局开了装甲包（有真空熔炼炉）→ 给 `armor_engineer` 的 `builds` 补上这两台（它的白名单原本只有电站/坞/总厂/指挥坞） |
 | 按钮 | 分组标题「生产配方（速度 n · 产能 +m% · 耗电 30）\n当前配方：…」；电不够时附「（电不够，停工；电站余 X）」 |
 | 测试 | `装甲时代生产线：…`（开包才有、能炼钨、不继承旧配方、没电停工）；`电力约束：…`（电被装甲吃光 → 停工；拆掉素体 → 开工） |
@@ -39,7 +39,14 @@
 - 化工装配厂（18 / 52%）：碳纤维固化 → **411** 碳纤维；烧制石油焦 → **548** 碳；
   组装模块化构件 → **1368** 模块化构件。
 
-## 四、还要看你的地方
+## 四、分工说明（2027-01-01 用户纠正后）
+
+- **装甲时代**负责：把电做成可接入的公共能力——`ExpansionHooks.powerDraw` + `ExpansionHooks.onPowerSettled`，
+  `energyReport`/`energyBreakdown` 的供电-需求账把外部设备算进来；超载断电时外部设备也按同一条账。
+- **城郭与物料**负责：自己耗电设施的耗电量（`traits['city-works:smeltPower']`）、开不开工、停工不产。
+- 城郭不依赖「装甲电站叫 `armor_coal`」这类具体 id。
+
+## 五、还要看你的地方
 
 1. 两台设施的造价（110 / 105 金走默认配比）和速度/产能（22/60、18/52）、**耗电 30** 都是我先定的数。
 2. 「耗电 30」是相对电站 120 电定的（一座电站最多带 4 台炉子）；要改只改 `VACUUM_FURNACE_POWER`。

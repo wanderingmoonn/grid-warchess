@@ -20,8 +20,9 @@
  *     **电弧炉（时代 5）起燃料只能用碳**。
  *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 电子化工厂 / 化工装配厂，机制同样，处理橡胶/塑料/轻质框架/稀土/模块化构件这类配方）。
  *   · 时代 6 起设施挂 `requiresPack`（没开对应扩展包不出现）；资源侧的开关在 `resources.ts`（E1）。
- *   · 时代 7 起设施**耗电**：算在装甲时代那套电力里——余电 = 电站供电 − 装甲耗电 − 本回合已开工设施的电
- *     （`powerHeadroomFor`，由 rules 注入装甲的 `energyBreakdown` 口径）；电不够就停工（不产也不扣）。
+ *   · 时代 7 起设施**耗电**：走两条扩展钩子接进**装甲时代的电力系统**——`hooks.powerDraw`
+ *     （告诉电表这座设备开工会吃多少电）+ `hooks.onPowerSettled`（回合开始电表结完余量后分配电，
+ *     分到的写 `u.custom['cw:powered']=true` 才开工）；电不够 → 停工（不产也不扣）。
  *     电不够就不产（也不扣料）。时代 7 的冶炼炉不继承前代配方（装甲时代有电站，直接吃电）。
  *   · 采矿：`quarrier` 采矿工 / `minecrew` 矿队 / `materials` 采矿公司 **只产矿石（cw-metal-ore）、不产金**。
  */
@@ -109,43 +110,19 @@ export function smeltBonusOf(def: UnitTypeDef | undefined): number {
 /** 设备每回合的耗电（traits 沙盒；只有时代 7 起的设施才写） */
 export const SMELT_POWER_TRAIT = 'city-works:smeltPower';
 
+/** 这座设施每回合（开工时）要的电；停产（没选 / 停止生产）返回 0 */
+export function smeltingPower(who: string | Unit, def: UnitTypeDef | undefined): number {
+  const draw = smeltPowerOf(def);
+  if (draw <= 0) return 0;
+  const rid = typeof who === 'string' ? undefined : (who.custom?.['cw:recipe'] as string | undefined);
+  const r = rid ?? 'stop';
+  return r === 'stop' ? 0 : draw;
+}
+
 /** 读设备的耗电（traits 沙盒）；没写 = 0（不耗电） */
 export function smeltPowerOf(def: UnitTypeDef | undefined): number {
   const n = Number(def?.traits?.[SMELT_POWER_TRAIT]);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-/** 这座建筑是不是电站（装甲时代的 `armorPower` 字段：给出多少点电额度） */
-export function isPowerPlant(def: UnitTypeDef | undefined): boolean {
-  return (def?.armorPower ?? 0) > 0;
-}
-
-/**
- * 某方**眼下这个回合**还剩多少电可用：装甲电源余量 − 本回合设施已占用的电。
- *
- * 装甲那本账（`energyReport`/`energyBreakdown`）算的是「电站供电 − 装甲与模块耗电」。
- * 规则层交接回合时（收入结算前）会按设施自己的耗电先扣一遍，把「已占用」记在
- * `s.cwPowerUsed[席位]`，并把**不含设施占用**的余量算法注进来（`setPowerHeadroomFn`）。
- * `production.ts` 不反向 import `armor.ts`，所以算法靠注入。
- */
-let powerHeadroomFn: ((s: GameState, player: PlayerId) => number) | null = null;
-
-/** 规则层注入「装甲电源余量」（只含电站与装甲，不含设施占用）的算法 */
-export function setPowerHeadroomFn(fn: (s: GameState, player: PlayerId) => number): void {
-  powerHeadroomFn = fn;
-}
-
-/** 装甲电源余量（电站 − 装甲，**不含**设施占用的那部分） */
-export function powerBaseHeadroomFor(s: GameState, player: PlayerId): number {
-  if (powerHeadroomFn) return powerHeadroomFn(s, player);
-  return s.units
-    .filter((u) => u.owner === player && u.hp > 0)
-    .reduce((n, u) => n + (s.unitTypes[u.type]?.armorPower ?? 0), 0);
-}
-
-/** 某方此刻可用于设施判定的电力余量（设施占用的那部分已扣掉） */
-export function powerHeadroomFor(s: GameState, player: PlayerId): number {
-  return powerBaseHeadroomFor(s, player) - (s.cwPowerUsed?.[player] ?? 0);
 }
 
 /** 青铜冶炼：速度（每回合投料次数） */
@@ -1051,10 +1028,10 @@ export function smeltTurnOutput(perCraft: number, n: number, bonusPct: number): 
  * **原始配方**投 `速度 n` 次：每次扣 `eat` 的全部原料、产 `make` 的全部产物；
  * 产出再乘 ⌈n × (1+m%)⌉。**原料不足就不产**（也不扣）。
  *
- * 时代 7 起的设施**耗电**（`SMELT_POWER_TRAIT`）：每回合先看电够不够——电站发出来的电
- * 先被装甲素体/模块吃掉，剩下的才轮到设施；设施按顺序各扣自己的电，扣到哪座不够，
- * 那座本回合就停工（不产、不扣料），也不占电。剩余的电由调用方（rules）在 `onIncomeSettled`
- * 之前先扣掉（见 `settleCruciblePower`），这里记着的 `s` 也会被减。
+ * **电**：时代 7 起设施耗电，但「电够不够」由**装甲时代的电力系统**（`armor.energyReport` 的余量）
+ * 在回合开始时判定，结果由本扩展的 `onPowerSettled` 钩子存进 `u.custom['cw:powered']`
+ * （true = 本回合开工）；这里只读这个标记：没电 → 直接跳过（不产、不扣料）。
+ * 纯数据结算（不读电力系统），所以测试里可以直接调 `settleCrucibles` 验配料。
  *
  * 挂在 `onIncomeSettled`（收入结算之后、回合开始之前）。
  */
@@ -1062,26 +1039,14 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
   const p = s.players[player];
   if (!p) return 0;
   let total = 0;
-  /*
-   * 设施吃电的额度 = 装甲电源余量（电站 − 装甲），**不含**规则层交接时预扣的
-   * `cwPowerUsed`（那是同一批设施先记的账，这里会逐座重新算一遍并累加 `used`）。
-   * 所以直接问注入的原始余量；没注入时退化为数电站。
-   */
-  let power = powerBaseHeadroomFor(s, player);
-  let used = 0;
   for (const u of s.units) {
     if (u.owner !== player || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
     if (!isSmelter(def)) continue;
     const n = smeltSpeedOf(def);
     if (n <= 0) continue;
-    // 时代 7 起设施吃电：电不够就停工，也不占电
-    const draw = smeltPowerOf(def);
-    if (draw > 0) {
-      if (power < draw) continue;
-      power -= draw;
-      used += draw;
-    }
+    // 时代 7 起设施吃电：电力系统本回合没给到电 → 停工
+    if (smeltPowerOf(def) > 0 && (u.custom?.['cw:powered'] as boolean | undefined) !== true) continue;
     const recipe = crucibleRecipeOf(u, def);
     if (recipe.eat.length === 0 && recipe.make.length === 0) continue; // 停止生产
     // 一次投料乘 n 次：看原料够不够
@@ -1097,7 +1062,5 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
       if (m.resource === COPPER.id) total += amt;
     }
   }
-  // 本回合设施实际占用的电同步回去（界面/面板按它看余电）
-  s.cwPowerUsed = { ...(s.cwPowerUsed ?? {}), [player]: used };
   return total;
 }

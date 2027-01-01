@@ -14328,9 +14328,10 @@ test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英�
 
 test('电力约束：装甲电站的电先保装甲，余电够的炉子先开工、不够的停工', () => {
   /*
-   * 规则：时代 7 的设施吃装甲电站的电。一座燃煤电站 120 电；
-   * 九台装甲素体（各 14 电）吃光 120 电 → 余 0，不够一座真空熔炼炉（30 电）→ 两台都停工、不扣料；
-   * 拆到只剩三台（42 电）→ 余 78，两台都开工。断言只看「停工/开工」，不钉厂房数值。
+   * 规则：时代 7 的设施吃装甲电站的电（接的是装甲那套电力系统）。
+   * 一座燃煤电站 120 电；九台装甲素体（各 14 电）吃光 120 电 → 余 0，不够一座真空熔炼炉（30 电）
+   * → 两台都停工、不扣料；拆到只剩三台（42 电）→ 余 78，两台都开工。
+   * 断言只看「停工/开工」，不钉设备的数值。
    */
   let s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
   place2(s, 'A', 'armor_coal', 9, 9);
@@ -14341,7 +14342,7 @@ test('电力约束：装甲电站的电先保装甲，余电够的炉子先开�
   s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-metal-ore': 99999, 'cw-tungsten': 0 };
   for (const [x, y] of [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 6], [7, 7], [8, 8], [2, 9]] as const) place2(s, 'A', 'armor_hawk', x, y);
 
-  // A 结束 → B 交回 → 轮到 A 并给 A 结算（结算前先扣电站的电）
+  // A 结束 → B 交回 → 轮到 A 并给 A 结算：电表先算余量（外部耗电设备也计入需求）
   s = applyAction(s, { type: 'END_TURN' }).state;
   if (s.current !== 'A') s = applyAction(s, { type: 'END_TURN' }).state;
   assert.equal(s.current, 'A', '应该又轮到 A');
@@ -14395,6 +14396,8 @@ test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂�
   p.res = { ...(p.res ?? {}), 'cw-metal-ore': 9999, 'cw-tungsten': 0, 'cw-carbon': 9999, 'cw-iron': 9999, 'cw-steel': 0 };
   const fu = place2(s, 'A', 'vacuum-furnace', 5, 5);
   fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'tungsten' };
+  // 电：走装甲电表 → 城郭的 onPowerSettled 分配电，再结算配料
+  cw!.hooks.onPowerSettled!({ state: s, player: 'A' });
   settleCrucibles(s, 'A');
   assert.ok((p.res['cw-tungsten'] ?? 0) > 0, '钨冶炼应该出钨');
 
@@ -14405,10 +14408,11 @@ test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂�
   settleCrucibles(s, 'A');
   assert.ok((p.res['cw-modular-part'] ?? 0) > 0, '组装模块化构件应该出模块化构件');
 
-  // 没电：拆掉电站后，真空熔炼炉本回合停产（不产也不扣料）
+  // 没电：拆掉电站后，电表判炉子没电 → 本回合停产（不产也不扣料）
   s.units = s.units.filter((u) => u.type !== 'armor_coal');
   const before = p.res['cw-metal-ore'] ?? 0;
   const beforeW = p.res['cw-tungsten'] ?? 0;
+  cw!.hooks.onPowerSettled!({ state: s, player: 'A' });
   settleCrucibles(s, 'A');
   assert.equal(p.res['cw-metal-ore'], before, '没电不该扣料');
   assert.equal(p.res['cw-tungsten'], beforeW, '没电不该产出');

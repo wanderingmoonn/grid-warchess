@@ -1081,6 +1081,23 @@ export interface ExpansionHooks {
   onWorldEvent?: (c: { state: GameState; kind: 'era' | 'kinds'; player?: PlayerId }) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
+  /**
+   * 电力：**这个单位是不是一个额外的耗电设备**（2027-01-01 装甲时代开放接入，给「城郭与物料」的
+   * 真空熔炼炉这类吃电设施用）。
+   *
+   * 返回 null = 不是；返回正数 = 它此刻要从**甲方电力系统**里吃走多少电。
+   * 供电电表（`armor.energyReport`）按「电站 `armorPower` + 装备自带供电 − 装甲素体与模块耗电
+   * − 各扩展的耗电设备」算余量并决定超载时哪些装甲模块断电——装设备的一方能多占电，
+   * 「电不够」这条约束才会在真正的电力账上成立，而不是各算各的。
+   * 也随断电一起决定：设备没电就停工（见规则层的 `onPowerSettled`）。
+   */
+  powerDraw?: (c: { state: GameState; player: PlayerId; unit: Unit }) => number | null;
+  /**
+   * 电力：某方进入回合时（收入结算前）**电力系统算完余量之后**叫一声（2027-01-01 装甲时代开放接入）。
+   * 各扩展的「吃电设备」在这一步决定自己开不开工（电够 → 扣料生产；不够 → 停工）。
+   * 调在收入结算后、`onIncomeSettled` 之前。
+   */
+  onPowerSettled?: (c: { state: GameState; player: PlayerId }) => void;
   /** 有副作用：开局时改初始状态 */
   onMatchStart?: (c: MatchStartCtx) => void;
   /**

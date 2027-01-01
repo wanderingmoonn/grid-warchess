@@ -29,7 +29,7 @@ import { allOwnedUnits } from '../../stowed-units.ts';
 import { increaseCityMaxHp } from '../../city.ts';
 import { isProducer } from '../../produce.ts';
 import type { Expansion } from '../../expansions.ts';
-import type { GameState, PlayerId, Terrain, UnitTypeDef } from '../../types.ts';
+import type { GameState, PlayerId, Terrain, Unit, UnitTypeDef } from '../../types.ts';
 import type { ResourceCost } from '../../resources.ts';
 import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
@@ -64,7 +64,7 @@ import {
   VACUUM_FURNACE_DEF,
   ASSEMBLY_PLANT_DEF,
   smeltPowerOf,
-  isPowerPlant,
+  smeltingPower,
 } from '../production.ts';
 
 /**
@@ -329,23 +329,28 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
 }
 
 /**
- * 本方正在吃电的城郭设施一共要多少电（装甲电源余量之外的「其他吃电户」）。
- *
- * 只有时代 7 起的设施（`city-works:smeltPower`）算；停产（没选配方 = stop）的不算。
- * `skipUnitId`：算某座设施自己还剩多少电时，把它自己这一份扣掉后正是「别人占的电」。
+ * 电力接入（2027-01-01 改为扩展钩子）：
+ *   · `powerDraw`：这座设施是不是「耗电设备」、在开工时吃多少电（给装甲的电表算余量用）。
+ *     只有装了「耗电」的设施算；停产（选了停止生产 / 没选）的不算；没开对应扩展包时
+ *     设施根本不在本局（`state.unitTypes` 里没有）→ 0。
+ *   · `onPowerSettled`：回合开始、电表结完余量后，按顺序给本方的耗电设施分配电；
+ *     分到电的写 `u.custom['cw:powered'] = true`（`settleCrucibles` 见它才开工），
+ *     没分到的写 false（停工）。
  */
-function cwPowerDrawOf(s: GameState, owner: PlayerId, skipUnitId?: string): number {
-  let total = 0;
-  for (const v of s.units) {
-    if (v.owner !== owner || v.hp <= 0 || v.id === skipUnitId) continue;
-    const d = s.unitTypes[v.type];
-    const draw = smeltPowerOf(d);
-    if (draw <= 0) continue;
-    const rid = (v.custom?.['cw:recipe'] as string | undefined) ?? 'stop';
-    if (rid === 'stop') continue;
-    total += draw;
-  }
-  return total;
+/**
+ * 本方可给一座**新造**的耗电设备腾出多少电：
+ *   · 没开装甲时代（没有电站）→ 0（电表没电）；
+ *   · 开了 → 装甲电表的余量（`energyBreakdown`）。
+ * 上一轮已占用的设备会经 `powerDraw` 计进电表需求，所以这里不用再扣一遍。
+ */
+function powerAvailableFor(s: GameState, owner: PlayerId): number {
+  const hasPowerSystem = Object.values(s.unitTypes).some((d) => (d.armorPower ?? 0) > 0);
+  if (!hasPowerSystem) return 0;
+  return energyBreakdown(s, owner).headroom;
+}
+
+function isPowerConsumer(def: UnitTypeDef, u: Unit): boolean {
+  return smeltPowerOf(def) > 0 && (u.custom?.['cw:recipe'] as string | undefined) !== undefined && u.custom?.['cw:recipe'] !== 'stop';
 }
 
 /** 这名玩家此刻的时代（取自家城的最高一代；没有城就按开局时代） */
@@ -596,11 +601,11 @@ export const CITY_WORKS: Expansion = {
     // 面板上直接就是"造不了 + 一句理由"，不会出现"按钮亮着点下去被拒"。
     produceBlocked: ({ state, source, target }) => {
       const srcOwner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      // 时代 7 耗电的冶炼设施：本方电站的余电不够它每回合耗的电，就不给造
+      // 时代 7 耗电的冶炼设施：本方可用的电力余量不够它每回合耗的电，就不给造
       // （装了电也不够就一直不产——干脆在出厂这一步拦住）。
-      // 余电口径 = 装甲那套 `energyBreakdown`（电站 + 模块供电 − 装甲与模块耗电）。
-      if (srcOwner && smeltPowerOf(target) > 0 && isPowerPlant(state.unitTypes['armor_coal'])) {
-        const left = energyBreakdown(state, srcOwner).headroom - cwPowerDrawOf(state, srcOwner);
+      // 余量 = 装甲电表 headroom（电站 + 模块 − 装甲 − 外部设备）− 本方可开产设备尚可分的电。
+      if (srcOwner && smeltPowerOf(target) > 0) {
+        const left = powerAvailableFor(state, srcOwner);
         const draw = smeltPowerOf(target);
         if (left < draw) {
           return `电不够：${target.name} 每回合要 ${draw} 点电，本方余电只有 ${Math.max(0, left)}`;
@@ -617,6 +622,38 @@ export const CITY_WORKS: Expansion = {
       ).length;
       if (have < cap) return null;
       return `税官最多 ${cap} 个（等于当前时代），已经有 ${have} 个`;
+    },
+
+    // ── 电力：接入装甲时代的电力系统（2027-01-01 装甲包开放 `powerDraw` / `onPowerSettled`） ──
+    powerDraw: ({ state, player, unit }) => {
+      if (unit.owner !== player || unit.hp <= 0) return null;
+      const def = state.unitTypes[unit.type];
+      if (!def) return null;
+      // 电表口径：**上一回合真的开着**的设备才算进需求（`cw:powered` 为 true）；
+      // 新造的/停产的先按 0 算余量，等回合开始结电时再分配。
+      return unit.custom?.['cw:powered'] === true ? smeltingPower(unit, def) : null;
+    },
+    onPowerSettled: ({ state, player }) => {
+      // 电表余量（电站 + 模块 − 装甲与模块 − 上一轮开着的外部设备）：按 `s.units` 的顺序
+      // 逐座分电；分到 → 本回合开工（cw:powered = true），分不到 → 停工（false）。
+      // 先清掉本轮标记，让电表只按「上一轮」的设备算需求，否则停工的设备会把需求钉住。
+      for (const u of state.units) {
+        if (u.owner === player && u.custom && 'cw:powered' in u.custom) {
+          const next = { ...u.custom };
+          delete next['cw:powered'];
+          u.custom = next;
+        }
+      }
+      let left = energyBreakdown(state, player).headroom;
+      for (const u of state.units) {
+        if (u.owner !== player || u.hp <= 0) continue;
+        const def = state.unitTypes[u.type];
+        if (!def || !isPowerConsumer(def, u)) continue;
+        const draw = smeltPowerOf(def);
+        const ok = left >= draw;
+        u.custom = { ...(u.custom ?? {}), 'cw:powered': ok };
+        if (ok) left -= draw;
+      }
     },
 
     // ── 开局：改本局的兵种表与城市 ──
@@ -763,8 +800,8 @@ export const CITY_WORKS: Expansion = {
       const power = smeltPowerOf(def);
       let powerNote = '';
       if (power > 0) {
-        const left = energyBreakdown(state, unit.owner).headroom - cwPowerDrawOf(state, unit.owner, unit.id);
-        powerNote = ` · 耗电 ${power}` + (left < power ? `（电不够，停工；电站余 ${Math.max(0, left)}）` : '');
+        const powered = unit.custom?.['cw:powered'];
+        powerNote = ` · 耗电 ${power}` + (powered === false ? '（电不够，本回合停工）' : '');
       }
       // 按**炉子类型**取能选的配方（不是按时代：下放一个时代后 era 和配方档对不上）
       return smeltRecipesForUnit(def).map((r) => {
