@@ -120,6 +120,21 @@ export function run() {
     assert.ok(!itemHits.includes(10 * w + 10), '视野外的地上物品搜不到');
   });
 
+  test('上帝模式「看某一方视野」：搜索按那一方的视野裁，只命中它看得见的', () => {
+    // 2027-01-01 用户：上帝模式选「以某一方视野看」时（fogView='A'），
+    // 搜索不能因为 godMode 就变成全图搜索——按那一方看得见的来（和普通对局同判据）。
+    const s = foggy();
+    s.config.godMode = true;
+    s.config.god = { place: true, freeMount: true, fogView: 'A', knob: true } as never;
+    const w = s.w;
+    place2(s, 'A', 'militia', 2, 2);
+    const near = place2(s, 'B', 'archer', 3, 2);
+    const far = place2(s, 'B', 'archer', 10, 10);
+    const hits = searchVisibleTiles(s, 'earth', 'A', 'archer');
+    assert.ok(hits.includes(near.y * w + near.x), 'A 视野内的弓手搜得到');
+    assert.ok(!hits.includes(far.y * w + far.x), 'A 视野外的弓手搜不到');
+  });
+
   test('普通搜索：能力名和说明里的文字也能搜到（说明 / 能力只认看得见的单位）', () => {
     // 2027-01-01 用户：能力搜索塞进同一个框；「说明」里出现的描述也要能搜。
     const s = foggy();

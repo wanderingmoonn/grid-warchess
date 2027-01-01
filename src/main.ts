@@ -1838,7 +1838,8 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
     fieldSearchQuery,
-    fieldSearchHits: fieldSearchQuery ? searchVisibleTiles(state, activeBoardId, me() ?? state.current, fieldSearchQuery).length : 0,
+    fieldSearchHits: fieldSearchHits(),
+
     chimeVolume,
     recruitQuery,
     recruitPack,
@@ -10785,17 +10786,39 @@ function godRectIndices(): number[] {
  * 搜索高亮格子（2026-12-24 用户）：兵种货架「按名字搜场上单位」或物品增删「搜物品」命中的格子。
  * 只有上帝模式有用；两个搜索词可以同时有（取并集），按当前正在看的那张图算格号。
  */
+/**
+ * 场上搜索按谁的视野算（2027-01-01 用户：「从某一方视角在上帝模式……看不到格子高亮」）。
+ *
+ * 上帝模式「看谁的视野」选到某一方（`fogView = 'A'/'B'`）时，`me()` 是 null，
+ * 得用那一方当视角；全图（`fogView = 'off'`）时传后一个、不按视野裁。
+ * 普通对局仍是「我」。
+ */
+function fieldSearchViewer(): { viewer: PlayerId; god: boolean } {
+  const godSeat = godFogSeat();
+  if (godSeat) return { viewer: godSeat, god: false };
+  if (godMode() && godFogOff(state)) return { viewer: me() ?? state.current, god: true };
+  return { viewer: me() ?? state.current, god: false };
+}
+
+/** 场上搜索命中格数（面板右侧那个「N 格」）；和棋盘高亮同一个来源 */
+function fieldSearchHits(): number {
+  if (!fieldSearchQuery) return 0;
+  const { viewer, god } = fieldSearchViewer();
+  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery, god).length;
+}
+
 function searchHighlightTiles(): number[] {
   if (godMode()) {
     const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
     const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
     const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
-    return [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+    const godUnion = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+    if (godUnion.length > 0) return godUnion;
   }
   if (!fieldSearchQuery) return [];
-  // 普通对局：按**看的人**的视野裁——只搜看得见的东西（2027-01-01 用户）
-  const viewer = me() ?? state.current;
-  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery);
+  // 普通对局 / 上帝某方视角：按**看的人**的视野裁——只搜看得见的东西（2027-01-01 用户）
+  const { viewer, god } = fieldSearchViewer();
+  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery, god);
 }
 
 /** 工具栏那块摘要要的三个数 */
@@ -12346,6 +12369,19 @@ function applySearchQuery(act: string, value: string): void {
 const BOARD_SEARCH_ACTS: ReadonlySet<string> = new Set([
   'god-field-search', 'god-item-search', 'god-ability-search', 'field-search',
 ]);
+
+/*
+ * 2027-01-01 用户：搜索框打完字一直在焦点上，按 WASD 就变成输入拼音。
+ * **回车 = 释放键盘**：输入框失焦，键盘交还给棋盘（WASD 平移、快捷键都能用）；
+ * 搜索词和棋盘高亮保留，鼠标点别处也不会把它弄丢。
+ */
+appEl.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const el = e.target as HTMLInputElement | null;
+  if (!el || !isSearchInput(el)) return;
+  e.preventDefault();
+  el.blur();
+});
 
 appEl.addEventListener('compositionstart', (e) => {
   if (isSearchInput(e.target)) searchComposing = true;

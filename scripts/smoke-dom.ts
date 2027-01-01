@@ -13579,6 +13579,38 @@ check('战场概览：原「撤回一步」位置换成了场上搜索框（兵�
   assert.ok(!box!.closest('.side-footer'), '搜索框不在结束回合那一块');
 });
 
+check('上帝模式「看某一方视野」下：搜索按那一方视野裁，回车把键盘交还棋盘', () => {
+  // 2027-01-01 用户两条反馈：
+  //   ① 打完字光标一直在搜索框里，按 WASD 变成打拼音 → **回车**后释放键盘；
+  //   ② 上帝模式选「看某一方视野」时搜到「N 格」却看不到棋盘高亮
+  //      —— 搜索原按 godMode 一律全图/不裁视野；现在按选中的那一方视野裁，命中画 search-ring。
+  const st = godArena(424259);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 3, 2);   // A 视野内
+  godPut(st, 'b2', 'B', 'militia', 10, 10); // A 视野外
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('[data-act="god-fog"][data-fog="A"]');
+    // 战场概览里的场上搜索框：搜「民兵」
+    const inp = d.querySelector<HTMLInputElement>('[data-act="field-search"]');
+    assert.ok(inp, '有场上搜索框');
+    inp!.value = '民兵';
+    inp!.dispatchEvent(new w.Event('input', { bubbles: true }));
+    // ① 回车 → 输入框失焦（键盘交还棋盘）
+    inp!.focus();
+    inp!.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    assert.notEqual(d.activeElement, inp, '回车之后输入框失焦');
+    // ② 视野内的 B 兵那格被框出来，视野外的没被框
+    assert.ok(d.querySelector('.tile.search-ring[data-x="3"][data-y="2"]'), 'A 视野内的 B 兵那格被框出来');
+    assert.equal(d.querySelector('.tile.search-ring[data-x="10"][data-y="10"]'), null, 'A 视野外的 B 兵那格没被框');
+  } finally {
+    w.close();
+  }
+});
+
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {
   const host = doc.createElement('div');
   host.className = 'board';
