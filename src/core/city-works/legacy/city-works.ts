@@ -18,21 +18,19 @@
  *   4. **经济建筑只做经济**。它的耐久必须够差（否则它会顺手变成一堵墙）——能挣钱的就不耐打。
  *
  * 2027-01-01 F 步：旧粮/材两种资源 + 粮仓/砖窑/水泥厂/建材基地 4 座建筑已删；
- * 税官暂留（用户有新想法，之后再处理）；C 步的生产线、电力、配料表照旧。
+ * 税官（2027-01-01 17:09 改成光环：半径 3 内非金币资源折半→金币）；C 步的生产线、电力、配料表照旧。
  */
 
 import { energyBreakdown } from '../../armor.ts';
 import { isNaval } from '../../naval.ts';
-import { campaignEconomyGold, riverEconomy } from '../../campaign-economy.ts';
-import { earthW, earthTiles } from '../../query.ts';
-import { allOwnedUnits } from '../../stowed-units.ts';
+import { earthW, earthTiles, distBetweenUnits } from '../../query.ts';
 
 import { increaseCityMaxHp } from '../../city.ts';
 import { isProducer } from '../../produce.ts';
 import type { Expansion } from '../../expansions.ts';
 import type { GameState, PlayerId, Terrain, Unit, UnitTypeDef } from '../../types.ts';
 import type { ResourceCost } from '../../resources.ts';
-import { resourceName } from '../../resources.ts';
+import { GOLD, resourceName } from '../../resources.ts';
 import { applyPackOverride, cultivationSecondaryId, fantasySecondaryId, recipeShares, spaceSecondaryId } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
 import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL, CRUDE_TITANIUM, DARK_IRON, SPIRIT_HERB } from '../resources.ts';
@@ -126,14 +124,14 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
 
 ];
 
-/* ── 收税（2026-11-10 定；2027-01-01 旧粮/材删掉后税基改成资源合计） ──────────
+/* ── 税官光环（2027-01-01 17:09 用户定） ────────────────────────────────
  *
- * 税官：把全场资源（木头/矿石…）的当回合产出按比例折成金币。
- *
- * 为什么要一个税官：这套扩展把金币折得太狠，出兵却还要金币——金币见底兵就造不出来。
- * 税官就是把那堆资源换回金币的出口。
- * （旧版按「粮 / 材 / 牧民对半」的口径已随旧粮/材一起删；税官本身**先留着**，用户有新想法。）
+ * 税官不再是"全场抽成"的机器，而是**一个光环**：
+ *   · 半径 3 格内的**所有非金币资源**产出**减少一半（向下取整）**，
+ *   · 同时获得「减少量的一半（向上取整）」的**金币**。
+ * 没有数量上限（旧的「最多 = 当前时代」已删）。税官自己的产出表全是 0。
  */
+const TAX_AURA_RADIUS = 3;
 
 /** 税官这个兵种的 id（定义在下面的 NEW_ECONOMY_UNITS 里） */
 const TAX_UNIT = 'tax_collector';
@@ -150,54 +148,6 @@ const TAX_UNIT = 'tax_collector';
 const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials']);
 
 /**
- * 每名税官每回合从"全场粮+材"里抽多少金币。
- *
- * 0.1 = 抽一成。这个数怎么来的、为什么不能再高，见 `taxableOutputOf` 上面
- * 那段账：它不是拍出来的，是按"三成金币 = 出兵的全部金币开销"反推的。
- */
-const TAX_RATE = 0.1;
-
-/**
- * 这名玩家这一回合能产的**资源合计**（税基，用作税官的收入来源）。
- *
- * 为什么不直接调 `rules.unitYield` 累加：那会让 `city-works → rules → expansions
- * → city-works` 成环，模块初始化顺序一旦变了就是 TDZ 崩。这里的口径写死成
- * "兵种表 × 脚下地形"，差一样东西：**临水贸易加成**（经典的额外金币和战役2.0的翻倍部分均不算进税基）。
- *
- * 税官自己不算进税基——否则"N 个税官互相收税"会越叠越高。
- * （2027-01-01：旧粮/材口径已删；税官本身**先留着**——用户有新想法，之后再处理。）
- */
-function taxableOutputOf(s: GameState, p: PlayerId): number {
-  let total = 0;
-  for (const u of s.units) {
-    if (u.owner !== p || u.hp <= 0) continue;
-    const def = s.unitTypes[u.type];
-    if (!def || def.id === TAX_UNIT) continue;
-    const tile = earthTiles(s)[u.y * earthW(s) + u.x];
-    const terrain = tile?.terrain ?? 'plain';
-
-    // 能直接产资源的（扩展自己写的 yieldByTerrain）：原样计入
-    const direct = def.yieldByTerrain?.[terrain];
-    if (direct) {
-      for (const [id, n] of Object.entries(direct)) {
-        if (id !== 'gold') total += n ?? 0;
-      }
-    }
-
-    const gold = def.incomeByTerrain ? (def.incomeByTerrain[terrain] ?? 0) : (def.income ?? 0);
-    if (gold <= 0) continue;
-
-    if (def.category === 'economy') {
-      total += riverEconomy(s.config) ? campaignEconomyGold(s.config, def, gold) : gold;
-    } else if (isEcoBuilding(def)) {
-      // 经济建筑折成资源（新口径：木头/矿石）——旧折八成粮材已废
-      total += gold;
-    }
-  }
-  return total;
-}
-
-/**
  * 电力接入（2027-01-01 改为扩展钩子）：
  *   · `powerDraw`：这座设施是不是「耗电设备」、在开工时吃多少电（给装甲的电表算余量用）。
  *     只有装了「耗电」的设施算；停产（选了停止生产 / 没选）的不算；没开对应扩展包时
@@ -210,19 +160,9 @@ function isPowerConsumer(def: UnitTypeDef, u: Unit): boolean {
   return smeltPowerOf(def) > 0 && (u.custom?.['cw:recipe'] as string | undefined) !== undefined && u.custom?.['cw:recipe'] !== 'stop';
 }
 
-/** 这名玩家此刻的时代（取自家城的最高一代；没有城就按开局时代） */
-function playerEraOf(s: GameState, p: PlayerId): number {
-  let era = 0;
-  for (const c of s.cities) if (c.owner === p && !c.ruined) era = Math.max(era, c.era);
-  return era || s.config.startEra;
-}
-
 const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
-  // 税官：1 时代就能造，自己一分钱不产，产的是"全场粮+材的一成"。
-  //
-  // 为什么标准产出全是 0：它的收入必须**看得见地**跟着别的产业走。写成
-  // "基础 3 金 + 抽成"会让玩家算不清"再多一个税官到底值多少"，
-  // 而沙盒类游戏的乐趣恰好在能算清这笔账。数字全在 `modifyYield` 里算。
+  // 税官（2027-01-01 17:09 改成光环）：1 时代就能造，自己一分钱不产；
+  // 半径 3 格内的非金币资源产出折半、折出来的那半变金币。
   {
     id: TAX_UNIT,
     name: '税官',
@@ -361,7 +301,7 @@ export const CITY_WORKS: Expansion = {
   summary:
     '主城扩大为 3×3，单位造价按时代拆成金币与资源（每代一主一次，配方写进兵种表）。' +
     '经济单位按脚下地形把一部分金币折成木头或矿石（平原折木头、森林折得更多、丘陵折矿石，城内收金），' +
-    '并可训练「税官」把全场资源按比例折成金币。' +
+    '并可训练「税官」——它自带一个半径 3 格的光环：光环内所有非金币资源产出折半、折出来的那半变金币。' +
     '同步引入全时代生产线、电力设施与可驻军的施工箭塔。',
   scale: 'large',
   /*
@@ -408,7 +348,7 @@ export const CITY_WORKS: Expansion = {
     //   · 其它经济单位（含原版伐木工/农民/牧民）：按地形把一部分金币折成木头或矿石
     //     （平原木头 50% / 森林木头 100% / 丘陵台地盆地矿石 50%），留剩下金币；城里收金；
     //   · 经济建筑：不折（旧「折八成粮材」已删），金币原样；
-    //   · 税官：全场资源合计的一成折成金币（见 TAX_RATE）。
+    //   · 税官：光环（半径 3 内非金币资源产出折半→金币，见 halveResourcesToGold）。
     //
     // 旧口径的教训留在这儿，别重走：
     //   · 11-04 曾把比例对调成"六成留金"（怕升级城市没钱），结果资源掉三分之一，
@@ -418,27 +358,22 @@ export const CITY_WORKS: Expansion = {
       const def = state.unitTypes[unit.type];
       if (!def) return yields;
 
-      /*
-       * 税官：先算它的收入，再谈别的。
-       *
-       * 它不吃地形——靠的是"这一方这一回合产了多少资源"。所以必须在
-       * `gold <= 0` 的早退之前处理：它的标准产出表全是 0。
-       *
-       * 每名税官各抽一份（不是"总数由几个税官平分"）：上限由时代数卡着
-       * （见 produceBlocked），"再补一个税官能多收多少"由此变成一个可算的问题。
-       */
-      if (def.id === TAX_UNIT) {
-        const base = taxableOutputOf(state, unit.owner);
-        const tax = Math.round(base * TAX_RATE);
-        return tax > 0 ? { ...yields, gold: tax } : yields;
-      }
+      // 税官光环收尾（2027-01-01 17:09 用户定）：
+      //   半径 3 格内有己方税官（未在施工、活着）→ **所有非金币资源产出减半（向下取整）**，
+      //   减掉的那一半**换成金币（向上取整）**：金币 += ceil(减量 / 2)。金币本身不动。
+      //   必须包在「本体折算之后」——此刻才看得到木头/矿石。
+      const finish = (out: ResourceCost): ResourceCost =>
+        taxAuraOf(state, unit) ? halveResourcesToGold(out) : out;
+
+      // 税官自己的产出表全是 0：不吃地形、不吃自己的光环，直接放行
+      if (def.id === TAX_UNIT) return yields;
 
       const gold = yields.gold ?? 0;
-      if (gold <= 0) return yields;
+      if (gold <= 0) return finish(yields);
 
       const ecoUnit = def.category === 'economy';
       const ecoBuilding = isEcoBuilding(def);
-      if (!ecoUnit && !ecoBuilding) return yields;
+      if (!ecoUnit && !ecoBuilding) return finish(yields);
 
       const tile = earthTiles(state)[unit.y * earthW(state) + unit.x];
       const terrain = tile?.terrain ?? 'plain';
@@ -451,51 +386,34 @@ export const CITY_WORKS: Expansion = {
        * 而且都是海战包的经济核心（按金/回合定的价），折成资源等于把它推倒重来。
        * 所以水域经济单位直接放行，保持原样。
        */
-      if (isNaval(def)) return yields;
+      if (isNaval(def)) return finish(yields);
 
       // 2027-01-01 F 步（旧粮/材清理）：
       //   经济建筑保留旧待遇（不还手、耐久只加一成、收益 +20% 在 onMatchStart），但**不再折粮材**；
       //   只有太空包的月球建筑不折（它们靠「月球定居点 + 月面地形」产金，折进来等于把它们从月球经济里推出去）。
       if (ecoBuilding) {
-        if (unitSourceIdOf(def.id) === 'space-age') return yields;
-        return yields;
+        if (unitSourceIdOf(def.id) === 'space-age') return finish(yields);
+        return finish(yields);
       }
 
       // ── 采矿三兄弟（采矿工/矿队/采矿公司）：只出矿石、不产金；城里收金 ──
       if (ORE_OUTPUT_UNITS.has(def.id)) {
-        if (terrain === 'city') return yields;
+        if (terrain === 'city') return finish(yields);
         const out: ResourceCost = { ...yields, gold: 0 };
         out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + Math.max(1, Math.round(gold));
-        return out;
+        return finish(out);
       }
 
       // ── 其余经济单位（含原版的伐木工/牧民）：按地形**把一部分金币折成木头或矿石**
       //    （2027-01-01 用户定：不需要特殊待遇，和其他原版单位一样）。
       //    平原 → 木头（50%）、森林 → 木头（100%）、丘陵/台地/盆地 → 矿石（50%）；城里收金不折。
       //    折的那部分从金币里扣掉，留剩下的金币。见 `addTerrainProduction`。
-      if (terrain === 'city') return yields;
+      if (terrain === 'city') return finish(yields);
       const out: ResourceCost = { ...yields, gold: Math.max(0, gold) };
       addTerrainProduction(def, terrain, gold, out);
       const used = (out[WOOD.id] ?? 0) + (out[METAL_ORE.id] ?? 0) - ((yields[WOOD.id] ?? 0) + (yields[METAL_ORE.id] ?? 0));
       if (used > 0) out.gold = Math.max(0, gold - used);
-      return out;
-    },
-
-    // ── 生产上限 / 电力 ──
-    //
-    // 走 `produceBlocked` 而不是在别处拦：这个钩子规则层、面板、AI 三处都认，
-    // 面板上直接就是"造不了 + 一句理由"，不会出现"按钮亮着点下去被拒"。
-    produceBlocked: ({ state, source, target }) => {
-      if (target.id !== TAX_UNIT) return null;
-      const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      if (!owner) return null;
-      const era = playerEraOf(state, owner);
-      const cap = Math.max(1, era);
-      const have = allOwnedUnits(state, owner, { includeTimeGap: true }).filter(
-        (u) => u.type === TAX_UNIT,
-      ).length;
-      if (have < cap) return null;
-      return `税官最多 ${cap} 个（等于当前时代），已经有 ${have} 个`;
+      return finish(out);
     },
 
     // ── 电力：接入装甲时代的电力系统（2027-01-01 装甲包开放 `powerDraw` / `onPowerSettled`） ──
@@ -764,6 +682,41 @@ function addTerrainProduction(def: UnitTypeDef, terrain: Terrain, gold: number, 
   else if (terrain === 'hill' || terrain === 'plateau' || terrain === 'valley') {
     add(METAL_ORE.id, Math.ceil(gold * 0.5));
   }
+}
+
+/**
+ * 税官光环：这个单位此刻**是否**有己方税官在 3 格内（活着、没在施工）。
+ * 自己就是税官时返回 false（税官不吃自己的光环——产出表本来就是空的）。
+ */
+function taxAuraOf(s: GameState, unit: Unit): boolean {
+  if (unit.type === TAX_UNIT) return false;
+  for (const u of s.units) {
+    if (u.owner !== unit.owner || u.hp <= 0) continue;
+    if (u.type !== TAX_UNIT) continue;
+    if ((u.buildDone ?? 0) < (u.buildNeed ?? 0)) continue; // 施工中的税官不算
+    if (distBetweenUnits(s, u, unit) > TAX_AURA_RADIUS) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 税官光环的结算：**所有非金币资源**产出减半（向下取整），减掉的那一半换金币（向上取整）。
+ *   · 资源 y → 剩 floor(y/2)；减掉 y - floor(y/2) = ceil(y/2)；金币 += ceil(减量/2)。
+ *   · 例：y=5 → 剩 2、减 3、金币 +2；y=4 → 剩 2、减 2、金币 +1；y=1 → 剩 0、减 1、金币 +1。
+ */
+function halveResourcesToGold(yields: ResourceCost): ResourceCost {
+  const out: ResourceCost = { ...yields };
+  let goldGain = 0;
+  for (const [id, n] of Object.entries(yields)) {
+    if (id === GOLD || !n || n <= 0) continue;
+    const kept = Math.floor(n / 2);
+    const cut = n - kept;
+    goldGain += Math.ceil(cut / 2);
+    out[id] = kept;
+  }
+  if (goldGain > 0) out[GOLD] = (out[GOLD] ?? 0) + goldGain;
+  return out;
 }
 
 /**

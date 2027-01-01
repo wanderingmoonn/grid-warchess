@@ -1475,3 +1475,20 @@ src/core/city-works/
 - **规则书**（`scripts/build-manual.ts` 的城郭那节）改成新口径并 `npm run manual` 重生成（`manual-pack-city-works.html` 等 4 册跟着变）。
 - **测试**：改 8 条旧测试（经济单位地形产出、折一部分金、主城那条去掉粮仓、经济建筑配方、建材产线、旧建材建筑改「已删」、建造点数、多资源收入同源）+ `smoke-dom` 顶栏资源条 + `p1-parity` 建筑名单；
 - 验证：`npx tsc --noEmit` 绿、`npm run test:rules` 2137 ok、`test:ui` 533 ok（`smoke-dom`）。
+
+### 19.5 税官改成光环（2027-01-01 17:09 用户定，同日落地）
+
+用户 17:09：
+> 「税官我的想法是做成一个『光环』，不需要什么上限，光环半径 3，半径内所有非金币资源在产出时减少一半向下取整，
+> 并获得减少量的一半向上取整的金币，光环名称还没想好，反正就是收税」。
+
+**做法**：
+- 删掉旧的「全场资源合计抽一成」（`taxableOutputOf` / `TAX_RATE`）与「税官最多 = 当前时代」上限（`produceBlocked` / `playerEraOf`）。
+- 新增 `taxAuraOf(s, unit)`：3 格内有己方税官（活着、没在施工）→ true；
+  和 `halveResourcesToGold(yields)`：非金币资源 y → 剩 floor(y/2)，减掉的 y−floor(y/2) 换成金币 ceil(减量/2)。
+- **光环放在折算之后收尾**（`modifyYield` 里每个 `return` 都先过一遍 `finish()`）——
+  之前放前面试过一次，那时 yields 里还只有金币、没有木头/矿石，等于没生效（坑，记一下）。
+- 税官自己产出表全是 0、不吃自己的光环；`infra` 等别的机制不动。
+- 实测：农民丘陵 金2+矿2 → 光环内 金3+矿1；光环外不变；税官自己 0 金。
+- 测试：原「按全场粮材抽成、上限等于时代」那条改成光环规则；另加一条「税官没有数量上限」。
+  `npm run test:rules` 2139 ok；`test:ui` 通过（见当次运行）。

@@ -14693,59 +14693,50 @@ test('城郭：经济单位按地形把一部分金币折成木头/矿石，采�
   assert.equal(herderHill.food ?? 0, 0, '牧民不再产粮');
 });
 
-test('城郭：税官按全场粮材抽成，数量上限等于时代', () => {
+test('城郭：税官光环——半径3格内非金币资源产出减半向下取整，减掉的一半换金币向上取整；没有数量上限', () => {
   /*
-   * 税官的产出不写在兵种表里（那张表全是 0），全靠 `modifyYield` 现算：
-   *   税 = round((全场粮 + 全场材) × TAX_RATE)
-   *
-   * 守三件事：
-   *   ① 产出跟着别的产业走（多摆产业，税就变多）；
-   *   ② 税官自己不进税基（否则互抽越叠越高）；
-   *   ③ 数量上限 = 当前时代（1 代只能有 1 个）。
+   * 2027-01-01 17:09 用户定：税官做成光环——
+   *   · 半径 3 格内所有非金币资源产出减半（向下取整）；
+   *   · 获得「减少量的一半」（向上取整）的等值金币；
+   *   · 不要数量上限。
    */
-  // 先清掉开局自带的兵：老农民站在平原上会给税基贡献 7 粮，
-  // 税就从 5 变 6——那不是税算错了，是场地没扫干净。
-  // （只清兵、留城：下面要拿城问产兵上限）
-  const s = fresh({ expansionIds: ['city-works'], startEra: 1 });
+  const s = arena(fresh({ expansionIds: ['city-works'], startEra: 1, godMode: true }));
   s.units = [];
-  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
-  const sx = spot % s.w;
-  const sy = Math.floor(spot / s.w);
-  const put = (id: string, terrain: string, dx = 0) => {
-    const u = place2(s, 'A', id, sx + dx, sy);
-    s.tiles[u.y * s.w + u.x]!.terrain = terrain as never;
-    return u;
-  };
+  for (let y = 2; y <= 6; y++) for (let x = 2; x <= 10; x++) {
+    const t = s.tiles[y * s.w + x]!;
+    t.terrain = 'plain';
+    delete (t as { cityId?: string }).cityId;
+  }
+  // 一个农民站在丘陵上：金 2 + 矿石 2
+  const farmer = place2(s, 'A', 'farmer', 3, 3);
+  s.tiles[3 * s.w + 3]!.terrain = 'hill';
+  const alone = unitYield(s, farmer);
+  assert.equal(alone.gold ?? 0, 2, '没光环时农民丘陵：金 2');
+  assert.equal(alone['cw-metal-ore'] ?? 0, 2, '没光环时农民丘陵：矿石 2');
 
-  // 两个采石工在丘陵：26 + 26 = 52 材料
-  put('quarrier', 'hill', 0);
-  put('quarrier', 'hill', 1);
-  const tax = put('tax_collector', 'plain', 2);
-  const first = unitYield(s, tax).gold ?? 0;
-  assert.ok(first > 0, `税官该有产出，实际 ${first}`);
-  assert.equal(first, Math.round(52 * 0.1), '税 = 全场资源合计 × 一成（两个采矿工各 26 矿）');
+  // 3 格内放个税官 → 矿石 2 减半取整 1；减掉的 1 的一半（向上取整）换 1 金
+  const tax = place2(s, 'A', 'tax_collector', 5, 3);
+  const taxed = unitYield(s, farmer);
+  assert.equal(taxed['cw-metal-ore'] ?? 0, 1, '光环内：矿石 2 → 1（减半向下取整）');
+  assert.equal(taxed.gold ?? 0, 3, '光环内：金币 2 + 1（减掉的 1 的一半，向上取整）');
 
-  // 再加一座产业：税基变大，税更多
-  put('quarrier', 'hill', 3);
-  const grown = unitYield(s, tax).gold ?? 0;
-  assert.ok(grown > first, `多一座产业，税该更多：${first} → ${grown}`);
-  assert.equal(grown, Math.round(78 * 0.1));
+  // 光圈外的农民不受影响（距离 > 3）
+  const far = place2(s, 'A', 'farmer', 9, 3);
+  s.tiles[3 * s.w + 9]!.terrain = 'hill';
+  const farY = unitYield(s, far);
+  assert.equal(farY['cw-metal-ore'] ?? 0, 2, '光圈外：矿石不减半');
+  assert.equal(farY.gold ?? 0, 2, '光圈外：金币不变');
 
-  // 税官自己不进税基
-  const tax2 = put('tax_collector', 'plain', 4);
-  assert.equal(unitYield(s, tax).gold, grown, '另一个税官不该让这个税官多收');
-  assert.ok((unitYield(s, tax2).gold ?? 0) > 0, '第二个税官自己也要收得到');
+  // 税官自己：产出表全是 0（不吃自己的光环）
+  assert.equal(unitYield(s, tax).gold ?? 0, 0, '税官自己不产金');
+});
 
-  // 上限：1 代只能有 1 个
+test('城郭：税官没有数量上限（可以随便造）', () => {
+  // 2027-01-01 17:09：旧「最多 = 当前时代」的上限已删
+  const s = fresh({ expansionIds: ['city-works'], startEra: 1 });
   const city = citiesOf(s, 'A')[0]!;
-  assert.equal(
-    s.units.filter((u) => u.owner === 'A' && u.type === 'tax_collector').length,
-    2,
-    '此时盘上已经摆了两个（place2 绕过规则）',
-  );
-  const check = produceAt(s, { kind: 'city', city }, s.unitTypes['tax_collector']!);
-  assert.equal(check.ok, false, '超过时代上限就该拦住');
-  assert.match(check.ok ? '' : check.reason, /税官最多 1 个/, '理由要说清上限');
+  const res = produceAt(s, { kind: 'city', city }, s.unitTypes['tax_collector']!);
+  assert.equal(res.ok, true, '税官没有数量上限，开局时代 1 也能造');
 });
 
 test('城郭旧建材建筑已删：粮仓/砖窑/水泥厂/建材基地都不在兵种表，建造白名单只剩采矿场+煤矿/伐木场', () => {
