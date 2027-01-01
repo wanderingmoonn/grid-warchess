@@ -231,7 +231,7 @@ export interface ClimateEffect {
   /** 视野上限（浓雾 2） */
   visionMax?: number;
   /**
-   * `visionMax` / `rangeMax` 只对**视野不超过这个数**的部队生效（浓雾 5）。
+   * `visionMax` / `rangeMax` 只对**视野不超过这个数**的部队生效（浓雾 4）。
    *
    * 浓雾原来是"所有单位一律压到 2"，连视野 8 的侦察单位也一起按住——
    * 高时代花大价钱买的"看得远"在雾天被一笔抹平，很别扭。

@@ -15722,13 +15722,14 @@ test('气候效果：酷暑腰斩移动力，浓雾压视野和射程', () => {
   );
 });
 
-test('浓雾只按住视野 ≤5 的部队，看得远的照常看', () => {
+test('浓雾只按住视野 ≤4 的部队，看得远的照常看', () => {
   /*
    * 以前浓雾是"一律压到 2"：连视野 7 的侦察/高境界单位也一起被按住，
    * 玩家花大价钱买的"看得远"在雾天被一笔抹平。
    *
-   * 现在是**按单位自己的视野分档**：视野 ≤5 的压到 2（它们本来就靠得近），
-   * 视野 6 以上的不受影响——雾对它们只是"没了优势"，不是"瞎了"。
+   * 现在是**按单位自己的视野分档**：视野 ≤4 的压到 2（它们本来就靠得近），
+   * 视野 5 以上的不受影响——雾对它们只是"没了优势"，不是"瞎了"。
+   * 2027-01-01 用户把闸门从 5 改成 4（视野 5 不再被雾压）。
    */
   const fogMatch = (vision: number) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true });
@@ -15752,10 +15753,13 @@ test('浓雾只按住视野 ≤5 的部队，看得远的照常看', () => {
   assert.equal(visionOf(far, b), 7, '视野 7 的部队在雾里还是 7');
   assert.equal(effectiveRange(far, b), far.unitTypes.archer!.range, '射程也不压');
 
-  // 分界正好在 5：5 还是压，6 就不压
-  const edge = fogMatch(5);
+  // 分界正好在 4：4 还是压，5 就不压（2027-01-01 用户从 5 改成 4）
+  const edge = fogMatch(4);
   const c = place2(edge, 'A', 'archer', 5, 5);
-  assert.ok(visionOf(edge, c) <= 2, '视野 5 仍在浓雾的辖区里');
+  assert.ok(visionOf(edge, c) <= 2, '视野 4 仍在浓雾的辖区里');
+  const above = fogMatch(5);
+  const d = place2(above, 'A', 'archer', 5, 5);
+  assert.equal(visionOf(above, d), 5, '视野 5 不被雾压');
 });
 
 test('组合效果单独列一条，带名字', () => {

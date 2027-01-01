@@ -104,7 +104,7 @@ const HUMID_AT = 80;
 /** 浓雾把视野和射程压到多少（两者同一个数：看不清就打不准） */
 const FOG_CAP = 2;
 /** 浓雾只按得住视野不超过这个数的部队；更高的照常看 */
-const FOG_VISION_LINE = 5;
+const FOG_VISION_LINE = 4;
 
 function tierBonus(tiers: Array<{ below: number; bonus: number }>, v: number): number {
   for (const t of tiers) if (v < t.below) return t.bonus;
@@ -163,8 +163,8 @@ export function weatherEffect(d: WeatherDrivers): ClimateEffect {
   // 只在**偏凉**的时候起雾、并且不能在下雨：雾是夜里地面辐射冷却的产物，
   // 28°C 加 85% 湿度是闷热，不是雾。少了这道温度闸，整个夏天都会是雾天。
   //
-  // 只管"本来就看不太远"的部队（视野 ≤ `FOG_VISION_LINE`）：高时代那些
-  // 视野 6 以上的侦察/指挥单位在雾里仍然看得见，只是没了优势——
+  // 只管"本来就看不太远"的部队（视野 ≤ `FOG_VISION_LINE`，2027-01-01 用户定为 4）：
+  // 视野 5 以上的侦察/指挥单位在雾里仍然看得见，只是没了优势——
   // 一律压到 2 等于把"看得远"这个卖点从它们身上没收掉。
   if (d.temp < TUNING.warmAt && d.precip === 'none' && d.rh >= TUNING.fogLine * 100) {
     e.visionMax = FOG_CAP;
