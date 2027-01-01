@@ -4,9 +4,9 @@
  * 已落地的时代（一个时代一段）：
  *   1 青铜（坩埚炉）/ 2 铁器（土高炉 + 煤矿场）/ 3 火器（化铁炉，era 2 下放）/
  *   4 蒸汽（高炉 era 3 + 化工作坊 era 3）/ 5 机械化（电弧炉 + 化工厂 + 石油钻井，era 4）/
- *   6 信息化（半导体炉 + 原子锻炉，era 5 下放，要开信息化包 pack-contemporary；原子锻炉也吃电）/
+ *   6 信息化（半导体炉 + 电子化工厂，era 5 下放，要开信息化包 pack-contemporary）/
  *   7 装甲（真空熔炼炉 + 化工装配厂，era 6 下放，要开装甲时代包 armor-era7，真空熔炼炉**吃电**）/
- *   8 聚变（超导炉【吃电】+ 提锂厂，era 7 下放，要开聚变包 armor-era8）。
+ *   8 聚变（超导炉【吃电】+ 原子锻炉【吃电】，era 7 下放，要开聚变包 armor-era8）。
  *
  * 口径：
  *   · **配方是「原始配方」**（每 1 次投料产什么），**不乘速度**。
@@ -18,7 +18,7 @@
  *   · **时代 1 坩埚炉、时代 2 土高炉造价走定制价**（防死锁）；**时代 3 起走默认配比**。
  *   · **高炉及以上**（蒸汽起）的冶炼炉：**用木头作燃料的配方全去掉**（只能煤/碳）；
  *     **电弧炉（时代 5）起燃料只能用碳**。
- *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 原子锻炉 / 化工装配厂 / 提锂厂，机制同样，处理橡胶/塑料/轻质框架/稀土/模块化构件/锂/碳纳米管这类配方）。
+ *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 电子化工厂 / 化工装配厂 / 原子锻炉，机制同样，处理橡胶/塑料/轻质框架/稀土/模块化构件/锂/碳纳米管这类配方）。
  *   · 时代 6 起设施挂 `requiresPack`（没开对应扩展包不出现）；资源侧的开关在 `resources.ts`（E1）。
  *   · 时代 7 起设施**耗电**：走两条扩展钩子接进**装甲时代的电力系统**——`hooks.powerDraw`
  *     （告诉电表这座设备开工会吃多少电）+ `hooks.onPowerSettled`（回合开始电表结完余量后分配电，
@@ -49,7 +49,7 @@ export const CHEMICAL_PLANT_ID = 'chemical-plant';
 export const OIL_DRILL_ID = 'oil-drill';
 /** 时代 6 冶炼设施：半导体炉（下放 era 5，要开信息化包） */
 export const SEMICONDUCTOR_FURNACE_ID = 'semiconductor-furnace';
-/** 时代 6 化工设施：原子锻炉（原「电子化工厂」，下放 era 5，要开信息化包，吃电） */
+/** 时代 6 化工设施：电子化工厂（下放 era 5，要开信息化包） */
 export const ELECTRONIC_PLANT_ID = 'electronic-plant';
 /** 时代 7 冶炼设施：真空熔炼炉（era 6 下放、要开装甲时代包、吃电） */
 export const VACUUM_FURNACE_ID = 'vacuum-furnace';
@@ -360,19 +360,16 @@ export const SEMICONDUCTOR_FURNACE_DEF: UnitTypeDef = {
 };
 
 /**
- * 原子锻炉（时代 6 化工设施，2027-01-01 用户定名——原名「电子化工厂」）：继承化工厂配方 +
- * 时代 6 的新化工（矿石分选/稀土精炼/生物塑料）。**也耗电**（用户：化工设施叫原子锻炉，这个也耗电）。
+ * 电子化工厂（时代 6 化工设施）：继承化工厂配方 + 时代 6 的新化工（矿石分选/稀土精炼/生物塑料）。
  * 下放 era 5、requiresPack 信息化；速度 15、产能 48%（化工厂 12 / 40%）。
  */
 export const ELECTRONIC_PLANT_SPEED = 15;
 export const ELECTRONIC_PLANT_BONUS = 48;
-/** 原子锻炉每回合耗电 */
-export const ELECTRONIC_PLANT_POWER = 20;
 
 export const ELECTRONIC_PLANT_DEF: UnitTypeDef = {
   id: ELECTRONIC_PLANT_ID,
-  name: '原子锻炉',
-  short: '炉',
+  name: '电子化工厂',
+  short: '厂',
   era: 5,
   category: 'building',
   cost: 95,
@@ -387,7 +384,6 @@ export const ELECTRONIC_PLANT_DEF: UnitTypeDef = {
   traits: {
     [SMELT_SPEED_TRAIT]: ELECTRONIC_PLANT_SPEED,
     [SMELT_BONUS_TRAIT]: ELECTRONIC_PLANT_BONUS,
-    [SMELT_POWER_TRAIT]: ELECTRONIC_PLANT_POWER,
   },
 };
 
@@ -427,7 +423,7 @@ export const VACUUM_FURNACE_DEF: UnitTypeDef = {
 /**
  * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：继承电子化工厂全部配方 + 装甲时代的新化工
  * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）。
- * 下放 era 6、requiresPack 装甲时代包；速度 18、产能 52%（原子锻炉 15 / 48%）。
+ * 下放 era 6、requiresPack 装甲时代包；速度 18、产能 52%（电子化工厂 15 / 48%）。
  */
 export const ASSEMBLY_PLANT_SPEED = 18;
 export const ASSEMBLY_PLANT_BONUS = 52;
@@ -484,16 +480,19 @@ export const SUPERCONDUCT_FURNACE_DEF: UnitTypeDef = {
 };
 
 /**
- * 提锂厂（时代 8 化工设施，用户 2027-01-01 定）：**继承化工装配厂（→原子锻炉→化工厂）全部配方**
- * + 锂提取 / 碳纳米管 / 纳米增殖。下放 era 7、requiresPack 聚变包；速度 21、产能 56%。
+ * 原子锻炉（时代 8 化工设施，用户 2027-01-01 定）：**继承化工装配厂全部配方** +
+ * 锂提取 / 碳纳米管 / 纳米增殖。**耗电 25**。
+ * 下放一个时代：era 7、requiresPack 聚变包；速度 21、产能 56%。
  */
-export const LITHIUM_PLANT_SPEED = 21;
-export const LITHIUM_PLANT_BONUS = 56;
+export const ATOMIC_FORGE_SPEED = 21;
+export const ATOMIC_FORGE_BONUS = 56;
+/** 原子锻炉每回合耗电 */
+export const ATOMIC_FORGE_POWER = 25;
 
-export const LITHIUM_PLANT_DEF: UnitTypeDef = {
-  id: 'lithium-plant',
-  name: '提锂厂',
-  short: '锂',
+export const ATOMIC_FORGE_DEF: UnitTypeDef = {
+  id: 'atomic-forge',
+  name: '原子锻炉',
+  short: '炉',
   era: 7,
   category: 'building',
   cost: 120,
@@ -504,10 +503,11 @@ export const LITHIUM_PLANT_DEF: UnitTypeDef = {
   range: 0,
   vision: 3,
   requiresPack: 'armor-era8',
-  abilities: [smeltSpeedAbilityId(LITHIUM_PLANT_SPEED), smeltBonusAbilityId(LITHIUM_PLANT_BONUS)],
+  abilities: [smeltSpeedAbilityId(ATOMIC_FORGE_SPEED), smeltBonusAbilityId(ATOMIC_FORGE_BONUS)],
   traits: {
-    [SMELT_SPEED_TRAIT]: LITHIUM_PLANT_SPEED,
-    [SMELT_BONUS_TRAIT]: LITHIUM_PLANT_BONUS,
+    [SMELT_SPEED_TRAIT]: ATOMIC_FORGE_SPEED,
+    [SMELT_BONUS_TRAIT]: ATOMIC_FORGE_BONUS,
+    [SMELT_POWER_TRAIT]: ATOMIC_FORGE_POWER,
   },
 };
 
@@ -622,7 +622,7 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
-/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 + 半导体炉 19/55 + 原子锻炉 15/48 + 真空熔炼炉 22/60 + 化工装配厂 18/52 + 超导炉 25/65 + 提锂厂 21/56 */
+/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 + 半导体炉 19/55 + 电子化工厂 15/48 + 真空熔炼炉 22/60 + 化工装配厂 18/52 + 超导炉 25/65 + 原子锻炉 21/56 */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
@@ -648,8 +648,8 @@ export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltBonusAbility(ASSEMBLY_PLANT_BONUS),
   smeltSpeedAbility(SUPERCONDUCT_FURNACE_SPEED),
   smeltBonusAbility(SUPERCONDUCT_FURNACE_BONUS),
-  smeltSpeedAbility(LITHIUM_PLANT_SPEED),
-  smeltBonusAbility(LITHIUM_PLANT_BONUS),
+  smeltSpeedAbility(ATOMIC_FORGE_SPEED),
+  smeltBonusAbility(ATOMIC_FORGE_BONUS),
 ];
 
 /** 一次投料要的原料（可多种）与产出 */
@@ -996,7 +996,7 @@ export const SEMICONDUCTOR_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
 ];
 
 /**
- * 原子锻炉（时代 6 化工设施，原名电子化工厂）的配方：**继承化工厂配方** + 矿石分选 / 稀土精炼 / 生物塑料。
+ * 电子化工厂（时代 6 化工设施）的配方：**继承化工厂配方** + 矿石分选 / 稀土精炼 / 生物塑料。
  */
 export const ELECTRONIC_PLANT_RECIPES: readonly CrucibleRecipe[] = [
   ...CHEMICAL_PLANT_RECIPES.slice(0, -1),
@@ -1092,7 +1092,7 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
 ];
 
 /**
- * 化工装配厂的配方（2027-01-01 用户定）：**继承原子锻炉全部配方** + 3 条新的
+ * 化工装配厂的配方（2027-01-01 用户定）：**继承电子化工厂全部配方** + 3 条新的
  * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）+ 停止生产。
  * 「信息化」是装甲时代的前置包，必然同时开着；所以化工厂 → 电子化工厂那一路
  * （化工厂全部 + 矿石分选/稀土精炼/生物塑料）必须一并继承，不然产线就断了。
@@ -1134,7 +1134,7 @@ export const RECIPE_SUPERCONDUCT_CAT: CrucibleRecipe = {
   make: [{ resource: SUPERCONDUCTING_ALLOY.id, n: 20 }],
 };
 
-/** 锂提取（提锂厂）：8 石油 + 5 矿石 + 4 碳 = 6 锂 */
+/** 锂提取（原子锻炉）：8 石油 + 5 矿石 + 4 碳 = 6 锂 */
 export const RECIPE_LITHIUM: CrucibleRecipe = {
   id: 'lithium',
   name: '锂提取',
@@ -1146,7 +1146,7 @@ export const RECIPE_LITHIUM: CrucibleRecipe = {
   make: [{ resource: LITHIUM.id, n: 6 }],
 };
 
-/** 碳纳米管（提锂厂）：100 碳 + 20 石油 + 1 锂 + 10 碳纤维 = 10 碳纳米管 */
+/** 碳纳米管（原子锻炉）：100 碳 + 20 石油 + 1 锂 + 10 碳纤维 = 10 碳纳米管 */
 export const RECIPE_CARBON_NANOTUBE: CrucibleRecipe = {
   id: 'carbon-nanotube',
   name: '碳纳米管',
@@ -1159,7 +1159,7 @@ export const RECIPE_CARBON_NANOTUBE: CrucibleRecipe = {
   make: [{ resource: CARBON_NANOTUBE.id, n: 10 }],
 };
 
-/** 纳米增殖（提锂厂）：10 石油 + 10 碳纳米管 = 20 碳纳米管 */
+/** 纳米增殖（原子锻炉）：10 石油 + 10 碳纳米管 = 20 碳纳米管 */
 export const RECIPE_NANO_BREED: CrucibleRecipe = {
   id: 'nano-breed',
   name: '纳米增殖',
@@ -1179,9 +1179,9 @@ export const SUPERCONDUCT_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
 ];
 
 /**
- * 提锂厂的配方：继承化工装配厂（电子化工厂 → 化工厂）全部 + 锂提取 / 碳纳米管 / 纳米增殖 + 停止生产。
+ * 原子锻炉的配方：继承化工装配厂（→电子化工厂→化工厂）全部 + 锂提取 / 碳纳米管 / 纳米增殖 + 停止生产。
  */
-export const LITHIUM_PLANT_RECIPES: readonly CrucibleRecipe[] = [
+export const ATOMIC_FORGE_RECIPES: readonly CrucibleRecipe[] = [
   ...ASSEMBLY_PLANT_RECIPES.slice(0, -1),
   RECIPE_LITHIUM,
   RECIPE_CARBON_NANOTUBE,
@@ -1218,7 +1218,7 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
 export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
   if (!def) return BRONZE_RECIPES;
   if (def.id === 'superconduct-furnace') return SUPERCONDUCT_FURNACE_RECIPES;
-  if (def.id === 'lithium-plant') return LITHIUM_PLANT_RECIPES;
+  if (def.id === 'atomic-forge') return ATOMIC_FORGE_RECIPES;
   if (def.id === VACUUM_FURNACE_ID) return VACUUM_FURNACE_RECIPES;
   if (def.id === ASSEMBLY_PLANT_ID) return ASSEMBLY_PLANT_RECIPES;
   if (def.id === SEMICONDUCTOR_FURNACE_ID) return SEMICONDUCTOR_FURNACE_RECIPES;

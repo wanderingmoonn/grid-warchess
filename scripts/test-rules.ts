@@ -14298,7 +14298,7 @@ test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英�
    *   · 没开信息化包 → 两台设施不出现（requiresPack）。
    * 断言规则：要开信息化包才有；炼硅能出硅；稀土精炼能出稀土；生物塑料能出塑料。
    */
-  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
+  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary'], godMode: true }));
   const p = s.players.A;
   const furn = s.unitTypes['semiconductor-furnace']!;
   const plant = s.unitTypes['electronic-plant']!;
@@ -14318,15 +14318,12 @@ test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英�
   settleCrucibles(s, 'A');
   assert.ok((p.res['cw-silicon'] ?? 0) > 0, '炼硅应该出硅');
 
-  // 原子锻炉（原电子化工厂）：稀土精炼能出稀土（它耗电，要有电站 + 电已分给它）
-  place2(s, 'A', 'armor_coal', 9, 9);
+  // 电子化工厂：稀土精炼能出稀土
   p.res = { ...(p.res ?? {}), 'cw-oil': 999, 'cw-rare-earth-ore': 999, 'cw-rare-earth': 0 };
   const eu = place2(s, 'A', 'electronic-plant', 6, 5);
   eu.custom = { ...(eu.custom ?? {}), 'cw:recipe': 'rare-earth' };
-  cw!.hooks.onPowerSettled!({ state: s, player: 'A' });
   settleCrucibles(s, 'A');
   assert.ok((p.res['cw-rare-earth'] ?? 0) > 0, '稀土精炼应该出稀土');
-  assert.equal(s.unitTypes['electronic-plant']!.name, '原子锻炉', '时代 6 化工设施改名原子锻炉');
 });
 
 test('电力约束：装甲电站的电先保装甲，余电够的炉子先开工、不够的停工', () => {
@@ -14368,22 +14365,23 @@ test('电力约束：装甲电站的电先保装甲，余电够的炉子先开�
   assert.ok((s.players.A.res['cw-metal-ore'] ?? 0) < 99999, '开工要扣料');
 });
 
-test('聚变时代生产线：超导炉吃电、提锂厂出锂/碳纳米管，且要开聚变包', () => {
+test('聚变时代生产线：超导炉/原子锻炉吃电出超导合金与锂，且要开聚变包', () => {
   /*
    * 2027-01-01 时代 8：
    *   · 超导炉（era 7、requiresPack armor-era8、耗电）：继承真空熔炼炉全部 + 超导合金 / 超导催化；
-   *   · 提锂厂（era 7、requiresPack armor-era8）：继承装配厂全部 + 锂提取 / 碳纳米管 / 纳米增殖。
+   *   · 原子锻炉（era 7、requiresPack armor-era8、耗电）：继承装配厂全部 + 锂提取 / 碳纳米管 / 纳米增殖。
    */
   let s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7', 'armor-era8'], godMode: true }));
   assert.ok(s.unitTypes['superconduct-furnace'], '开了聚变包应有超导炉');
-  assert.ok(s.unitTypes['lithium-plant'], '开了聚变包应有提锂厂');
+  assert.ok(s.unitTypes['atomic-forge'], '开了聚变包应有原子锻炉');
+  assert.equal(s.unitTypes['electronic-plant']!.name, '电子化工厂', '电子化工厂名字没被改');
   const cw = activeExpansions(s).find((e) => e.id === 'city-works')!;
   const acts = cw.hooks.unitActions({ state: s, unit: { id: 'x', type: 'superconduct-furnace', owner: 'A', x: 5, y: 5, hp: 92, custom: {} } as never, viewer: 'A' }) ?? [];
   assert.ok(acts.some((a) => a.label.includes('超导合金')), '超导炉能超导合金');
   assert.ok(acts.some((a) => a.label.includes('钨冶炼')), '超导炉继承真空熔炼炉配方');
-  const acts2 = cw.hooks.unitActions({ state: s, unit: { id: 'y', type: 'lithium-plant', owner: 'A', x: 5, y: 5, hp: 76, custom: {} } as never, viewer: 'A' }) ?? [];
-  assert.ok(acts2.some((a) => a.label.includes('锂提取')), '提锂厂能锂提取');
-  assert.ok(acts2.some((a) => a.label.includes('生物塑料')), '提锂厂继承装配厂配方');
+  const acts2 = cw.hooks.unitActions({ state: s, unit: { id: 'y', type: 'atomic-forge', owner: 'A', x: 5, y: 5, hp: 76, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts2.some((a) => a.label.includes('锂提取')), '原子锻炉能锂提取');
+  assert.ok(acts2.some((a) => a.label.includes('生物塑料')), '原子锻炉继承装配厂配方');
 
   // 电站给超导炉分电，再结算：超导合金要稀土/铀/铅/铜/碳纳米管
   place2(s, 'A', 'armor_coal', 9, 9);
@@ -14394,9 +14392,9 @@ test('聚变时代生产线：超导炉吃电、提锂厂出锂/碳纳米管，�
   settleCrucibles(s, 'A');
   assert.ok((s.players.A.res['cw-superconducting-alloy'] ?? 0) > 0, '超导合金应该出超导合金');
 
-  // 提锂厂：锂提取
+  // 原子锻炉（耗电）：锂提取
   s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-oil': 99999, 'cw-metal-ore': 99999, 'cw-carbon': 99999, 'cw-lithium': 0 };
-  const lu = place2(s, 'A', 'lithium-plant', 6, 5);
+  const lu = place2(s, 'A', 'atomic-forge', 6, 5);
   lu.custom = { ...(lu.custom ?? {}), 'cw:recipe': 'lithium' };
   cw.hooks.onPowerSettled!({ state: s, player: 'A' });
   settleCrucibles(s, 'A');
