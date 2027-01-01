@@ -140,6 +140,8 @@ interface MiniState {
   tiles: Array<{ terrain: string; cityId: null; custom?: Record<string, unknown> }>;
   units: unknown[];
   turn: number;
+  /** 第几轮（2027-01-01 起季节 / 天气按它算，见 `field.ts` 的 `tempTargetOf`） */
+  round?: number;
   config: { expansionIds: string[] };
   unitTypes: Record<string, unknown>;
   players: Record<string, { gold: number; res: Record<string, number> }>;
@@ -259,11 +261,9 @@ function runYear(terrain: string, coast: Coast): Record<Season, SeasonRead> {
     sum[season] = { t: 0, w: 0, n: 0 };
   }
   for (let turn = 1; turn <= 80; turn++) {
-    s.turn = turn;
-    // 一回合走**两步**：真实对局里每个玩家回合开始都会走一步，
-    // 所以一轮下来是两步（见 field.ts：「一年 40 回合 = 80 步」）。
-    // 这里只走一步的话，温度会永远落后目标一大截，量出来的天气比实战更冷。
-    stepClimateField(s as never);
+    // 2027-01-01 用户：季节 / 天气改成按**轮**（state.round）算——这里原来写的是
+    // `s.turn`，而且一回合走两步（旧每方回合一步的节奏）。现在每轮只走一步。
+    s.round = turn;
     stepClimateField(s as never);
     if (turn <= 40) continue;
     // 只取季节中段：季内第 3~6 回合（0 基）。见上面那段注释。

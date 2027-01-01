@@ -286,6 +286,23 @@ export interface AbilityApi {
     },
   ): number;
   /**
+   * **把技能这一下造成的实际伤害报出去**（不是扣血——扣血已经由 `hurt` / `hurtPhysical` 做完）。
+   *
+   * 和普攻打出的伤害走同一条"造成伤害"通知（`ExpansionHooks.onDealDamage`），
+   * 所以修真「战斗历练」这类挂在伤害上的规则对技能同样生效。
+   *
+   * 调用约定：技能自己每打出一条真实伤害就报一次（`damage > 0` 才算；0 伤害不报）；
+   * 技能给自己加的代价（反噬、扣血自伤）不报。别在 `hurt` 里自动报——
+   * 那样冷却扣血、回血、时代伤害都会被当成"历练"，得由技能自己知道哪几下是打人。
+   */
+  dealDamage?(
+    s: GameState,
+    attacker: Unit,
+    defender: Unit,
+    damage: number,
+    splash?: boolean,
+  ): void;
+  /**
    * 这一格对这个单位算不算「被别的单位占着」（同图、同层、活着、覆盖这一格）。
    * 供扩展判断「撞上去」用——核心 `doMove` 对弹力球放行这种格子。
    */

@@ -3,13 +3,14 @@
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, expForRank } from './progression.ts';
 import { isCultivatorUnit, isSpirit } from './identity.ts';
-import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
+import { DRILL_FULL_DIGEST_MULT, drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
-import { LIBRARY_SPELL_SLOTS, activeLibrariesOf, knownSpells, researchCapOf, researchedOf, spellSlotsOf } from './spells.ts';
+import { CULTIVATOR_BOOK_CAP, knownSpells, spellSlotsOf } from './spells.ts';
 import { attTimesModifier, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase } from './stats.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts';
+import { itemsOf } from '../items.ts';
 
 // 原来在扩展里它是匿名的箭头函数，现在给它起个正式名字
 //
@@ -71,7 +72,13 @@ function drillLineOf(state: GameState, unit: Unit): string {
    *   库存 5、上限 13 → 实际吃 5（不能印 13，那是谎话）。
    */
   const capDigest = drillDigestCap(getRank(unit));
-  const digest = Math.min(capDigest, stock);
+  /*
+   * 仓库满了的奖励：这回合消化上限 ×3（`DRILL_FULL_DIGEST_MULT`）。
+   * 面板必须和 `digestDrill` 用同一个数，否则玩家按面板算的账会对不上。
+   */
+  const fullCap = capDigest * DRILL_FULL_DIGEST_MULT;
+  const digestCap = full ? fullCap : capDigest;
+  const digest = Math.min(digestCap, stock);
   const conv = drillConvOf(unit, state.unitTypes[unit.type]);
   if (digest <= 0) return `${head}（${fullMark}没有历练可消化）`;
   /*
@@ -79,12 +86,14 @@ function drillLineOf(state: GameState, unit: Unit): string {
    * 只印 `−8 = 8` 会让人以为"我每回合只能消化 8"，而真实上限是 13。
    * 所以库存不足时把上限也带上：`−8/13×2`。
    */
-  const limited = digest < capDigest;
-  const amount = limited ? `${digest}/${capDigest}` : `${digest}`;
+  const limited = digest < digestCap;
+  const amount = limited ? `${digest}/${digestCap}` : `${digest}`;
   // 效率 1 的时候别写 ×1，那是噪音
   const expr = conv === 1 ? amount : `${amount}×${conv}`;
   const gain = Math.floor(digest * conv);
-  return `${head}（${fullMark}−${expr} = ${gain} 修为）`;
+  /* 满了的时候标一句「消化 ×3」，让玩家知道这个奖励在起作用 */
+  const reward = full ? ` · 消化×${DRILL_FULL_DIGEST_MULT}` : '';
+  return `${head}（${fullMark}−${expr} = ${gain} 修为${reward}）`;
 }
 
 /**
@@ -160,8 +169,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 	 *
 	 * 这两条必须常驻：法术的按钮会因为"灵力不够"变灰，而灰按钮不会告诉你
 	 * "还差多少"——面板上得有一个数，玩家才知道"再等一回合"还是"这辈子放不起"。
-	 * 法术位同理：`0 / 0` 是最容易被当成 bug 的状态，所以连"境界给几个、
-	 * 藏经阁给几个"一起拆开写。
+	 * 法术位同理：写成「已学 / 上限」，上限 = 境界 + 1（藏经阁不再给额度）。
 	 */
 	lines.push(`灵力：${manaOf(unit)} / ${maxManaOf(unit)}（每回合 +${MANA_REGEN}）`);
 
@@ -182,20 +190,12 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 		lines.push(`脚下灵气：${Math.round(q)} / ${QI_MAX}（${tail}）`);
 	}
 	{
+		// 法术位 = 境界 + 1（0 期也有 1 个）；背包藏书槽固定 2 格
 		const slots = spellSlotsOf(unit);
 		const known = knownSpells(unit).length;
-		if (slots > 0 || known > 0) {
-			lines.push(`法术位：${known} / ${slots}`);
-		}
-		// 阵营的研发额度：只有开了藏经阁（或已研发过）才印，否则每张修士卡都多一行 0/0
-		const researchCap = researchCapOf(state, unit.owner);
-		const researched = researchedOf(state, unit.owner).length;
-		if (researchCap > 0 || researched > 0) {
-			const libs = activeLibrariesOf(state, unit.owner).length;
-			lines.push(
-				`本方研发：${researched} / ${researchCap}（藏经阁 ${libs} × ${LIBRARY_SPELL_SLOTS}）`,
-			);
-		}
+		lines.push(`法术位：${known} / ${slots}`);
+		const books = itemsOf(unit).filter((it) => it.slot === 'book').length;
+		lines.push(`藏书：${books} / ${CULTIVATOR_BOOK_CAP}`);
 	}
 
 	/*

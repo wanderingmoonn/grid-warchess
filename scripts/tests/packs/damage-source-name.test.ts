@@ -15,6 +15,7 @@
 import { test, assert, stats, fresh, place2 } from '../support.ts';
 import { applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { CONTAINMENT } from '../../../src/core/containment/index.ts';
+import { SEASONS } from '../../../src/core/seasons/index.ts';
 
 function flat(expansionIds = ['containment']) {
   const s = fresh({ expansionIds, holdWinner: true });
@@ -119,6 +120,71 @@ export function run() {
     }
     assert.equal(spy.seen.length, 1);
     assert.equal(spy.seen[0].sourceName, undefined, '不传 = 没有名字');
+  });
+
+  test('天气伤害：雷暴 / 风暴 / 潮湿维护费各带自己的来源名', () => {
+    // 2027-01-01 用户：天气造成的三种伤害不能再一律写「天气」，
+    // 各自传自己的名字（渡劫者这类按名字判「雷/电」的规则要靠它）。
+    const spy = () => {
+      const orig = SEASONS.hooks.onBeforeLoseHp;
+      const seen = [];
+      SEASONS.hooks.onBeforeLoseHp = (c) => {
+        seen.push(c.sourceName);
+        return orig ? orig(c) : 0;
+      };
+      return { seen, restore: () => { SEASONS.hooks.onBeforeLoseHp = orig; } };
+    };
+
+    // ① 雷暴：某轮被劈中时来源名 = 「雷暴」
+    let thunder = null;
+    for (let i = 0; i < 40 && !thunder; i += 1) {
+      const s = fresh({ expansionIds: ['seasons'], godMode: true });
+      for (const t of s.tiles) t.terrain = 'plain';
+      s.round = i + 1;
+      s.tiles[3 * s.w + 3].custom = { temp: 280, wet: 100 };
+      place2(s, 'B', 'militia', 3, 3);
+      const r = spy();
+      try {
+        applyAction(s, { type: 'END_TURN' });
+      } finally {
+        r.restore();
+      }
+      if (r.seen.length) thunder = r.seen[0];
+    }
+    assert.equal(thunder, '雷暴', '雷暴劈中的 sourceName = 雷暴');
+
+    // ② 风暴：外海暖水暴雨 → 每次伤害来源名 = 「风暴」
+    const sea = fresh({ expansionIds: ['seasons'], godMode: true });
+    for (const t of sea.tiles) t.terrain = 'water';
+    sea.round = 15;
+    sea.tiles[3 * sea.w + 3].custom = { temp: 240, wet: 100 };
+    place2(sea, 'B', 'militia', 3, 3);
+    const rs = spy();
+    let stormNames = [];
+    try {
+      applyAction(sea, { type: 'END_TURN' });
+      stormNames = rs.seen;
+    } finally {
+      rs.restore();
+    }
+    assert.ok(stormNames.length > 0 && stormNames.every((n) => n === '风暴'), `风暴的 sourceName 全是「风暴」（看到：${stormNames.join(',')}）`);
+
+    // ③ 潮湿维护费：交不出钱掉血 → 来源名 = 「维护费」
+    const damp = fresh({ expansionIds: ['seasons'], godMode: true });
+    for (const t of damp.tiles) t.terrain = 'plain';
+    damp.round = 15;
+    damp.tiles[3 * damp.w + 3].custom = { temp: 140, wet: 58 };
+    const u = place2(damp, 'B', 'militia', 3, 3);
+    damp.players.B.gold = 0;
+    const hp0 = u.hp;
+    const rm = spy();
+    try {
+      SEASONS.hooks.onTurnStart({ state: damp, player: 'B', api: abilityApi });
+    } finally {
+      rm.restore();
+    }
+    assert.ok(rm.seen.includes('维护费'), `维护费掉血带名字「维护费」（看到：${rm.seen.join(',')}）`);
+    assert.ok(u.hp < hp0, '交不出维护费会掉血');
   });
 
   test('名字不影响伤害数值：同一个伤害带不带 sourceName 扣的血一样', () => {

@@ -740,7 +740,7 @@ export function godWorldHtml(ui: GodUi): string {
     </div>
 
     <div class="card">
-      <div class="card-title">纬度 · 手数</div>
+      <div class="card-title">纬度 · 轮数</div>
       <div class="hint">纬度由种子决定，管气温、年温差与地转偏向力。换一条纬度＝换种子（这张图仍然可复现）。</div>
       <div class="chip-row">
         <span class="hint" title="纬度由种子决定，管气温、年温差与地转偏向力">${escapeHtml(where)}</span>
@@ -750,11 +750,11 @@ export function godWorldHtml(ui: GodUi): string {
         <button class="btn btn-sm" data-act="god-lat-set" data-lat="60" title="调到北纬 60°：冬天最狠">N60</button>
       </div>
       <div class="chip-row" style="margin-top:8px">
-        <span class="hint">手数 ${s.turn}</span>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-10" title="往回拨 10 手（天气场会重新跑一遍）">−10</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="-1" title="往回拨 1 手">−1</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="1" title="往前拨 1 手">+1</button>
-        <button class="btn btn-sm" data-act="god-turn-set" data-turn="10" title="往前拨 10 手">+10</button>
+        <span class="hint">轮数 ${s.round ?? 1}</span>
+        <button class="btn btn-sm" data-act="god-round-set" data-round="-10" title="往回拨 10 轮（天气场会重新跑一遍）">−10</button>
+        <button class="btn btn-sm" data-act="god-round-set" data-round="-1" title="往回拨 1 轮">−1</button>
+        <button class="btn btn-sm" data-act="god-round-set" data-round="1" title="往前拨 1 轮">+1</button>
+        <button class="btn btn-sm" data-act="god-round-set" data-round="10" title="往前拨 10 轮">+10</button>
       </div>
     </div>`;
 }

@@ -1643,6 +1643,42 @@
   color: var(--text-3);
 }
 
+/* 天气预报（2027-01-01 二改）：最上面徽标变成「旧 → 新」；下面三行（温度/湿度/风）
+   是两列对齐的「旧值 → 新值」。用网格让箭头对齐成一条竖线，没变的那行箭头留空 */
+.weather-badge-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.weather-arrow {
+  font-size: var(--fs-sm);
+  color: var(--text-3, var(--text-2));
+}
+/* 三改：预报三行直接顶掉原来的单行读数，排在徽标下面。
+   第一列定宽 + 箭头固定列宽，保证「转」在同一条竖线上；没变的那行箭头留空 */
+.weather-forecast {
+  display: grid;
+  grid-template-columns: 6.5em auto auto;
+  justify-items: start;
+  column-gap: 8px;
+  margin: 4px 0 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-3, var(--text-2));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.weather-fc-row {
+  display: contents;
+}
+.weather-fc-row .wfc-before,
+.weather-fc-row .wfc-arrow,
+.weather-fc-row .wfc-after {
+  white-space: nowrap;
+}
+.weather-fc-row .wfc-arrow {
+  text-align: center;
+}
+
 .weather-badge.w-mild {
   background: var(--ok-bg);
   color: #4a5a44;

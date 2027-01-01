@@ -52,6 +52,7 @@ import {
   DRILL_PER_DAMAGE,
   DRILL_DIGEST_BASE,
   DRILL_DIGEST_PER_RANK,
+  DRILL_FULL_DIGEST_MULT,
   DRILL_STOCK_BASE,
   DRILL_STOCK_PER_RANK,
   DRILL_CONV_SWORD,
@@ -132,7 +133,7 @@ import {
   ARTIFACT_FIRE,
 } from '../src/core/cultivation/units.ts';
 import { SECT_MASTER_MIN_RANK, sectRecruitStone } from '../src/core/cultivation/sect.ts';
-import { LIBRARY_SPELL_SLOTS, RESEARCH_BASE_SLOTS, RESEARCH_STONE_COST } from '../src/core/cultivation/spells.ts';
+import { CULTIVATOR_BOOK_CAP } from '../src/core/cultivation/spells.ts';
 import {
   QI_ABSORB,
   QI_BUILDING_SOURCE,
@@ -3979,6 +3980,8 @@ function cultivationRules(): string {
           打得多攒得多，<b>但历练值有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界。</li>
         <li><b>消化历练值 → 修为</b>。自己回合开始时，自动把仓库里最多
           ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点历练转成修为经验。</li>
+        <li><b>仓库满了的奖励</b>：如果消化前历练值是<b>满的</b>（= 上限），这一回合的消化上限
+          <b>×${DRILL_FULL_DIGEST_MULT}</b>（三倍）。只在满仓时生效——消完就掉下来，打不满就没了。</li>
       </ol>
 
       <h4>转化效率</h4>
@@ -4046,14 +4049,15 @@ function cultivationRules(): string {
         <li><b>攻击范围</b>：半径 ${BLOOD_RITE_RADIUS_BASE} 格起（四邻一圈，含斜角），
           境界每满 ${BLOOD_RITE_RADIUS_STEP} 级再 +1 格——${MAX_RANK} 级是
           ${bloodRiteRadiusForRank(MAX_RANK)} 格。</li>
-        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效）。
-          但<b>友军最低只被抽到 1 点血</b>，永远不会被自己人抽死——不然献祭自家杂兵就能刷
-          「战争经济」「老兵不死」那类击杀奖励。</li>
+        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效），
+          友军和敌军一视同仁、<b>也能被抽死</b>。代价是献祭自家兵同样能拿到击杀奖励——
+          这是魔修明知故犯的路数。</li>
         <li><b>修为</b>：按"实际打掉的伤害"折算。0 级每点伤害折
           ${Math.round(bloodRiteExpMul(0) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%，境界每高 1 级按 1 ÷ (1 + ${BLOOD_RITE_EXP_DECAY} × 境界) 衰减——
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
           ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
-          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
+          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。
+          打敌人的伤害另外照常换成<b>战斗历练</b>进仓库（打自己人不算战斗、不攒）。</li>
         <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」。</li>
       </ul>
 
@@ -4128,34 +4132,27 @@ function cultivationRules(): string {
         <li><b>灵力</b>：每个修士自己一池子，不是国库的灵石。上限
           <b>${manaLimitForRank(0)} / ${manaLimitForRank(9)}</b> 点（0 期 / 9 期），
           每回合开始回 <b>${MANA_REGEN}</b> 点。数值全是整十，方便以后细调。</li>
-        <li><b>法术位</b>：<b>⌊境界 ÷ 2⌋</b>——这是<b>一个修士</b>能记住几门法术。
-          所以 <b>0～1 期一个法术位都没有</b>，新招的弟子要先修炼才谈得上"学法术"。
+        <li><b>法术位</b>：<b>境界等级 + 1</b>——这是<b>一个修士</b>能记住几门法术（0 期也有 1 个）。
           流派技能（剑气纵横、血祭）和境界技能（御空）<b>不占</b>法术位。</li>
-        <li><b>研发额度</b>：<b>${RESEARCH_BASE_SLOTS > 0 ? `${RESEARCH_BASE_SLOTS} + ` : ''}${LIBRARY_SPELL_SLOTS} × 生效中的藏经阁</b>——
-          这是<b>整个阵营</b>能掌握几门法术。它和法术位是两件事：
-          额度决定"本方知道几门"，法术位决定"某个修士记得住几门"。
-          所以一座藏经阁能让全宗门多认两门法术，但不会让某个筑基修士多背一门。</li>
+        <li><b>背包藏书</b>：每个修士的背包里能存 <b>${CULTIVATOR_BOOK_CAP}</b> 本法术书（固定，不随境界涨）。</li>
         <li><b>${SCRIPTURE_PAVILION.name}</b>（${SCRIPTURE_PAVILION.era} 代，${SCRIPTURE_PAVILION.cost} 金 +
           ${SCRIPTURE_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SCRIPTURE_PAVILION.maxHp} 血 /
-          ${SCRIPTURE_PAVILION.armor} 甲）：<b>只能建在自家宗门旁边</b>，每一座给本阵营
-          <b>+${LIBRARY_SPELL_SLOTS} 点研发额度</b>——所以<b>没有藏经阁就一门法术都研发不了</b>。
-          没有数量上限，宗门周围的空地就是上限。
-          <b>宗门一被拆，这座楼立刻失效</b>：额度没了，也读不了书。</li>
-        <li><b>研发</b>：选中自家的<b>宗门大殿</b>，在「研发」里花灵石把一门法术写进本方藏书目录
-          （每门 <b>${RESEARCH_STONE_COST}</b> 灵石，只收灵石）。额度满了、灵石不够都会灰着写原因。</li>
-        <li><b>遗弃</b>：研发过的法术在同一个面板的「遗弃」里可以划掉，<b>腾出研发额度</b>。
-          这一步<b>会弹确认框</b>（误点一次就少一门法术，代价太大）。
-          <b>已经学会的修士不受影响</b>——那属于遗忘，是静心阁的事。</li>
-        <li><b>怎么学</b>：把修士挪到生效中的藏经阁旁边，选中它，在「研修」里点
-          <b>研读「某某」</b>。本方没研发过、<b>境界不够</b>（有些法术有境界门槛）、
-          法术位满了、流派不符、没站在藏书楼旁边，
-          按钮会灰着并写清原因。</li>
+          ${SCRIPTURE_PAVILION.armor} 甲）：<b>哪都能建</b>（不再要求贴着宗门），藏书 <b>4</b> 本。
+          修士把书丢在它附近（四邻 1 格或重合）会自动收进它的背包；它满了就不收，书留在地上。
+          它也能「放下」书——放下时自动塞进<b>附近修士背包的空位</b>，没空位才掉地上。
+          被打烂时，书原地掉在地上。书被谁捡到都能用（不分敌我）。</li>
+        <li><b>研发</b>：选中修士，修士站在<b>宗门大殿附近</b>（四邻 1 格或重合）、境界 n 够得上那门法术的门槛时，
+          在「研发」里花<b>50 + 10n 灵石</b>研发出这本书（n = 该法术的门槛境界，见下表「门槛」列）。
+          书直接进这个修士的背包（放不下就掉在脚下）。<b>同一本书可以重复研发</b>——
+          不再有「本方研发过」或「研发额度」。</li>
+        <li><b>怎么学</b>：修士背包里带着某本书、或者站在藏经阁旁边（阁里有这本书）→ 在「研修」里点
+          <b>学习「某某」</b>。门槛：<b>境界够</b>（见下表「门槛」）、<b>法术位没满</b>（境界 + 1）、
+          流派（目前所有法术通用）。书<b>不消耗</b>。已经会了的不能再学。</li>
         <li><b>${SILENT_PAVILION.name}</b>（${SILENT_PAVILION.cost} 金 +
           ${SILENT_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SILENT_PAVILION.maxHp} 血 /
-          ${SILENT_PAVILION.armor} 甲）：藏经阁的<b>对称件</b>——同样 1×1、同样只能贴着自家宗门。
-          站在旁边的修士可以<b>忘掉</b>一门已学的法术，<b>腾出法术位</b>。
-          这一步会弹确认框；忘掉之后回藏经阁还能<b>重新学</b>（研发没丢），
-          所以"换一门法术"的代价是走两趟路，不是重练。</li>
+          ${SILENT_PAVILION.armor} 甲）：<b>哪都能建</b>。站在旁边的修士可以<b>忘掉</b>一门已学的法术，
+          <b>腾出法术位</b>。另外它还会把<b>丢在附近（四邻 1 格或重合）的书直接销毁</b>——
+          不想留的书可以丢它旁边。</li>
       </ul>
 
       <!--
@@ -4248,7 +4245,7 @@ function cultivationRules(): string {
         <li><b>${ALCHEMY_FURNACE.name}</b>（${ALCHEMY_FURNACE.era} 代，1×1，
           ${ALCHEMY_FURNACE.cost} 金 + ${ALCHEMY_FURNACE.costRes?.['spirit-stone'] ?? 0} 灵石，
           ${ALCHEMY_FURNACE.maxHp} 血 / ${ALCHEMY_FURNACE.armor} 甲，执事修）：
-          修士<b>站在它旁边</b>才炼得动。它不限选址（不像藏经阁要贴着宗门）——
+          修士<b>站在它旁边</b>才炼得动。它不限选址——
           丹药是补给，前线后方都该能起炉子。</li>
         <li><b>发起动作的是修士，不是炉子</b>：选中修士，在面板的「炼丹」里点
           <b>炼制「某某」</b>，花金币和灵石，丹<b>直接进这个修士自己的袋子</b>。

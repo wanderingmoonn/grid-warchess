@@ -248,24 +248,20 @@ export function slotCapsOf(s: GameState, u: Unit): Array<{ slot: string; cap: nu
     }
   }
   /*
-   * 3) 有些槽位是**跟着单位自己走的**，不属于任何扩展的 `Expansion.slots`：
-   *   · 修士的 `book`（法术位）= ⌊境界 ÷ 2⌋ —— 法宝/法术书按法术位算。
-   *     这里不 import 修真（会成环），只认**定义表里属于 `cultivation` 的 book 物品**的
-   *     持有者给槽位：谁的 `unitTypes` 里带 `slots.book` 用兵种的，否则不给（藏经阁书架
-   *     写在兵种 `slots` 上）。
-   * 实现上：看单位是否「修士」——借 `s.unitTypes[u.type]?.slots?.book`；修士的 book 槽
-   * 由 `cultivation` 扩展的 `slots` 声明里用 `cap: (u) => 0` 不行（要读境界）……
-   * 所以这里只补一条：`unitTypes[u.type]?.slots?.book` 在兵种上**写了的**已经由第 1 步
-   * 算过；修士的 book 槽由 `Expansion.slots` 的 `book` 声明给（见 `cultivation-packs.ts`，
-   * 里面用 `getRank` 算 `⌊境界/2⌋`，但只给带 `qi` 系（有 mana）的单位）。
+  * 3) 修士的 `book`（藏书）槽固定 2 格（2027-01-01 起；旧口径跟着境界走已废）——
+  *    见 `cultivation-packs.ts` 里 `Expansion.slots` 的 `book` 声明
+  *    （`cap: CULTIVATOR_BOOK_CAP`，只给修士）。藏经阁书架（4 格）写在兵种 `slots` 上。
    */
 
 
   // 3) 默认 gear 3
   if (!caps.has('gear')) caps.set('gear', DEFAULT_GEAR_SLOTS);
-  /* 4) 「不占槽」的槽（收容物物品，2026-12-22）：永远不设上限、任何单位都有——
-   *    背包视图按它单独分一组（`slotNameOf('anomaly')` = 收容物）。 */
-  caps.set(SLOT_ANOMALY, Number.POSITIVE_INFINITY);
+  /* 4) 「不占槽」的槽（收容物物品，2026-12-22）：不设上限、任何单位都有——
+   *    背包视图按它单独分一组（`slotNameOf('anomaly')` = 收容物）。
+   *
+   *    2027-01-01：**只在收容扩展开着时才给**。以前无条件塞给每个单位，
+   *    没开包的对局里背包也挂着一个空的「收容物」组，看着很怪（玩家反馈）。 */
+  if (on.has('containment')) caps.set(SLOT_ANOMALY, Number.POSITIVE_INFINITY);
   return [...caps.entries()].map(([slot, cap]) => ({ slot, cap }));
 }
 

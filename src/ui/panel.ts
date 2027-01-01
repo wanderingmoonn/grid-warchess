@@ -87,6 +87,7 @@ import {
   describeUnit,
   ELEMENT_EFFECT,
   TERRAIN_INFO,
+  unitPanelNoteLines,
   unitStatLine,
 } from '../core/info.ts';
 import {
@@ -284,6 +285,13 @@ export interface PanelInput {
   openFolds?: ReadonlySet<string>;
   /** 撤回栈里还有没有东西（联机局提交过也会清空）；不传按 false 处理 */
   canUndo?: boolean;
+  /**
+   * 场上搜索框里的字（2027-01-01 用户）：一个框搜兵种 / 地形 / 物品，
+   * 命中格由棋盘高亮（`BoardUi.searchTiles`）。只在普通面板战场概览里显示。
+   */
+  fieldSearchQuery?: string;
+  /** 场上搜索命中的格子数（0 = 没搜或没命中；给搜索框旁边的计数用） */
+  fieldSearchHits?: number;
   /** 回合提示音的音量（0~1），按钮上直接显示档位 */
   chimeVolume?: number;
   /**
@@ -1115,16 +1123,19 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       })() : ''}
       ${
         /*
-         * 经典布局的撤回仍在信息卡里，和结束行动分开。
-         * 新版由顶栏提供撤回，关闭详情时也能点到。
+         * 2027-01-01 用户：原来这里是「撤回一步」那行。顶栏（battle-undo）和快捷键
+         * 都更快，这里永远用不上 → 删掉，换成**场上搜索框**（兵种 / 地形 / 物品
+         * 三合一，只搜看得见的东西，命中格在棋盘上高亮）。
+         * 复盘时没有搜索的意义 → 不画。
          */
-        input.replay || input.battleStatusInHeader
+        input.replay
           ? ''
-          : `<div class="undo-row">
-               <button class="btn btn-sm" data-act="undo" ${
-                 input.canUndo === true && myTurn ? '' : 'disabled'
-               } title="退回上一步（只在同一回合内可用）">撤回一步</button>
-               <span class="hint">仅本回合</span>
+          : `<div class="field-search">
+               <input type="search" class="recruit-search-input" data-act="field-search"
+                 value="${escapeHtml(input.fieldSearchQuery ?? '')}"
+                 placeholder="搜索兵种 / 地形 / 物品 / 能力 / 说明（只搜看得见的）"
+                 autocomplete="off" spellcheck="false" />
+               <span class="recruit-search-count">${input.fieldSearchQuery ? `${input.fieldSearchHits ?? 0} 格` : ''}</span>
              </div>`
       }
       ${panelFold('match', '对局与阵营', `<div class="battle-seats">
@@ -1907,13 +1918,11 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const campFoeLine = isProducer(def) && !campIsMine(input, selectedUnit, me)
     ? campFoeHint(s, selectedUnit)
     : '';
-  const notes = describeUnit(s, def, undefined, selectedUnit);
-  const customLines: string[] = [];
-  for (const e of activeExpansions(s)) {
-    if (e.hooks.getUnitPanelLines) {
-      customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
-    }
-  }
+  /* 2027-01-01：说明区两段（核心说明 + 扩展行）和场上搜索共用同一个来源（unitPanelNoteLines） */
+  const notesAll = unitPanelNoteLines(s, def, me, selectedUnit);
+  const noteCount = describeUnit(s, def, undefined, selectedUnit).length;
+  const notes = notesAll.slice(0, noteCount);
+  const customLines = notesAll.slice(noteCount);
   /* 2026-12-30 用户：没解锁的词条「完全隐形」——规则书还锁着的能力，单位卡上连
    * 名字和悬停提示都不该出现（和地形卡的能力芯片同一个判断）。 */
   const clearedNow = clearedLevelSetNow();

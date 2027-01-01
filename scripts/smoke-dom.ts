@@ -2005,11 +2005,10 @@ check('雾里点格子：地形和敌情都不该被点出来', () => {
 
 /**
  * 产兵建筑点开走的是 `renderCamp` 这条支路，**不会**走到单位详情卡。
- * 扩展给单位挂的操作（宗门大殿的「研发 / 遗弃」）以前只画在详情卡上，
- * 于是实战里点开宗门大殿只剩"招募弟子"，研发按钮根本不存在。
- * 这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
+ * 2027-01-01 重置后，研发按钮挂在**修士**身上（站在宗门附近时出现），
+ * 宗门大殿本身只剩「招募」。这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
  */
-check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」', () => {
+check('产兵建筑点开仍有招募；研发按钮在宗门旁修士的「动作」页', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 515);
   st.current = 'A';
@@ -2043,11 +2042,33 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
     unitTab: 'action',
   });
 
-  const html = host.innerHTML;
   const text = host.textContent ?? '';
   assert.ok(text.includes('招募') || text.includes('生产'), '产兵那一块还应该在');
-  assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
-  assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
+  // 宗门大殿不再有研发按钮
+  assert.ok(!host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门大殿不再列「研发」');
+  // 站在宗门旁边的修士有研发
+  const qi = st.unitTypes['qi-cultivator'];
+  const mage = {
+    id: 'qi1',
+    type: 'qi-cultivator',
+    owner: 'A' as const,
+    x: 4,
+    y: 6,
+    hp: qi.maxHp,
+    kills: 0,
+    moved: false,
+    acted: false,
+  };
+  st.units.push(mage);
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: mage,
+    selectedCityId: null,
+    selectedTile: null,
+    unitTab: 'action',
+  });
+  assert.ok(host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门旁修士的动作页要能点「研发」');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
   assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });
@@ -6759,12 +6780,12 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0,
   });
-  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-round-set']) {
     assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
   }
   const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
-  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldText.includes(`轮数 ${st.round ?? 1}`), '要把当前轮数写出来');
   assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
   const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
   assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
@@ -8282,18 +8303,21 @@ check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模�
   }
 });
 
-check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+check('世界修改页：地形笔刷 + 纬度/轮数都在侧栏第三页；工具栏里不再有它们', () => {
   /*
    * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
    * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
    * 全收进来。工具栏里不再有它们。
+   *
+   * 2027-01-01 用户：季节/天气改成按轮算 → 这个旋钮从「手数」改成「轮数」
+   * （拨的是 `state.round`，正是气候吃的那个数）。
    */
   const st = godArena(424259);
   const w = bootWith(st);
   const d = w.document;
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number; round: number };
 
   // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜细则修改（2026-12-25 改名）
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
@@ -8315,7 +8339,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
   assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
 
-  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  // ③ 点「世界修改」：地形 chip 与 纬度/轮数 都在
   godTab('world', d);
   const side = d.querySelector('#side')?.textContent ?? '';
   assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
@@ -8323,8 +8347,8 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
   for (const delta of ['-10', '-1', '1', '10']) {
     assert.ok(
-      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
-      `手数 ±${delta} 在`,
+      d.querySelector(`#side [data-act="god-round-set"][data-round="${delta}"]`),
+      `轮数 ±${delta} 在`,
     );
   }
 
@@ -8336,10 +8360,10 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   );
   assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
 
-  // ⑤ 点手数 +1 → state.turn 变了
-  const beforeTurn = saved().turn;
-  click('#side [data-act="god-turn-set"][data-turn="1"]');
-  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
+  // ⑤ 点轮数 +1 → state.round 变了（拨的是轮，不是手）
+  const beforeRound = saved().round;
+  click('#side [data-act="god-round-set"][data-round="1"]');
+  assert.equal(saved().round, beforeRound + 1, '轮数 +1 生效');
 });
 
 check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {
@@ -10212,6 +10236,38 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
   // class 选择器只能精确匹配，所以这里用正则找 `weather-badge w-xxx`
   assert.ok(/weather-badge w-[a-zA-Z]+/.test(side), '徽标要带气候 class，才能按天气上色');
+  // 2027-01-01 三改：最上面徽标是「旧 → 新」（没变就单个），紧接着就是温度/湿度/风三行
+  // 「现在 → 下一轮」；原来那行「12°C · 相对湿度 · 风力」不再单独写（预报三行取代它）
+  assert.ok(side.includes('weather-badge-pair') || /weather-badge w-[a-zA-Z]+"[^>]*>/.test(side), '徽标要么是旧→新一对，要么是单徽标（天气没变）');
+  const fcEl = d.querySelector('.weather-forecast');
+  assert.ok(fcEl, '预报区（温度/湿度/风三行）存在');
+  assert.equal(fcEl!.children.length, 3, `预报区要有 3 行（温度/湿度/风），实际 ${fcEl!.children.length}`);
+  for (const c of Array.from(fcEl!.children)) {
+    assert.equal(c.querySelectorAll('.wfc-before, .wfc-arrow, .wfc-after').length, 3, '每行三段：旧值 / 箭头 / 新值');
+  }
+  // 预报就在徽标下面，中间不再插一行单独读数
+  assert.equal(fcEl!.previousElementSibling?.className.includes('weather-badge'), true, '预报三行紧跟在徽标后面');
+  assert.ok(!side.includes('相对湿度 '), '有预报时不再单独写「相对湿度 xx%」那行');
+});
+
+check('天气预报：天气变了时徽标变成旧→新一对', () => {
+  // 2027-01-01 用户：最上面的徽标直接是「旧图标 名字 → 新图标 名字」。
+  // 造一格下一轮天气会变的格：15°C 快饱和 → 下一步温度继续升高会走出浓雾/或进入别的档；
+  // 直接用 forecastWeatherCells 有值的情况来验：扫几个温度找一个「变」的格子。
+  const base = weatherScene(15);
+  let found: string | null = null;
+  for (let t = 60; t <= 300 && !found; t += 5) {
+    const st = weatherScene(15).st;
+    st.tiles[2 * st.w + 2]!.custom = { temp: t, wet: 60 };
+    const w = bootWith(st);
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${base.me.id}"]`)!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    const html = d.querySelector('.side')!.innerHTML;
+    if (html.includes('weather-badge-pair')) found = html;
+  }
+  assert.ok(found, '应能找到一个「下一轮天气会变」的格子并显示旧→新徽标');
 });
 
 check('没开「季节与气候」时，界面一点天气都不出现', () => {
@@ -13521,7 +13577,9 @@ check('对局中选卡模式下，点自己/对面的城会显示对应的名单
   assert.ok(block!.querySelector('.draft-pick'), '卡片要复用选卡界面那套 .draft-pick 结构');
 });
 
-check('「撤回一步」离开「结束回合」那一块，两处点击区域不重叠', () => {
+check('战场概览：原「撤回一步」位置换成了场上搜索框（兵种 / 地形 / 物品）', () => {
+  // 2027-01-01 用户：撤回一步这里永远用不上（顶栏 + 快捷键更快）→ 删掉，
+  // 同一位换成场上搜索框；命中格由棋盘高亮（searchTiles）。
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4321);
   const host = doc.createElement('div');
   renderPanel(host, {
@@ -13531,17 +13589,47 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
     selectedCityId: null,
     selectedTile: null,
     canUndo: true,
+    fieldSearchQuery: '',
+    fieldSearchHits: 0,
   });
+  assert.equal(host.querySelector('[data-act="undo"]'), null, '旧的信息卡里不再有撤回一步按钮');
+  const box = host.querySelector('.field-search');
+  assert.ok(box, '原位置有搜索框那一行');
+  const input = box!.querySelector('[data-act="field-search"]');
+  assert.ok(input, '搜索框的 data-act 是 field-search');
+  assert.ok(!box!.closest('.side-footer'), '搜索框不在结束回合那一块');
+});
 
-  const undo = host.querySelector('[data-act="undo"]');
-  const endTurn = host.querySelector('[data-act="end-turn"]');
-  assert.ok(undo, '撤回按钮还得在');
-  assert.ok(endTurn, '结束回合按钮还得在');
-  assert.ok(undo!.closest('.undo-row'), '撤回要在顶部那一行里');
-  assert.ok(!undo!.closest('.side-footer'), '撤回不许留在结束回合所在的那一块');
-  assert.ok(!undo!.closest('.side-actions'), '撤回不许和认输挤同一排');
-  // 两颗按钮不在同一个父节点下，就不可能叠在一起
-  assert.notEqual(undo!.parentElement?.parentElement, endTurn!.parentElement, '两颗按钮不该共用一个容器');
+check('上帝模式「看某一方视野」下：搜索按那一方视野裁，回车把键盘交还棋盘', () => {
+  // 2027-01-01 用户两条反馈：
+  //   ① 打完字光标一直在搜索框里，按 WASD 变成打拼音 → **回车**后释放键盘；
+  //   ② 上帝模式选「看某一方视野」时搜到「N 格」却看不到棋盘高亮
+  //      —— 搜索原按 godMode 一律全图/不裁视野；现在按选中的那一方视野裁，命中画 search-ring。
+  const st = godArena(424259);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 3, 2);   // A 视野内
+  godPut(st, 'b2', 'B', 'militia', 10, 10); // A 视野外
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('[data-act="god-fog"][data-fog="A"]');
+    // 战场概览里的场上搜索框：搜「民兵」
+    const inp = d.querySelector<HTMLInputElement>('[data-act="field-search"]');
+    assert.ok(inp, '有场上搜索框');
+    inp!.value = '民兵';
+    inp!.dispatchEvent(new w.Event('input', { bubbles: true }));
+    // ① 回车 → 输入框失焦（键盘交还棋盘）
+    inp!.focus();
+    inp!.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    assert.notEqual(d.activeElement, inp, '回车之后输入框失焦');
+    // ② 视野内的 B 兵那格被框出来，视野外的没被框
+    assert.ok(d.querySelector('.tile.search-ring[data-x="3"][data-y="2"]'), 'A 视野内的 B 兵那格被框出来');
+    assert.equal(d.querySelector('.tile.search-ring[data-x="10"][data-y="10"]'), null, 'A 视野外的 B 兵那格没被框');
+  } finally {
+    w.close();
+  }
 });
 
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {

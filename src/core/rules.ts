@@ -157,8 +157,8 @@ import {
   patchArmorState,
   type WeaponProfile,
 } from './armor.ts';
-import { itemTableFor, itemModsOf, itemDefIn, itemActiveAbilityIdsOf } from './items.ts';
-import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
+import { itemTableFor, itemModsOf, itemDefIn, itemActiveAbilityIdsOf, itemUidOf } from './items.ts';
+import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, droppableItemsOf, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
 import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
 import {
@@ -723,6 +723,10 @@ export const abilityApi: AbilityApi = {
       fromType,
       ...(opts?.left !== undefined ? { left: opts.left } : {}),
     } as never);
+    /* 物品落地通知（核心→扩展）；只对 `item:<id>` 这类具体物品吹哨 */
+    if (typeof fromType === 'string' && fromType.startsWith('item:')) {
+      fireItemDropped(s, x, y, board ?? EARTH, fromType.slice('item:'.length));
+    }
     return true;
   },
   pushLog,
@@ -962,6 +966,22 @@ export function fireUnitSpawnedForNew(s: GameState): void {
 }
 
 /**
+ * 物品落地通知（2027-01-01）：一件具体物品（`item:<id>`）刚被放到 `state.drops` 里的那一刻。
+ *
+ * 扩展的 `onItemDropped` 钩子在这里拿得到位置和物品 id。可以改 `state`（例如把刚
+ * 放下的那条 drop 从 `state.drops` 里摘掉、收进某个背包或销毁）——所以调用方在
+ * `fireItemDropped` 之后不要再用「刚才 push 进去的那条是不是还在」做判断。
+ *
+ * 触发器只在「物品落地」这三条路：`dropItemAction`（放下）、`dropItemsOnDeath`（阵亡掉落）、
+ * `api.spawnItem`（外部放物品）。核心只发通知，**不认识任何具体扩展**。
+ */
+export function fireItemDropped(s: GameState, x: number, y: number, board: BoardId, itemId: string): void {
+  for (const e of activeExpansions(s)) {
+    e.hooks.onItemDropped?.({ state: s, x, y, board, itemId });
+  }
+}
+
+/**
  * 收容物单位"认领它自己的席位"（2026-12-18 · 席位与回合流转 第 3.3 步）。
  *
  * 为什么要有这一步：收容物（雕像 / 蜡像 / 恐怖老人 / 不灭孽蜥）**不该挂在某个玩家名下**。
@@ -1039,6 +1059,8 @@ const skillApi: SkillApi = {
   // 和攻城/普攻同一个算式（第三条腿：不给伤害计算再开一条路）
   strikeDamage: (s, attacker, target, splash = false) =>
     strikeDamage(s, attacker, target, undefined, undefined, splash),
+  // 技能打出的实际伤害 → 走和普攻同一个"造成伤害"通知（修真战斗历练等挂在这里）
+  dealDamage: notifyDealDamage,
 };
 
 /**
@@ -1161,12 +1183,15 @@ function debitHealth(target: BoardUnit, amount: number): void {
 /**
  * 通知扩展"这一下真的打出了伤害"（2026-12-14）。
  *
- * 只有 `doAttack` 会调它——主命中一次、每一下溅射各一次。
- * **反击不调**：反击是挨打之后还手，不是主动历练（见 `DealDamageCtx` 的说明）。
+ * 调用方：`doAttack`（主命中一次、每一下溅射各一次，**反击不调**）；
+ * 以及技能自己打完伤害后经 `skillApi.dealDamage` 报上来（血祭、法术、剑气纵横…）。
+ *
+ * **打自己人不算战斗**：参战双方同一阵营（或者根本没换边——血祭抽友军）时不报。
+ * 否则血祭抽死自家兵也能换历练。
  *
  * 为什么单独抽成一个函数而不是在调用点直接写 for：
- * 两处调用（主命中 / 溅射）必须长得一模一样，包括"damage <= 0 就跳过"
- * 这条判断——少写一次就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
+ * 所有调用点必须长得一模一样，包括"damage <= 0 就跳过"这条判断——少写一次
+ * 就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
  */
 function notifyDealDamage(
   s: GameState,
@@ -1176,6 +1201,7 @@ function notifyDealDamage(
   splash: boolean,
 ): void {
   if (damage <= 0) return;
+  if (sameTeam(s, attacker.owner, defender.owner)) return;
   for (const e of activeExpansions(s)) {
     e.hooks.onDealDamage?.({ state: s, attacker, defender, damage, splash });
   }
@@ -6262,7 +6288,11 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
     s.drops = s.drops ?? [];
     s.drops.push({ x: victim.x, y: victim.y, fromType: victim.type });
   }
+  /* 阵亡掉落：先记下死前身上哪些物品会落地（`onDropOnDeath: 'drop'`），
+     等 `dropItemsOnDeath` 把它们推进 `state.drops` 之后再逐个发「物品落地」通知。 */
+  const droppedItemIds = droppableItemsOf(s, victim).map((it) => it.id);
   dropItemsOnDeath(s, victim);
+  for (const itemId of droppedItemIds) fireItemDropped(s, victim.x, victim.y, boardIdOf(victim), itemId);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
   if (utype(s, victim.type).category !== 'building') {
@@ -11497,6 +11527,22 @@ function doUnitAction(s: GameState, unitId: string, actionId: string, targetIds?
    */
   const itemOp = parseItemActionId(actionId);
   if (itemOp) {
+    if (itemOp.kind === 'drop') {
+      const inst = itemUidOf(u, itemOp.uid);
+      const itemId = inst?.id;
+      /* 扩展可以先认领这次「放下」（例如藏经阁把书塞给附近修士）——核心不认识扩展语义 */
+      if (itemId) {
+        for (const e of activeExpansions(s)) {
+          const claimed = e.hooks.beforeItemDrop?.({ state: s, unit: u, uid: itemOp.uid, itemId });
+          if (claimed === true) return { ok: true, state: s };
+        }
+      }
+      const reason = dropItemAction(s, u, itemOp.uid);
+      if (reason) return { ok: false, reason };
+      /* 物品落地通知（核心→扩展）：由扩展自己决定要不要把它收走 / 销毁 */
+      if (itemId) fireItemDropped(s, u.x, u.y, boardIdOf(u), itemId);
+      return { ok: true, state: s };
+    }
     const reason =
       itemOp.kind === 'use'
         ? useItemAction(s, u, itemOp.uid)
@@ -11504,7 +11550,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string, targetIds?
           ? releaseItemAction(s, u, itemOp.uid)
           : itemOp.kind === 'pickup-unit'
             ? pickUpUnitFormById(s, u, itemOp.unitId)
-            : dropItemAction(s, u, itemOp.uid);
+            : '这个物品操作不支持';
     if (reason) return { ok: false, reason };
     return { ok: true, state: s };
   }

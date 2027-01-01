@@ -115,9 +115,12 @@ registerSkill({
       try {
         for (const v of victims) {
           const dmg = c.api.computeDamage(c.state, c.self, v);
+          const hpBefore = v.hp;
           // 走唯一出口：剑气也是直接伤害，守御阵该能替友军接下这一道。
           // 城池不在此列——它是 City，不是 Unit，转移钩子只认单位。
           c.api.hurt(c.state, v, dmg, { source: c.self });
+          const dealt = Math.max(0, hpBefore - v.hp);
+          if (dealt > 0) c.api.dealDamage?.(c.state, c.self, v, dealt);
           totalDmg += dmg;
         }
         for (const city of cityVictims) {

@@ -981,6 +981,28 @@ export interface ExpansionHooks {
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
   /**
+   * **物品落地时**：一件具体物品（`item:<id>`）刚被放到 `state.drops` 里的那一刻。
+   *
+   * 触发点：`dropItemAction`（玩家点「放下」）、`dropItemsOnDeath`（单位 / 建筑阵亡掉落）、
+   * `api.spawnItem`（外部把物品放到某格）。核心只发通知，**不认识任何具体扩展**——
+   * 由扩展自己决定要不要把它「吸走」「销毁」或什么都不做。
+   *
+   * 扩展可以在钩子里改 `state`（比如把这个 drop 从 `state.drops` 里摘掉、塞进别的背包）。
+   */
+  onItemDropped?: (c: { state: GameState; x: number; y: number; board: BoardId; itemId: string }) => void;
+  /**
+   * **放下物品之前**（核心 `drop:<uid>` 的拦截口）：扩展可以先决定这件东西去哪。
+   *
+   * 核心在 `doUnitAction` 里处理 `drop:` 之前先问一遍所有扩展：
+   *   · 返回 `true` = **这次放下已经由扩展处理完**（物品已离手、去向由扩展定），
+   *     核心不再走默认的「放到脚下」；
+   *   · 返回 `false` / `undefined` = 不认领，核心照常把物品放到脚下并吹 `onItemDropped`。
+   *
+   * 例：藏经阁「放下」书 → 优先塞进附近修士的背包（修真在 `onUnitAction` 里拦走），
+   * 核心不认识修真，只认这个钩子。**返回 true 时扩展应已完成 `removeItem`**。
+   */
+  beforeItemDrop?: (c: { state: GameState; unit: Unit; uid: string; itemId: string }) => boolean | void;
+  /**
    * 单位**走完一步之后**的收尾时机（`doMove` 在 `unit.moved = true` 旁边问一句）：
    * 扩展返回 `false` → 把 `moved` 改回 `false`（这一回合还能再走）。
    * 例：弹力球「神速」（移动力没消耗完 `moved` 不置 true）。
@@ -1512,8 +1534,8 @@ export interface UnitActionOption {
   /**
    * 分组标题。同一组的按钮排在同一个标题下面（缺省 = 「研修」）。
    *
-   * 有它是因为同一个单位上可能同时挂两类操作：宗门大殿要给"研发"和"遗弃"，
-   * 修士只有"研修"。混在一行里，玩家分不清"花灵石"和"免费"这两件事。
+   * 有它是因为同一个单位上可能同时挂两类操作：修士要分别列"研发"（花灵石）和
+   * "研修"（学习，免费）。混在一行里，玩家分不清"花灵石"和"免费"这两件事。
    */
   group?: string;
   /** 小字：这一下会发生什么 */
@@ -1524,7 +1546,7 @@ export interface UnitActionOption {
   /**
    * 需要二次确认的文案（不写 = 点了就执行）。
    *
-   * 破坏性操作（遗弃法术、遗忘技能）必须由**扩展**声明这句话：界面不知道
+   * 破坏性操作（遗忘法术、遗忘技能）必须由**扩展**声明这句话：界面不知道
    * 哪个按钮是"能撤回"的。核心只负责把它弹出来，玩家点「取消」就什么都不发。
    */
   confirm?: string;
