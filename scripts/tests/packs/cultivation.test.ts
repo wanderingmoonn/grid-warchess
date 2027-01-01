@@ -866,6 +866,28 @@ export function run() {
     assert.equal(getDrill(qi), before - cap, '剩下的留在仓库里');
   });
 
+  test('历练：仓库满了本回合消化上限 ×3（满仓奖励），没满照旧', () => {
+    const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+    s.units = [];
+    const cap = drillDigestCap(0);
+    const stock = drillStockCap(0);
+    // 满仓：消化上限 ×3
+    const full = place2(s, 'A', 'qi-cultivator', 5, 5);
+    setCultivationExp(full, 0);
+    addDrill(full, stock * 10); // 灌满
+    assert.equal(getDrill(full), stock, '仓库应是满的');
+    const dFull = digestDrill(full, s.unitTypes[full.type]);
+    assert.equal(dFull.digest, Math.min(stock, cap * 3), '满仓时本回合消化上限 ×3');
+    assert.equal(dFull.full, true, '要标出这是满仓奖励');
+    // 没满：按原上限消化
+    const half = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(half, 0);
+    addDrill(half, cap * 3 * 10); // 只到 3 倍上限（未满）
+    const dHalf = digestDrill(half, s.unitTypes[half.type]);
+    assert.equal(dHalf.digest, cap, '没满时按原上限消化');
+    assert.equal(dHalf.full, false);
+  });
+
   test('历练：转化效率分流派——剑修 2 倍、魔修 0.5 倍', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
@@ -961,10 +983,12 @@ export function run() {
     const FIELD_BONUS = 4;
     const FOE_HP = 30;
 
+    /* 返回「封顶境界、第一次到 8 级是第几年」（到 8 级多久也是"难不难"的读数，而不只是封顶） */
     const run = (type: string, killsPerTurn: number) => {
       const u = { type, custom: { exp: 0, rank: 0, drillStock: 0 } } as any;
       const def = CULTIVATION_PACK.units?.find((d) => d.id === type);
       let peak = 0;
+      let age8 = 0;
       for (let age = 1; age <= 400; age++) {
         const rank = u.custom.rank as number;
         // ① 这一回合打出来的伤害 → 历练（受仓库上限）
@@ -974,40 +998,47 @@ export function run() {
         const digest = digestDrill(u, def);
         u.custom.exp += getExpGrowth(u, def) + FIELD_BONUS + digest.gain;
         while (u.custom.rank < 9 && u.custom.exp >= expForRank(u.custom.rank)) u.custom.rank++;
+        if (u.custom.rank >= 8 && age8 === 0) age8 = age;
         peak = Math.max(peak, u.custom.rank);
         // 寿元耗尽：超龄 3 年坐化（和 progression.ts 的 AGING_DEATH_AGE 一致）
         if (Number.isFinite(baseLifespanOf(u.custom.rank)) && age - baseLifespanOf(u.custom.rank) >= 3) {
-          return peak;
+          return { peak, age8 };
         }
       }
-      return peak;
+      return { peak, age8 };
     };
 
     // 躺平（不打仗）：只靠打坐 + 灵田，封顶 6 级
-    assert.ok(run('qi-cultivator', 0) <= 6, '不打仗不该到 7 级——战斗必须是有意义的');
+    assert.ok(run('qi-cultivator', 0).peak <= 6, '不打仗不该到 7 级——战斗必须是有意义的');
     // 一定战斗：每回合 3 个，能到 7
-    assert.ok(run('qi-cultivator', 3) >= 7, '每回合 3 杀应该能到 7 级');
+    assert.ok(run('qi-cultivator', 3).peak >= 7, '每回合 3 杀应该能到 7 级');
     // 战斗足够：每回合 6 个，能到 8
-    assert.ok(run('qi-cultivator', 6) >= 8, '每回合 6 杀应该能摸到 8 级');
+    assert.ok(run('qi-cultivator', 6).peak >= 8, '每回合 6 杀应该能摸到 8 级');
     /*
      * 剑修：转化 2 倍，但**打坐只有一半**（`getExpGrowth`）。
      * 两者互相抵消掉一部分，所以他要 4 杀才到 8 级——比炼气士的 6 杀快，但不是 3 杀。
      * （这个 4 是实测出来的，不要凭"2 倍效率"就以为会更快。）
      */
-    assert.ok(run('sword-cultivator', 4) >= 8, '剑修转化 2 倍，4 杀就能到 8 级');
-    assert.ok(run('sword-cultivator', 3) < 8, '剑修 3 杀还差一点（打坐减半抵掉了一部分优势）');
+    assert.ok(run('sword-cultivator', 4).peak >= 8, '剑修转化 2 倍，4 杀就能到 8 级');
+    assert.ok(run('sword-cultivator', 3).peak < 8, '剑修 3 杀还差一点（打坐减半抵掉了一部分优势）');
     /*
-     * 魔修转化 0.5：怎么打都到不了 8。
-     * 这不是 bug——他的 8 级要靠血祭（那条路直接给修为、不走仓库）。
+     * 魔修转化 0.5：单纯靠打仗**更难**到 8——2027-01-01 起满仓会 ×3 消化，
+     * 把仓库打满时偶尔能摸到 8（这正是"满仓奖励"的意义）。
+     * 所以这里只守两条关系：魔修靠打仗 24 杀能摸到 8（满仓奖励给了这条路）；
+     * 而且要摸到 8 比炼气士多花时间（转化只有一半，同样的杀数到 8 更晚）。
      */
-    assert.ok(run('blood-cultivator', 24) < 8, '魔修靠打仗到不了 8 级，8 级得靠血祭');
+    assert.ok(run('blood-cultivator', 24).peak >= 8, '魔修把仓库打满能摸到 8 级（满仓奖励）');
+    assert.ok(
+      run('blood-cultivator', 24).age8 > run('qi-cultivator', 6).age8,
+      '魔修转化 0.5：同样的"战斗足够"，到 8 级比炼气士晚',
+    );
     /*
      * 清杂兵刷不出更多：6 杀和 24 杀封顶一样。
      * 这是新机制要挡的东西——旧的"每回合封顶"靠一张表，现在靠消化上限自然挡。
      */
     assert.equal(
-      run('qi-cultivator', 6),
-      run('qi-cultivator', 24),
+      run('qi-cultivator', 6).peak,
+      run('qi-cultivator', 24).peak,
       '杀 24 个和杀 6 个封顶一样——高阶清杂兵刷不出额外收益',
     );
   });

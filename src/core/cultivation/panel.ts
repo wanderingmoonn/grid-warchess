@@ -3,7 +3,7 @@
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { REALMS, MAX_RANK, getRank, getExp, getExpGrowth, expForRank } from './progression.ts';
 import { isCultivatorUnit, isSpirit } from './identity.ts';
-import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
+import { DRILL_FULL_DIGEST_MULT, drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf, trueDamageWithMods } from './stats.ts';
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
@@ -72,7 +72,13 @@ function drillLineOf(state: GameState, unit: Unit): string {
    *   库存 5、上限 13 → 实际吃 5（不能印 13，那是谎话）。
    */
   const capDigest = drillDigestCap(getRank(unit));
-  const digest = Math.min(capDigest, stock);
+  /*
+   * 仓库满了的奖励：这回合消化上限 ×3（`DRILL_FULL_DIGEST_MULT`）。
+   * 面板必须和 `digestDrill` 用同一个数，否则玩家按面板算的账会对不上。
+   */
+  const fullCap = capDigest * DRILL_FULL_DIGEST_MULT;
+  const digestCap = full ? fullCap : capDigest;
+  const digest = Math.min(digestCap, stock);
   const conv = drillConvOf(unit, state.unitTypes[unit.type]);
   if (digest <= 0) return `${head}（${fullMark}没有历练可消化）`;
   /*
@@ -80,12 +86,14 @@ function drillLineOf(state: GameState, unit: Unit): string {
    * 只印 `−8 = 8` 会让人以为"我每回合只能消化 8"，而真实上限是 13。
    * 所以库存不足时把上限也带上：`−8/13×2`。
    */
-  const limited = digest < capDigest;
-  const amount = limited ? `${digest}/${capDigest}` : `${digest}`;
+  const limited = digest < digestCap;
+  const amount = limited ? `${digest}/${digestCap}` : `${digest}`;
   // 效率 1 的时候别写 ×1，那是噪音
   const expr = conv === 1 ? amount : `${amount}×${conv}`;
   const gain = Math.floor(digest * conv);
-  return `${head}（${fullMark}−${expr} = ${gain} 修为）`;
+  /* 满了的时候标一句「消化 ×3」，让玩家知道这个奖励在起作用 */
+  const reward = full ? ` · 消化×${DRILL_FULL_DIGEST_MULT}` : '';
+  return `${head}（${fullMark}−${expr} = ${gain} 修为${reward}）`;
 }
 
 /**

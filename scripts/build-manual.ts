@@ -52,6 +52,7 @@ import {
   DRILL_PER_DAMAGE,
   DRILL_DIGEST_BASE,
   DRILL_DIGEST_PER_RANK,
+  DRILL_FULL_DIGEST_MULT,
   DRILL_STOCK_BASE,
   DRILL_STOCK_PER_RANK,
   DRILL_CONV_SWORD,
@@ -3979,6 +3980,8 @@ function cultivationRules(): string {
           打得多攒得多，<b>但历练值有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界。</li>
         <li><b>消化历练值 → 修为</b>。自己回合开始时，自动把仓库里最多
           ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点历练转成修为经验。</li>
+        <li><b>仓库满了的奖励</b>：如果消化前历练值是<b>满的</b>（= 上限），这一回合的消化上限
+          <b>×${DRILL_FULL_DIGEST_MULT}</b>（三倍）。只在满仓时生效——消完就掉下来，打不满就没了。</li>
       </ol>
 
       <h4>转化效率</h4>
