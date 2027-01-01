@@ -8477,7 +8477,7 @@ test('"没武器"的判定跨扩展：只有真能造成伤害的才算有武器
     [['fantasy'], 'earth-wall'],
     [['era-arms'], 'anc_palisade'],
     [['naval'], 'nv_repair_ship'],
-    [['city-works'], 'granary'],
+    [['city-works'], 'quarry'],
     [['cultivation'], 'cultivation-guard-formation'],
     [['air'], 'af_balloon'],
   ];
@@ -14049,19 +14049,28 @@ test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
   assert.match((r as { reason: string }).reason, /铜|木头/, '失败原因要说清缺什么');
 });
 
-test('经济单位按脚下地形出货：平地打粮、林地出材', () => {
+test('经济单位按脚下地形出货：平原出木头、林地出木头、丘陵出矿石', () => {
+  // 2027-01-01 F 步新口径：原版经济单位（农民/伐木工/牧民）一律按地形把一部分金币折成木头或矿石
   const s = fresh({ expansionIds: ['city-works'] });
   const farmer = place2(s, 'A', 'farmer', 5, 5);
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'plain';
   const plain = unitYield(s, farmer);
-  assert.ok((plain.food ?? 0) > 0, '平原上种出来的是粮');
-  assert.equal(plain.material ?? 0, 0, '平原不出建材');
-  assert.ok((plain.gold ?? 0) < (s.unitTypes.farmer!.incomeByTerrain?.plain ?? 0), '金币被拆走一部分');
+  assert.ok((plain['cw-wood'] ?? 0) > 0, '平原上出木头');
+  assert.ok((plain.gold ?? 0) < (s.unitTypes.farmer!.incomeByTerrain?.plain ?? 0), '金币被折走一部分');
+  assert.equal(plain.food ?? 0, 0, '不再产粮');
+  assert.equal(plain.material ?? 0, 0, '不再产建材');
 
-  // 同一支农民挪到林子里：产出换成了建材
+  // 同一支农民挪到林子里：金币没了，但木头出得出来（森林按金币 100% 折木头）
   s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'forest';
   const wood = unitYield(s, farmer);
-  assert.ok((wood.material ?? 0) > 0, '林子里的产出是建材');
-  assert.equal(wood.food ?? 0, 0, '林子不产粮');
+  assert.ok((wood['cw-wood'] ?? 0) > 0, '林地里折出木头');
+  assert.equal(wood.gold ?? 0, 0, '林地折得更狠（金币全折成木头）');
+
+  // 丘陵：折成矿石
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'hill';
+  const hill = unitYield(s, farmer);
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上出矿石');
+  assert.equal(hill.food ?? 0, 0, '丘陵不产粮');
 });
 
 /**
@@ -14074,32 +14083,36 @@ test('经济单位按脚下地形出货：平地打粮、林地出材', () => {
  * 提醒去看 `ECO_UNIT_OUTPUT_SHARE` 的注释——那里写着为什么曾从 6:4 改到 8:2。
  */
 test('城郭与物料：经济单位折一部分留一部分金，不是全折掉', () => {
+  // 2027-01-01 F 步新口径：经济单位把一部分金币折成木头/矿石，留一部分金币；
+  // 经济建筑（磨坊）**不再折**——金币原样（旧「折八成粮材」已删）。
   const s = fresh({ expansionIds: ['city-works'] });
   const city = citiesOf(s, 'A')[0]!;
 
   const place = (id: string, dx: number): { gold: number; res: number; total: number } => {
     const x = city.x + dx;
     const y = city.y;
-    // 强制平地：这一条只量比例，不该被地形（林丘出材）干扰
     s.tiles[y * s.w + x]!.terrain = 'plain';
     const u = { id: `probe-${id}`, type: id, owner: 'A' as const, x, y, hp: 10, maxHp: 10 };
     s.units.push(u as never);
     const yv = unitYield(s, u as never);
     s.units.pop();
     const gold = yv.gold ?? 0;
-    const res = (yv.food ?? 0) + (yv.material ?? 0);
+    const res = (yv['cw-wood'] ?? 0) + (yv['cw-metal-ore'] ?? 0);
     return { gold, res, total: gold + res };
   };
 
-  for (const [name, id, dx] of [['农民（单位）', 'farmer', 3], ['磨坊（建筑）', 'mill', 4]] as const) {
-    const r = place(id, dx);
-    assert.ok(r.total > 0, `${name} 应该有产出`);
-    // 2026-12-31 21:08：不是全折——金币要留一部分（不然一点金都没有根本没法玩）
-    assert.ok(r.gold > 0, `${name}：金币不能全折掉，实际金 ${r.gold}`);
-    assert.ok(r.res > 0, `${name}：也应折出一部分资源，实际资源 ${r.res}`);
-    const resShare = r.res / r.total;
-    assert.ok(resShare < 1, `${name}：资源不能占 100%（要留金），实际 ${(resShare * 100).toFixed(0)}%`);
-  }
+  // 农民（经济单位）：金币留一部分、折一部分资源
+  const r = place('farmer', 3);
+  assert.ok(r.total > 0, '农民应该有产出');
+  assert.ok(r.gold > 0, `农民：金币不能全折掉，实际金 ${r.gold}`);
+  assert.ok(r.res > 0, `农民：也应折出一部分资源，实际资源 ${r.res}`);
+  const resShare = r.res / r.total;
+  assert.ok(resShare < 1, `农民：资源不能占 100%（要留金），实际 ${(resShare * 100).toFixed(0)}%`);
+
+  // 磨坊（经济建筑）：旧折粮材已删 → 金币原样给，不折资源
+  const m = place('mill', 4);
+  assert.ok(m.gold > 0, '磨坊照旧产金');
+  assert.equal(m.res, 0, '磨坊不再折成资源（旧粮材口径已删）');
 });
 
 test('城郭与物料：主城 3×3，经济建筑更值钱但不再当墙', () => {
@@ -14130,11 +14143,6 @@ test('城郭与物料：主城 3×3，经济建筑更值钱但不再当墙', () 
     '非经济建筑还是原来的耐久',
   );
 
-  // 隘口的真实尺度：粮仓挡得住追兵，挡不住一支有备而来的部队。
-  // 二代骑士（攻 17）拆它必须落在四下以内——以前是五下。
-  const granary = s.unitTypes.granary!;
-  const hits = Math.ceil(granary.maxHp / Math.max(1, s.unitTypes.knight!.atk - granary.armor));
-  assert.ok(hits <= 4, `骑士拆粮仓要 ${hits} 下，应该不超过 4 下`);
 });
 
 test('经济建筑也按时代配方折算，不再免金币', () => {
@@ -14144,7 +14152,7 @@ test('经济建筑也按时代配方折算，不再免金币', () => {
    * 旧版「产什么就吃什么」的特例已取消（那是旧粮材体系的东西）。
    */
   const s = fresh({ expansionIds: ['city-works'] });
-  for (const id of ['granary', 'quarry', 'brickworks']) {
+  for (const id of ['quarry']) {
     const d = s.unitTypes[id]!;
     const c = recruitResCost(s, 'A', d);
     assert.ok((c.gold ?? 0) > 0, `${id} 也要金币（不再有免金币特例）`);
@@ -14573,11 +14581,11 @@ test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂�
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 
-  // 伐木工是原版单位（2026-12-31 21:34 用户明确：**不动**）——它不进城郭的改产矿名单，
-  // 所以还走老口径：森林里把金币折成建材。
+  // 伐木工是原版单位（2026-12-31 21:34 用户明确：**不动**）——2027-01-01 F 步起
+  // 原版经济单位一律按地形把一部分金币折成木头/矿石（不再有粮/材）。
   const wood = place2(s, 'A', 'lumberjack', 5, 5);
   s.tiles[wood.y * s.w + wood.x]!.terrain = 'forest';
-  assert.ok((unitYield(s, wood).material ?? 0) > 0, '原版伐木工不动：森林里仍按老口径出建材');
+  assert.ok((unitYield(s, wood)['cw-wood'] ?? 0) > 0, '原版伐木工：森林里折出木头');
 
   // 城郭自己的三兄弟（采矿工/矿队/采矿公司）**全部改成产出矿石** → 量「金属矿石」，
   // 从采石工起逐代往上走。
@@ -14638,11 +14646,12 @@ test('城郭：各代矿场/伐木场给资源，深层矿井占 2×2，跨包�
   assert.ok((wy['cw-metal-ore'] ?? 0) > 0, '无人矿队额外产矿石');
 });
 
-test('城郭：经济单位折一部分金、留一部分金，按地形定产什么（粮 / 材 / 金）', () => {
+test('城郭：经济单位按地形把一部分金币折成木头/矿石，采矿三兄弟只出矿', () => {
   /*
-   * 2026-12-31 21:08 用户：**金不是完全折掉**（以前也没有完全折掉，现在一点金币都没有根本没法玩）。
-   * 照旧版 60/40：折 60% 成粮/材，**留 40% 金币**。
-   * 地形决定折出来的是什么：平原、水域 → 粮；城市 → 全金；其它地形 → 材；牧民对半。
+   * 2027-01-01 F 步：旧粮/材已删。新口径——
+   *   · 采矿工/矿队/采矿公司：只出矿石、不产金（城里收金）；
+   *   · 其余经济单位（含原版伐木工/牧民）：按地形把一部分金币折成木头（平原 50% / 森林 100%）
+   *     或矿石（丘陵/台地/盆地 50%），留剩下金币；城里收金不折。
    */
   const s = fresh({ expansionIds: ['city-works'] });
   const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
@@ -14655,35 +14664,33 @@ test('城郭：经济单位折一部分金、留一部分金，按地形定产�
     return unitYield(s, u) as Record<string, number>;
   };
 
-  // 采石工 → 采矿工（2026-12-31 21:31 改；21:40 用户再改：**完全只出金属矿石，不产金**）。
-  // 丘陵 26 / 森林 14 / 平原 6 / 城 6 的金币表照旧当"该地形折多少矿"的基准，
-  // 但**金币那一份也折成矿石**——一分金币都不留。
+  // 采矿工：完全只出金属矿石，不产金
   const hill = at('quarrier', 'hill');
   assert.equal(hill.gold ?? 0, 0, '采矿工不产金币（金币部分也折成矿）');
   assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上的采矿工出金属矿石');
 
-  const forest = at('quarrier', 'forest');
-  assert.equal(forest.gold ?? 0, 0, '森林上也不留金币');
-  assert.ok((forest['cw-metal-ore'] ?? 0) > 0, '森林出金属矿石');
-
-  const plain = at('quarrier', 'plain');
-  assert.equal(plain.gold ?? 0, 0, '平原上也不留金币');
-  assert.ok((plain['cw-metal-ore'] ?? 0) > 0, '平原也折出金属矿石');
-
-  // 城里：原样收金，不折（城里做买卖）
+  // 城里：原样收金，不折
   const city = at('quarrier', 'city');
   assert.ok((city.gold ?? 0) > 0, '城里收金');
-  assert.equal(city.food ?? 0, 0, '城里不产粮');
   assert.equal(city['cw-metal-ore'] ?? 0, 0, '城里不产矿');
 
-  // 农民：平原折出粮；丘陵折出材
-  assert.ok((at('farmer', 'plain').food ?? 0) > 0, '农民在平原折出粮');
-  assert.ok((at('farmer', 'hill').material ?? 0) > 0, '农民在丘陵折出材');
+  // 农民：平原折木头、森林更多木头、丘陵折矿石；留一部分金
+  const fPlain = at('farmer', 'plain');
+  assert.ok((fPlain['cw-wood'] ?? 0) > 0, '农民在平原折出木头');
+  assert.ok((fPlain.gold ?? 0) > 0, '农民留一部分金币');
+  assert.equal(fPlain.food ?? 0, 0, '不再产粮');
+  // 森林：金币那份也折成木头 → 金币为 0、还有木头
+  const fForest = at('farmer', 'forest');
+  assert.ok((fForest['cw-wood'] ?? 0) > 0, '森林折出木头');
+  assert.equal(fForest.gold ?? 0, 0, '森林折得更狠（金币全折成木头）');
+  assert.equal(fForest.food ?? 0, 0, '不再产粮');
+  assert.ok((at('farmer', 'hill')['cw-metal-ore'] ?? 0) > 0, '农民在丘陵折出矿石');
 
-  // 牧民是特例：粮与材各一半（折出来的那部分）
+  // 牧民不再是特例：和农民同一个口径（丘陵折矿石，不留粮/材）
   const herderHill = at('herder', 'hill');
+  assert.ok((herderHill['cw-metal-ore'] ?? 0) > 0, '牧民在丘陵折出矿石');
   assert.ok((herderHill.gold ?? 0) > 0, '牧民也留金币');
-  assert.ok((herderHill.food ?? 0) > 0 && (herderHill.material ?? 0) > 0, '牧民折出粮和材');
+  assert.equal(herderHill.food ?? 0, 0, '牧民不再产粮');
 });
 
 test('城郭：税官按全场粮材抽成，数量上限等于时代', () => {
@@ -14716,7 +14723,7 @@ test('城郭：税官按全场粮材抽成，数量上限等于时代', () => {
   const tax = put('tax_collector', 'plain', 2);
   const first = unitYield(s, tax).gold ?? 0;
   assert.ok(first > 0, `税官该有产出，实际 ${first}`);
-  assert.equal(first, Math.round(52 * 0.1), '税 = 全场粮材 × 一成');
+  assert.equal(first, Math.round(52 * 0.1), '税 = 全场资源合计 × 一成（两个采矿工各 26 矿）');
 
   // 再加一座产业：税基变大，税更多
   put('quarrier', 'hill', 3);
@@ -14741,38 +14748,20 @@ test('城郭：税官按全场粮材抽成，数量上限等于时代', () => {
   assert.match(check.ok ? '' : check.reason, /税官最多 1 个/, '理由要说清上限');
 });
 
-test('建材建筑按代分工兵：劳工只有砖窑，建筑队三样全会', () => {
+test('城郭旧建材建筑已删：粮仓/砖窑/水泥厂/建材基地都不在兵种表，建造白名单只剩采矿场+煤矿/伐木场', () => {
+  // 2027-01-01 F 步：旧粮/材清理，四座旧建筑连定义一起删，建筑队的白名单也跟着清
   const s = fresh({ expansionIds: ['city-works'] });
+  for (const id of ['granary', 'brickworks', 'cementworks', 'materialbase']) {
+    assert.equal(s.unitTypes[id], undefined, `${id} 应该已经删掉`);
+  }
   const builds = (id: string) => s.unitTypes[id]?.builds ?? [];
-
-  assert.ok(builds('engineer').includes('brickworks'), '劳工起手就是砖窑');
-  assert.equal(builds('engineer').includes('cementworks'), false, '水泥厂是蒸汽时代的东西');
-  assert.ok(builds('foreman').includes('cementworks'), '工程师会盖水泥厂');
-  assert.equal(builds('foreman').includes('materialbase'), false, '建材基地要现代建筑队');
-  for (const id of ['brickworks', 'cementworks', 'materialbase']) {
-    assert.ok(builds('crew').includes(id), `建筑队应该会盖 ${id}`);
-  }
-
-  // 产出阶梯：采石场 13 → 砖窑 24 → 水泥厂 40 → 建材基地 58
-  const step = ['quarry', 'brickworks', 'cementworks', 'materialbase'].map(
-    (id) => s.unitTypes[id]!.yield?.material ?? 0,
-  );
-  for (let i = 1; i < step.length; i++) {
-    assert.ok(step[i]! > step[i - 1]!, `建材产出应该逐级上升：${step.join(' → ')}`);
-  }
-  assert.ok(step[3]! >= 58, `建材基地该有 58 材/回合，实际 ${step[3]}`);
-
-  // 高级建材建筑的卖点不是"每材更划算"，是"同样几格地里挤得更多"：
-  // 回本控制在 5 个回合出头，比采石场慢一点，但上限高一个量级。
-  // 另外它们都只吃建材——不要跟粮食抢同一笔钱。
-  for (const id of ['brickworks', 'cementworks', 'materialbase']) {
-    const c = recruitResCost(s, 'A', s.unitTypes[id]!);
-    assert.equal(c.food ?? 0, 0, `${id} 不吃粮`);
-    assert.ok((c.material ?? 0) > 0, `${id} 要建材`);
-    const total = (c.gold ?? 0) + (c.material ?? 0);
-    const payback = total / (s.unitTypes[id]!.yield?.material ?? 1);
-    assert.ok(payback <= 5.2, `${id} 回本 ${payback.toFixed(1)} 回合，应该 ≤ 5.2`);
-  }
+  assert.ok(builds('engineer').includes('quarry'), '工兵会盖采矿场');
+  assert.ok(builds('engineer').includes('coal-mine3'), '工兵会盖洞穴煤矿场');
+  assert.ok(builds('engineer').includes('lumber-yard'), '工兵会盖伐木场');
+  assert.ok(builds('crew').includes('quarry') && builds('crew').includes('lumber-yard'), '建筑队会盖采矿场和伐木场');
+  // 采矿场还在（改产矿石）
+  assert.ok(s.unitTypes['quarry'], '采矿场还在');
+  assert.ok((s.unitTypes['quarry']!.yield?.['cw-metal-ore'] ?? 0) > 0, '采矿场产矿石');
 });
 
 test('箭塔：两回合施工，工地开不了火', () => {
@@ -14839,19 +14828,21 @@ test('后期经济与工程兵种拿到了攻击和血量', () => {
 });
 
 test('多资源收入：incomeResOf 和真实结算同源', () => {
+  // 2027-01-01 F 步：旧粮/材已删，经济单位按地形折成木头/矿石
   const s = fresh({ expansionIds: ['city-works'] });
-  place2(s, 'A', 'farmer', 5, 5);
+  const farmer = place2(s, 'A', 'farmer', 5, 5);
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'forest';
   const expect = incomeResOf(s, 'A');
   assert.ok((expect.gold ?? 0) > 0, '金币还有收入');
-  assert.ok((expect.food ?? 0) > 0, '粮食也有收入');
+  assert.ok((expect['cw-wood'] ?? 0) > 0, '木头也有收入（森林上的农民折出木头）');
 
   const before = { ...(s.players.A.res ?? {}) };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   // 结算给的是"接手那一方"，所以这里要把 A 的收入单独再算一遍对比
-  const gainFood = (s.players.A.res?.food ?? 0) - (before.food ?? 0);
-  assert.ok(gainFood >= 0, '结束回合不会让资源倒退');
-  assert.ok((expect.food ?? 0) > 0, '估算与结算读的是同一套产出');
+  const gainWood = (s.players.A.res?.['cw-wood'] ?? 0) - (before['cw-wood'] ?? 0);
+  assert.ok(gainWood >= 0, '结束回合不会让资源倒退');
+  assert.ok((expect['cw-wood'] ?? 0) > 0, '估算与结算读的是同一套产出');
 });
 
 test('AI 不会对着施工现场开炮，开了城郭的整局也走得下去', () => {
@@ -14966,7 +14957,7 @@ test('建造点数：建筑难度从造价派生，工兵能力逐代递增', ()
   }
 });
 
-test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回合立起来', () => {
+test('建造点数：同一座采矿场，弱工兵先落工地、强工兵当回合立起来', () => {
   const mk = () => {
     const st = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
     st.players.A.gold = 9999;
@@ -14977,16 +14968,16 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   };
 
   const s = mk();
-  const need = buildCostOf(s.unitTypes.granary!);
+  const need = buildCostOf(s.unitTypes.quarry!);
   const weak = buildPowerValueOf(s.unitTypes.laborer!);
   const strong = buildPowerValueOf(s.unitTypes.crew!);
-  assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 粮仓(${need}) ≤ ${strong}`);
+  assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 采矿场(${need}) ≤ ${strong}`);
 
   // 弱工兵：这一下只够落一块工地
   const a = place2(s, 'A', 'laborer', 5, 5);
-  const r1 = applyAction(s, { type: 'BUILD', unitId: a.id, unitType: 'granary', x: 6, y: 5 });
+  const r1 = applyAction(s, { type: 'BUILD', unitId: a.id, unitType: 'quarry', x: 6, y: 5 });
   assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-  const weakSite = r1.state.units.find((u) => u.type === 'granary')!;
+  const weakSite = r1.state.units.find((u) => u.type === 'quarry')!;
   assert.equal(underConstruction(weakSite), true, '奴隶一回合修不完，先落工地');
   assert.equal(weakSite.buildNeed, need, '工地记着总点数');
   assert.equal(weakSite.buildDone, weak, '这一下投进去的正好是这个工兵的能力');
@@ -14994,10 +14985,10 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   // 强工兵：同样的建筑，当回合成型
   const s2 = mk();
   const b = place2(s2, 'A', 'crew', 5, 5);
-  const r2 = applyAction(s2, { type: 'BUILD', unitId: b.id, unitType: 'granary', x: 6, y: 5 });
+  const r2 = applyAction(s2, { type: 'BUILD', unitId: b.id, unitType: 'quarry', x: 6, y: 5 });
   assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-  const strongSite = r2.state.units.find((u) => u.type === 'granary')!;
-  assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的粮仓，应该当回合完工`);
+  const strongSite = r2.state.units.find((u) => u.type === 'quarry')!;
+  assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的采矿场，应该当回合完工`);
 });
 
 test('建造光环：两个工兵的光环罩同一座工地，每回合各加各的（合力）', () => {

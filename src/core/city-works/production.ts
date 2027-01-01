@@ -1503,7 +1503,7 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
     const recipe = crucibleRecipeOf(u, def);
     if (recipe.eat.length === 0 && recipe.make.length === 0) continue; // 停止生产
     // 2027-01-01 15:06：本局没注册的资源（没开对应扩展包）当它不存在——吃它就当不够、产它就产 0
-    const exists = (id: string): boolean => id === GOLD || id === 'food' || id === 'material' || RESOURCES.some((r) => r.id === id);
+    const exists = (id: string): boolean => id === GOLD || RESOURCES.some((r) => r.id === id);
     // 一次投料乘 n 次：看原料够不够
     const need = recipe.eat.map((e) => ({ id: e.resource, n: e.n * n }));
     if (need.some((e) => !exists(e.id) || resOf(p, e.id) < e.n)) continue; // 原料不足 → 不产、不扣

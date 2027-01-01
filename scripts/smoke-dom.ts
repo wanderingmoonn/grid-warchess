@@ -1484,7 +1484,8 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
-check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮食/建材，修真显示灵石', () => {
+check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示新资源，修真显示灵石', () => {
+  // 2027-01-01 F 步：旧粮/材已删——城郭局现在显示的是新资源（木头/矿石等）
   const status = doc.createElement('div');
   status.innerHTML = battleStatusShell();
 
@@ -1494,11 +1495,10 @@ check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮�
   assert.equal(extra.hidden, true, '纯原版金币局不该显示多余资源槽');
 
   const cw = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['city-works'] }, 821);
-  cw.players.A.res = { food: 140, material: 0 };
+  cw.players.A.res = { 'cw-wood': 140, 'cw-metal-ore': 0 };
   updateBattleStatus(status, cw, 'A', false);
   assert.equal(extra.hidden, false, '城郭与物料局必须显示非金币资源槽');
-  assert.equal(status.querySelector('[data-res-id="food"] b')?.textContent, '140', '粮食余额应准确显示');
-  assert.equal(status.querySelector('[data-res-id="material"] b')?.textContent, '0', '建材花到 0 时也应常驻可见');
+  assert.equal(status.querySelector('[data-res-id="cw-wood"] b')?.textContent, '140', '木头余额应准确显示');
 
   const cult = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 822);
   cult.players.A.res = { 'spirit-stone': 35 };

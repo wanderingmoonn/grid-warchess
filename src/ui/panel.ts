@@ -776,7 +776,7 @@ function incomeNoteOf(s: GameState, income: string): string {
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
 }
 
-const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['food', 'material', 'spirit-stone'];
+const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['spirit-stone'];
 const battleExtraSigs = new WeakMap<HTMLElement, string>();
 
 /**
@@ -790,10 +790,6 @@ const battleExtraSigs = new WeakMap<HTMLElement, string>();
 export function activeExtraResourceIds(s: GameState, me: PlayerId): ResourceId[] {
   const found = new Set<ResourceId>();
   const exps = s.config.expansionIds;
-  if (exps.includes('city-works')) {
-    found.add('food');
-    found.add('material');
-  }
   for (const expId of exps) {
     for (const def of expansionById(expId)?.resources ?? []) {
       if (def.id !== 'gold') found.add(def.id);
@@ -825,8 +821,6 @@ export function extraResourceSummary(s: GameState, me: PlayerId): string {
 }
 
 function resourceIconHtml(id: ResourceId): string {
-  if (id === 'food') return uiIcon('food', 'stat-ico stat-ico-food');
-  if (id === 'material') return uiIcon('material', 'stat-ico stat-ico-material');
   if (id === 'spirit-stone') return uiIcon('spirit', 'stat-ico stat-ico-spirit');
   const col = resourceById(id)?.color;
   const style = col ? ` style="color:${escapeHtml(col)}"` : '';
@@ -3236,7 +3230,7 @@ function emptyRecruitHint(
 
 /** 建造按钮上"产出 X"那半句：只看兵种表里写了什么，不猜运行时换算 */
 function yieldShort(def: UnitTypeDef): string {
-  // 只写 yield 的建筑（粮仓、砖窑、建材基地……）产多少就是它的全部卖点，
+  // 只写 yield 的建筑（采矿场、灵田……）产多少就是它的全部卖点，
   // 所以这里印数值而不是只印一个"材"字——建造按钮上那行字是玩家唯一会读的地方。
   if (def.yield) {
     const flat = Object.entries(def.yield)

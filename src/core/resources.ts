@@ -62,20 +62,6 @@ export const RESOURCES: ResourceDef[] = [
     color: '#b8862b',
     summary: '通用通货：升级城市、造兵、修建筑都要它。原版唯一流通的资源。',
   },
-  {
-    id: 'food',
-    name: '粮食',
-    short: '粮',
-    color: '#5f8f3e',
-    summary: '生物单位的粮食：活人要吃饭，马也要。机械和建筑不吃它，改吃建材。',
-  },
-  {
-    id: 'material',
-    name: '建材',
-    short: '材',
-    color: '#6b7280',
-    summary: '建材：盖房子、造投石机和船用的东西。木头、石头最后都算到这里。',
-  },
 ];
 
 /** 注册一种新资源。同 id 重复注册直接跳过——多局、HMR、多次 import 都安全。 */

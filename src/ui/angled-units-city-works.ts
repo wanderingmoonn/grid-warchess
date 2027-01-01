@@ -1,9 +1,9 @@
 /**
- * 城郭与物料扩展（`city-works`）全部 9 个单位的斜俯视 3D 微缩沙盘美术。
+ * 城郭与物料扩展（`city-works`）还在的 5 个单位的斜俯视 3D 微缩沙盘美术。
  *
- * 涵盖跨五个时代的物料生产建筑与后勤经济部队：
- * - 5 座工业/物料建筑：粮仓（E1）、采石场（E2）、砖窑（E3）、水泥厂（E4）、建材基地（E5）
- * - 4 支经济/勤务单位：税官（E1）、采石工（E3）、矿队（E4）、建材公司（E5）
+ * 2027-01-01 F 步：粮仓 / 砖窑 / 水泥厂 / 建材基地 4 座已删（旧粮材清理），只剩：
+ * - 采矿场 `quarry`（E1，借旧采石场美术）
+ * - 4 支经济/勤务单位：税官（E1）、采矿工（E3）、矿队（E4）、采矿公司（E5）
  *
  * 严格遵循微缩战棋美术规范：西北受光 / 东南背光、克制 0.6px 暗边、支持行军步态与战斗关节。
  */
@@ -44,38 +44,6 @@ function groundShadow(ctx: CanvasRenderingContext2D, rx: number, ry: number): vo
   ctx.fill();
 }
 
-/** 粮仓（E1）：青铜时代夯土台基 + 圆木柱 + 茅草坡顶粮仓与麻袋 */
-function paintGranary(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
-  const C = CW;
-  ctx.save();
-  ctx.scale(opts.facing, 1);
-  groundShadow(ctx, 10.6, 4.2);
-
-  // 夯土基座
-  poly(ctx, [[-9.2, 0.2], [9.2, 0.2], [8.2, -2.6], [-8.2, -2.6]], C.stoneMid, C.edge, 0.55);
-  poly(ctx, [[-9.2, 0.2], [0.2, 0.2], [0.0, -2.6], [-8.2, -2.6]], C.stoneLit);
-  // 仓身木墙
-  poly(ctx, [[-7.2, -2.6], [0.4, -2.6], [0.4, -12.6], [-7.2, -12.6]], C.woodLit, C.edge, 0.55);
-  poly(ctx, [[0.4, -2.6], [7.2, -2.6], [7.2, -12.6], [0.4, -12.6]], C.woodShade, C.edge, 0.55);
-  // 仓门与木门框
-  poly(ctx, [[-5.0, -2.6], [-2.0, -2.6], [-2.0, -8.2], [-5.0, -8.2]], '#3a291a', C.edge, 0.45);
-  // 厚实茅草坡顶
-  poly(ctx, [[-9.0, -12.0], [0.0, -18.8], [1.4, -18.4], [-7.6, -11.4]], C.thatchLit, C.edge, 0.55);
-  poly(ctx, [[0.0, -18.8], [9.0, -12.0], [7.8, -11.4], [0.2, -17.6]], C.thatchShade, C.edge, 0.55);
-  // 阵营旗帜
-  strokeSeg(ctx, 6.2, -12.4, 6.2, -21.2, C.woodShade, 0.8);
-  poly(ctx, [[6.2, -21.0], [10.6, -19.6], [6.2, -17.8]], pal.lit, C.edge, 0.45);
-  // 仓前粮袋
-  ctx.fillStyle = C.thatchMid;
-  ctx.strokeStyle = C.edge;
-  ctx.lineWidth = 0.45;
-  ctx.beginPath();
-  ctx.ellipse(3.6, -1.6, 2.2, 1.4, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
 /** 采石场（E2）：阶梯石岩采面 + 木制吊架起重臂与方石块 */
 function paintQuarry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const C = CW;
@@ -97,103 +65,6 @@ function paintQuarry(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts:
   poly(ctx, [[5.6, -9.6], [8.8, -9.6], [8.8, -6.8], [5.6, -6.8]], C.stoneMid, C.edge, 0.45);
   // 阵营三角旗
   poly(ctx, [[1.8, -19.4], [-2.4, -18.2], [1.6, -16.8]], pal.lit, C.edge, 0.45);
-  ctx.restore();
-}
-
-/** 砖窑（E3）：红砖拱形窑体 + 高烟囱 + 窑口火光与砖垛 */
-function paintBrickworks(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
-  const C = CW;
-  const t = opts.idle ? opts.idle.smoke : 0;
-  ctx.save();
-  ctx.scale(opts.facing, 1);
-  groundShadow(ctx, 10.8, 4.3);
-
-  // 高红砖烟囱
-  poly(ctx, [[-6.8, -8.0], [-3.2, -8.0], [-3.8, -22.2], [-6.2, -22.2]], C.brickMid, C.edge, 0.55);
-  poly(ctx, [[-6.8, -8.0], [-5.0, -8.0], [-5.2, -22.2], [-6.2, -22.2]], C.brickLit);
-  // 淡烟
-  ctx.fillStyle = 'rgba(210, 206, 198, 0.48)';
-  ctx.beginPath();
-  ctx.arc(-5.0 + Math.sin(t * 6.28) * 1.1, -24.2, 2.0, 0, Math.PI * 2);
-  ctx.arc(-3.6, -26.4, 1.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 拱形砖窑主体
-  poly(ctx, [[-8.0, 0.2], [6.4, 0.2], [6.0, -10.8], [2.2, -14.2], [-4.8, -14.2], [-7.8, -10.4]], C.brickShade, C.edge, 0.55);
-  poly(ctx, [[-8.0, 0.2], [0.2, 0.2], [0.2, -14.2], [-4.8, -14.2], [-7.8, -10.4]], C.brickLit);
-  // 窑口炭火微光
-  ctx.fillStyle = '#ea580c';
-  ctx.strokeStyle = C.edge;
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  ctx.arc(-1.8, -2.6, 2.4, Math.PI, 0);
-  ctx.lineTo(0.6, 0.2);
-  ctx.lineTo(-4.2, 0.2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#fde047';
-  ctx.beginPath();
-  ctx.arc(-1.8, -1.6, 1.1, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 侧边砖垛与阵营徽标
-  poly(ctx, [[5.4, 0.2], [9.4, 0.2], [9.4, -4.4], [5.4, -4.4]], C.brickLit, C.edge, 0.45);
-  poly(ctx, [[0.8, -12.6], [5.2, -12.6], [5.2, -9.8], [0.8, -9.8]], pal.lit, C.edge, 0.45);
-  ctx.restore();
-}
-
-/** 水泥厂（E4）：工业双圆筒料仓 + 斜输料管 + 锯齿厂房 */
-function paintCementworks(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
-  const C = CW;
-  ctx.save();
-  ctx.scale(opts.facing, 1);
-  groundShadow(ctx, 11.2, 4.4);
-
-  // 左侧双混凝土圆筒仓
-  for (const [sx, h] of [[-5.6, 19.2], [-1.2, 16.8]] as const) {
-    poly(ctx, [[sx - 2.2, 0.2], [sx + 2.2, 0.2], [sx + 2.2, -h], [sx - 2.2, -h]], C.concreteMid, C.edge, 0.55);
-    poly(ctx, [[sx - 2.2, 0.2], [sx, 0.2], [sx, -h], [sx - 2.2, -h]], C.concreteLit);
-    ctx.fillStyle = C.concreteLit;
-    ctx.strokeStyle = C.edge;
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.ellipse(sx, -h, 2.2, 0.9, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-  // 阵营涂装环带
-  poly(ctx, [[-7.8, -13.2], [-3.4, -13.2], [-3.4, -10.8], [-7.8, -10.8]], pal.lit, C.edge, 0.45);
-
-  // 右侧锯齿车间与斜输料管
-  poly(ctx, [[1.0, 0.2], [9.0, 0.2], [9.0, -9.8], [5.6, -12.6], [5.0, -9.8], [1.4, -12.4], [1.0, -9.6]], C.steelMid, C.edge, 0.55);
-  poly(ctx, [[1.0, 0.2], [5.0, 0.2], [5.0, -9.8], [1.4, -12.4], [1.0, -9.6]], C.steelLit);
-  strokeSeg(ctx, -2.8, -15.4, 5.4, -11.6, C.steelShade, 1.6);
-  ctx.restore();
-}
-
-/** 建材基地（E5）：现代钢构仓储主楼 + 龙门塔吊 + 集装箱建材堆场 */
-function paintMaterialBase(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
-  const C = CW;
-  ctx.save();
-  ctx.scale(opts.facing, 1);
-  groundShadow(ctx, 11.8, 4.6);
-
-  // 现代混凝土仓储主馆
-  poly(ctx, [[-8.6, 0.2], [5.4, 0.2], [5.4, -11.4], [-8.6, -11.4]], C.concreteMid, C.edge, 0.55);
-  poly(ctx, [[-8.6, 0.2], [-1.0, 0.2], [-1.0, -11.4], [-8.6, -11.4]], C.concreteLit);
-  // 阵营屋檐饰带
-  poly(ctx, [[-8.8, -11.4], [5.6, -11.4], [5.2, -13.4], [-8.4, -13.4]], pal.lit, C.edge, 0.5);
-  // 装卸卷帘门
-  poly(ctx, [[-6.8, 0.2], [-2.8, 0.2], [-2.8, -6.2], [-6.8, -6.2]], C.steelShade, C.edge, 0.45);
-
-  // 黄色钢架龙门塔吊
-  strokeSeg(ctx, 6.2, 0.2, 6.2, -22.2, '#d97706', 1.35);
-  strokeSeg(ctx, 2.2, -21.6, 10.6, -21.6, '#f59e0b', 1.25);
-  strokeSeg(ctx, 6.2, -23.6, 10.2, -21.6, '#b45309', 0.65);
-  strokeSeg(ctx, 8.8, -21.4, 8.8, -11.2, '#e2e8f0', 0.55);
-  // 吊起的建材集装箱
-  poly(ctx, [[6.4, -11.2], [11.0, -11.2], [11.0, -7.8], [6.4, -7.8]], pal.mid, C.edge, 0.5);
   ctx.restore();
 }
 
@@ -393,11 +264,7 @@ function paintMaterialsCompany(ctx: CanvasRenderingContext2D, pal: TeamClothPale
 }
 
 export const CITY_WORKS_UNIT_SPECS: Readonly<Record<string, Era1UnitSpec>> = {
-  granary: { paint: paintGranary, ringRx: 11.4, ringRy: 4.8, hitTop: 22 },
   quarry: { paint: paintQuarry, ringRx: 11.6, ringRy: 4.9, hitTop: 22 },
-  brickworks: { paint: paintBrickworks, ringRx: 11.4, ringRy: 4.8, hitTop: 25 },
-  cementworks: { paint: paintCementworks, ringRx: 11.8, ringRy: 4.9, hitTop: 22 },
-  materialbase: { paint: paintMaterialBase, ringRx: 12.2, ringRy: 5.0, hitTop: 25 },
   tax_collector: { paint: paintTaxCollector, ringRx: 9.8, ringRy: 4.2, hitTop: 25 },
   quarrier: { paint: paintQuarrier, ringRx: 10.0, ringRy: 4.3, hitTop: 24 },
   minecrew: { paint: paintMinecrew, ringRx: 11.0, ringRy: 4.6, hitTop: 22 },
