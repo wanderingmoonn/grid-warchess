@@ -1145,7 +1145,7 @@ const FANTASY_ABILITIES: AbilityDef[] = [
      */
     id: 'trap',
     name: '布雷',
-    summary: '自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱（不限总量，只炸敌人）。',
+    summary: '自己回合开始时，在相邻一圈的陆地上埋一枚哥布林陷阱，只炸敌人。',
     group: 'support',
     hooks: {
       onTurnStart: [
