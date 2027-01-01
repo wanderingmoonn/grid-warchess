@@ -2466,11 +2466,11 @@ export function run() {
     assert.equal(getExpGrowth(mage, s.unitTypes[mage.type]), EXP_GROWTH_BLOOD, '魔修打坐固定 1 点');
   });
 
-  test('血祭：一圈之内不分敌我，友军被抽到 1 血为止', () => {
+  test('血祭：一圈之内不分敌我，友军和敌军一样能被抽死', () => {
     const { s, mage } = mageScene();
     const foe = place2(s, 'B', 'militia', 6, 5);
     const ally = place2(s, 'A', 'militia', 4, 5);
-    ally.hp = 3;
+    ally.hp = 3; // 3 血：血祭一抽就死
     const outside = place2(s, 'B', 'militia', 8, 5);
 
     const r = castRite(s, mage);
@@ -2478,8 +2478,25 @@ export function run() {
     const at = (id: string) => r.state.units.find((u) => u.id === id)!;
 
     assert.ok(at(foe.id).hp < foe.hp, '敌人要掉血');
-    assert.equal(at(ally.id).hp, 1, '友军最低留 1 血——否则自残就能刷击杀奖励');
+    assert.equal(r.state.units.some((u) => u.id === ally.id), false, '友军 3 血被抽死，不保底');
     assert.equal(at(outside.id).hp, outside.hp, '半径外不动');
+    // 友军死了不给历练（打自己人不算战斗）
+    assert.equal(getDrill(r.state.units.find((u) => u.id === mage.id)!), 0, '抽友军不攒战斗历练');
+  });
+
+  test('血祭：打敌军才攒战斗历练，打友军不攒', () => {
+    const run = (owner: 'A' | 'B') => {
+      const { s, mage } = mageScene();
+      // 初阶魔修对民兵只打 5 点（floor(5×0.1)=0 历练），要让伤害够大才看得出"进没进仓库"
+      const target = place2(s, owner, 'militia', 6, 5);
+      target.hp = 200;
+      setCultivationExp(mage, expForRank(6));
+      const r = castRite(s, mage);
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      return getDrill(r.state.units.find((u) => u.id === mage.id)!);
+    };
+    assert.ok(run('B') > 0, '抽敌军的伤害要进战斗历练仓库');
+    assert.equal(run('A'), 0, '抽友军不进战斗历练仓库');
   });
 
   test('血祭：修为按伤害折算，而且绕过每回合击杀上限', () => {

@@ -4046,14 +4046,15 @@ function cultivationRules(): string {
         <li><b>攻击范围</b>：半径 ${BLOOD_RITE_RADIUS_BASE} 格起（四邻一圈，含斜角），
           境界每满 ${BLOOD_RITE_RADIUS_STEP} 级再 +1 格——${MAX_RANK} 级是
           ${bloodRiteRadiusForRank(MAX_RANK)} 格。</li>
-        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效）。
-          但<b>友军最低只被抽到 1 点血</b>，永远不会被自己人抽死——不然献祭自家杂兵就能刷
-          「战争经济」「老兵不死」那类击杀奖励。</li>
+        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效），
+          友军和敌军一视同仁、<b>也能被抽死</b>。代价是献祭自家兵同样能拿到击杀奖励——
+          这是魔修明知故犯的路数。</li>
         <li><b>修为</b>：按"实际打掉的伤害"折算。0 级每点伤害折
           ${Math.round(bloodRiteExpMul(0) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%，境界每高 1 级按 1 ÷ (1 + ${BLOOD_RITE_EXP_DECAY} × 境界) 衰减——
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
           ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
-          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
+          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。
+          打敌人的伤害另外照常换成<b>战斗历练</b>进仓库（打自己人不算战斗、不攒）。</li>
         <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」。</li>
       </ul>
 

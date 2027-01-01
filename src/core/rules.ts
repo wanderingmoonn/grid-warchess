@@ -1163,12 +1163,15 @@ function debitHealth(target: BoardUnit, amount: number): void {
 /**
  * 通知扩展"这一下真的打出了伤害"（2026-12-14）。
  *
- * 只有 `doAttack` 会调它——主命中一次、每一下溅射各一次。
- * **反击不调**：反击是挨打之后还手，不是主动历练（见 `DealDamageCtx` 的说明）。
+ * 调用方：`doAttack`（主命中一次、每一下溅射各一次，**反击不调**）；
+ * 以及技能自己打完伤害后经 `skillApi.dealDamage` 报上来（血祭、法术、剑气纵横…）。
+ *
+ * **打自己人不算战斗**：参战双方同一阵营（或者根本没换边——血祭抽友军）时不报。
+ * 否则血祭抽死自家兵也能换历练。
  *
  * 为什么单独抽成一个函数而不是在调用点直接写 for：
- * 两处调用（主命中 / 溅射）必须长得一模一样，包括"damage <= 0 就跳过"
- * 这条判断——少写一次就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
+ * 所有调用点必须长得一模一样，包括"damage <= 0 就跳过"这条判断——少写一次
+ * 就是"溅射能攒历练、主伤害不能"这种没人查得出来的 bug。
  */
 function notifyDealDamage(
   s: GameState,
@@ -1178,6 +1181,7 @@ function notifyDealDamage(
   splash: boolean,
 ): void {
   if (damage <= 0) return;
+  if (sameTeam(s, attacker.owner, defender.owner)) return;
   for (const e of activeExpansions(s)) {
     e.hooks.onDealDamage?.({ state: s, attacker, defender, damage, splash });
   }

@@ -116,7 +116,7 @@ import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
 // query.ts 只 import type，不会和 rules.ts 形成环。
-import { distBetweenUnits, underConstruction, coversTile } from '../query.ts';
+import { distBetweenUnits, underConstruction, coversTile, sameTeam } from '../query.ts';
 
 /**
  * 写一条**公开**战报。
@@ -393,6 +393,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	 * "每回合能消化多少"决定，不由"这一回合杀了多少"决定。
 	 */
 	onDealDamage: (c) => {
+		/*
+		 * 只给"打敌人"记历练：打自己人（血祭抽友军、自伤）不算战斗。
+		 * 规则层 `notifyDealDamage` 已经在同阵营时拦了一道，这里再守一道——
+		 * 直接驱动这个钩子的测试/回放也能守住同一条规则。
+		 */
+		if (sameTeam(c.state, c.attacker.owner, c.defender.owner)) return;
 		/*
 		 * 化身分神：分身打出来的伤害，历练归本体。
 		 *
