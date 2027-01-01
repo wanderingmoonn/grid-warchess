@@ -75,7 +75,7 @@ export function smeltSpeedAbility(n: number): AbilityDef {
   return {
     id: `${SMELT_SPEED_PREFIX}${n}`,
     name: `速度 ${n}`,
-    summary: `每回合投 ${n} 次料：速度 ${n} 就是每回合投 ${n} 份配方。`,
+    summary: '冶炼设施每回合投料次数：速度 n = 每回合投 n 份原始配方（每份配方各自变）。',
     group: 'support',
   };
 }
@@ -85,7 +85,7 @@ export function smeltBonusAbility(m: number): AbilityDef {
   return {
     id: `${SMELT_BONUS_PREFIX}${m}`,
     name: `产能 ${m}`,
-    summary: `每回合产出按 +${m}% 加成：产出 = ⌈配方产出 × 速度 × (1 + ${m}%)⌉。`,
+    summary: '冶炼设施的产出加成：每回合产出 = ⌈原始产出 × 速度 × (1 + 产能%)⌉。',
     group: 'support',
   };
 }

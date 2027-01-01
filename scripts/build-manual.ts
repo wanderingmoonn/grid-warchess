@@ -762,14 +762,23 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
    *     词条的 id 仍是第一条的，所以正文里其它几条的链接点过去仍能落在表上。
    */
   const shownName = new Map<string, string>(); // 显示名 → 已印过的词条 key
+  /*
+   * 「速度 n / 产能 m」这类能力是按参数生成的（id 带数字、显示名也带数字）：
+   * 一册里只会用到其中几条，但正文里的链接指向的是各自的 id（`#t-ab-smelt-speed-25`）。
+   * 只印一条的话，其它链接就成了死链（2027-01-01 实测：24 条）。所以这里把
+   * **这一册用到的** 所有「基名 + 数字」能力都印出来（词条名仍是带数字的）；
+   * 只有「衰败」这类已经有一份通用词条的才照旧合并。
+   */
   for (const k of keys) {
     if (seen.has(k)) continue;
     seen.add(k);
     if (!withAbilities && k.startsWith('ab-')) continue;
     const t = termOf(k);
     if (!t) continue;
-    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复
-    const nameForTable = t.name.replace(/\s+\d+$/, '');
+    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复。
+    // 但 **能力**里带数字参数的（速度 n / 产能 m，按参数生成的不同 id）：保留数字，
+    // 否则一册里 24 个 id 会合并成 1 条、其余正文链接全成死链。
+    const nameForTable = k.startsWith('ab-') ? t.name : t.name.replace(/\s+\d+$/, '');
     /*
      * 同名去重**只吃同类的**（技能 ↔ 技能、常用词 ↔ 常用词、能力 ↔ 能力）：
      * 但能力与常用词/技能撞名很常见（能力的「分裂 / 召唤 / 隐匿」与常用词的
