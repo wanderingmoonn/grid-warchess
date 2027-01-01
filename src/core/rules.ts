@@ -1039,6 +1039,8 @@ const skillApi: SkillApi = {
   // 和攻城/普攻同一个算式（第三条腿：不给伤害计算再开一条路）
   strikeDamage: (s, attacker, target, splash = false) =>
     strikeDamage(s, attacker, target, undefined, undefined, splash),
+  // 技能打出的实际伤害 → 走和普攻同一个"造成伤害"通知（修真战斗历练等挂在这里）
+  dealDamage: notifyDealDamage,
 };
 
 /**

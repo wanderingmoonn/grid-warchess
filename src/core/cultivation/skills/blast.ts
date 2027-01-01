@@ -419,10 +419,13 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
   if (victim.hp > ground.hp) {
     const toll = ground.hp;
     c.api.killUnit(s, ground, victim, `${gName}被坠落的${vName}当场砸死`);
+    const hpBefore = victim.hp;
     c.api.hurt(s, victim, toll, {
       source: c.self,
       logText: `${vName}砸穿${gName}，自己也掉了 ${toll} 点血`,
     });
+    const fallDealt = Math.max(0, hpBefore - victim.hp);
+    if (fallDealt > 0) c.api.dealDamage?.(s, c.self, victim, fallDealt);
     notes.push(`${vName}坠落砸死${gName}`);
     return;
   }

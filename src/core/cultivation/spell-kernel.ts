@@ -467,6 +467,8 @@ export function strike(
     c.api.hurt(s, victim, dmg, { source: c.self, logText, sourceName });
   }
   const dealt = Math.max(0, before - victim.hp);
+  /* 法术打出的真实伤害也报一次（和普攻同一个战斗历练入口）。 */
+  if (dealt > 0) c.api.dealDamage?.(s, c.self, victim, dealt);
   if (victim.hp <= 0) {
     c.api.killUnit(s, victim, c.self, text.kill(victim));
     return { dealt, killed: true };

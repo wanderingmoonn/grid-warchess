@@ -3059,6 +3059,28 @@ export function run() {
     assert.equal(manaOf(s.units.find((u) => u.id === mage.id)!), PALM_THUNDER_COST - 1, '失败不扣灵力');
   });
 
+  test('历练：法术打出的伤害也攒（法术自己报伤害，和普攻同一个入口）', () => {
+    const { s } = spellScene();
+    const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
+    setCultivationExp(mage, expForRank(3));
+    teachSpell(mage, spellOf('palm-thunder')!);
+    const foe = place2(s, 'B', 'militia', 6, 7);
+    foe.hp = 200;
+
+    assert.equal(getDrill(mage), 0, '开打前没有历练');
+    const r = applyAction(s, {
+      type: 'HERO_SKILL',
+      unitId: mage.id,
+      skillId: 'palm-thunder',
+      targetX: foe.x,
+      targetY: foe.y,
+    });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+    const dealt = 200 - r.state.units.find((u) => u.id === foe.id)!.hp;
+    assert.ok(dealt > 0, '这一发要真的打掉血');
+    assert.equal(getDrill(r.state.units.find((u) => u.id === mage.id)!), Math.floor(dealt * DRILL_PER_DAMAGE), '法术伤害按同一规则换历练');
+  });
+
   // ── 族 1 · 直伤（2026-11-14）──────────────────────
   //
   // 这一组守的是"同族共用一份实现、差别只在数据行"：

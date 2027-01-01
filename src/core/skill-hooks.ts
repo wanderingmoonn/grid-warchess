@@ -42,6 +42,11 @@ export interface SkillApi extends AbilityApi {
    * `target` 传城的时候，护甲取城自己的，和攻城完全同一条算式。
    */
   strikeDamage(s: GameState, attacker: Unit, target: BoardUnit, splash?: boolean): number;
+  /**
+   * **技能打出的真实伤害报出去**（和普攻打人走同一条"造成伤害"通知，挂战斗历练这类规则）。
+   * 返回 void；0 伤害不报、自伤/代价不报。由技能自己调，见 `AbilityApi.dealDamage`。
+   */
+  dealDamage?(s: GameState, attacker: Unit, defender: Unit, damage: number, splash?: boolean): void;
 }
 
 export interface SkillCtx {
