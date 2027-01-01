@@ -409,23 +409,16 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
 /* 提示放在按钮**上面**：按钮是这张卡的最后一件东西，贴着底边才像"操作区" */
 .bc-tip { margin: 10px 0 0; }
 
-/* 顶部信息卡里的「撤回一步」。
-   它原来紧贴在「结束回合」下面：两颗按钮一个整行、一个半行，上下相邻，
-   而"走完了"和"退回上一步"点错的代价完全不对等。挪到顶栏之后靠这条留白
-   和下面那排玩家信息分开，别让人再把它当成回合按钮的一部分。 */
-.undo-row {
+/* 顶部信息卡里的「场上搜索」（2027-01-01 用户：替换掉原来的「撤回一步」那行）。
+   一行：左边输入框（兵种 / 地形 / 物品三合一），右边命中格数。
+   用虚线分隔，和下面那排「对局与阵营」分开。 */
+.field-search {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed var(--line);
-}
-
-.undo-row .hint {
-  flex: 1 1 auto;
-  font-size: var(--fs-sm);
-  line-height: 1.35;
 }
 
 /* ---------- 手机适配 ---------- */
@@ -649,19 +642,6 @@ html[data-motion='reduced'] :is(.tut-ring, .city-block.tut-city-ring, .city-bloc
 
   .toast {
     bottom: calc(116px + env(safe-area-inset-bottom, 0px));
-  }
-}
-
-/*
- * 手机：「撤回一步」后面那句解释让位。
- *
- * "同一回合内可退，结束回合后就不能了"是**看懂一次就够**的说明，
- * 却常驻占掉撤回按钮右边一大半行宽。手机上这张卡（席位栏）每屏都在，
- * 而那一秒玩家要看的是双方金币和城数。按钮本身有 title，长按能看。
- */
-@media (max-width: 560px) {
-  .undo-row .hint {
-    display: none;
   }
 }
 

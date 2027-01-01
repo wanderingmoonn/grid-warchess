@@ -271,6 +271,7 @@ import {
 import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import { openAbilityEdit } from './ui/ability-edit.ts';
 import { searchUnitTiles, searchItemTiles, searchAbilityTiles } from './ui/god-search.ts';
+import { searchVisibleTiles } from './core/search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
@@ -1836,6 +1837,8 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     // 联机同样能撤：提交（结束回合）会把栈清空，所以「还能撤」本身就等于「还没提交」
     canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
+    fieldSearchQuery,
+    fieldSearchHits: fieldSearchQuery ? searchVisibleTiles(state, activeBoardId, me() ?? state.current, fieldSearchQuery).length : 0,
     chimeVolume,
     recruitQuery,
     recruitPack,
@@ -10783,12 +10786,16 @@ function godRectIndices(): number[] {
  * 只有上帝模式有用；两个搜索词可以同时有（取并集），按当前正在看的那张图算格号。
  */
 function searchHighlightTiles(): number[] {
-  if (!godMode()) return [];
-  const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
-  const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
-  const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
-  const all = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
-  return all;
+  if (godMode()) {
+    const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
+    const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
+    const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
+    return [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+  }
+  if (!fieldSearchQuery) return [];
+  // 普通对局：按**看的人**的视野裁——只搜看得见的东西（2027-01-01 用户）
+  const viewer = me() ?? state.current;
+  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery);
 }
 
 /** 工具栏那块摘要要的三个数 */
@@ -10960,6 +10967,12 @@ let godFieldQuery = '';
 let godItemQuery = '';
 /** 「细则修改」页的能力搜索词（2026-12-25 用户）：按名字搜场上能力、框出单位所在格 */
 let godAbilityQuery = '';
+/**
+ * 普通对局的场上搜索词（2027-01-01 用户）：战场概览里的一个框——
+ * 兵种 / 地形 / 物品三合一，**只搜玩家看得见的东西**（视野内 + 没藏起来）。
+ * 和上帝模式那三个搜索词分开存：沙盒搜全场，对局里只搜看得见的。
+ */
+let fieldSearchQuery = '';
 /**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
@@ -12289,7 +12302,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search', 'field-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -12324,9 +12337,15 @@ function applySearchQuery(act: string, value: string): void {
   else if (act === 'god-field-search') godFieldQuery = value;
   else if (act === 'god-item-search') godItemQuery = value;
   else if (act === 'god-ability-search') godAbilityQuery = value;
+  else if (act === 'field-search') fieldSearchQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }
+
+/** 会改棋盘高亮的搜索框（输入时除了重绘面板还要重画棋盘） */
+const BOARD_SEARCH_ACTS: ReadonlySet<string> = new Set([
+  'god-field-search', 'god-item-search', 'god-ability-search', 'field-search',
+]);
 
 appEl.addEventListener('compositionstart', (e) => {
   if (isSearchInput(e.target)) searchComposing = true;
@@ -12339,7 +12358,7 @@ appEl.addEventListener('compositionend', (e) => {
   applySearchQuery(act, e.target.value);
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
+  if (BOARD_SEARCH_ACTS.has(act)) render();
 });
 
 appEl.addEventListener('input', (e) => {
@@ -12353,7 +12372,7 @@ appEl.addEventListener('input', (e) => {
 
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
+  if (BOARD_SEARCH_ACTS.has(act)) render();
 });
 
 /**

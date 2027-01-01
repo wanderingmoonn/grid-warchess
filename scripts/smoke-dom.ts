@@ -13556,7 +13556,9 @@ check('对局中选卡模式下，点自己/对面的城会显示对应的名单
   assert.ok(block!.querySelector('.draft-pick'), '卡片要复用选卡界面那套 .draft-pick 结构');
 });
 
-check('「撤回一步」离开「结束回合」那一块，两处点击区域不重叠', () => {
+check('战场概览：原「撤回一步」位置换成了场上搜索框（兵种 / 地形 / 物品）', () => {
+  // 2027-01-01 用户：撤回一步这里永远用不上（顶栏 + 快捷键更快）→ 删掉，
+  // 同一位换成场上搜索框；命中格由棋盘高亮（searchTiles）。
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4321);
   const host = doc.createElement('div');
   renderPanel(host, {
@@ -13566,17 +13568,15 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
     selectedCityId: null,
     selectedTile: null,
     canUndo: true,
+    fieldSearchQuery: '',
+    fieldSearchHits: 0,
   });
-
-  const undo = host.querySelector('[data-act="undo"]');
-  const endTurn = host.querySelector('[data-act="end-turn"]');
-  assert.ok(undo, '撤回按钮还得在');
-  assert.ok(endTurn, '结束回合按钮还得在');
-  assert.ok(undo!.closest('.undo-row'), '撤回要在顶部那一行里');
-  assert.ok(!undo!.closest('.side-footer'), '撤回不许留在结束回合所在的那一块');
-  assert.ok(!undo!.closest('.side-actions'), '撤回不许和认输挤同一排');
-  // 两颗按钮不在同一个父节点下，就不可能叠在一起
-  assert.notEqual(undo!.parentElement?.parentElement, endTurn!.parentElement, '两颗按钮不该共用一个容器');
+  assert.equal(host.querySelector('[data-act="undo"]'), null, '旧的信息卡里不再有撤回一步按钮');
+  const box = host.querySelector('.field-search');
+  assert.ok(box, '原位置有搜索框那一行');
+  const input = box!.querySelector('[data-act="field-search"]');
+  assert.ok(input, '搜索框的 data-act 是 field-search');
+  assert.ok(!box!.closest('.side-footer'), '搜索框不在结束回合那一块');
 });
 
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {
