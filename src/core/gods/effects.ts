@@ -4,7 +4,7 @@ import { sameTeam } from '../query.ts';
 import { allLiveUnits } from '../stowed-units.ts';
 import { registerStatuses, type StatusDef } from '../statuses.ts';
 import type { GameState, Unit } from '../types.ts';
-import { CONFUSION, GATE, PRAYER, signOf } from './data.ts';
+import { CONFUSION, GATE, MEDICINE_HEAL, PRAYER, PRAYER_HEAL, PRAYER_RADIUS, signOf } from './data.ts';
 import { FOG_CITIES, CHIMERA_AGE, activeGods, clearCityLocks, covers, functioning, near, ordinary, owns, radiusOf } from './faith.ts';
 import { pruneSouls } from './actions.ts';
 
@@ -98,7 +98,7 @@ export const onTurnStart: NonNullable<ExpansionHooks['onTurnStart']> = ({ state:
     if (!functioning(u)) continue;
     const prayer = owns(s, u, PRAYER);
     if (!prayer && !owns(s, u, signOf('medicine'))) continue;
-    const radius = prayer ? 2 : radiusOf('medicine');
+    const radius = prayer ? PRAYER_RADIUS : radiusOf('medicine');
     const hurt = s.units.filter(v => v !== u && ordinary(s, v) && v.hp > 0 && sameTeam(s, v.owner, player)
       && near(s, u, v, radius) && v.hp < api.maxHpOf(s, v) && api.canBeHealed(s, v));
     if (prayer && hurt.length > 1) {
@@ -106,7 +106,7 @@ export const onTurnStart: NonNullable<ExpansionHooks['onTurnStart']> = ({ state:
       hurt.sort((a, b) => gap(b) - gap(a));
       hurt.length = 1;
     }
-    for (const v of hurt) v.hp = Math.min(api.maxHpOf(s, v), v.hp + (prayer ? 8 : 20));
+    for (const v of hurt) v.hp = Math.min(api.maxHpOf(s, v), v.hp + (prayer ? PRAYER_HEAL : MEDICINE_HEAL));
   }
 };
 export const onTurnEnd: NonNullable<ExpansionHooks['onTurnEnd']> = ({ state: s, player }) => {

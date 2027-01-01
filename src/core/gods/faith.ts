@@ -111,7 +111,7 @@ export function treasuryIncome(s: GameState, p: PlayerId): number {
   const count = s.units.filter(u => u.owner === p && owns(s, u, TREASURY) && functioning(u)).length;
   if (!count) return 0;
   const enemies = (Object.keys(s.players) as PlayerId[]).filter(id => !sameTeam(s, id, p));
-  return count * Math.floor(Math.max(0, ...enemies.map(id => faith(s, id))) / 3);
+  return count * Math.floor(Math.max(0, ...enemies.map(id => faith(s, id))));
 }
 const blockedByMirror = (s: GameState, p: PlayerId) => s.custom?.[MIRROR] === p || activeGods(s).some((g) =>
   owns(s, g, signOf('mirror')) && !sameTeam(s, p, g.owner));

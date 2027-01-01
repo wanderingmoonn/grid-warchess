@@ -1,8 +1,9 @@
 import type { Expansion } from '../expansions.ts';
 import { forgetSouls, onUnitAction, recordFallen, recordSoul, unitActions } from './actions.ts';
 import {
-  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, BLESSED, CONFUSION, CHIMERA_TURNS,
-  GATE, GATE_ABILITIES, GATE_UNITS, SEND, SUMMON, TEMPLE, TREASURY, signOf,
+  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, ALTAR_RATE, BLESSED, CONFUSION, CHIMERA_TURNS,
+  GATE, GATE_ABILITIES, GATE_UNITS, ODIN_TRUE_CAP, ODIN_TRUE_PERCENT, SEND, SEND_CAP, SEND_RADIUS, SUMMON, TEMPLE, TREASURY,
+  URIEL_RANGE_BONUS, signOf,
 } from './data.ts';
 import { onTurnEnd, onTurnStart, statuses, stopRites, syncAuras, syncBalance } from './effects.ts';
 import {
@@ -26,8 +27,8 @@ export const GATE_OF_THE_GODS: Expansion = {
   }],
   manualNotes: [
     '建造者修神像与神殿，城市或神殿训练祈祷牧师。只计算在场的牧师和完工设施，供奉减少不驱逐已经在场的神。',
-    '请神台按神的基础生命每点 2 金收费。登神台可令台上或相邻的己方部队登神。两者共用唯一神位。',
-    '送神台按剩余生命每点 1 金送神，最高 200 金。只可选 6 格内可见的敌神或本方的神，主动送回后下个己方回合才能换神。',
+    `请神台按神的基础生命每点 ${ALTAR_RATE} 金收费。登神台可令台上或相邻的己方部队登神。两者共用唯一神位。`,
+    `送神台按剩余生命每点 1 金送神，最高 ${SEND_CAP} 金。只可选 ${SEND_RADIUS} 格内可见的敌神或本方的神，主动送回后下个己方回合才能换神。`,
     '所有神术都不消耗信仰。亡者仅保留本轮和上一轮的记录，复生不复制装备或乘员。神明不会进入复活名单。',
   ],
   hooks: {
@@ -60,7 +61,7 @@ export const GATE_OF_THE_GODS: Expansion = {
     onBeforeLoseHp: ({ state, amount, source, victim }) =>
       source && owns(state, victim, SEND) && divine(state, source) ? amount : 0,
     modifyRange: ({ state: s, unit, range }) =>
-      range > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'uriel', unit) ? range + 1 : range,
+      range > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'uriel', unit) ? range + URIEL_RANGE_BONUS : range,
     modifyAttacks: ({ state: s, unit, attacks }) =>
       attacks > 0 && ordinary(s, unit) && s.unitTypes[unit.type]!.atk > 0 && covers(s, 'nuada', unit) ? attacks + 1 : attacks,
     // 单位余波在引擎扣甲前抵消这次护甲，再按统一的溅射比例结算，保留溅射免疫。
@@ -69,12 +70,13 @@ export const GATE_OF_THE_GODS: Expansion = {
     extraTrueDamage: ({ state: s, attacker, defender, damage, isCounter, splash }) => {
       if (owns(s, defender, SEND) && divine(s, attacker)) return 0;
       if (isCounter || splash || !owns(s, attacker, signOf('odin'))) return damage;
-      return damage + Math.min(60, Math.floor((s.unitTypes[defender.type]?.maxHp ?? 0) / 5));
+      const hp = s.unitTypes[defender.type]?.maxHp ?? 0;
+      return damage + Math.min(ODIN_TRUE_CAP, Math.floor(hp * ODIN_TRUE_PERCENT / 100));
     },
     interceptDeath: ({ state: s, victim: u }) => {
       if (!ordinary(s, u) || u.custom?.[BLESSED] || !covers(s, 'nephthys', u)) return false;
       (u.custom ??= {})[BLESSED] = true;
-      return { block: true, reviveFraction: 0.5 };
+      return { block: true, reviveFraction: 1 };
     },
     unitDisplayName: ({ state, unit }) => owns(state, unit, ASCENDED) ? titleOf(state, unit) : undefined,
     topbarBadges: ({ state, viewer = state.current }) => [{
@@ -89,7 +91,7 @@ export const GATE_OF_THE_GODS: Expansion = {
         lines.push('信仰 ' + faith(s, unit.owner) + ' · ' + slotSummary(s, unit.owner) + ' · 信仰不扣除');
       }
       if (owns(s, unit, ASCEND)) lines.push('台上或相邻友军登神 · 需 ' + ASCEND_NEED + ' 信仰 · ' + ASCEND_PRICE + ' 金');
-      if (owns(s, unit, SEND)) lines.push('送走 6 格内可见敌神或送回己神。主动送回后下轮可换神。');
+      if (owns(s, unit, SEND)) lines.push(`送走 ${SEND_RADIUS} 格内可见敌神或送回己神。主动送回后下轮可换神。`);
       if (owns(s, unit, TREASURY)) lines.push('本方金银台合计每轮 +' + treasuryIncome(s, unit.owner) + ' 金，已计入收入。');
       if (owns(s, unit, signOf('chimera'))) lines.push('三相共生剩余 ' + Math.max(0, CHIMERA_TURNS - Number(unit.custom?.[CHIMERA_AGE] ?? 0)) + ' 轮');
       if (divine(s, unit)) lines.push('已占用神位。可经送神台付金送回。');

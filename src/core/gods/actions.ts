@@ -8,7 +8,8 @@ import { sameTeam, tilesOfUnit, unitInView } from '../query.ts';
 import { allLiveUnits, stowedUnitsOfCarrier } from '../stowed-units.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import {
-  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, GATE, SEND, SEND_CAP, SEND_RADIUS, signOf,
+  ASCEND, ASCENDED, ASCEND_ATTACK, ASCEND_HP_MIN, ASCEND_HP_PERCENT, ASCEND_NEED, ASCEND_PRICE,
+  GATE, SEND, SEND_CAP, SEND_RADIUS, signOf,
 } from './data.ts';
 import { activeGods, divine, functioning, invocationProblem, near, ordinary, owns, radiusOf, returned, titleOf } from './faith.ts';
 
@@ -122,8 +123,8 @@ function offers(s: GameState, actor: Unit): Offer[] {
       if (u.owner !== owner || !ordinary(s, u) || !functioning(u) || !near(s, actor, u, 1)) continue;
       const label = titleOf(s, u) + ' ' + gridLabel(u.x, u.y);
       const base = s.unitTypes[u.type]!;
-      const hp = Math.max(35, Math.ceil(base.maxHp * 0.5));
-      const gain = '保留原技能，获得飞行、生命 +' + hp + (base.atk > 0 ? '、攻击 +10' : '') + '。占用唯一神位。';
+      const hp = Math.max(ASCEND_HP_MIN, Math.ceil(base.maxHp * ASCEND_HP_PERCENT / 100));
+      const gain = '保留原技能，获得飞行、生命 +' + hp + (base.atk > 0 ? '、攻击 +' + ASCEND_ATTACK : '') + '。占用唯一神位。';
       offer('ascend:' + u.id, label + ' 登神', ASCEND_PRICE, gain,
         gate ?? (occupied(u) ? '请先清空载员' : (u.status?.grounded ?? 0) > 0 ? '当前不能升空' : null),
         (api) => {
@@ -137,7 +138,7 @@ function offers(s: GameState, actor: Unit): Offer[] {
           u.extraAbilities = [...new Set([...(u.extraAbilities ?? []), ASCENDED, 'fly-over'])];
           u.maxHpBonus = (u.maxHpBonus ?? 0) + hp;
           u.hp = Math.min(api.maxHpOf(s, u), u.hp + hp);
-          if (base.atk > 0) u.atkBonus = (u.atkBonus ?? 0) + 10;
+          if (base.atk > 0) u.atkBonus = (u.atkBonus ?? 0) + ASCEND_ATTACK;
           return null;
         });
     }
@@ -150,15 +151,15 @@ function offers(s: GameState, actor: Unit): Offer[] {
       const to = recruit ? owner : r.owner;
       if (!s.players[to]) continue;
       offer('raise:' + r.id, (recruit ? '招回' : '复生') + d.name, d.cost,
-        (to === owner ? '归入本方' : '仍归原主') + '，半血登场，本轮不能行动。', null,
+        (to === owner ? '归入本方' : '仍归原主') + '，满血登场，本轮不能行动。', null,
         (api) => {
           const rec = fallen(s, r);
           if (!rec) return '这名亡者已经归队';
           const born = api.spawnNear(s, to, d.id, actor, recruit ? signOf('yomi') : signOf('zonbi'));
           if (!born) return '神明身边没有可用的落点';
           delete born.summoned;
-          born.hp = Math.ceil(api.maxHpOf(s, born) / 2);
           born.kills = Math.max(0, r.kills - 1);
+          born.hp = api.maxHpOf(s, born);
           rec.revived = true;
           for (const g of allLiveUnits(s)) {
             if (g.custom?.[LEDGER]) g.custom[LEDGER] = souls(g).filter((v) => v.id !== r.id);
