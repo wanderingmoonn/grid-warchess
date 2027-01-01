@@ -8,10 +8,11 @@ import { sameTeam, tilesOfUnit, unitInView } from '../query.ts';
 import { allLiveUnits, stowedUnitsOfCarrier } from '../stowed-units.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import {
-  ASCEND, ASCENDED, ASCEND_ATTACK, ASCEND_HP_MIN, ASCEND_HP_PERCENT, ASCEND_NEED, ASCEND_PRICE,
+  ASCEND, ASCENDED, ASCEND_POWER, ASCEND_PREFIX, ASCEND_NEED, ASCEND_PRICE, ascensionGain,
   GATE, SEND, SEND_CAP, SEND_RADIUS, signOf,
 } from './data.ts';
-import { activeGods, divine, functioning, invocationProblem, near, ordinary, owns, radiusOf, returned, titleOf } from './faith.ts';
+import { activeGods, divine, faith, faithOf, functioning, invocationProblem, near, ordinary, owns, radiusOf, returned, titleOf } from './faith.ts';
+import { releaseBalance } from './balance.ts';
 
 const LEDGER = GATE + ':souls';
 const USED = GATE + ':rite';
@@ -60,7 +61,9 @@ export const recordSoul: NonNullable<ExpansionHooks['onUnitKilled']> = ({ state:
   }
 };
 /** 移动时踩陷阱、回合交界阵亡时，通用名单按动作前的位置与轮次记账。 */
-export const recordFallen: NonNullable<ExpansionHooks['recordFallen']> = ({ state: s, unit, record }) => {
+export const recordFallen: NonNullable<ExpansionHooks['recordFallen']> = ({ state: s, unit, record, action }) => {
+  // 献祭与遣散一样不留下可复生的亡者。
+  if (action.type === 'UNIT_ACTION' && action.actionId.startsWith(ASCEND_PREFIX)) return false;
   if (divine(s, unit)) return false;
   for (const g of activeGods(s)) {
     const r = souls(g).find(v => v.id === unit.id);
@@ -70,9 +73,50 @@ export const recordFallen: NonNullable<ExpansionHooks['recordFallen']> = ({ stat
 };
 type Offer = {
   option: UnitActionOption;
-  execute: (api: AbilityApi) => string | null;
+  execute: (api: AbilityApi, targetIds?: string[]) => string | null;
 };
 const occupied = (u: Unit) => !!(u.cargo?.length || stowedUnitsOfCarrier(u).length || deckOf(u).length);
+/** 只限制原兵与台的距离。供奉者按全场实际贡献筛选，界面与结算共用。 */
+export function ascensionSources(s: GameState, actor: Unit, chosen: Unit) {
+  const sources: { unit: Unit; points: number }[] = [];
+  for (const unit of s.units) {
+    if (unit.owner !== actor.owner || unit.id === actor.id || unit.id === chosen.id) continue;
+    const points = faithOf(s, unit);
+    if (points && !divine(s, unit) && !occupied(unit)) sources.push({ unit, points });
+  }
+  return sources;
+}
+
+function ascendUnit(s: GameState, actor: Unit, u: Unit, api: AbilityApi, targetIds?: string[]): string | null {
+  if (!Array.isArray(targetIds) || !targetIds.length) return '请先选择要献祭的己方信仰来源';
+  if (targetIds.length > s.units.length) return '献祭名单无效';
+  const ids = new Set(targetIds);
+  if (ids.size !== targetIds.length) return '不能重复献祭';
+  const eligible = new Set(ascensionSources(s, actor, u).map(v => v.unit.id));
+  if (targetIds.some(id => !eligible.has(id))) return '献祭对象已失效，请重新选择';
+  const grid = boardIdOf(u);
+  for (const p of tilesOfUnit(s, u)) {
+    if (api.unitsAt(s, grid, p.x, p.y).some(other => other.id !== u.id && !ids.has(other.id) && api.isAirborne(s, other))) {
+      return '上空已有单位，先移开再登神';
+    }
+  }
+  const before = faith(s, actor.owner);
+  const remaining = s.units.filter(v => !ids.has(v.id));
+  if (s.units.length - remaining.length !== ids.size) return '献祭名单无效';
+  // 门槛已按献祭前的信仰检查。只移除指定单位，不走击杀、返金或招魂流程。
+  s.units = remaining;
+  const loss = before - faith(s, actor.owner);
+  const gain = ascensionGain(loss);
+  releaseBalance(s, u, api);
+  u.layer = 'air';
+  u.extraAbilities = [...new Set([...(u.extraAbilities ?? []), ASCENDED, 'fly-over'])];
+  (u.custom ??= {})[ASCEND_POWER] = loss;
+  u.maxHpBonus = (u.maxHpBonus ?? 0) + gain.hp;
+  u.hp = Math.min(api.maxHpOf(s, u), u.hp + gain.hp);
+  u.atkBonus = (u.atkBonus ?? 0) + gain.atk;
+  api.pushLog(s, actor.owner, `献祭 ${ids.size} 个信仰来源 · 信仰 ${before} → ${before - loss} · 生命 +${gain.hp} 攻击 +${gain.atk} 移动 +${gain.move} 射程 +${gain.range}`);
+  return null;
+}
 export const gateUseSpent = (s: GameState, u: Unit) => u.custom?.[USED] === s.turn;
 function offers(s: GameState, actor: Unit): Offer[] {
   const owner = actor.owner;
@@ -92,9 +136,9 @@ function offers(s: GameState, actor: Unit): Offer[] {
       group: send ? '送神' : ascend ? '登神' : recruit ? '黄泉追兵' : '归魂',
       ...(note ? { disabled: true, note } : { confirm: name + '，支付 ' + price + ' 金？' + detail }),
     };
-    result.push({ option, execute(api) {
+    result.push({ option, execute(api, targetIds) {
       if (note) return note;
-      const reason = perform(api);
+      const reason = perform(api, targetIds);
       if (reason) return reason;
       wallet.gold -= price;
       (actor.custom ??= {})[USED] = s.turn;
@@ -122,25 +166,9 @@ function offers(s: GameState, actor: Unit): Offer[] {
     for (const u of s.units) {
       if (u.owner !== owner || !ordinary(s, u) || !functioning(u) || !near(s, actor, u, 1)) continue;
       const label = titleOf(s, u) + ' ' + gridLabel(u.x, u.y);
-      const base = s.unitTypes[u.type]!;
-      const hp = Math.max(ASCEND_HP_MIN, Math.ceil(base.maxHp * ASCEND_HP_PERCENT / 100));
-      const gain = '保留原技能，获得飞行、生命 +' + hp + (base.atk > 0 ? '、攻击 +' + ASCEND_ATTACK : '') + '。占用唯一神位。';
-      offer('ascend:' + u.id, label + ' 登神', ASCEND_PRICE, gain,
+      offer('ascend:' + u.id, label + ' 登神', ASCEND_PRICE, '下一步选择献祭对象。保留原技能，获得飞行和永久强化，占用唯一神位。',
         gate ?? (occupied(u) ? '请先清空载员' : (u.status?.grounded ?? 0) > 0 ? '当前不能升空' : null),
-        (api) => {
-          const grid = boardIdOf(u);
-          for (const p of tilesOfUnit(s, u)) {
-            if (api.unitsAt(s, grid, p.x, p.y).some((other) => other.id !== u.id && api.isAirborne(s, other))) {
-              return '上空已有单位，先移开再登神';
-            }
-          }
-          u.layer = 'air';
-          u.extraAbilities = [...new Set([...(u.extraAbilities ?? []), ASCENDED, 'fly-over'])];
-          u.maxHpBonus = (u.maxHpBonus ?? 0) + hp;
-          u.hp = Math.min(api.maxHpOf(s, u), u.hp + hp);
-          if (base.atk > 0) u.atkBonus = (u.atkBonus ?? 0) + ASCEND_ATTACK;
-          return null;
-        });
+        (api, targetIds) => ascendUnit(s, actor, u, api, targetIds));
     }
   } else {
     for (const r of souls(actor)) {
@@ -173,7 +201,7 @@ function offers(s: GameState, actor: Unit): Offer[] {
 
 export const unitActions: NonNullable<ExpansionHooks['unitActions']> = ({ state, unit, viewer }) =>
   viewer === unit.owner ? offers(state, unit).map((o) => o.option) : [];
-export const onUnitAction: NonNullable<ExpansionHooks['onUnitAction']> = ({ state, unit, actionId, api }) => {
+export const onUnitAction: NonNullable<ExpansionHooks['onUnitAction']> = ({ state, unit, actionId, targetIds, api }) => {
   const choice = offers(state, unit).find((o) => o.option.id === actionId);
-  return choice ? choice.execute(api) : '神术目标已失效';
+  return choice ? choice.execute(api, targetIds) : '神术目标已失效';
 };

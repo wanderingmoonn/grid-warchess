@@ -7,8 +7,8 @@ import type { GameState, Unit } from '../types.ts';
 import { CONFUSION, GATE, MEDICINE_HEAL, PRAYER, PRAYER_HEAL, PRAYER_RADIUS, signOf } from './data.ts';
 import { FOG_CITIES, CHIMERA_AGE, activeGods, clearCityLocks, covers, functioning, near, ordinary, owns, radiusOf } from './faith.ts';
 import { pruneSouls } from './actions.ts';
+import { BALANCE, releaseBalance } from './balance.ts';
 
-const BALANCE = 'gate-balance';
 function logStat(_s: GameState, _u: Unit, _val: number, n: number) {
   return n > 0 ? 1 + Math.floor(Math.log2(n)) : n;
 }
@@ -20,7 +20,6 @@ export const statuses: StatusDef[] = [
 ];
 registerStatuses(statuses, GATE);
 
-type Before = { hp: number; cap: number; shown: number; limited: number };
 /** 始终以进场前的血量为锚点。来回跨边界且没受伤时逐点还原，杜绝靠取整回血。 */
 export function syncBalance(s: GameState, api: AbilityApi, off = false): void {
   const gods = off ? [] : activeGods(s).filter(g => owns(s, g, signOf('vishnu')));
@@ -29,17 +28,11 @@ export function syncBalance(s: GameState, api: AbilityApi, off = false): void {
   else if (s.custom) delete s.custom[BALANCE];
   const onMap = new Set(s.units);
   for (const u of allLiveUnits(s)) {
-    const before = u.statusData?.[BALANCE] as Before | undefined;
+    const before = u.statusData?.[BALANCE];
     const inside = gods.length && onMap.has(u) && ordinary(s, u) && gods.some(g => near(s, g, u, radiusOf('vishnu')));
     if (!before && !inside) continue;
     if (before && inside && u.status?.[BALANCE]) continue;
-    if (before) {
-      if (u.status) delete u.status[BALANCE];
-      delete u.statusData![BALANCE];
-      const fraction = before.hp / before.cap + (u.hp - before.shown) / before.limited;
-      const cap = api.maxHpOf(s, u);
-      u.hp = Math.min(cap, Math.max(1, Math.round(cap * fraction)));
-    }
+    if (before) releaseBalance(s, u, api);
     if (inside) {
       const cap = api.maxHpOf(s, u);
       const hp = u.hp;

@@ -1,6 +1,6 @@
 /** 《从天而降的诸神之门》。门槛查表，永远不作为 costRes 传给扣费函数。 */
 import type { AbilityDef } from '../abilities.ts';
-import type { SkillDef, UnitTypeDef } from '../types.ts';
+import type { SkillDef, Unit, UnitTypeDef } from '../types.ts';
 
 export const GATE = 'gate-of-the-gods';
 export const OFFERING = 'gate-offering';
@@ -30,9 +30,22 @@ export const MEDICINE_HEAL = 60;
 export const URIEL_RANGE_BONUS = 2;
 export const ODIN_TRUE_PERCENT = 35;
 export const ODIN_TRUE_CAP = 240;
-export const ASCEND_HP_PERCENT = 150;
-export const ASCEND_HP_MIN = 150;
-export const ASCEND_ATTACK = 45;
+export const ASCEND_PREFIX = 'gate:ascend:';
+export const ASCEND_POWER = GATE + ':ascension';
+const LIFE_PER_POINT = 120;
+const ATTACK_PER_POINT = 40;
+const MOVE_STEP = 2;
+const RANGE_STEP = 4;
+export const ASCEND_RULE = `信仰每下降 1 点，永久增加 ${LIFE_PER_POINT} 生命和 ${ATTACK_PER_POINT} 攻击，半点折半。每满 ${MOVE_STEP} 点加 1 移动，每满 ${RANGE_STEP} 点加 1 射程。`;
+export function ascensionGain(points: number) {
+  return { hp: points * LIFE_PER_POINT, atk: points * ATTACK_PER_POINT,
+    move: Math.floor(points / MOVE_STEP), range: Math.floor(points / RANGE_STEP) };
+}
+/** 旧存档已把固定加成记入生命和攻击，不能追溯或重复换算。 */
+export function ascensionPoints(u: Unit): number {
+  const n = u.custom?.[ASCEND_POWER];
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 && u.extraAbilities?.includes(ASCENDED) ? n : 0;
+}
 const WHISPER_RANGE = 7;
 const SHAPE_RANGE = 8;
 const REAP_RANGE = 7;
@@ -140,7 +153,7 @@ const passive = (id: string, name: string, summary: string): AbilityDef => ({ id
 export const GATE_ABILITIES: AbilityDef[] = [
   passive(OFFERING, '供奉', '诸神之门开启时才可生产。只需金币，城建规则不将费用折为粮食或材料。'),
   passive(DIVINE, '神位', '可飞行。一方只能同时拥有一位真神或登神者，信仰只用于解锁。'),
-  passive(ASCENDED, '登神者', `保留原技能并飞行。额外生命为基础生命的 ${ASCEND_HP_PERCENT}%，至少 ${ASCEND_HP_MIN} 点。原本能攻击的部队再加 ${ASCEND_ATTACK} 攻击。`),
+  passive(ASCENDED, '登神者', '保留原技能并飞行。按登神时献祭的供奉结算一次。' + ASCEND_RULE),
   passive(PRAYER, '祈祷', `提供 0.5 信仰。己方回合开始时为 ${PRAYER_RADIUS} 格内受伤最重的一支普通友军恢复至多 ${PRAYER_HEAL} 点生命。`),
   passive(SHRINE, '敬奉', '建成提供 2 信仰。'),
   passive(TEMPLE, '香火', '建成提供 5 信仰。可训练祈祷牧师与天兵。'),
@@ -148,6 +161,6 @@ export const GATE_ABILITIES: AbilityDef[] = [
   passive(SUMMON, '请神', `按神的基础生命上限每点 ${ALTAR_RATE} 金请神。信仰达到门槛即可，不扣信仰。`),
   passive(SEND, '送神', `免受神的直接伤害。每轮可送走 ${SEND_RADIUS} 格内一位可见的敌神或己神，按剩余生命每点 1 金，最多 ${SEND_CAP} 金。主动送回下轮才可换神。`),
   passive(TREASURY, '纳贡', `每座每轮产金等于敌方最高信仰，向下取整。每方至多 ${TREASURY_LIMIT} 座。`),
-  passive(ASCEND, '登神', `需 ${ASCEND_NEED} 信仰和 ${ASCEND_PRICE} 金。令台上或相邻的己方部队登神，保留原技能并飞行。生命增加 ${ASCEND_HP_PERCENT}%（至少 ${ASCEND_HP_MIN}），原本能攻击的部队攻击 +${ASCEND_ATTACK}。`),
+  passive(ASCEND, '登神', `献祭前需 ${ASCEND_NEED} 信仰，支付 ${ASCEND_PRICE} 金。选台上或相邻己方部队，再任选至少一个己方信仰来源摧毁。原兵保留技能并飞行。${ASCEND_RULE}`),
   ...PANTHEON.map(p => passive(signOf(p.key), p.power, '需 ' + p.faith + ' 信仰。' + p.text)),
 ];

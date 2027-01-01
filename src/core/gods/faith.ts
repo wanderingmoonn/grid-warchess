@@ -27,14 +27,15 @@ export function requiredFaith(def: UnitTypeDef): number {
 }
 
 /** 在场的来源才供奉。半点可以用二进制精确表达，无需取整，也不往钱包里记账。 */
+export function faithOf(s: GameState, u: Unit): number {
+  if (u.hp <= 0 || underConstruction(u)) return 0;
+  if (owns(s, u, TEMPLE)) return 5;
+  if (owns(s, u, SHRINE)) return 2;
+  return owns(s, u, PRAYER) ? 0.5 : 0;
+}
 export function faith(s: GameState, p: PlayerId): number {
   let total = 0;
-  for (const u of s.units) {
-    if (u.owner !== p || u.hp <= 0 || underConstruction(u)) continue;
-    if (owns(s, u, TEMPLE)) total += 5;
-    else if (owns(s, u, SHRINE)) total += 2;
-    else if (owns(s, u, PRAYER)) total += 0.5;
-  }
+  for (const u of s.units) if (u.owner === p) total += faithOf(s, u);
   return total;
 }
 export function seatTaken(s: GameState, owner: PlayerId): boolean {

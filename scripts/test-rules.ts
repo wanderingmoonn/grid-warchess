@@ -22,7 +22,7 @@ import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
-import { GATE, GODS, SEND, SUMMON, TEMPLE } from '../src/core/gods/data.ts';
+import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints } from '../src/core/gods/data.ts';
 import { faith, requiredFaith } from '../src/core/gods/faith.ts';
 import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
@@ -3281,6 +3281,42 @@ test('诸神之门按信仰解锁、只付金币，送回己神要到下个己�
     s = end.state;
   } while (s.current !== 'A');
   assert.ok(ask(second.id).ok);
+});
+
+test('诸神之门：献祭只取所选己方来源，按实际信仰落差一次登神，不能招魂回收', () => {
+  const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.players.A.gold = ASCEND_PRICE;
+  const altar = place2(s, 'A', ASCEND, 6, 6);
+  const knight = place2(s, 'A', 'knight', 6, 7);
+  const priest = place2(s, 'A', PRAYER, 2, 2);
+  const enemy = place2(s, 'B', TEMPLE, 0, 2);
+  const temple = place2(s, 'A', TEMPLE, 0, 0);
+  for (let x = 1; x < s.w && faith(s, 'A') < ASCEND_NEED; x++) place2(s, 'A', TEMPLE, x, 0);
+  const before = faith(s, 'A');
+  const ascend = (...targetIds: string[]) => applyAction(s, {
+    type: 'UNIT_ACTION', unitId: altar.id, actionId: ASCEND_PREFIX + knight.id, targetIds,
+  });
+  assert.ok(!ascend().ok && !ascend(priest.id, priest.id).ok && !ascend(temple.id, enemy.id).ok);
+  assert.equal(faith(s, 'A'), before);
+  const result = ascend(temple.id, priest.id);
+  assert.ok(result.ok);
+  const after = result.state;
+  assert.ok(faith(after, 'A') < ASCEND_NEED);
+  assert.equal(after.players.A.gold, s.players.A.gold - ASCEND_PRICE);
+  assert.ok(!after.units.some(u => u.id === temple.id || u.id === priest.id));
+  assert.ok(after.units.some(u => u.id === enemy.id));
+  assert.ok(!after.fallen?.some(f => f.type === PRAYER || f.type === TEMPLE));
+  const god = after.units.find(u => u.id === knight.id);
+  assert.ok(god && isAirborne(after, god));
+  const loss = before - faith(after, 'A');
+  assert.equal(ascensionPoints(god), loss);
+  const gain = ascensionGain(loss);
+  assert.equal(god.hp, knight.hp + gain.hp);
+  assert.equal(god.atkBonus, gain.atk);
+  assert.equal(movePower(after, god), movePower(s, knight) + gain.move);
+  assert.equal(effectiveRange(after, god), effectiveRange(s, knight) + gain.range);
 });
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {

@@ -140,6 +140,7 @@ import {
   doRecharge,
   doUseDevice,
   armorRangeBonus,
+  ramRangeOf,
   energyReport,
   hasGyro,
   hasHoverModule,
@@ -3903,7 +3904,7 @@ export function canAttack(u: Unit): boolean {
  */
 export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
-  if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
+  if ((def.atk ?? 0) > 0 || (u.atkBonus ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
   if (stagedFor<HookCtx>(def, 'damage', abilitiesOf(s, u)).length > 0) return true;
   /*
@@ -4148,7 +4149,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const atkBase = def.atk + (u.atkBonus ?? 0);
   const atkItems: StatItem[] = [];
   let atk = atkBase;
-  if (u.atkBonus) atkItems.push({ label: '圣剑觉醒', delta: u.atkBonus });
+  if (u.atkBonus) atkItems.push({ label: '永久强化', delta: u.atkBonus });
   // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct` —— 和 attackPowerNow 同一处（基础之后、光环之前）
   {
     const im = itemModsOf(s, u);
@@ -5338,7 +5339,7 @@ function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
       reach = Math.max(reach, x.w.range + armorRangeBonus(attacker));
     }
     // 一件能用的武器都没有 → 只剩撞击
-    return strikeDistance(s, attacker, target) <= (reach > 0 ? reach : 1);
+    return strikeDistance(s, attacker, target) <= (reach > 0 ? reach : ramRangeOf(attacker));
   }
   // 射程要按"这一发从哪打到哪"算：站丘陵上俯射多一格，往高处仰攻少一格，
   // 站在林子里连平射都被树冠吃掉一格（见 rangeModAgainst）。
@@ -8785,7 +8786,7 @@ function applyActionRaw(
       case 'HERO_SKILL':
         return castSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
-        return doUnitAction(next, action.unitId, action.actionId);
+        return doUnitAction(next, action.unitId, action.actionId, action.targetIds);
       case 'PLACE_EGG':
         return doPlaceEgg(next, action.x, action.y);
       case 'SURRENDER':
@@ -11471,7 +11472,7 @@ export function activeSkillsOf(
  * 没有扩展声明 `unitActions` 时直接拒绝：否则一个手搓的回放文件能往状态里
  * 塞任意 actionId，虽然什么都不会发生，但也会让"这一步为什么无效"无从查起。
  */
-function doUnitAction(s: GameState, unitId: string, actionId: string): ActionResult {
+function doUnitAction(s: GameState, unitId: string, actionId: string, targetIds?: string[]): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
@@ -11512,7 +11513,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
     (e.hooks.unitActions!({ state: s, unit: u, viewer: u.owner }) ?? []).some((o) => o.id === actionId),
   );
   if (!impl) return { ok: false, reason: '当前规则里没有这种操作' };
-  const reason = impl.hooks.onUnitAction!({ state: s, unit: u, actionId, api: abilityApi });
+  const reason = impl.hooks.onUnitAction!({ state: s, unit: u, actionId, targetIds, api: abilityApi });
   if (reason) return { ok: false, reason };
   return { ok: true, state: s };
 }
@@ -11829,7 +11830,7 @@ function recordDeaths(s: GameState, before: Map<string, RosterEntry>, action: Ac
   for (const [id, entry] of before) {
     if (alive.has(id)) continue;
     const { unit, ...record } = entry;
-    if (activeExpansions(s).some(e => e.hooks.recordFallen?.({ state: s, unit, record }) === false)) continue;
+    if (activeExpansions(s).some(e => e.hooks.recordFallen?.({ state: s, unit, record, action }) === false)) continue;
     fresh.push(record);
   }
   // 只留"最近 2 轮"（本轮 + 上一轮）：死亡大多发生在**对手**回合/别人的回合里
