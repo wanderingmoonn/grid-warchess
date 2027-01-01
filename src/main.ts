@@ -35,6 +35,9 @@ import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
+import { ASCEND, ASCEND_PREFIX, SEND } from './core/gods/data.ts';
+import { chooseOfferings } from './ui/ascension.ts';
+import { owns as hasGateAbility } from './core/gods/faith.ts';
 import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
@@ -914,7 +917,7 @@ function syncTopbarBadges(): void {
   }
   for (const e of activeExpansions(state)) {
     if (!e.hooks.topbarBadges) continue;
-    badges.push(...e.hooks.topbarBadges({ state }));
+    badges.push(...e.hooks.topbarBadges({ state, viewer: me() ?? state.current }));
   }
   const sig = badges.map((b) => `${b.id}:${b.text}:${b.hint}`).join('|');
   if (box.dataset.sig === sig) return;
@@ -2920,9 +2923,10 @@ function campaignMeta(): BattleCardCampaignMeta | null {
   const seat = me();
   const victory = seat !== null && state.winner === seat;
   const progressKey = hit ? hit.node.id : levelId;
-  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const side = !hit && briefing ? levelById(levelId) : null;
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : side?.challenges;
   let stars: number | null = null;
-  if (hit && hit.chapter.kind !== 'tutorial') {
+  if ((hit && hit.chapter.kind !== 'tutorial') || side?.challenges?.length) {
     try {
       stars = earnedStarsOf(readProgress(localStorage), progressKey, challenges).size;
     } catch {
@@ -2930,11 +2934,11 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     }
   }
   // 第五章胜利结语是旁白，章末还内含车长或录音的原话。不要再套上指挥官台词和目标复述。
-  const narration = victory && levelId.startsWith('level:main-ch5-');
+  const narration = victory && (levelId.startsWith('level:main-ch5-') || !!side?.side);
   const objective = narration ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
-    chapterTitle: hit?.chapter.title ?? '战役',
+    chapterTitle: hit?.chapter.title ?? side?.chapter ?? '战役',
     levelNum: hit?.node.num,
     levelName: hit?.node.title ?? state.config.level?.name ?? levelId,
     victory,
@@ -2945,7 +2949,7 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
       ? '我方弓手已阵亡。即使歼灭敌军，也必须让弓手活下来。'
-      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective + '。' : '') + (victory
+      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective.replace(/。$/, '') + '。' : '') + (victory
       ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
@@ -3784,8 +3788,13 @@ function activeBoardView(view: PlayerView): PlayerView {
  * 选中自己的产兵建筑（军营 / 宗门大殿……）：和普通选中一样，但默认页签落在「动作」页
  *（产兵列表、扩展包/时代筛选、搜索都在动作页）。
  */
+function opensActionTab(u: Unit): boolean {
+  return u.owner === me() && !godMode() && (isProducer(utype(state, u.type))
+    || hasGateAbility(state, u, ASCEND) || hasGateAbility(state, u, SEND));
+}
 function selectCampDefault(u: Unit): void {
   selectUnit(u);
+  recruitQuery = '';
   unitTab = 'action';
   unitTabFor = u.id;
   render();
@@ -5032,7 +5041,7 @@ function inspectAt(coords: BoardHit | null): void {
   if (u) {
     // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
     // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
-    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+    if (opensActionTab(u)) selectCampDefault(u);
     else selectUnit(u);
     return;
   }
@@ -5671,7 +5680,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+      if (opensActionTab(u)) selectCampDefault(u);
       else selectUnit(u);
       return;
     }
@@ -6312,6 +6321,18 @@ function handleAction(act: string, el: HTMLElement): void {
       const id = el.dataset.id;
       const actionId = el.dataset.action;
       if (!id || !actionId) return;
+      if (actionId.startsWith(ASCEND_PREFIX)) {
+        const altar = state.units.find(u => u.id === id && u.owner === state.current);
+        const chosen = state.units.find(u => u.id === actionId.slice(ASCEND_PREFIX.length) && u.owner === state.current);
+        if (!altar || !chosen) return;
+        const original = state;
+        chooseOfferings(state, altar, chosen, targetIds => {
+          if (original !== state) { toast('局面已变化，请重新选择献祭对象'); return; }
+          dispatch({ type: 'UNIT_ACTION', unitId: id, actionId, targetIds });
+          render();
+        });
+        return;
+      }
       // 破坏性操作（遗弃法术……）由扩展在按钮上声明确认文案，核心只负责弹
       const confirmText = el.dataset.confirm;
       if (confirmText && !window.confirm(confirmText)) return;

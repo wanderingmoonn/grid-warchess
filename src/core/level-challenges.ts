@@ -227,6 +227,8 @@ export type LevelChallengeCheck =
   | { kind: 'musouPeakAlive'; min: number }
   /** 关卡记录的事件不可触发。进度读数分别用于未触发、已触发，默认表示越线。 */
   | { kind: 'avoidEvent'; eventId: string; progress?: [string, string] }
+  /** 胜利前完成全部指定事件，顺序和所用轮数不限。 */
+  | { kind: 'requireEvents'; ids: string[] }
   /** 两条指定事件应在同一个己方回合首次触发。 */
   | { kind: 'sameTurnEvents'; first: string; last: string }
   /** 我方**该兵种零阵亡**（2026-12-09，「保护臼炮」这类要求） */
@@ -790,6 +792,18 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
       };
     }
 
+    if (check.kind === 'requireEvents') {
+      const count = check.ids.filter(id => state.levelState?.fired.includes(id)).length;
+      const goal = check.ids.length;
+      const met = count === goal;
+      return {
+        id: c.id, title: c.title, desc: c.desc,
+        status: lost || (won && !met) ? 'fail' : won ? 'pass' : 'pending',
+        progressText: met ? '已完成' : `进度 ${count}/${goal}`,
+        meter: { label: '进度', value: count, goal, met },
+      };
+    }
+
     if (check.kind === 'sameTurnEvents') {
       const seen = state.levelState?.historic?.challengeEvents;
       const first = seen?.[check.first], last = seen?.[check.last];
@@ -1175,6 +1189,11 @@ export function validateLevelChallenges(
     }
     if (o.check && typeof o.check === 'object') {
       const check = o.check as LevelChallengeCheck;
+      if (check.kind === 'requireEvents' &&
+        (!Array.isArray(check.ids) || !check.ids.length || new Set(check.ids).size !== check.ids.length ||
+         check.ids.some(id => typeof id !== 'string' || !id.trim()))) {
+        return { ok: false, error: '必做挑战需要指定事件，且不可重复' };
+      }
       if (check.kind === 'sameTurnEvents' &&
         (typeof check.first !== 'string' || !check.first.trim() ||
          typeof check.last !== 'string' || !check.last.trim() || check.first === check.last)) {

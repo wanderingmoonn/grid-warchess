@@ -510,6 +510,8 @@ export const CITY_WORKS: Expansion = {
      * `recipeShares` 在 `../era-table.ts`（C 方案：按「时代 → 资源」表算）。
      */
     modifyCost: ({ unitType, cost }) => {
+      // 诸神之门（v0.9.277 起）的供奉类单位/建筑：只需金币，城郭不折它们的费用（和 main 里旧 city-works 的口径一致）
+      if (unitType.abilities?.includes('gate-offering')) return cost;
       // 坩埚炉 / 土高炉 / 煤矿场走**定制价**（金 + 料整价，用户 20:43 / 21:19 定）——
       // 不压 20%，否则坩埚炉会变成 2 金、土高炉会变成 4 金。
       if (unitType.id === CRUCIBLE_ID || unitType.id === BLAST_FURNACE_ID || unitType.id === COAL_MINE_ID) {

@@ -368,8 +368,9 @@ export function lintLevel(level: LevelDef): LevelIssue[] {
         severity: 'error',
         text: `「${label}」的兵种「${type}」不存在，这个条件永远不会成立（不是白送胜利，是永远打不完）。`,
       });
-    } else if (def.summonedOnly !== true) {
+    } else if (def.summonedOnly !== true && !banned.includes(type) && seatList.some(hasCityPoints)) {
       /*
+       * 固定编队的无城关和禁止生产的兵种不会从城中补员。
        * 只警告，不拦。
        *
        * 严格说这个条件"很难成立"而不是"不可能"：把对面的城全打掉、或者一口气清空同型兵，

@@ -433,6 +433,15 @@ export function reachableTilesOf(s: GameState, unit: Unit): Map<number, number> 
  */
 let strikeReader: ((s: GameState, attacker: Unit, target: Unit) => boolean) | null = null;
 
+/** 扩展技能的候选和结算都要考虑隐匿、反潜及共享视野，不能只查格子。 */
+let sightOfUnit: ((s: GameState, side: PlayerId, target: Unit) => boolean) | undefined;
+export function registerUnitSight(fn: NonNullable<typeof sightOfUnit>): void {
+  sightOfUnit = fn;
+}
+export function unitInView(s: GameState, side: PlayerId, target: Unit): boolean {
+  return side === target.owner || (sightOfUnit?.(s, side, target) ?? !s.fog);
+}
+
 export function registerCanStrike(fn: (s: GameState, attacker: Unit, target: Unit) => boolean): void {
   strikeReader = fn;
 }

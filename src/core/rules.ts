@@ -140,6 +140,7 @@ import {
   doRecharge,
   doUseDevice,
   armorRangeBonus,
+  ramRangeOf,
   energyReport,
   hasGyro,
   hasHoverModule,
@@ -251,7 +252,7 @@ import type { DeployUnit } from './level.ts';
 import { clampCityInto, deployedCityEra, finishDeployedBridge, makeDeployedUnit } from './level-deployment.ts';
 import { elementOfDef, elementOfUnitIn, magicAtkOfDef, weakOfDef } from './magic-fields.ts';
 import { rawUnitStat, unitStatKeys, numUnitStat } from './unit-stats.ts';
-import { canSeeTileOn, inVisionRange, isRevealedTile, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike } from './query.ts';
+import { canSeeTileOn, inVisionRange, isRevealedTile, registerVisionSources, registerVisionSourceHeight, registerVisionRadius, registerReachableTiles, registerCanStrike, registerUnitSight } from './query.ts';
 import { wrapDelta } from './query.ts';
 import { clearSpotlightsOfOthers, spotlightCellsOn } from './spotlight.ts';
 import { hazardArmorOf, hazardFromAttrs, hazardMoveOf } from './hazard.ts';
@@ -2999,6 +3000,7 @@ function rejectSpawnGate(
   y: number,
   board?: BoardId,
   sourceAbility?: string,
+  copyOf?: Unit,
 ): boolean {
   const def = s.unitTypes[type];
   if (!def) return false;
@@ -3009,7 +3011,7 @@ function rejectSpawnGate(
   for (const e of activeExpansions(s)) {
     const hook = e.hooks.rejectEffect;
     if (!hook) continue;
-    if (hook({ state: s, target: shell, kind: 'spawn', sourceAbility, sourceDepth })) return true;
+    if (hook({ state: s, target: shell, kind: 'spawn', source: copyOf, sourceAbility, sourceDepth })) return true;
   }
   return false;
 }
@@ -3558,7 +3560,7 @@ function cloneUnit(
     (u) => u.hp > 0 && u.id !== source.id && (u.board ?? EARTH) === board && u.x === to.x && u.y === to.y,
   );
   if (occupied) return null;
-  if (rejectSpawnGate(s, source.owner, source.type, to.x, to.y, board, sourceAbility)) return null;
+  if (rejectSpawnGate(s, source.owner, source.type, to.x, to.y, board, sourceAbility, source)) return null;
   const copy = structuredClone(source) as Unit;
   copy.id = `u${s.nextUnitSeq++}`;
   copy.board = board;
@@ -3575,6 +3577,12 @@ export function maxHpOf(s: GameState, u: Unit): number {
   const im = itemModsOf(s, u);
   base += im.maxHp;
   if (im.maxHpPct) base = Math.round(base * (1 + im.maxHpPct / 100));
+  if (u.status) {
+    for (const [key, val] of orderedStatuses(u.status)) {
+      const modify = STATUS_REGISTRY[key]?.modifyMaxHp;
+      if (modify && !isImmuneToStatus(s, u, key)) base = modify(s, u, val, base);
+    }
+  }
   return base;
 }
 
@@ -3896,7 +3904,7 @@ export function canAttack(u: Unit): boolean {
  */
 export function isArmed(s: GameState, u: Unit): boolean {
   const def = utype(s, u.type);
-  if ((def.atk ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
+  if ((def.atk ?? 0) > 0 || (u.atkBonus ?? 0) > 0 || magicAtkOfDef(def) > 0) return true;
   // stagedFor 的结果按"能力 id 串"缓存，热循环里不会反复拼数组
   if (stagedFor<HookCtx>(def, 'damage', abilitiesOf(s, u)).length > 0) return true;
   /*
@@ -4141,7 +4149,7 @@ export function effectiveStats(s: GameState, u: Unit): EffectiveStats {
   const atkBase = def.atk + (u.atkBonus ?? 0);
   const atkItems: StatItem[] = [];
   let atk = atkBase;
-  if (u.atkBonus) atkItems.push({ label: '圣剑觉醒', delta: u.atkBonus });
+  if (u.atkBonus) atkItems.push({ label: '永久强化', delta: u.atkBonus });
   // 物品（远征装备等）：`ItemDef.mods.atk` / `atkPct` —— 和 attackPowerNow 同一处（基础之后、光环之前）
   {
     const im = itemModsOf(s, u);
@@ -5331,7 +5339,7 @@ function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
       reach = Math.max(reach, x.w.range + armorRangeBonus(attacker));
     }
     // 一件能用的武器都没有 → 只剩撞击
-    return strikeDistance(s, attacker, target) <= (reach > 0 ? reach : 1);
+    return strikeDistance(s, attacker, target) <= (reach > 0 ? reach : ramRangeOf(attacker));
   }
   // 射程要按"这一发从哪打到哪"算：站丘陵上俯射多一格，往高处仰攻少一格，
   // 站在林子里连平射都被树冠吃掉一格（见 rangeModAgainst）。
@@ -6222,6 +6230,11 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
         const depth = typeof res === 'object' && res !== null && typeof res.depth === 'number' ? res.depth : undefined;
         /* 拦截方自己的深度（扩展报上来的）先过统一裁决；被稳定锚无效化 → 不拦、照常死 */
         if (depth !== undefined && rejectEffectGate(s, victim, 'kill', undefined, killer, false, depth)) continue;
+        if (typeof res === 'object' && res.reviveFraction && res.reviveFraction > 0) {
+          victim.hp = Math.ceil(maxHpOf(s, victim) * Math.min(1, res.reviveFraction));
+          pushLog(s, victim.owner, unitDisplayName(s, victim) + ' 原地复生，恢复至 ' + victim.hp + ' 点生命');
+          return;
+        }
         if (victim.hp > 0) victim.hp = 0;
         /* 拦截方可以要求「这次不写战报」（2026-12-25：同一个 hp=0 的单位被反复扫到时不刷屏） */
         const blockLog = typeof res === 'object' && res !== null ? res.blockLog !== false : true;
@@ -7900,6 +7913,18 @@ export function situationWhenHolds(s: GameState, when: import('./level.ts').Leve
   return false;
 }
 
+/** 区域触发与机关归属用同一判定。只点名兵种时，其他友军仍可自由通过。 */
+function entersZone(
+  when: Extract<import('./level.ts').LevelWhen, { kind: 'enter' }>,
+  m: Omit<EventCtx['moved'][number], 'id'>,
+): boolean {
+  if (when.owner && m.owner !== when.owner) return false;
+  if (when.type && baseUnitType(m.type) !== when.type) return false;
+  const z = when.zone;
+  const inside = (x: number, y: number) => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+  return !inside(m.fromX, m.fromY) && inside(m.x, m.y);
+}
+
 function eventMatches(
   when: import('./level.ts').LevelWhen,
   cur: GameState,
@@ -7973,13 +7998,7 @@ function eventMatches(
   }
 
   // enter：从区域外走进区域内（原本就在里面、只是挪了一格的不算"进入"）
-  return moved.some((m) => {
-    if (when.kind === 'enter' && when.owner && m.owner !== when.owner) return false;
-    const z = when.kind === 'enter' ? when.zone : null;
-    if (!z) return false;
-    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
-    return !inside(m.fromX, m.fromY) && inside(m.x, m.y);
-  });
+  return when.kind === 'enter' && moved.some(m => entersZone(when, m));
 }
 
 /** 若事件由 enter 踩点触发，找回踩进区域的那名存活单位（供落石等机关结算击杀归属与赏金）。 */
@@ -8003,9 +8022,7 @@ function eventTriggerUnit(
     return undefined;
   }
   if ('kind' in when && when.kind === 'enter') {
-    const z = when.zone;
-    const inside = (x: number, y: number): boolean => x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
-    const m = moved.find((item) => (!when.owner || item.owner === when.owner) && !inside(item.fromX, item.fromY) && inside(item.x, item.y));
+    const m = moved.find(item => entersZone(when, item));
     return m ? cur.units.find((u) => u.id === m.id && u.hp > 0) : undefined;
   }
   return undefined;
@@ -8769,7 +8786,7 @@ function applyActionRaw(
       case 'HERO_SKILL':
         return castSkill(next, action.unitId, action.skillId, action.targetX, action.targetY, action.input, action.targetBoard as BoardId | undefined);
       case 'UNIT_ACTION':
-        return doUnitAction(next, action.unitId, action.actionId);
+        return doUnitAction(next, action.unitId, action.actionId, action.targetIds);
       case 'PLACE_EGG':
         return doPlaceEgg(next, action.x, action.y);
       case 'SURRENDER':
@@ -8815,6 +8832,9 @@ function applyActionRaw(
      * 放在最后：runLevelEvents 里刷出来的兵也要被通知到（它们同样有美术/席位要初始化）。
      */
     fireUnitSpawnedForNew(result.state);
+    for (const e of activeExpansions(result.state)) {
+      e.hooks.afterAction?.({ state: result.state, previous: s, action, api: abilityApi });
+    }
     recordTerrainPeaks(result.state);
   }
 
@@ -9398,7 +9418,7 @@ function doAttack(
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.afterStatus, to: STRIKE_STAGE.postStatus });
   // 击退之后
   runStaged(strikeHooks, sctx, { from: STRIKE_STAGE.postStatus });
-  const pushed = sctx.result.pushed;
+  const { pushed, pulled } = sctx.result;
   const splashNameOf = (v: { unit: Unit }): string =>
     isCityUnit(v.unit) ? cityName(v.unit as unknown as City) : unitDisplayName(s, v.unit);
   const splashText =
@@ -9406,7 +9426,7 @@ function doAttack(
       ? `，溅射 ${splashed.map(splashNameOf).join('、')}`
       : '';
   const statusText = statusTouched.length > 0 ? `，附带 ${statusTouched.join('、')}` : '';
-  const pushText = pushed ? '，被推开 1 格' : '';
+  const pushText = (pushed ? '，被推开 1 格' : '') + (pulled ? `，被拖近 ${pulled} 格` : '');
   pushLog(
     s,
     attacker.owner,
@@ -10533,11 +10553,51 @@ function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = 
  * 而界面现在也要用这份结果——"临水的城挨着好几片水域时自己选从哪下水"
  * 得先把可选的格子点亮。所以判据只留这一份，规则和界面都从这里取。
  */
+export function extraProductionReady(s: GameState, source: ProduceSource): boolean {
+  return activeExpansions(s).some((e) => e.hooks.extraProduction?.({ state: s, source }));
+}
+
+/** 正常落点已满时只拓一圈。预览与结算都由原规则检查占位、地形、层和城市。 */
 export function recruitSpawnCells(
   s: GameState,
   cityId: string | undefined,
   campId: string | undefined,
   unitTypeId: string,
+  usedExtra?: () => void,
+): Array<{ x: number; y: number }> {
+  const normal = normalRecruitCells(s, cityId, campId, unitTypeId);
+  if (normal.length || !activeExpansions(s).some((e) => e.hooks.extraProduction)) return normal;
+  const def = s.unitTypes[unitTypeId];
+  const camp = campId ? unitById(s, campId) : undefined;
+  const city = !campId && cityId ? cityById(s, cityId) : undefined;
+  if (!def || (!camp && (!city || !isActiveCity(city)))) return normal;
+  const source: ProduceSource = camp ? { kind: 'camp', camp } : { kind: 'city', city: city! };
+  if (!extraProductionReady(s, source)) return normal;
+  const site = camp ?? city!;
+  const board = boardIdOf(site);
+  const ring = camp || isNaval(def) ? 2 : 1;
+  const out = new Map<number, { x: number; y: number }>();
+  // 只允许从原本地形合法且已满员的出口外扩一步，不能隔岸下水或穿山部署。
+  for (const cell of normalRecruitCells(s, cityId, campId, unitTypeId, true)) {
+    for (const [dx, dy] of DIRS) {
+      const x = cell.x + dx;
+      const y = cell.y + dy;
+      if (!inBoundsOn(s, board, x, y) || distToUnit(s, { x, y }, site) !== ring) continue;
+      const t = tileAtOn(s, board, x, y);
+      if (!t || t.cityId || !terrainWalkableOn(def, t) || !canStandAt(s, x, y, def.id, {}, board)) continue;
+      out.set(idxOn(s, board, x, y), { x, y });
+    }
+  }
+  if (out.size) usedExtra?.();
+  return [...out.values()];
+}
+
+function normalRecruitCells(
+  s: GameState,
+  cityId: string | undefined,
+  campId: string | undefined,
+  unitTypeId: string,
+  ignoreUnits = false,
 ): Array<{ x: number; y: number }> {
   const def = s.unitTypes[unitTypeId];
   if (!def) return [];
@@ -10564,7 +10624,7 @@ export function recruitSpawnCells(
         // 这里以前写 `terrainPassable()`，于是军营一圈全是水时，飞行兵也算"没地方出兵"——
         // 而它明明能停在水面上（canStandAt 放行）。规则层自己把兵卡在了产线上。
         if (!terrainWalkableOn(def, t)) continue;
-        if (!canStandAt(s, x, y, unitTypeId, {}, campBoard)) continue;
+        if (!canStandAt(s, x, y, unitTypeId, { ignoreUnits }, campBoard)) continue;
         seen.add(k);
         out.push({ x, y });
       }
@@ -10584,10 +10644,10 @@ export function recruitSpawnCells(
       .flatMap((t) => DIRS.map(([dx, dy]) => ({ x: t.x + dx, y: t.y + dy })))
       .filter((p) => {
         const nb = tileAtOn(s, boardIdOf(city), p.x, p.y);
-        return !!nb && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, {}, boardIdOf(city));
+        return !!nb && terrainWalkableOn(def, nb) && canStandAt(s, p.x, p.y, unitTypeId, { ignoreUnits }, boardIdOf(city));
       });
   }
-  return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId, {}, boardIdOf(city)));
+  return cityTiles(city).filter((t) => canStandAt(s, t.x, t.y, unitTypeId, { ignoreUnits }, boardIdOf(city)));
 }
 
 /**
@@ -10779,6 +10839,8 @@ function doRecruit(
    * （修真包的宗门：同一件修士，城里卖金币，宗门里卖灵石）。
    */
   let priceSource: ProduceSource | undefined;
+  let extra = false;
+  const usedExtra = () => { extra = true; };
 
   if (campId) {
     const camp = unitById(s, campId);
@@ -10792,13 +10854,14 @@ function doRecruit(
     const allowed = produceAt(s, { kind: 'camp', camp }, def);
     if (!allowed.ok) return allowed;
     const wait = produceCooldownLeft(s, camp, campDef);
-    if (wait > 0) {
+    if (wait > 0 && !extraProductionReady(s, { kind: 'camp', camp })) {
       return { ok: false, reason: `${campDef.name}刚产出一批，还要 ${wait} 回合才能再产` };
     }
+    if (wait > 0) extra = true;
     label = campDef.name;
     priceSource = { kind: 'camp', camp };
 
-    slots = recruitSpawnCells(s, undefined, campId, unitTypeId);
+    slots = recruitSpawnCells(s, undefined, campId, unitTypeId, usedExtra);
   } else {
     const city = cityId ? cityById(s, cityId) : undefined;
     if (!city) return { ok: false, reason: '城市不存在' };
@@ -10814,7 +10877,7 @@ function doRecruit(
     const allowed = produceAt(s, { kind: 'city', city }, def);
     if (!allowed.ok) return allowed;
 
-    slots = recruitSpawnCells(s, cityId, undefined, unitTypeId);
+    slots = recruitSpawnCells(s, cityId, undefined, unitTypeId, usedExtra);
     priceSource = { kind: 'city', city };
     // 水军没有下水的位置时要说清原因：城不临水，还是水面已经站满了船
     if (isNaval(def) && slots.length === 0) {
@@ -10914,6 +10977,9 @@ function doRecruit(
   if (campId) {
     const camp = unitById(s, campId);
     if (camp) camp.custom = { ...(camp.custom ?? {}), lastProduceTurn: s.turn };
+  }
+  for (const e of activeExpansions(s)) {
+    e.hooks.onProduced?.({ state: s, source: priceSource, extra });
   }
 
   pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
@@ -11142,7 +11208,9 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     /* 已经就是这个状态：幂等成功，不写战报、不动任何东西 */
     return { ok: true, state: s };
   }
+  const closing = on ? [] : activeExpansions(s).filter(e => plan.closed.includes(e.id));
   s.config.expansionIds = plan.ids;
+  for (const e of closing) e.hooks.onRuleDisabled?.({ state: s, api: abilityApi });
   // 包开了/关了，本局能查到的物品定义表跟着重建（开和关都要）
   s.itemTable = itemTableFor(plan.ids);
   if (on) {
@@ -11232,6 +11300,10 @@ function doDisband(s: GameState, unitId: string): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有单位了' };
   if (u.owner !== s.current) return { ok: false, reason: '只能拆自己的' };
+  for (const e of activeExpansions(s)) {
+    const problem = e.hooks.disbandProblem?.({ state: s, unit: u });
+    if (problem) return { ok: false, reason: problem };
+  }
   if (deckOf(u).length > 0) return { ok: false, reason: '甲板上还有舰载机，先放飞' };
   if ((u.cargo?.length ?? 0) > 0 || stowedUnitsOfCarrier(u).length > 0) {
     return { ok: false, reason: '载具里还有单位，先卸货' };
@@ -11407,7 +11479,7 @@ export function activeSkillsOf(
  * 没有扩展声明 `unitActions` 时直接拒绝：否则一个手搓的回放文件能往状态里
  * 塞任意 actionId，虽然什么都不会发生，但也会让"这一步为什么无效"无从查起。
  */
-function doUnitAction(s: GameState, unitId: string, actionId: string): ActionResult {
+function doUnitAction(s: GameState, unitId: string, actionId: string, targetIds?: string[]): ActionResult {
   const u = s.units.find((x) => x.id === unitId);
   if (!u) return { ok: false, reason: '这里已经没有这个单位了' };
   if (u.owner !== s.current) return { ok: false, reason: '只能给自己人下命令' };
@@ -11448,7 +11520,7 @@ function doUnitAction(s: GameState, unitId: string, actionId: string): ActionRes
     (e.hooks.unitActions!({ state: s, unit: u, viewer: u.owner }) ?? []).some((o) => o.id === actionId),
   );
   if (!impl) return { ok: false, reason: '当前规则里没有这种操作' };
-  const reason = impl.hooks.onUnitAction!({ state: s, unit: u, actionId });
+  const reason = impl.hooks.onUnitAction!({ state: s, unit: u, actionId, targetIds, api: abilityApi });
   if (reason) return { ok: false, reason };
   return { ok: true, state: s };
 }
@@ -11733,11 +11805,12 @@ function doSurrender(s: GameState): ActionResult {
  * 船里的人也算在册——他们只是换了个地方放，不是死了。漏了这一步，
  * 每次装船都会在"阵亡名单"里留下一条，招魂就能把船上的人凭空再拉出来一个。
  */
-function rosterOf(s: GameState): Map<string, FallenRecord> {
-  const out = new Map<string, FallenRecord>();
+type RosterEntry = FallenRecord & { unit: Unit };
+function rosterOf(s: GameState): Map<string, RosterEntry> {
+  const out = new Map<string, RosterEntry>();
   const add = (u: Unit, x = u.x, y = u.y): void => {
     // 2026-12-18 第 8 节（C11）：`turn` 这里存的是**轮**（s.round），招魂按「最近 2 轮」找
-    out.set(u.id, { owner: u.owner, type: u.type, x, y, turn: s.round ?? 1 });
+    out.set(u.id, { unit: u, owner: u.owner, type: u.type, x, y, turn: s.round ?? 1 });
   };
   for (const u of s.units) add(u);
   for (const entry of stowedEntries(s, { includeTimeGap: true })) {
@@ -11754,25 +11827,24 @@ function rosterOf(s: GameState): Map<string, FallenRecord> {
  * 自爆波及、桥塌落水、城破守军五处，分散写必然漏一处，而漏的那处
  * 在玩家眼里就是一个说不清的"招魂点了没反应"。
  */
-function recordDeaths(s: GameState, before: Map<string, FallenRecord>, action: Action): CombatDefeats | undefined {
+function recordDeaths(s: GameState, before: Map<string, RosterEntry>, action: Action): CombatDefeats | undefined {
   // 遣散是自己拆的，不是"倒下"——招魂把它拉回来等于花一次技能退钱
   if (action.type === 'DISBAND') return;
   const alive = new Set<string>();
   for (const u of s.units) alive.add(u.id);
   for (const entry of stowedEntries(s, { includeTimeGap: true })) alive.add(entry.unit.id);
   const fresh: FallenRecord[] = [];
-  for (const [id, rec] of before) {
-    if (!alive.has(id)) fresh.push(rec);
+  for (const [id, entry] of before) {
+    if (alive.has(id)) continue;
+    const { unit, ...record } = entry;
+    if (activeExpansions(s).some(e => e.hooks.recordFallen?.({ state: s, unit, record, action }) === false)) continue;
+    fresh.push(record);
   }
   // 只留"最近 2 轮"（本轮 + 上一轮）：死亡大多发生在**对手**回合/别人的回合里
   // （你的兵是被人打死的），严格按"当前轮"比会变成"轮到你时名单已经清空"，招魂永远扑空。
   // 2026-12-18 第 8 节（C11）：`r.turn` 存的是轮（s.round），不是行动序号。
   const kept = (s.fallen ?? []).filter((r) => r.turn >= (s.round ?? 1) - 1);
-  if (fresh.length === 0) {
-    if (kept.length !== (s.fallen ?? []).length) s.fallen = kept;
-    return;
-  }
-  s.fallen = [...kept, ...fresh];
+  if (fresh.length || kept.length !== (s.fallen ?? []).length) s.fallen = [...kept, ...fresh];
   if (action.type !== 'ATTACK' && action.type !== 'SIEGE') return;
   const attacker = before.has(action.unitId) && !alive.has(action.unitId);
   const target = action.type === 'ATTACK' && before.has(action.targetId) && !alive.has(action.targetId);
@@ -12330,6 +12402,7 @@ registerReachableTiles((s, unit) => searchMovement(s, unit));
 
 /** 给收容单兵 AI 用的「能不能打到」（同一把尺子：canStrike；2026-12-20 海鳗 AI 用） */
 registerCanStrike((s, attacker, target) => canStrike(s, attacker, target));
+registerUnitSight(unitInSightOf);
 /** 给收容包能力用的「能不能打到」（同一把尺子：canStrike；2026-12-25 幸运儿「敌人视野里多目标时不可选」用） */
 registerContainmentCanStrike((s, attacker, target, opts) => canStrike(s, attacker, target, opts));
 registerContainmentSeesTarget((s, viewer, target) => unitSeesTarget(s, viewer, target));

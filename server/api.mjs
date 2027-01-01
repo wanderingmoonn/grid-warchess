@@ -21,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
-import { roomRequest } from './rooms.mjs';
+import { archiveIdleRooms, purgeExpiredArchives, roomRequest } from './rooms.mjs';
 import { sweepViewBases } from './room-delta.mjs';
 
 import {
@@ -162,12 +162,12 @@ export async function handle(req, res) {
       });
     }
 
-    const roomCreate = pathname === '/api/rooms';
-    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence)$/i);
-    if (roomCreate || room) {
+    const lobby = pathname === '/api/rooms' ? 'create' : pathname === '/api/rooms/mine' ? 'mine' : null;
+    const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore|disband|backup|recover)$/i);
+    if (lobby || room) {
       if (req.method !== 'POST') return json(res, 405, { data: null, error: '只接受 POST' });
       const body = await readBody(req);
-      const data = await roomRequest(room?.[1]?.toUpperCase(), roomCreate ? 'create' : room[2], body);
+      const data = await roomRequest(room?.[1]?.toUpperCase(), lobby ?? room[2], body);
       return json(res, 200, { data });
     }
 
@@ -207,16 +207,21 @@ export async function handle(req, res) {
 
 export function startSweeper() {
   const roomTtl = Number(process.env.WARCHESS_ROOM_TTL_DAYS || 7) * 24 * 3600 * 1000;
-  const tick = () => {
+  const tick = (startup = false) => {
     try {
       const people = sweepPresence(PRESENCE_TTL_MS);
       const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl);
       if (indices || people) console.log(`[sweep] 释放房间缓存 ${indices} 项、过期在线状态 ${people} 条`);
+      // 重启先留时间给客户端重连，旧缓存 TTL 不参与归档判定。
+      const archived = startup ? 0 : archiveIdleRooms();
+      if (archived) console.log(`[sweep] 已归档闲置房间 ${archived} 间`);
+      const expired = startup ? 0 : purgeExpiredArchives();
+      if (expired) console.log(`[sweep] 已清理到期归档 ${expired} 间`);
     } catch (err) {
       console.error('[sweep]', err);
     }
   };
-  tick();
+  tick(true);
   return setInterval(tick, 10 * 60 * 1000);
 }
 

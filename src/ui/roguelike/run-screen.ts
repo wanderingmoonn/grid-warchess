@@ -205,27 +205,56 @@ export function hardResetButton(reset: () => boolean, archive = false): HTMLButt
   return btn;
 }
 
-function expeditionPacksHtml(p: RogueProfile) {
+function expeditionPacksHtml(p: RogueProfile, cat: 'all' | 'unit' | 'rule' = 'all') {
   const active = new Set(normalizeExpeditionPacks(p.expansions));
   const catalog = expeditionPackCatalog();
   const unitPacks = catalog.filter(e => e.kind === 'unit');
   const rulePacks = catalog.filter(e => e.kind === 'rule');
   const unsupported = catalog.filter(e => e.kind === 'unsupported');
+  const unitOnCount = unitPacks.filter(e => active.has(e.id)).length;
+  const ruleOnCount = rulePacks.filter(e => active.has(e.id)).length;
+  const activeList = catalog.filter(e => active.has(e.id));
   const card = (e: typeof catalog[number]) => {
     const on = active.has(e.id);
-    const meta = e.kind === 'unit' ? `${e.unitCount} 作战兵 · 最高 E${e.maxEra}` : '规则钩子';
-    const req = e.requires.length ? `<small>前置：${esc(e.requires.map(packName).join('、'))}</small>` : '';
+    const meta = e.kind === 'unit' ? `${e.unitCount} 兵 · 至 E${e.maxEra}` : '规则扩展';
+    const req = e.requires.length ? `<small class="rb-pack-req">前置：${esc(e.requires.map(packName).join('、'))}</small>` : '';
     return `<article class="rb-card rb-pack-card" data-selected="${on}">
-      <div class="rb-row"><b>${esc(e.name)}</b><span class="rb-source-tag">${meta}</span></div>
-      <small>${esc(e.reason)}</small>${req}
-      ${button('toggle-pack', on ? '已启用 · 点击关闭' : '未启用 · 点击开启', `data-id="${e.id}" aria-pressed="${on}"`)}</article>`;
+      <div class="rb-row rb-pack-card-head">
+        <b>${esc(e.name)}</b>
+        <span class="rb-pack-badges">
+          <span class="rb-source-tag">${meta}</span>
+          <span class="exp-switch-pill${on ? ' is-on' : ''}">${on ? '已开启' : '未开启'}</span>
+        </span>
+      </div>
+      <small class="rb-pack-desc">${esc(e.reason)}</small>${req}
+      ${button('toggle-pack', on ? '已启用 · 点击关闭' : '点击开启此扩展', `data-id="${e.id}" aria-pressed="${on}" class="rb-pack-toggle${on ? ' is-on' : ''}"`)}</article>`;
   };
+  const activeBar = `<div class="exp-active-bar rb-active-bar">
+    <div class="exp-active-chips">
+      <span class="exp-active-label">当前已选</span>
+      ${activeList.length
+        ? activeList.map(e => `<button type="button" class="exp-active-chip" data-act="toggle-pack" data-id="${e.id}" title="点击关闭「${esc(e.name)}」">${esc(e.name)}<span aria-hidden="true">×</span></button>`).join('')
+        : '<span class="exp-active-empty">原版编队（未开启额外扩展）</span>'}
+    </div>
+    ${activeList.length ? '<button type="button" class="btn btn-sm exp-clear-btn" data-act="clear-exp-packs">全部关闭</button>' : ''}
+  </div>`;
+  const filterTabs = `<div class="exp-cat-tabs" role="tablist" aria-label="远征扩展分类">
+    <button type="button" class="exp-cat-tab${cat === 'all' ? ' active' : ''}" data-rb-pack-cat="all" aria-pressed="${cat === 'all'}">全部 <em>${active.size}/${unitPacks.length + rulePacks.length}</em></button>
+    <button type="button" class="exp-cat-tab${cat === 'unit' ? ' active' : ''}" data-rb-pack-cat="unit" aria-pressed="${cat === 'unit'}">兵种扩展 ${unitOnCount > 0 ? `<em class="is-on">${unitOnCount}</em>` : `<em>${unitPacks.length}</em>`}</button>
+    <button type="button" class="exp-cat-tab${cat === 'rule' ? ' active' : ''}" data-rb-pack-cat="rule" aria-pressed="${cat === 'rule'}">规则扩展 ${ruleOnCount > 0 ? `<em class="is-on">${ruleOnCount}</em>` : `<em>${rulePacks.length}</em>`}</button>
+  </div>`;
   return `<section class="rb-packs">
     <div class="rb-pack-summary">已启用 <b>${active.size}</b> 项扩展 · 开放战区至 <b>E${maxEraForPacks([...active])}</b> · 守军按扩展主题编组；关闭扩展后对应老兵保留在兵营并暂缓出勤。</div>
-    <h3>兵种扩展（${unitPacks.filter(e => active.has(e.id)).length}/${unitPacks.length}）</h3>
-    <div class="rb-grid">${unitPacks.map(card).join('')}</div>
-    <h3>规则扩展（${rulePacks.filter(e => active.has(e.id)).length}/${rulePacks.length}）</h3>
-    <div class="rb-grid">${rulePacks.map(card).join('')}</div>
+    ${activeBar}
+    ${filterTabs}
+    <div class="rb-pack-section${cat !== 'all' && cat !== 'unit' ? ' is-cat-hidden' : ''}">
+      <h3>兵种扩展（${unitOnCount}/${unitPacks.length}）</h3>
+      <div class="rb-grid">${unitPacks.map(card).join('')}</div>
+    </div>
+    <div class="rb-pack-section${cat !== 'all' && cat !== 'rule' ? ' is-cat-hidden' : ''}">
+      <h3>规则扩展（${ruleOnCount}/${rulePacks.length}）</h3>
+      <div class="rb-grid">${rulePacks.map(card).join('')}</div>
+    </div>
     <details class="rb-unsupported"><summary>暂未开放的扩展（${unsupported.length} 项 · 查看原因）</summary>
       <div class="rb-grid">${unsupported.map(e => `<article class="rb-card is-locked"><b>${esc(e.name)}</b><small>${esc(e.reason)}</small></article>`).join('')}</div>
     </details></section>`;
@@ -233,9 +262,33 @@ function expeditionPacksHtml(p: RogueProfile) {
 
 /** 开局面板和独立营地使用相同的扩展目录、开关规则与存档校验。 */
 export function mountExpeditionPacks(host: HTMLElement, profile: RogueProfile, change: BaseControls['change']): void {
-  host.innerHTML = expeditionPacksHtml(profile);
+  let curProfile = profile;
+  let packCat: 'all' | 'unit' | 'rule' = 'all';
+  host.innerHTML = expeditionPacksHtml(curProfile, packCat);
   host.addEventListener('click', event => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-act="toggle-pack"]');
+    const target = event.target as HTMLElement;
+    const catBtn = target.closest<HTMLButtonElement>('[data-rb-pack-cat]');
+    if (catBtn?.dataset.rbPackCat) {
+      const nextCat = catBtn.dataset.rbPackCat;
+      packCat = nextCat === 'unit' || nextCat === 'rule' ? nextCat : 'all';
+      host.innerHTML = expeditionPacksHtml(curProfile, packCat);
+      return;
+    }
+    if (target.closest('[data-act="clear-exp-packs"]')) {
+      const current = normalizeExpeditionPacks(curProfile.expansions);
+      for (const id of [...current].reverse()) {
+        if (!normalizeExpeditionPacks(curProfile.expansions).includes(id)) continue;
+        const next = change({ kind: 'toggle-pack', id });
+        if (!next) {
+          host.querySelector('.rb-pack-summary')!.textContent = '未能保存，请重新打开扩展配置并检查存储空间。';
+          return;
+        }
+        curProfile = next;
+      }
+      host.innerHTML = expeditionPacksHtml(curProfile, packCat);
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>('[data-act="toggle-pack"]');
     const id = button?.dataset.id;
     if (!id) return;
     const next = change({ kind: 'toggle-pack', id });
@@ -243,7 +296,8 @@ export function mountExpeditionPacks(host: HTMLElement, profile: RogueProfile, c
       host.querySelector('.rb-pack-summary')!.textContent = '未能保存，请重新打开扩展配置并检查存储空间。';
       return;
     }
-    host.innerHTML = expeditionPacksHtml(next);
+    curProfile = next;
+    host.innerHTML = expeditionPacksHtml(curProfile, packCat);
     const buttons = host.querySelectorAll<HTMLButtonElement>('[data-act="toggle-pack"]');
     Array.from(buttons).find(b => b.dataset.id === id)?.focus({ preventScroll: true });
   });
@@ -253,6 +307,7 @@ export function openBase(base: BaseControls): (() => void) | void {
   syncBgmScene('expedition');
   let p = base.profile;
   let tab: keyof typeof tabs = 'deploy';
+  let packCat: 'all' | 'unit' | 'rule' = 'all';
   let filter = 'all';
   let codexKind = 'all';
   let codexTier = 0;
@@ -279,12 +334,11 @@ export function openBase(base: BaseControls): (() => void) | void {
   if (embedded) {
     // 嵌进主界面右栏：整个营地当一页（`.start-col` 的内容区），不要遮罩/弹窗外壳
     /*
-     * 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复标题；顶部那行「玩法引导 / 返回」
-     * 按作者 2026-12-17 的要求整个去掉——「玩法引导」挪到左下角（底栏左侧），
-     * 「返回」变成右下角固定按钮「取消」（统一由底栏给），顶栏只留页签那一行。
+     * 嵌入时面板顶栏已经写着「远征搜掠」，这里不再重复标题；顶部放 5 页签 + 右侧常驻「扩展配置」快捷钮，
+     * 保证在出勤/军械/委托/图鉴/档案任意一页都能一键打开扩展工坊。
      */
     mask.innerHTML = `<div class="rogue-embed-inner rogue-base" role="region" aria-label="远征营地">
-      <div class="modal-head">${nav}</div>
+      <div class="modal-head rb-head-bar">${nav}<button type="button" class="exp-head-btn rb-head-pack-btn" data-act="open-packs"><span>扩展配置</span><em data-rb-pack-count></em></button></div>
       <div class="modal-body"></div><div class="rb-feedback" role="status"></div><div class="modal-foot"></div></div>`;
   } else {
     mask.innerHTML = `<div class="modal rogue-panel rogue-base" role="dialog" aria-label="远征营地">
@@ -453,15 +507,34 @@ export function openBase(base: BaseControls): (() => void) | void {
     const hasLockedUnit = p.barracks.some(u => !isUnitEnabledInProfile(u.type, activePacks));
     mask.querySelectorAll<HTMLElement>('[data-rogue-tab]').forEach(b =>
       b.setAttribute('aria-pressed', String(b.dataset.rogueTab === tab)));
+    const headPackBtn = mask.querySelector<HTMLElement>('.rb-head-pack-btn');
+    const headPackCount = mask.querySelector<HTMLElement>('[data-rb-pack-count]');
+    if (headPackBtn && headPackCount) {
+      headPackBtn.classList.toggle('is-on', activePacks.length > 0);
+      headPackCount.textContent = activePacks.length > 0 ? String(activePacks.length) : '原版';
+    }
     const stats = chips([`仓库 ${p.gold} 金`, `钥匙 ${p.keys}`, `兵营 ${p.barracks.length} 人`,
       `出勤 ${count}/${cap}`, `已开扩展 ${activePacks.length}`, `已接委托 ${p.contracts.filter(c => c.accepted).length}`]);
-    const packBar = `<div class="rb-row rb-pack-bar"><span>${activePacks.length
-      ? `当前扩展：${esc(activePacks.map(packName).join('、'))}`
-      : '当前仅原版兵种，可在「扩展配置」开启时代军备、奇想、修真、空军、装甲与规则扩展'}</span>
-      <button class="btn btn-sm" data-act="open-packs">扩展配置</button></div>`;
+    const packChips = activePacks.length
+      ? activePacks.slice(0, 6).map(id => `<span class="exp-dock-chip">${esc(packName(id))}</span>`).join('')
+        + (activePacks.length > 6 ? `<span class="exp-dock-chip is-more">+${activePacks.length - 6}</span>` : '')
+      : '<span class="exp-dock-empty">当前仅原版兵种 · 点击开启时代军备、奇想、修真、空军与规则扩展</span>';
+    const packBar = `<div class="rb-pack-dock-wrap">
+      <button type="button" class="exp-entry exp-dock rb-pack-dock" data-act="open-packs">
+        <span class="exp-dock-lead">
+          <span class="exp-dock-title-row">
+            <span class="exp-entry-main">远征扩展</span>
+            <em class="exp-dock-count${activePacks.length > 0 ? ' is-on' : ''}">${activePacks.length > 0 ? `已启 ${activePacks.length} 项` : '原版'}</em>
+            <em class="exp-dock-count">战区至 E${maxEraForPacks(activePacks)}</em>
+          </span>
+          <span class="exp-dock-chips">${packChips}</span>
+        </span>
+        <span class="exp-dock-cta">配置扩展 ▸</span>
+      </button>
+    </div>`;
     const guide = tab === 'deploy' ? expeditionBaseGuideHtml() : '';
     const practice = guide || '<div class="rb-row rb-practice-link"><button type="button" class="btn btn-sm" data-act="practice-evac">撤离与配装练习</button></div>';
-    body.innerHTML = stats + (tab === 'deploy' ? `${practice}${fieldLoadout(p, squad)}${packBar}<div class="rb-zones">${zones.map(z =>
+    body.innerHTML = stats + (tab === 'deploy' ? `${packBar}${practice}${fieldLoadout(p, squad)}<div class="rb-zones">${zones.map(z =>
       `<button data-zone-id="${z.id}" aria-pressed="${z.id === zone.id}"><b>E${z.era} · ${z.name}</b>
       <span>${z.size}×${z.size} · ${z.chestCount}–${z.chestCount + 2} 箱</span><small>${briefs[z.era] ?? ''}</small><small>守卫箱传说基础概率 ${chestGoldRate(z.era, 3)}%</small></button>`).join('')}</div>
       <div class="rb-row"><h3>出勤 ${count}/${cap} · 空携带格 ${Math.max(0, free - Number(escort))}${escort ? ' · 押运预留 1 格' : ''}</h3>
@@ -469,7 +542,7 @@ export function openBase(base: BaseControls): (() => void) | void {
       <div class="rb-grid rb-squad">${p.barracks.map(unitCard).join('') ||
         '<article class="rb-card"><strong>免费起步小队</strong>兵营为空，出发时自动签发 2 名民兵和 1 名弓手。</article>'}</div>
       <p>空格留给战利品，同类装备只取最优。第 ${MIN_EVAC_TURN} 回合起，回到己方城内撤离。</p>`
-      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? expeditionPacksHtml(p) : tab === 'codex' ? codex() : archive());
+      : tab === 'stash' ? arsenal() : tab === 'contracts' ? contracts() : tab === 'packs' ? expeditionPacksHtml(p, packCat) : tab === 'codex' ? codex() : archive());
     // 嵌入页始终保留出勤入口，独立营地的其他页则先返回编队。
     const guideBtn = embedded ? `<button class="btn btn-sm rb-guide-btn" data-act="open-guide">玩法引导</button>` : '';
     const cancelBtn = embedded ? `<button class="btn" data-act="cancel-expedition">取消</button>` : '';
@@ -512,6 +585,22 @@ export function openBase(base: BaseControls): (() => void) | void {
     const { rogueTab, zoneId, id = '' } = b.dataset;
     const index = Number(b.dataset.index);
     if (act === 'open-packs' && base.configure) return base.configure();
+    if (b.dataset.rbPackCat) {
+      const nextCat = b.dataset.rbPackCat;
+      packCat = nextCat === 'unit' || nextCat === 'rule' ? nextCat : 'all';
+      return draw();
+    }
+    if (act === 'clear-exp-packs') {
+      const current = normalizeExpeditionPacks(p.expansions);
+      for (const pid of [...current].reverse()) {
+        if (!normalizeExpeditionPacks(p.expansions).includes(pid)) continue;
+        const next = base.change({ kind: 'toggle-pack', id: pid });
+        if (!next) return message('未能保存，请检查存储空间。');
+        p = next;
+      }
+      message('已关闭全部远征扩展。');
+      return draw();
+    }
     if (rogueTab || act === 'deploy' || act === 'open-packs') {
       tab = (rogueTab ?? (act === 'open-packs' ? 'packs' : 'deploy')) as keyof typeof tabs;
       focus = undefined;

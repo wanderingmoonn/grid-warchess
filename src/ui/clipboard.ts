@@ -25,6 +25,19 @@ export interface CopyEnv {
   document?: Document;
 }
 
+export function downloadText(content: string, name: string) {
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  try { link.click(); }
+  finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+}
+
 /** 标准 Clipboard API 是否可用（非安全上下文下为 false）。 */
 function clipboardApi(): CopyEnv['clipboard'] {
   try {

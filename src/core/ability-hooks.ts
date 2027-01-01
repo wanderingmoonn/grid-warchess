@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Tile, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 import type { ExternalKind } from './expansions.ts';
 
@@ -70,7 +70,7 @@ export interface StatItem {
 export interface AbilityApi {
   utype(s: GameState, id: string): UnitTypeDef;
   /** 某一格的格信息。`board` 必填——见上面接口注释。 */
-  tileAt(s: GameState, board: BoardId, x: number, y: number): { terrain: Terrain } | null;
+  tileAt(s: GameState, board: BoardId, x: number, y: number): Pick<Tile, 'terrain' | 'bridge'> | null;
   distance(a: { x: number; y: number }, b: { x: number; y: number }): number;
   strikeDistance(s: GameState, a: Unit, b: Unit): number;
   /**
@@ -86,7 +86,7 @@ export interface AbilityApi {
     x: number,
     y: number,
     type: string,
-    opts?: { ignoreUnits?: boolean },
+    opts?: { ignoreUnits?: boolean; moving?: Unit },
   ): boolean;
   /** 批量查询同类单位的落点，一旦单位位置改变就要重新创建。 */
   standTest?(s: GameState, board: BoardId, type: string): (x: number, y: number) => boolean;
@@ -120,10 +120,7 @@ export interface AbilityApi {
     sourceAbility?: string,
   ): Unit | null;
   /**
-   * 把一个单位淹死（浅水那一档，会走 hurtUnit，所以有战报、能被装甲吸掉）。
-   *
-   * 海妖把人拖进水里要用它——"拖进水域直接秒杀"如果写成 `hp = 0`，
-   * 就绕过了死亡钩子（自爆、亡语、战报全不触发），看着像"人凭空消失"。
+   * 结算一次落水损耗，返回是否存活。调用方须为幸存者保留合法站位。
    */
   drown(s: GameState, u: Unit): boolean;
   /**
@@ -811,6 +808,8 @@ export interface StrikeCtx {
     healed: number;
     /** 目标被推开了 */
     pushed: boolean;
+    /** 拖拽实际走完的格数，不包括落水后退回的那一步。 */
+    pulled?: number;
   };
 }
 

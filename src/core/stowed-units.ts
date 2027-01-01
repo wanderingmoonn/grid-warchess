@@ -25,6 +25,7 @@
  */
 
 import type { GameState, PlayerId, Unit } from './types.ts';
+import type { StowedPlane } from './naval-carrier.ts';
 
 export type StowedSource = 'cargo' | 'dock' | 'transit' | 'timeGap';
 
@@ -42,7 +43,7 @@ export interface StowedEntry {
 export interface StowedAirwingRecord {
   carrier: Unit;
   owner: PlayerId;
-  plane: { type: string; hp: number; kills?: number };
+  plane: StowedPlane;
 }
 
 interface DockCargoLike {
@@ -238,7 +239,7 @@ export function stowedAirwingRecords(s: GameState): StowedAirwingRecord[] {
     if (!Array.isArray(raw)) continue;
     for (const p of raw) {
       if (p && typeof p === 'object' && typeof (p as { type?: unknown }).type === 'string') {
-        const plane = p as { type: string; hp: number; kills?: number };
+        const plane = p as StowedPlane;
         if (plane.hp > 0) out.push({ carrier: u, owner: u.owner, plane });
       }
     }
@@ -278,7 +279,7 @@ export function allOwnedUnits(
 export function hasOwnedUnitMatching(
   s: GameState,
   owner: PlayerId,
-  pred: (type: string, unit?: Unit) => boolean,
+  pred: (type: string, unit?: Unit, plane?: StowedPlane) => boolean,
   opts?: { includeTimeGap?: boolean; includeAirwing?: boolean },
 ): boolean {
   for (const u of allOwnedUnits(s, owner, opts)) {
@@ -286,7 +287,7 @@ export function hasOwnedUnitMatching(
   }
   if (opts?.includeAirwing !== false) {
     for (const rec of stowedAirwingRecords(s)) {
-      if (rec.owner === owner && pred(rec.plane.type, undefined)) return true;
+      if (rec.owner === owner && pred(rec.plane.type, undefined, rec.plane)) return true;
     }
   }
   return false;

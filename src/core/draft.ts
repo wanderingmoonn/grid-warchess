@@ -37,7 +37,9 @@ import { isProducer } from './produce.ts';
 import { isBridgeDef } from './bridges.ts';
 import { isEcoBuilding } from './city-works.ts';
 import { isPseudoUnit } from './config.ts';
-import { EXPANSIONS, resolveExpansionSelection, unitSourceIdOf } from './expansions.ts';
+import { EXPANSIONS, resolveExpansionSelection, ruleOn, unitSourceIdOf } from './expansions.ts';
+import { hasAbility } from './abilities.ts';
+import { GATE, OFFERING } from './gods/data.ts';
 import { isChallengeUnitBanned } from './level-challenges.ts';
 import { nextRandom, nextRandomValue } from './rng.ts';
 import { seatsOf } from './types.ts';
@@ -718,6 +720,7 @@ export function canUseType(state: GameState, side: PlayerId, typeId: string): bo
    * 这一条要放在最前面：别的席位连"看见"都不该看见，更别说造。
    */
   const cardDef = state.unitTypes[typeId];
+  if (hasAbility(cardDef, OFFERING) && !ruleOn(state, GATE)) return false;
   if (cardDef?.rogueOwner && cardDef.rogueOwner !== side) return false;
 
   /*

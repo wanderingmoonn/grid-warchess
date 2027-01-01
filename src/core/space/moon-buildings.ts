@@ -89,8 +89,8 @@ export const HELIUM3: UnitTypeDef = {
   buildCost: 60,
   move: 0,
   atk: 0,
-  armor: 6,
-  maxHp: 90,
+  armor: 8,
+  maxHp: 110,
   range: 0,
   vision: 3,
   /** 月壤平地（和定居点一样）；环形山不给——那是钛矿的活 */

@@ -8,7 +8,8 @@
  */
 
 import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
-export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'musou' | 'containment';
+export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'musou' | 'containment'
+  | 'dragon' | 'crown';
 
 export interface CampaignBriefing {
   levelId: string;
@@ -22,6 +23,18 @@ export interface CampaignBriefing {
 }
 
 const PORTRAITS: Record<BriefingTheme, string> = {
+  dragon: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#183737" stroke="#c4a362" stroke-width="2"/>
+    <path d="M18 23 7 14l2 10 4-1 3 5 5-2m5-3 11-9-2 10-4-1-3 5-5-2" fill="#72bfab"/>
+    <path d="M22 10c-4 0-9 11-9 16a9 9 0 1 0 18 0c0-5-5-16-9-16" fill="#f2dc98"/>
+    <path d="m14 21 6 3 3-5 7 5m-10 0 2 4-2 3" stroke="#765329" stroke-width="1.8" fill="none"/>
+  </svg>`,
+  crown: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#402743" stroke="#d2aa62" stroke-width="2"/>
+    <path d="m9 15 8 5 5-11 5 11 8-5-3 13H12zm4 15h18v3H13z" fill="#edc576"/>
+    <path d="m22 16 3 6-3 4-3-4z" fill="#b04454"/>
+    <path d="m30 10 6 20" stroke="#402743" stroke-width="1.5" fill="none"/>
+  </svg>`,
   bronze: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#d4a359"/><stop offset="100%" stop-color="#7c5324"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#2d2419" stroke="url(#cb-b)" stroke-width="2"/><path d="M13 15 L22 10 L31 15 V25 C31 31 22 35 22 35 C22 35 13 31 13 25 Z" fill="url(#cb-b)" opacity=".92"/><path d="M22 12 V33 M15 20 H29" stroke="#2d2419" stroke-width="1.8"/></svg>`,
   iron: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-i" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#1e2430" stroke="url(#cb-i)" stroke-width="2"/><path d="M14 25 C14 15 17 11 22 10 C27 11 30 15 30 25 L27 32 H17 Z" fill="url(#cb-i)"/><path d="M16 22 H28 M22 13 V29" stroke="#1e2430" stroke-width="2"/><path d="M22 6 L24.5 11 H19.5 Z" fill="#dc2626"/></svg>`,
   gunpowder: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#9a3412"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#261c17" stroke="url(#cb-g)" stroke-width="2"/><path d="M12 30 L30 12 M32 30 L14 12" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/><circle cx="22" cy="22" r="6" fill="url(#cb-g)"/><circle cx="22" cy="22" r="2.2" fill="#fff7ed"/></svg>`,
@@ -44,6 +57,42 @@ export function portraitSvgOf(theme: BriefingTheme): string {
 }
 
 const BRIEFINGS: Record<string, CampaignBriefing> = {
+  'level:fantasy-bells': {
+    levelId: 'level:fantasy-bells', theme: 'dragon', code: '恶龙的急件 · 一',
+    commander: '吟游诗人', quote: '两处签章，少一处也不行。牢大，你怎么开始数自己了？',
+    victoryLine: '船夫翻到收件人那一栏。上面写着两个还没起好的名字。',
+    defeatLine: '河水卷走了诗人的签收单。',
+  },
+  'level:fantasy-tide': {
+    levelId: 'level:fantasy-tide', theme: 'dragon', code: '恶龙的急件 · 二',
+    commander: '海妖', quote: '别开舱。有颗蛋在里面打喷嚏。',
+    victoryLine: '水涨了。船底又响了两下，这回是从里面敲的。',
+    defeatLine: '桅杆倒了，摇篮曲也停了。',
+  },
+  'level:fantasy-nests': {
+    levelId: 'level:fantasy-nests', theme: 'dragon', code: '恶龙的急件 · 三',
+    commander: '邪龙王', quote: '飞不动就叫我。别一人挑一个方向啊！',
+    victoryLine: '勇者把剑插回鞘里，替两只小龙按了爪印。急件签收。',
+    defeatLine: '幼龙叫了两声。山那边没有回答。',
+  },
+  'level:fantasy-knights': {
+    levelId: 'level:fantasy-knights', theme: 'crown', code: '王冠借我一天 · 一',
+    commander: '吟游诗人', quote: '陛下出城一天，我从酒馆找了三个替身。马都认得陛下，幸好人不一定。',
+    victoryLine: '骑士把王命送到了关前。门上贴着三张告示，笔迹各不相同。',
+    defeatLine: '东关还等着那道盖过印的王命。',
+  },
+  'level:fantasy-standin': {
+    levelId: 'level:fantasy-standin', theme: 'crown', code: '王冠借我一天 · 二',
+    commander: '幻术师', quote: '我今天替陛下挨了十七箭。第三个替身上哪儿去了？',
+    victoryLine: '援军带来了一封请柬。第三个替身明早登基，今晚先给国王办葬礼。',
+    defeatLine: '最后一道门倒下时，满城的替身一起摘了王冠。',
+  },
+  'level:fantasy-funeral': {
+    levelId: 'level:fantasy-funeral', theme: 'crown', code: '王冠借我一天 · 三',
+    commander: '暗夜死灵法师', quote: '陛下，今早我只复活了一位。那边致悼词的，又是谁？',
+    victoryLine: '国王亲自谢过了来宾。此后每逢巡营，诗人只准替他看马。',
+    defeatLine: '悼词终于念完了。台下再没有人站起来反驳。',
+  },
   /* ── 新手教学（4 关） ── */
   'level:tutorial-basics': {
     levelId: 'level:tutorial-basics',
@@ -289,7 +338,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '换防电报 · 5-2b',
     commander: '斥候',
-    quote: '北路已经交火。第三轮南路来兵，第五轮南北夹击。',
+    quote: '北路已经交火。第三轮南路来兵，第七轮提防城侧。',
     victoryLine: '接防的守军带来一张停产令。签发的城，就在长桥东头。',
     defeatLine: '接防队赶到时，城头已换了旗。',
   },
@@ -298,8 +347,8 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '厂区电报 · 5-3',
     commander: '队长',
-    quote: '他们刚拿下东城，头一道命令竟是停工。',
-    tip: '每摧毁一座配电房，获得 180 金。',
+    quote: '桥头的机器停了，东城的烟囱却还在冒烟。',
+    tip: '配电房每座值 180 金。两座全拆，援军过桥。',
     victoryLine: '停产令底下没有签名，只有两座号令塔的呼号。有人从湖那头指挥。',
     defeatLine: '长桥那头，厂房的灯一盏盏灭了。',
   },
@@ -308,7 +357,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '湖区电报 · 5-4',
     commander: '斥候',
-    quote: '头一声汽笛，炮口垂了下去。第二声，炮口又抬了起来。',
+    quote: '头一声汽笛，炮口垂了下去。第二声，北岸的督战车动了。',
     victoryLine: '斥候从督战车的残骸里取出一卷录音。“另一边最后一间工厂开起来那天，也响过两声汽笛。别让他们再开……”',
     defeatLine: '城门失守了。湖上又响了两声汽笛。',
   },
@@ -490,6 +539,9 @@ export function briefingForLevel(levelId?: string | null): CampaignBriefing | nu
 
 /** 章末救援和强攻留下不同的证词。结算页直接显示，避免剧情卡被结算遮住。 */
 export function briefingVictoryLine(briefing: CampaignBriefing, fired?: readonly string[]): string {
+  if (briefing.levelId === 'level:fantasy-nests' && fired?.includes('slain')) {
+    return '两枚爪印落在签收单上。信封里还多了一柄断剑。';
+  }
   if (briefing.levelId === 'level:main-ch5-ring' && fired?.includes('silence')) {
     return '第二声汽笛没有响。车长推开舱盖。“我见过另一边。他们开动最后一间工厂的那天，也响过两声。”车里的报话机还在叫他的名字。';
   }

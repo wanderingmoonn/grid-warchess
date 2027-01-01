@@ -1,5 +1,8 @@
 import { boardIdOf, boardIds, boardOf, EARTH, idxOn } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
+import { ASCENDED, ASCEND_POWER, GATE, ascensionPoints } from '../src/core/gods/data.ts';
+import { visibleRites } from '../src/core/gods/faith.ts';
+import { visibleSouls } from '../src/core/gods/actions.ts';
 import { cityTiles, eggSpots } from '../src/core/rules.ts';
 import { normalizeController, seatsOf } from '../src/core/types.ts';
 
@@ -14,6 +17,7 @@ export function roomView(full, seat, publicSeed, view) {
   if (!full.fog || full.winner || !seat) return { ...full, showAll: false, seeAllSeen: false };
   view ??= playerView(full, seat, false, true);
   const source = view.state;
+  const gate = full.config.expansionIds.includes(GATE);
   const visible = Object.fromEntries(boardIds(source).map((id) => [id, new Set(view.visibleByBoard[id] ?? [])]));
   const own = (record) => record?.[seat] === undefined ? undefined : { [seat]: record[seat] };
   const config = { ...source.config, fixedMap: undefined, examId: undefined, seeAll: false };
@@ -68,6 +72,8 @@ export function roomView(full, seat, publicSeed, view) {
       id, type, board, owner, x, y, hp, moved, acted, kills, status, stranded, summoned, modules,
       extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
       armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
+      ...(gate && unit.extraAbilities?.includes(ASCENDED) ? { layer: unit.layer, extraAbilities: [ASCENDED, 'fly-over'] } : {}),
+      ...(gate && ascensionPoints(unit) ? { custom: { [ASCEND_POWER]: ascensionPoints(unit) } } : {}),
     };
   });
   const players = Object.fromEntries(Object.keys(source.players).map((id) => [
@@ -105,5 +111,6 @@ export function roomView(full, seat, publicSeed, view) {
     revealed: source.revealed,
     pendingEgg,
     fallen: source.fallen?.filter((record) => record.owner === seat),
+    ...(gate ? { custom: { ...visibleRites(full, seat), ...visibleSouls(full, seat) } } : {}),
   };
 }

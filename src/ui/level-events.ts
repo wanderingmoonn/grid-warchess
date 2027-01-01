@@ -380,7 +380,8 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (node.kind === 'enter') {
       return `<div class="when-row" style="--d:${depth}"><span class="when-row-arg">${kindSel}
         <select class="level-mini-select" data-when-owner="${key}">${seatOptions(node.owner, true)}</select>
-        的单位走进 <button class="btn btn-sm" data-pick-when-zone="${key}">${esc(zoneText(node.zone))}</button>
+        <select class="level-mini-select" data-when-type="${key}">${unitOptionsHtml(node.type, true)}</select>
+        走进 <button class="btn btn-sm" data-pick-when-zone="${key}">${esc(zoneText(node.zone))}</button>
       </span>${del}</div>`;
     }
     if (node.kind === 'cityEra' || node.kind === 'cityHp' || node.kind === 'gold') {
@@ -1143,7 +1144,7 @@ export function openLevelEvents(opts: LevelEventsOptions): void {
     if (whenType !== null) {
       const key = parseKey(whenType);
       const node = events[key.i] ? whenAt(events[key.i]!.when, key.path) : null;
-      if (node && 'kind' in node && node.kind === 'unitDied') node.type = val || undefined;
+      if (node && 'kind' in node && (node.kind === 'unitDied' || node.kind === 'enter')) node.type = val || undefined;
       return;
     }
     const whenOp = el.getAttribute('data-when-op');

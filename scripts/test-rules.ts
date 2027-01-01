@@ -22,6 +22,8 @@ import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
+import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints } from '../src/core/gods/data.ts';
+import { faith, requiredFaith } from '../src/core/gods/faith.ts';
 import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
 import { buildReplay } from '../src/core/replay-file.ts';
@@ -1995,7 +1997,7 @@ test('海军港口结算使用有效城市、同图占地和阵营', () => {
   city.hp = city.maxHp;
   const repaired = applyAction(s, { type: 'END_TURN' });
   assert.ok(repaired.ok, repaired.ok ? '' : repaired.reason);
-  assert.equal(repaired.state.units.find((u) => u.id === ship.id).hp, 14);
+  assert.equal(repaired.state.units.find((u) => u.id === ship.id).hp, 18);
 
   s.units = [];
   const baseline = incomeResOf(s, 'B').gold;
@@ -3256,6 +3258,81 @@ function stackOn(s: GameState, owner: 'A' | 'B', type: string, x: number, y: num
   s.units.push(u);
   return u;
 }
+
+test('诸神之门按信仰解锁、只付金币，送回己神要到下个己方回合才可换神', () => {
+  let s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.fog = false;
+  const [first, second] = GODS;
+  assert.ok(first && second);
+  const altar = place2(s, 'A', SUMMON, 6, 6);
+  const sender = place2(s, 'A', SEND, 6, 8);
+  const ask = (unitType: string) => applyAction(s, { type: 'RECRUIT', unitId: altar.id, unitType });
+  const budget = first.cost + first.maxHp + second.cost;
+  s.players.A.gold = budget;
+  assert.ok(!ask(first.id).ok);
+  const need = Math.max(requiredFaith(first), requiredFaith(second));
+  for (let x = 0; x < s.w && faith(s, 'A') < need; x++) place2(s, 'A', TEMPLE, x, 0);
+  const before = faith(s, 'A');
+  const arrival = ask(first.id);
+  assert.ok(arrival.ok);
+  s = arrival.state;
+  const deity = s.units.find(u => u.type === first.id);
+  assert.ok(deity);
+  assert.equal(faith(s, 'A'), before);
+  assert.equal(s.players.A.gold, budget - first.cost);
+  assert.ok(!ask(second.id).ok);
+  const left = applyAction(s, { type: 'UNIT_ACTION', unitId: sender.id, actionId: 'gate:send:' + deity.id });
+  assert.ok(left.ok);
+  assert.ok(left.state.players.A.gold < s.players.A.gold);
+  s = left.state;
+  assert.equal(faith(s, 'A'), before);
+  assert.ok(!s.units.some(u => u.id === deity.id));
+  assert.ok(!ask(second.id).ok);
+  do {
+    const end = applyAction(s, { type: 'END_TURN' });
+    assert.ok(end.ok);
+    s = end.state;
+  } while (s.current !== 'A');
+  assert.ok(ask(second.id).ok);
+});
+
+test('诸神之门：献祭只取所选己方来源，按实际信仰落差一次登神，不能招魂回收', () => {
+  const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.players.A.gold = ASCEND_PRICE;
+  const altar = place2(s, 'A', ASCEND, 6, 6);
+  const knight = place2(s, 'A', 'knight', 6, 7);
+  const priest = place2(s, 'A', PRAYER, 2, 2);
+  const enemy = place2(s, 'B', TEMPLE, 0, 2);
+  const temple = place2(s, 'A', TEMPLE, 0, 0);
+  for (let x = 1; x < s.w && faith(s, 'A') < ASCEND_NEED; x++) place2(s, 'A', TEMPLE, x, 0);
+  const before = faith(s, 'A');
+  const ascend = (...targetIds: string[]) => applyAction(s, {
+    type: 'UNIT_ACTION', unitId: altar.id, actionId: ASCEND_PREFIX + knight.id, targetIds,
+  });
+  assert.ok(!ascend().ok && !ascend(priest.id, priest.id).ok && !ascend(temple.id, enemy.id).ok);
+  assert.equal(faith(s, 'A'), before);
+  const result = ascend(temple.id, priest.id);
+  assert.ok(result.ok);
+  const after = result.state;
+  assert.ok(faith(after, 'A') < ASCEND_NEED);
+  assert.equal(after.players.A.gold, s.players.A.gold - ASCEND_PRICE);
+  assert.ok(!after.units.some(u => u.id === temple.id || u.id === priest.id));
+  assert.ok(after.units.some(u => u.id === enemy.id));
+  assert.ok(!after.fallen?.some(f => f.type === PRAYER || f.type === TEMPLE));
+  const god = after.units.find(u => u.id === knight.id);
+  assert.ok(god && isAirborne(after, god));
+  const loss = before - faith(after, 'A');
+  assert.equal(ascensionPoints(god), loss);
+  const gain = ascensionGain(loss);
+  assert.equal(god.hp, knight.hp + gain.hp);
+  assert.equal(god.atkBonus, gain.atk);
+  assert.equal(movePower(after, god), movePower(s, knight) + gain.move);
+  assert.equal(effectiveRange(after, god), effectiveRange(s, knight) + gain.range);
+});
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {
   // 2026-11-04 之前是「法则 + 骑士团/荒兽/秘法/英雄」五个包，后四个 requires 法则。
@@ -4606,9 +4683,10 @@ test('冲锋 / 威吓 / 吸血 / 再生 在奇想包里仍然按原规则走', (
   s.tiles[idx(s, 5, 5)].terrain = 'plain';
   s.tiles[idx(s, 5, 4)].terrain = 'plain';
 
-  // 冲锋：动过才有 +5
+  // 冲锋：动过才有 +5（目标设为已移动，避免盾墙 20% 比例减伤干扰线性差值测量）
   const royal = place2(s, 'A', 'royal-cavalry', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
+  tgt.moved = true;
   const still = computeDamage(s, royal, tgt);
   royal.moved = true;
   assert.equal(computeDamage(s, royal, tgt) - still, 5);
@@ -5078,6 +5156,7 @@ test('撕咬：对残血目标 +8，满血/正好一半都没有', () => {
   for (const [x, y] of [[5, 5], [6, 5]]) s.tiles[idx(s, x, y)].terrain = 'plain';
   const hound = place2(s, 'A', 'hellhound', 5, 5);
   const target = place2(s, 'B', 'swordsman', 6, 5);
+  target.moved = true; // 关闭盾墙比例减伤，单独量撕咬 +8
   const full = computeDamage(s, hound, target);
 
   const maxHp = s.unitTypes['swordsman']!.maxHp;
@@ -5099,6 +5178,7 @@ test('群势：牛头人身边每个友军 +2 攻击，最多 +6', () => {
   }
   const mino = place2(s, 'A', 'minotaur', 5, 5);
   const tgt = place2(s, 'B', 'swordsman', 5, 4);
+  tgt.moved = true; // 关闭盾墙比例减伤，单独量群势差值
   const alone = computeDamage(s, mino, tgt);
   stackOn(s, 'A', 'swordsman', 5, 6);
   stackOn(s, 'A', 'swordsman', 4, 5);
@@ -5169,6 +5249,30 @@ test('击退：把目标推开一格，推不动时就只是普通一击', () =>
   const r2 = applyAction(s2, { type: 'ATTACK', unitId: wind2.id, targetId: tgt2.id });
   assert.ok(r2.ok);
   assert.equal(r2.state.units.find((u) => u.id === tgt2.id)!.y, 4);
+});
+
+test('海妖拖拽逐格判定落点，落水幸存者留在最后的岸格，水面同层不可叠位', () => {
+  const drag = (type: string, sea: number[], block = false) => {
+    const s = fresh({ expansionIds: FANTASY });
+    clearArea(s, 3, 3, 7, 5);
+    for (const x of sea) s.tiles[idx(s, x, 4)].terrain = 'water';
+    const siren = place2(s, 'A', 'siren', 4, 4);
+    if (block) place2(s, 'A', 'siren', 5, 4);
+    const target = place2(s, 'B', type, 6, 4);
+    const result = applyAction(s, { type: 'ATTACK', unitId: siren.id, targetId: target.id });
+    assert.ok(result.ok);
+    const survivor = result.state.units.find(u => u.id === target.id);
+    assert.ok(survivor, '耐久足够的单位和飞行单位应当存活');
+    assert.ok(canStandAt(result.state, survivor.x, survivor.y, type, { moving: survivor }));
+    return survivor;
+  };
+  const near = drag('royal-cavalry', [4]);
+  const far = drag('royal-cavalry', [4, 5]);
+  assert.equal(near.x, 5, '第一步上岸格，第二步落水后仍在岸格');
+  assert.equal(far.x, 6, '第一步就落水则退回原格');
+  assert.equal(near.hp, far.hp, '两种距离均只结算一次落水损耗');
+  assert.equal(drag('siren', [4, 5, 6], true).x, 6, '同层水格被占用，不能拉上另一艘船');
+  assert.equal(drag('griffin-rider', [4, 5]).x, 5, '飞行层可以停在水面上空');
 });
 
 test('阵列：免疫溅射，但被当成主目标时照吃伤害', () => {
@@ -6986,13 +7090,14 @@ test('反空：对飞行目标伤害 ×2（先翻倍再减甲），对地面不�
   assert.equal(computeDamage(s, a, b), 24);
 });
 
-test('盾墙：本回合没移动时减伤 2', () => {
+test('盾墙：本回合没移动时减伤 20%（至少 −3）', () => {
   const s = fresh();
   const { a, b } = duel(s);
   const normal = computeDamage(s, a, b);
   grantAbility(s, 'militia', 'shield-wall');
   b.moved = false;
-  assert.equal(computeDamage(s, a, b), normal - 2);
+  const cut = Math.max(3, Math.round(normal * 0.2));
+  assert.equal(computeDamage(s, a, b), Math.max(1, normal - cut));
   b.moved = true;
   assert.equal(computeDamage(s, a, b), normal, '移动过就不该有盾墙');
 });
@@ -7342,7 +7447,7 @@ test('休整：动过手就不回血', () => {
   assert.equal(after?.hp, 10, '动过的单位不该回血');
 });
 
-test('指挥光环：2 格内友军攻击 +4', () => {
+test('指挥光环：2 格内友军攻击 +6 并额外 +15%', () => {
   const s = fresh();
   grantAbility(s, 'militia', 'aura-command');
   const leader = findUnit(s, 'A', 'militia');
@@ -7364,7 +7469,9 @@ test('指挥光环：2 格内友军攻击 +4', () => {
   leader.x = 5;
   leader.y = 9; // 离 follower（5,6）3 格：出圈
   const plain = computeDamage(s, follower, target);
-  assert.equal(buffed - plain, 4);
+  const baseAtk = s.unitTypes['archer']!.atk;
+  const expectedGain = Math.round((baseAtk + 6) * 1.15) - baseAtk;
+  assert.equal(buffed - plain, expectedGain);
   // 2 格外仍然吃得到：挪到 (5,8) 是 2 格，光环还在
   assert.ok(plain > 0, '远处那一下照样打得出伤害');
 });
@@ -13472,8 +13579,8 @@ test('effectiveStats：指挥光环来自相邻友军，面板上单独列一条
   // 光环源用旌旗车：军团兵在 2026-11-04 的"青铜→铁器"改动里挪到了中世包
   place2(s, 'A', 'anc_standard', 8, 6); // 2 格：2026-11-03 起半径是 2
   const eff = effectiveStats(s, mate);
-  assert.equal(eff.atk, utype(s, 'militia').atk + 4);
-  assert.ok(eff.atkItems.some((it) => it.label === '指挥光环' && it.delta === 4));
+  assert.equal(eff.atk, Math.round((utype(s, 'militia').atk + 6) * 1.15));
+  assert.ok(eff.atkItems.some((it) => it.label === '指挥光环' && it.delta === 6));
 });
 
 test('effectiveStats：哀兵必胜让先丢城的一方全军 +10%', () => {
@@ -20130,9 +20237,9 @@ test('海军：补进来的十四条船各就各位（年代、价位、分工�
     ['nv_fleet_sub', 5, 420, 78],
     ['nv_landing_ship', 5, 210, 5],
     ['nv_fleet_carrier', 5, 950, 22],
-    ['nv_ssk', 6, 520, 74],
-    ['nv_lcs', 6, 520, 56],
-    ['nv_usv', 6, 240, 26],
+    ['nv_ssk', 6, 520, 94],
+    ['nv_lcs', 6, 520, 74],
+    ['nv_usv', 6, 240, 36],
   ];
   for (const [id, era, cost, atk] of want) {
     const u = nvDef(id);
@@ -20185,7 +20292,7 @@ test('海军：舰队航母是 2×2、三机位；同代终于有潜艇可给潜
 
 console.log('\n格子上留东西（Mark）');
 
-test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚就停', () => {
+test('留痕：布雷舰每回合在自己旁边布一枚水雷（无总量上限）', () => {
   const s = fresh({ holdWinner: true, expansionIds: ['naval-fleet'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'water');
   s.units = [];
@@ -20207,7 +20314,7 @@ test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚�
   );
   assert.equal(mine.charges, 1, '一枚雷只炸一次');
 
-  // 连走十来个回合：上限 6 枚，不能无限铺
+  // 连走 10 个回合：不再被 6 枚卡住，1+10=11 枚（原地最多铺满 2 格内 12 格）
   let cur = r.state;
   for (let i = 0; i < 10; i++) {
     cur.current = 'B';
@@ -20215,7 +20322,7 @@ test('留痕：布雷舰每回合在自己旁边布一枚水雷，布到 6 枚�
     assert.ok(x.ok, x.ok ? '' : x.reason);
     cur = x.state;
   }
-  assert.equal(marksOf(cur).length, 6, `上限应该是 6 枚，实际 ${marksOf(cur).length}`);
+  assert.equal(marksOf(cur).length, 11, `撤掉上限后 11 回合应布 11 枚，实际 ${marksOf(cur).length}`);
   // 雷不占格、不当单位：棋盘上的兵还是一个
   assert.equal(cur.units.length, 1, '水雷不是单位，不该出现在 units 里');
 });
@@ -20475,12 +20582,14 @@ test('水下层：港口双向出兵、封锁、抢修和同格潜母维修', ()
   s.current = 'B';
   const next = applyAction(s, { type: 'END_TURN' });
   assert.ok(next.ok, next.ok ? '' : next.reason);
-  assert.equal(next.state.units.find(u => u.id === sub.id)?.hp, 20);
+  // 潜艇 70 血：港口抢修 15%=11 + 潜母 15%=11 → 10+22=32
+  assert.equal(next.state.units.find(u => u.id === sub.id)?.hp, 32);
   s.units = s.units.filter(u => u.id !== ship.id);
   assert.ok(open('nv_frigate'));
   const base = incomeOf(s, 'A');
   sub.owner = 'B';
-  assert.equal(incomeOf(s, 'A'), base - 8);
+  const expectedLoss = Math.round(eraDef(home.era).cityIncome * 0.4);
+  assert.equal(incomeOf(s, 'A'), base - expectedLoss);
 });
 
 test('水下层：溅射覆盖主目标下方的敌潜艇', () => {
@@ -20639,7 +20748,7 @@ test('海军：第六代的船只在开了「信息化」时出现（兵种级�
   assert.ok(legacy.unitTypes['nv_carrier'], '旧存档里的航母不能凭空消失');
 });
 
-test('海战：封锁让被堵的城少收 8 金，三座封顶', () => {
+test('海战：封锁按被堵城市基础收入 40% 扣金，不设三座封顶', () => {
   const s = fresh({ expansionIds: ['naval-fleet'] });
   const mine = s.cities.filter((c) => c.owner === 'B');
   assert.ok(mine.length >= 1, '这条用例需要 B 方至少有城');
@@ -20651,24 +20760,27 @@ test('海战：封锁让被堵的城少收 8 金，三座封顶', () => {
   if (spot.x < 0) return; // 城贴着左边界就跳过（地图是随机的）
   putTerrain(s, spot.x, spot.y, 'water');
   place(s, 'A', 'gunboat', spot.x, spot.y);
-  assert.equal(incomeOf(s, 'B'), base - 8, '被封锁的一座城应该少交 8 金');
+  const loss1 = Math.round(eraDef(city.era).cityIncome * 0.4);
+  assert.equal(incomeOf(s, 'B'), base - loss1, `被封锁的一座城应该少交 ${loss1} 金`);
 
-  // 第二座、第三座：继续掉，到 24 封顶
+  // 第二座及更多城：按每座城实际时代基础收入 40% 叠加
   const second = mine[1];
+  let totalLoss = loss1;
   if (second) {
     putTerrain(s, second.x - 1, second.y, 'water');
     place(s, 'A', 'gunboat', second.x - 1, second.y);
-    assert.equal(incomeOf(s, 'B'), base - 16, '两座城被堵就是 −16');
+    totalLoss += Math.round(eraDef(second.era).cityIncome * 0.4);
+    assert.equal(incomeOf(s, 'B'), Math.max(0, base - totalLoss), `两座城被堵应少交 ${totalLoss} 金`);
   }
   for (const c of mine.slice(2)) {
     putTerrain(s, c.x - 1, c.y, 'water');
     place(s, 'A', 'gunboat', c.x - 1, c.y);
+    totalLoss += Math.round(eraDef(c.era).cityIncome * 0.4);
   }
-  const capped = incomeOf(s, 'B');
-  assert.ok(capped >= base - 24, `封锁最多 −24，实际 ${base - capped}`);
+  assert.equal(incomeOf(s, 'B'), Math.max(0, base - totalLoss), '所有被封锁城市都应扣税');
 });
 
-test('海战：船贴着自家城每回合回 4 点，两个包同开也只回 4', () => {
+test('海战：船贴着自家城每回合回复 15%（至少 8 点），两个包同开也只回一次', () => {
   const run = (ids: string[]) => {
     const s = fresh({ expansionIds: ids });
     const home = s.cities.find((c) => c.owner === 'A')!;
@@ -20682,9 +20794,10 @@ test('海战：船贴着自家城每回合回 4 点，两个包同开也只回 4
     return r.state.units.find((u) => u.id === boat.id)!.hp - 20;
   };
 
-  assert.equal(run(['naval-fleet']), 4, '停在自家港口应该回 4');
-  // 两包的钩子都会跑一遍，哨兵要保证不会回 8
-  assert.equal(run(['naval-fleet', 'pack-contemporary', 'naval-modern']), 4, '两个包同时开也只回 4');
+  // gunboat 46 血：max(8, ceil(46 * 0.15)) = 8
+  assert.equal(run(['naval-fleet']), 8, '停在自家港口应该回 8');
+  // 两包的钩子都会跑一遍，哨兵要保证不会回双倍
+  assert.equal(run(['naval-fleet', 'pack-contemporary', 'naval-modern']), 8, '两个包同时开也只回 8');
 });
 
 test('潜航：迷雾局里贴脸才现形，不开迷雾一律可见', () => {
@@ -26518,19 +26631,19 @@ test('女巫：删掉掠空之后回到地面层，近战够得着了', () => {
   assert.equal(isAirborne(s, flyer), true);
 });
 
-test('指挥光环：2 格内友军攻击 +4，3 格外吃不到', () => {
+test('指挥光环：2 格内友军攻击 +6 且额外 +15%，3 格外吃不到', () => {
   const s = fresh({ startEra: 4, expansionIds: FANTASY });
   s.units = [];
   place2(s, 'A', 'bard', 5, 5);
   const near = place2(s, 'A', 'swordsman', 7, 5); // 2 格
   const far = place2(s, 'A', 'swordsman', 8, 5); // 3 格
   const base = s.unitTypes['swordsman']!.atk;
-  assert.equal(effectiveStats(s, near).atk, base + 4, '2 格内 +4');
+  assert.equal(effectiveStats(s, near).atk, Math.round((base + 6) * 1.15), '2 格内 +6 再 +15%');
   assert.equal(effectiveStats(s, far).atk, base, '3 格外没有光环');
   // 半径是写在 aura 自己身上的：别的光环（威吓/咒域）仍然是相邻
   assert.equal(
     auraBonus(s, near).atk,
-    4,
+    6,
     'auraBonus 同一口径（面板与结算不能各算一套）',
   );
 });
@@ -26588,7 +26701,7 @@ test('布雷：陷阱师回合开始埋一枚哥布林陷阱，敌人踩上去�
   assert.equal(marksOf(step.state).length, 0, '炸完就没了');
 });
 
-test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
+test('布雷：自己的雷炸不到自己人，且不受 6 枚总量上限限制', () => {
   const s = fresh({ holdWinner: true, startEra: 3, expansionIds: FANTASY });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
@@ -26602,7 +26715,7 @@ test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
   assert.equal(walk.state.units.find((u) => u.id === own.id)!.hp, own.hp, '自己人的雷不炸自己');
   assert.equal(marksOf(walk.state).length, 1, '没被踩响，雷还在');
 
-  // 连走十来个回合：上限 6 枚
+  // 连走十来个回合：撤掉 6 枚上限后可铺满周围 8 格（1 个被 own 站住 → 7+已有 1 = 8 枚）
   let cur = walk.state;
   for (let i = 0; i < 12; i++) {
     cur.current = 'B';
@@ -26611,7 +26724,7 @@ test('布雷：自己的雷炸不到自己人，上限 6 枚', () => {
     cur = x.state;
   }
   const n = marksOf(cur).filter((m) => m.kind === 'gb-mine').length;
-  assert.equal(n, 6, `上限应该是 6 枚，实际 ${n}`);
+  assert.equal(n, 8, `撤掉上限后周围 8 格应全部铺满，实际 ${n}`);
   assert.equal(cur.units.some((u) => u.id === trap.id), true, '埋雷的陷阱师还站着');
 });
 
@@ -26656,7 +26769,7 @@ test('地雷：工兵回合开始埋一枚轻雷，敌人踩上掉 16 点', () =
   assert.equal(marksOf(step.state).length, 0, '炸完就没了');
 });
 
-test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
+test('地雷：撤掉轻雷 6 枚上限，自家兵踩不响', () => {
   const s = fresh({ holdWinner: true, startEra: 3, expansionIds: ['pack-gunpowder'] });
   for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) putTerrain(s, x, y, 'plain');
   s.units = [];
@@ -26666,7 +26779,7 @@ test('地雷：轻雷上限 6 枚，自家兵踩不响', () => {
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   const mineCount = marksOf(r.state).filter((m) => m.kind === 'era-mine' && m.owner === 'A').length;
-  assert.equal(mineCount, 6, `上限 6 枚，实际 ${mineCount}`);
+  assert.equal(mineCount, 7, `撤掉 6 枚上限后应继续布第 7 枚，实际 ${mineCount}`);
 
   // 自家兵站在雷上一整回合（不用移动，避免受地图/可达性干扰）
   const own = place2(r.state, 'A', 'gp_lineinfantry', 2, 2);
@@ -28345,19 +28458,18 @@ test('AI：有坞有电的时候，空壳素体会自己走过去装上一件', 
   assert.ok(mounted, 'AI 该把空壳素体开到坞旁边装上模块');
 });
 
-test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
+test('海军：五代航母保持 +15%，六代舰队整体上调', () => {
   // 第六代那条航母要「信息化」包才进兵种表（兵种级 requiresPack）
   const s = createMatch(
     { ...BASE, expansionIds: [...BASE.expansionIds, 'naval', 'pack-contemporary'] },
     7,
   );
-  // 改之前：190 / 130 / 260。同一比例 ×1.15，四舍五入到整数。
-  const cases: Array<[string, number]> = [
+  // 五代航母保持改前 190 / 130 的 ×1.15，四舍五入到整数。
+  const e5Carriers: Array<[string, number]> = [
     ['nv_fleet_carrier', 190],
     ['nv_light_carrier', 130],
-    ['nv_carrier', 260],
   ];
-  for (const [id, before] of cases) {
+  for (const [id, before] of e5Carriers) {
     const def = s.unitTypes[id];
     assert.ok(def, `${id} 应该在兵种表里`);
     // 用整数算比例：190*1.15 在浮点里是 218.4999…，直接 Math.round 会舍成 218
@@ -28365,9 +28477,10 @@ test('海军：三艘航母的血量统一 +15%，别的一格没动', () => {
     const ratio = def!.maxHp / before;
     assert.ok(Math.abs(ratio - 1.15) < 0.01, `${def!.name} 的比例跑偏了：${ratio.toFixed(4)}`);
   }
-  // 别的船一格都不能动（挑几条最容易被顺手改到的）
-  assert.equal(s.unitTypes['nv_aegis']?.maxHp, 150, '防空巡洋舰不该跟着变');
-  assert.equal(s.unitTypes['nv_battleship']?.maxHp, 180, '战列舰不该跟着变');
+  // 六代航母与防空巡洋舰随信息化整体数值上调；五代战列舰不动
+  assert.equal(s.unitTypes['nv_carrier']?.maxHp, 360, '六代航空母舰血量已上调至 360');
+  assert.equal(s.unitTypes['nv_aegis']?.maxHp, 195, '六代防空巡洋舰血量已上调至 195');
+  assert.equal(s.unitTypes['nv_battleship']?.maxHp, 180, '五代战列舰不该跟着变');
 });
 
 test('超载协议：每 3 个自己的回合整台停机 1 回合', () => {
@@ -30562,7 +30675,7 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     assert.equal(maxHpOf(s, u), expected, 'maxHpOf 应先加固定值与成长上限，再乘百分比');
   }
 
-  // 2. 预警机（+15% r=3）、电子战机（-18%/-3甲 r=3）光环；航母改为起飞赋予常驻「旗舰编队」增益（不限半径）
+  // 2. 预警机（+25% r=3）、电子战机（-18%/-3甲无限叠加 r=3）光环；航母改为起飞赋予常驻「旗舰编队」增益（不限半径）
   {
     const s = fresh({ startEra: 6, expansionIds: ['pack-contemporary', 'naval', 'air'] }, 9922);
     s.units = [];
@@ -30570,18 +30683,22 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     const awacs = place(s, 'A', 'af_awacs', 3, 5);
     const ew = place(s, 'A', 'af_ew', 3, 6);
     const carrier = place(s, 'A', 'nv_carrier', 4, 5);
-    // 航母不再提供半径光环：相邻水面舰只吃预警机 +15%，不吃航母护甲/固定攻
+    // 航母不再提供半径光环：相邻水面舰只吃预警机 +25%，不吃航母护甲/固定攻
     const ally = place(s, 'A', 'nv_lcs', 6, 5);
     const allyDef = s.unitTypes['nv_lcs']!;
     const allyStats = effectiveStats(s, ally);
-    assert.equal(allyStats.atk, Math.round(allyDef.atk * 1.15), '预警机 3 格内应加 15% 攻');
+    assert.equal(allyStats.atk, Math.round(allyDef.atk * 1.25), '预警机 3 格内应加 25% 攻');
     assert.equal(allyStats.armor, allyDef.armor, '航母改为起飞赋增益后不再给周边水面舰半径护甲光环');
 
-    // 敌舰站在电子战机 (3,6) 半径 3 格内
+    // 敌舰站在电子战机 (3,6) 半径 3 格内；再放 2 架电子战机验证减甲无上限叠加（3 层 = -9 甲）
     const foe = place(s, 'B', 'nv_lcs', 6, 6);
     const foeStats = effectiveStats(s, foe);
     assert.equal(foeStats.atk, Math.round(allyDef.atk * (1 - 0.18)), '电子战机 3 格内敌攻 −18%');
     assert.equal(foeStats.armor, allyDef.armor - 3, '电子战机 3 格内敌甲 −3');
+    const ew2 = place(s, 'A', 'af_ew', 4, 6);
+    const ew3 = place(s, 'A', 'af_ew', 5, 6);
+    assert.equal(effectiveStats(s, foe).armor, allyDef.armor - 9, '3 架电子战机应无上限叠加减甲 −9');
+    s.units = s.units.filter((u) => u.id !== ew2.id && u.id !== ew3.id);
 
     // 从航空母舰起飞喷气战斗机：获得常驻「旗舰编队」(+16攻 / +6甲再+15%)，拉远到全图另一端与过回合后均不消失
     const carrierDef = s.unitTypes['nv_carrier']!;

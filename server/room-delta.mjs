@@ -6,17 +6,20 @@ const bases = new Map();
 const maxChars = 8 * 1024 * 1024;
 let chars = 0;
 
+export function dropViewBase(code) {
+  const base = bases.get(code);
+  if (!base) return false;
+  chars -= base.size;
+  return bases.delete(code);
+}
+
 // 视野缓存丢弃后，下一次操作自动返回本席完整快照。
 export function sweepViewBases(ttlMs) {
   if (!Number.isFinite(ttlMs) || ttlMs <= 0) return 0;
   const cutoff = Date.now() - ttlMs;
   let removed = 0;
   for (const [code, base] of bases) {
-    if (base.lastUsed < cutoff) {
-      bases.delete(code);
-      chars -= base.size;
-      removed++;
-    }
+    if (base.lastUsed < cutoff && dropViewBase(code)) removed++;
   }
   return removed;
 }
@@ -28,14 +31,9 @@ export function attachViewBase(data, seat, requestedBase) {
   for (const text of parts.values()) size += text.length;
   if (size > maxChars) return data;
   const prev = bases.get(data.code);
-  if (prev) {
-    chars -= prev.size;
-    bases.delete(data.code);
-  }
+  if (prev) dropViewBase(data.code);
   while (chars + size > maxChars || bases.size >= 32) {
-    const key = bases.keys().next().value;
-    chars -= bases.get(key).size;
-    bases.delete(key);
+    dropViewBase(bases.keys().next().value);
   }
   chars += size;
   const viewId = randomUUID();

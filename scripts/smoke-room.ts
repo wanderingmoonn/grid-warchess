@@ -14,7 +14,8 @@ import { createMatch, DEFAULT_CONFIG } from '../src/core/setup.ts';
 import { modulesOf, setModulesOf } from '../src/core/armor.ts';
 import type { StoredGameState } from '../src/core/state-file.ts';
 import { restoreView, viewParts, type ViewChanges } from '../src/net/room-delta.ts';
-import type { RoomInfo, RoomSnapshot, RoomUpdate } from '../src/net/room.ts';
+import { newRecoveryCode } from '../src/net/room-recovery.ts';
+import type { RoomInfo, RoomSnapshot, RoomSummary, RoomUpdate } from '../src/net/room.ts';
 
 const parent = realpathSync(tmpdir());
 const folder = mkdtempSync(join(parent, 'warchess-room-test-'));
@@ -80,7 +81,7 @@ try {
 
   const ownTile = a.y * fixture.w + a.x;
   fixture.overlays = { shadow: [ownTile, hidden] };
-  const created = await post<Opened>('/rooms', { mode: 'current', state: fixture, token: tokenA });
+  const created = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: fixture, token: tokenA });
   assert.deepEqual(created.snapshot.state.overlays?.shadow, [ownTile], '暗影只传本席看见的格子');
   const room = `/rooms/${created.snapshot.code}`;
   assert.equal(created.seat, 'A');
@@ -264,13 +265,13 @@ try {
     } else {
       buddy.team = team.seats!.find(x => x.id === 'A')!.team;
     }
-    const { snapshot } = await post<Opened>('/rooms', { mode: 'current', state: team, token: tokenA });
+    const { snapshot } = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: team, token: tokenA });
     assert.doesNotMatch(JSON.stringify(snapshot), /private-seat-data|private-map/);
     assert.ok(snapshot.state.units.some(u => u.id === team.units[1]!.id));
     assert.equal(hasTarget(snapshot), false);
     assert.equal(hasTarget(await post<RoomSnapshot>('/rooms/' + snapshot.code + '/snapshot', { token: tokenA })), false);
   }
-  const townRoom = await post<Opened>('/rooms', { mode: 'current', state: townMatch, token: tokenA });
+  const townRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: townMatch, token: tokenA });
   assert.ok(hasTarget(structuredClone(townRoom.snapshot)), '真正的敌城可触发寻敌');
   const townRoute = '/rooms/' + townRoom.snapshot.code;
   const townFile = join(folder, 'rooms', townRoom.snapshot.code + '.json');
@@ -318,7 +319,7 @@ try {
   const defender = { ...b, id: 'visible-defender', type: 'militia', x: 5, y: 7, hp: 1 };
   const hiddenReserve = { ...defender, id: 'unseen-reserve', x: 14, y: 2 };
   combatMatch.units.push(defender, hiddenReserve);
-  const combatRoom = await post<Opened>('/rooms', { mode: 'current', state: combatMatch, token: tokenA });
+  const combatRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: combatMatch, token: tokenA });
   const combatRoute = '/rooms/' + combatRoom.snapshot.code;
   assert.equal(combatRoom.snapshot.state.units.some((unit) => unit.id === defender.id), true);
   assert.equal(combatRoom.snapshot.state.units.some((unit) => unit.id === hiddenReserve.id), false);
@@ -343,7 +344,7 @@ try {
   facilities.players.A.gold = 900;
   facilities.units[0]!.x = site.x;
   facilities.units[0]!.y = site.y;
-  const facilityRoom = await post<Opened>('/rooms', { mode: 'current', state: facilities, token: tokenA });
+  const facilityRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: facilities, token: tokenA });
   const facilityRoute = '/rooms/' + facilityRoom.snapshot.code;
   await post<Claim>(facilityRoute + '/claim', { seat: 'B', token: tokenB });
   const rebuild = { type: 'REBUILD', unitId: 'attacker', cityId: site.id };
@@ -356,7 +357,7 @@ try {
   assert.equal(unbuilt.state.cities.find((candidate) => candidate.id === site.id)?.owner, null);
   assert.equal(unbuilt.state.players.A.gold, 900);
 
-  const open = await post<Opened>('/rooms', { mode: 'standard', token: tokenA, fog: false });
+  const open = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'standard', token: tokenA, fog: false });
   const watch = await post<RoomSnapshot>(`/rooms/${open.snapshot.code}/snapshot`, {});
   assert.equal(watch.state.fog, false);
   assert.ok(watch.state.units.some((unit) => unit.owner === 'B'));
@@ -391,7 +392,7 @@ try {
   // 连续操作的增量要和服务端按同一席位重算的完整投影相同，不能漏掉视野变化。
   {
     const large = createMatch({ ...DEFAULT_CONFIG, size: 32, aiOpponent: false, aiSeats: [] }, 77711);
-    const { snapshot: base } = await post<Opened>('/rooms', { mode: 'current', token: tokenA, state: large, fog: true });
+    const { snapshot: base } = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', token: tokenA, state: large, fog: true });
     const route = '/rooms/' + base.code;
     const actor = large.units.find((unit) => unit.owner === 'A' && reachableTiles(large, unit).size)!;
     const dest = reachableTiles(large, actor).keys().next().value!;
@@ -410,7 +411,7 @@ try {
     assert.ok(fallback.state && !('changes' in fallback), '基线过期时自动回整盘，仍只结算一次');
     assert.equal(fallback.revision, back.revision + 1);
 
-    // 不论时间戳、协议及文件状态如何，过期清理都不能凭年龄删除棋局或聊天。
+    // 缓存到期不能提前归档，旧协议和未知文件原样保留。
     const old = '2000-01-01T00:00:00.000Z';
     const roomFile = join(folder, 'rooms', base.code + '.json');
     const legacy = join(folder, 'rooms', 'OLD001.json');
@@ -461,7 +462,7 @@ try {
   // **带雾房间走一步（新看见格子）之后也能撤回**——
   // 不能再用“视野有没有变化”来禁止撤回（曾用 hasNewSight，已删，别加回来）。
   // 找一个在雾里的兵，走一步让它进入之前黑的格子。
-  const fogRoom = await post<Opened>('/rooms', { mode: 'standard', token: tokenA });
+  const fogRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'standard', token: tokenA });
   const fogRoute = '/rooms/' + fogRoom.snapshot.code;
   await post(fogRoute + '/claim', { seat: 'B', token: tokenB });
   const fogNow = (await post<RoomSnapshot>(fogRoute + '/snapshot', { token: tokenA })).state;
@@ -497,7 +498,7 @@ try {
     ...DEFAULT_CONFIG, size: 12, aiOpponent: true, aiAlly: false, aiSeats: ['B'], aiLevel: 'basic',
     expansionIds: ['blackout', 'cultivation', 'dark-turmoil', 'era-arms'],
   }, 20260103);
-  const bot = await post<Opened>('/rooms', { mode: 'current', state: botFixture, token: tokenA });
+  const bot = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: botFixture, token: tokenA });
   const botRoom = '/rooms/' + bot.snapshot.code;
   await post(botRoom + '/claim', { seat: 'B', token: tokenB }, 400);
   const botCurrent = await post<RoomSnapshot>(botRoom + '/action', {
@@ -525,7 +526,7 @@ try {
   const draftFixture = createMatch({
     ...DEFAULT_CONFIG, size: 12, draftMode: true, aiOpponent: false, aiAlly: false, aiSeats: [],
   }, 20260102);
-  const draft = await post<Opened>('/rooms', { mode: 'current', state: draftFixture, token: tokenA });
+  const draft = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: draftFixture, token: tokenA });
   const bp = `/rooms/${draft.snapshot.code}`;
   await post(bp + '/action', { token: tokenA, revision: 0, action: { type: 'DRAFT_START' } }, 409);
   const peer = await post<Claim>(bp + '/claim', { seat: 'B', token: tokenB });
@@ -560,7 +561,7 @@ try {
     { ...b, id: 'unseen-flyer', x: 8, y: 8, type: 'harpy' },
   ];
   nest.pendingEgg = { owner: 'A', type: 'phoenix', x: 8, y: 8, radius: 2, hpRatio: 0.5 };
-  const hatchedRoom = await post<Opened>('/rooms', { mode: 'current', state: nest, token: tokenA });
+  const hatchedRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: nest, token: tokenA });
   const { code, state: mine, revision } = hatchedRoom.snapshot;
   const nestRoute = '/rooms/' + code;
   const theirs = await post<Claim>(nestRoute + '/claim', { seat: 'B', token: tokenB });
@@ -583,7 +584,7 @@ try {
   const hawk = mech.units.find(u => u.owner === 'A')!;
   hawk.type = 'armor_hawk';
   setModulesOf(hawk, ['wingpack'], mech);
-  const mechRoom = await post<Opened>('/rooms', { mode: 'current', state: mech, token: tokenA });
+  const mechRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: mech, token: tokenA });
   const rejoined = await post<RoomSnapshot>('/rooms/' + mechRoom.snapshot.code + '/snapshot', { token: tokenA });
   for (const { state } of [mechRoom.snapshot, rejoined]) {
     assert.deepEqual(state.config.expansionIds, mech.config.expansionIds);
@@ -593,7 +594,103 @@ try {
     assert.deepEqual(modulesOf(restored!), ['wingpack']);
     assert.equal(state.players.A.gold, mech.players.A.gold);
   }
-  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化与聚变存盘建房。');
+  // 归档仍占总名额，恢复和转移原席保留棋局。解散或到期清理才释放名额。
+  {
+    const hostKey = randomUUID(), token = randomUUID(), other = randomUUID();
+    const request = { mode: 'standard', hostKey, token };
+    const opened = await post<Opened>('/rooms', request);
+    const route = '/rooms/' + opened.snapshot.code;
+    const guest = await post<Claim>(route + '/claim', { seat: 'B', token: other });
+    assert.ok(guest.snapshot);
+    const { revision, updatedAt } = guest.snapshot;
+    const owner = { hostKey, token, revision, updatedAt };
+    await post('/rooms', { ...request, token: randomUUID() }, 409);
+    const message = await post(route + '/chat', { token: other, message: '留着下次继续' });
+    const before = await post<RoomSnapshot>(route + '/snapshot', { token: other });
+    await post(route + '/archive', { ...owner, token: other }, 403);
+    await post(route + '/archive', owner);
+    await post(route + '/snapshot', { token: other }, 410);
+    await post(route + '/chat', { message: '已归档' }, 410);
+    const next = await post<Opened>('/rooms', { ...request, token: other });
+    await post(route + '/restore', owner, 409);
+    const second = '/rooms/' + next.snapshot.code;
+    const proof = { token: other, revision: next.snapshot.revision, updatedAt: next.snapshot.updatedAt, confirmCode: next.snapshot.code };
+    await post(second + '/disband', proof, 409);
+    await post(second + '/chat', { token: other, message: '只在这一局' });
+    await post(second + '/archive', proof);
+    const summary = () => post<RoomSummary>('/rooms/mine', { hostKey, summary: true });
+    const { total, limit } = await summary();
+    for (let i = total; i < limit; i++) {
+      const key = randomUUID();
+      const { snapshot: s } = await post<Opened>('/rooms', { ...request, token: key });
+      await post('/rooms/' + s.code + '/archive', { token: key, revision: s.revision, updatedAt: s.updatedAt });
+    }
+    assert.equal((await summary()).total, limit);
+    await post('/rooms', { ...request, token: randomUUID(), known: [] }, 409);
+    await post(second + '/disband', { ...proof, token }, 403);
+    await post(second + '/disband', { ...proof, confirmCode: opened.snapshot.code }, 400);
+    await post(second + '/disband', { ...proof, revision: proof.revision + 1 }, 409);
+    await post(route + '/restore', { ...owner, token: other }, 403);
+    await post(route + '/restore', owner);
+    const after = await post<RoomSnapshot>(route + '/snapshot', { token: other });
+    assert.ok(after.revision > before.revision);
+    assert.deepEqual(after.state, before.state);
+    assert.deepEqual(await post(route + '/chat', { afterId: 0 }), [message]);
+    // 闲置归档从实际归档时计时。先前的闲置不能抵扣归档保护期。
+    const { archiveIdleRooms, purgeExpiredArchives } = await import(new URL('../server/rooms.mjs', import.meta.url).href);
+    const real = Date.now;
+    try {
+      Date.now = () => real() + 365 * 86400_000;
+      archiveIdleRooms();
+      archiveIdleRooms();
+    } finally { Date.now = real; }
+    await post(route + '/info', {}, 410);
+    // 创建回包丢失、回房前已经自动归档，仍只能找回属于该凭证的原房。
+    const recovered = await post<{ code: string; pending?: boolean; archived: boolean }[]>('/rooms/mine', { hostKey, pending: token });
+    assert.deepEqual(recovered.map(r => r.code), [opened.snapshot.code]);
+    assert.ok(recovered[0]?.pending && recovered[0].archived);
+    await post(route + '/restore', { hostKey, token, revision: after.revision, updatedAt: after.updatedAt });
+    const resumed = await post<RoomSnapshot>(route + '/snapshot', { token: other });
+    assert.deepEqual(resumed.state, before.state);
+    assert.equal((await summary()).total, limit);
+    await post(second + '/disband', proof);
+    assert.equal((await summary()).total, limit - 1);
+    assert.ok(!fs.existsSync(join(folder, 'room-archive', next.snapshot.code + '.json')));
+    assert.ok(!fs.existsSync(join(folder, 'chat', next.snapshot.code + '.jsonl')));
+    await post(second + '/info', {}, 410);
+    assert.deepEqual(await post(route + '/chat', { afterId: 0 }), [message]);
+
+    const archived = { token, revision: resumed.revision, updatedAt: resumed.updatedAt };
+    await post(route + '/archive', archived);
+    const mine = async (key: string, proof: string) => {
+      const result = await post<RoomSummary>('/rooms/mine', {
+        hostKey: key, summary: true, known: [{ code: after.code, token: proof }],
+      });
+      return result.rooms.find(r => r.code === after.code);
+    };
+    const expiry = (await mine(hostKey, token))?.deadline;
+    assert.ok(expiry && expiry.serverNow < expiry.warningAt && expiry.warningAt < expiry.expiresAt);
+    const recovery = newRecoveryCode(after.code);
+    await post(route + '/backup', { recovery, token: other }, 403);
+    await post(route + '/backup', { recovery, token });
+    const transfer = { hostKey: randomUUID(), token: randomUUID(), recovery };
+    await post(route + '/recover', transfer);
+    await post(route + '/recover', { ...transfer, token: randomUUID() }, 403);
+    await post(route + '/disband', { ...archived, confirmCode: after.code }, 403);
+    const newHost = await mine(transfer.hostKey, transfer.token);
+    assert.ok(newHost?.archived && newHost.owner === opened.seat);
+    assert.equal(newHost.deadline?.expiresAt, expiry.expiresAt);
+    try {
+      Date.now = () => expiry.expiresAt - 1;
+      purgeExpiredArchives();
+      assert.ok((await mine(transfer.hostKey, transfer.token))?.owner);
+      Date.now = () => expiry.expiresAt;
+      purgeExpiredArchives();
+      assert.equal(await mine(transfer.hostKey, transfer.token), undefined);
+      assert.ok(!fs.existsSync(join(folder, 'chat', after.code + '.jsonl')));
+    } finally { Date.now = real; }
+  }
+  console.log('联机回归通过，覆盖席位凭证、迷雾、击杀反馈、观战、回合版本、认输、选卡、雾中孵化、聚变存盘建房、自建房名额、房主找回和归档到期。');
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   if (previousFolder === undefined) delete process.env.WARCHESS_DATA;

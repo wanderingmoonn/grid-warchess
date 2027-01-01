@@ -716,6 +716,8 @@ export function openSetupPanel(
     let packOpen = false;
     /** 远征页营地挂载期间，弹层开/关要强制整页重绘（否则重绘被早退跳过、弹层卡着不走） */
     let packDirty = false;
+    /** 扩展弹层内当前题材筛选（'all' = 全部） */
+    let packCat = 'all';
     const requiredPacks = () => expandPrerequisites(config.level?.expansions?.require ?? []);
 
     /** 把一颗按钮翻译回选择器，重绘之后靠它把键盘焦点还给同一个按钮 */
@@ -950,9 +952,41 @@ export function openSetupPanel(
     function openPacks() {
       packOpen = true;
       packDirty = true;
+      packCat = 'all';
       expNote = '';
       expNoteIsBad = false;
       paint();
+    }
+
+    /** 级联关闭单个扩展包（含依赖它的包与同包子条目） */
+    function closePackCascade(id: string): void {
+      const lockedByLevel = [...requiredPacks(), ...(config.level?.expansions?.forbid ?? [])];
+      if (lockedByLevel.includes(id)) return;
+      const closed = new Set<string>([id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const pack of config.expansionIds) {
+          if (closed.has(pack)) continue;
+          const req = expansionById(pack)?.requires ?? [];
+          if (!req.some((need) => closed.has(need))) continue;
+          closed.add(pack);
+          grew = true;
+        }
+      }
+      const cascadedNames = [...closed]
+        .filter((x) => x !== id)
+        .map((x) => expansionById(x)?.name ?? x);
+      expNote = cascadedNames.length > 0 ? `已连带取消依赖它的「${cascadedNames.join('、')}」。` : '';
+      expNoteIsBad = false;
+      const subsOfClosed = new Set([...closed].flatMap((cid) => subRulesOf(cid).map((r) => r.id)));
+      config.expansionIds = config.expansionIds.filter((x) => !closed.has(x) && !subsOfClosed.has(x));
+      const gone = new Set([...closed].flatMap((x) => (expansionById(x)?.units ?? []).map((u) => u.id)));
+      if (gone.size > 0) {
+        config.disabledUnits = (config.disabledUnits ?? []).filter((x) => !gone.has(x));
+      }
+      reconcileAfterPackChange();
+      rememberFreePacks();
     }
 
     /** 扩展勾选变化后收尾：地图地貌 / 起手时代不能停在刚被关掉的选项上 */
@@ -1507,12 +1541,20 @@ export function openSetupPanel(
         const unitCount = e.units?.length ?? 0;
         const tierChip = tier ? `<em class="exp-tier is-${tier.tone}">${tier.label}</em>` : '';
         const qualityChip = unitCount > 0 ? `<em class="exp-tier is-art">${unitCount} 兵</em>` : '';
+        const statePill =
+          lock === 'on'
+            ? '<span class="exp-switch-pill is-req">必开</span>'
+            : lock === 'off'
+              ? '<span class="exp-switch-pill is-off">禁用</span>'
+              : on
+                ? '<span class="exp-switch-pill is-on">已开启</span>'
+                : '<span class="exp-switch-pill">未开启</span>';
         return `
         <div class="expansion-item ${on ? 'on' : ''} ${lock ? 'is-locked' : ''}">
           <label class="expansion-main">
             <input type="checkbox" data-exp="${e.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} />
             <span class="expansion-body">
-              <strong class="expansion-title-row"><b>${e.name}</b>${tierChip}${qualityChip}</strong>
+              <strong class="expansion-title-row"><b>${e.name}</b>${tierChip}${qualityChip}${statePill}</strong>
               <span>${e.blurb ?? e.summary}</span>
               ${relChips(e.id)}
               ${tag}
@@ -1530,26 +1572,67 @@ export function openSetupPanel(
       const packOn = (e: ReturnType<typeof availableExpansions>[number]): boolean =>
         config.expansionIds.includes(e.id) || (e.subRules ?? []).some((r) => config.expansionIds.includes(r.id));
       const groupedIds = new Set<string>();
-      const expGroupBlocks = EXP_CATS.map((cat) => {
+      const expCatMeta: Array<{ key: string; title: string; count: number; total: number }> = [];
+      const expGroupBlocks = EXP_CATS.map((cat, idx) => {
         const list = allExps.filter((e) => cat.ids.has(e.id));
         for (const e of list) groupedIds.add(e.id);
         if (list.length === 0) return '';
+        const key = `cat-${idx}`;
         const onCount = list.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && packOn(e))).length;
-        return `<div class="exp-group">
-          <div class="exp-group-head"><span>${cat.title}</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
+        expCatMeta.push({ key, title: cat.title, count: onCount, total: list.length });
+        const hiddenCls = packCat !== 'all' && packCat !== key ? ' is-cat-hidden' : '';
+        return `<div class="exp-group${hiddenCls}" data-exp-group="${key}">
+          <div class="exp-group-head"><span>${cat.title}</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}/${list.length}</em>` : `<em class="exp-group-total">${list.length} 项</em>`}</div>
           <div class="expansion-list expansion-grid">${list.map(renderExpCard).join('')}</div>
         </div>`;
       }).filter(Boolean);
       const otherExps = allExps.filter((e) => !groupedIds.has(e.id));
       if (otherExps.length > 0) {
+        const key = 'cat-other';
         const onCount = otherExps.filter((e) => lockedRequire.has(e.id) || (!lockedForbid.has(e.id) && packOn(e))).length;
-        expGroupBlocks.push(`<div class="exp-group">
-          <div class="exp-group-head"><span>奇幻与主题扩展</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}</em>` : ''}</div>
+        expCatMeta.push({ key, title: '奇幻与主题扩展', count: onCount, total: otherExps.length });
+        const hiddenCls = packCat !== 'all' && packCat !== key ? ' is-cat-hidden' : '';
+        expGroupBlocks.push(`<div class="exp-group${hiddenCls}" data-exp-group="${key}">
+          <div class="exp-group-head"><span>奇幻与主题扩展</span>${onCount > 0 ? `<em class="exp-group-count">已选 ${onCount}/${otherExps.length}</em>` : `<em class="exp-group-total">${otherExps.length} 项</em>`}</div>
           <div class="expansion-list expansion-grid">${otherExps.map(renderExpCard).join('')}</div>
         </div>`);
       }
-      const enabledCount = allExps.filter(e => lockedRequire.has(e.id) ||
-        (!lockedForbid.has(e.id) && packOn(e))).length;
+      const activeExpsList = allExps.filter(e => lockedRequire.has(e.id) ||
+        (!lockedForbid.has(e.id) && packOn(e)));
+      const enabledCount = activeExpsList.length;
+      const removableExps = activeExpsList.filter((e) => !lockedRequire.has(e.id));
+      const activeStripHtml = `
+        <div class="exp-active-bar">
+          <div class="exp-active-chips">
+            <span class="exp-active-label">当前已选</span>
+            ${
+              activeExpsList.length > 0
+                ? activeExpsList
+                    .map((e) =>
+                      lockedRequire.has(e.id)
+                        ? `<span class="exp-active-chip is-locked">${esc(e.name)}<em>必开</em></span>`
+                        : `<button type="button" class="exp-active-chip" data-exp-remove="${e.id}" title="点击关闭「${esc(e.name)}」">${esc(e.name)}<span aria-hidden="true">×</span></button>`,
+                    )
+                    .join('')
+                : '<span class="exp-active-empty">纯净原版（未开启扩展）</span>'
+            }
+          </div>
+          ${
+            removableExps.length > 0
+              ? '<button type="button" class="btn btn-sm exp-clear-btn" data-act="clear-extra-packs">清空额外扩展</button>'
+              : ''
+          }
+        </div>`;
+      const catFilterBar = `
+        <div class="exp-cat-tabs" role="tablist" aria-label="扩展题材分类">
+          <button type="button" class="exp-cat-tab${packCat === 'all' ? ' active' : ''}" data-exp-cat="all" aria-pressed="${packCat === 'all'}">全部 <em>${enabledCount}/${allExps.length}</em></button>
+          ${expCatMeta
+            .map(
+              (c) =>
+                `<button type="button" class="exp-cat-tab${packCat === c.key ? ' active' : ''}" data-exp-cat="${c.key}" aria-pressed="${packCat === c.key}">${c.title} ${c.count > 0 ? `<em class="is-on">${c.count}</em>` : `<em>${c.total}</em>`}</button>`,
+            )
+            .join('')}
+        </div>`;
       const normalizedSetKey = (ids: readonly string[]): string => [...new Set(ids)].sort().join('|');
       const currentPackKey = normalizedSetKey(config.expansionIds);
       const effectivePresetIds = (rawIds: readonly string[]): string[] => {
@@ -1584,21 +1667,28 @@ export function openSetupPanel(
           ? `<div class="picker-layer" data-picker="packs" data-act="packs-backdrop" role="dialog" aria-modal="true" aria-label="扩展配置">
                <div class="picker-card pack-picker">
                  <div class="picker-head">
-                   <b>扩展配置</b>
-                   <span class="field-hint">远征搜掠</span>
+                   <b class="pack-picker-title">${uiIcon('iso')}<span>扩展配置</span></b>
+                   <span class="pack-mode-badge">远征搜掠</span>
                    <button class="btn btn-sm" data-act="packs-done">关闭</button>
                  </div>
                  <div class="picker-body rogue-base" data-expedition-packs></div>
+                 <div class="picker-foot">
+                   <span class="pack-feedback">远征扩展立即生效并独立存档，不影响自由对局。</span>
+                   <button class="btn btn-primary" data-act="packs-done">完成</button>
+                 </div>
                </div>
              </div>`
           : `<div class="picker-layer" data-picker="packs" data-act="packs-backdrop" role="dialog" aria-modal="true" aria-label="扩展配置">
                <div class="picker-card pack-picker">
                  <div class="picker-head">
-                   <b>扩展配置</b>
-                   <span class="field-hint">${config.level ? `已选关卡 · ${esc(config.level.name)}` : '自由对局'}</span>
+                   <b class="pack-picker-title">${uiIcon('iso')}<span>扩展配置</span></b>
+                   <span class="pack-mode-badge">${config.level ? `关卡 · ${esc(config.level.name)}` : '自由对局'}</span>
+                   <span class="pack-count-badge">已启 ${enabledCount} 项</span>
                    <button class="btn btn-sm" data-act="packs-done">关闭</button>
                  </div>
-                 <div class="pack-picker-locks">${expLockNote || '<span class="field-hint">按题材分类，勾选即生效。</span>'}</div>
+                 ${expLockNote ? `<div class="pack-picker-locks">${expLockNote}</div>` : ''}
+                 ${activeStripHtml}
+                 ${catFilterBar}
                  <div class="picker-body setup-packs">
                    ${compact && lockedPacks.length ? `<div class="field-hint">${eraHint}</div>` : ''}
                    ${packPresetBar}
@@ -1606,7 +1696,7 @@ export function openSetupPanel(
                  </div>
                  <div class="picker-foot">
                    <span class="pack-feedback${expNote && expNoteIsBad ? ' is-bad' : ''}" role="status">${expNote ? esc(expNote) :
-                     `本局已启用 ${enabledCount} 项扩展`}</span>
+                     `本局已启用 ${enabledCount} 项扩展 · 勾选即刻生效`}</span>
                    <button class="btn btn-primary" data-act="packs-done">完成</button>
                  </div>
                </div>
@@ -1737,8 +1827,31 @@ export function openSetupPanel(
               </div>
             </section>`;
 
+      const battlePackChipsHtml =
+        activeExpsList.length > 0
+          ? activeExpsList
+              .slice(0, 6)
+              .map((e) => `<span class="exp-dock-chip">${esc(e.name)}</span>`)
+              .join('')
+              + (activeExpsList.length > 6 ? `<span class="exp-dock-chip is-more">+${activeExpsList.length - 6}</span>` : '')
+          : '<span class="exp-dock-empty">当前为纯净原版 · 可开启海空、信息化、奇想、修真、太空与收容等扩展</span>';
+      const battlePackDock = `
+            <section class="field exp-dock-section" aria-label="扩展配置">
+              <button type="button" class="exp-entry exp-dock" data-act="configure-packs">
+                <span class="exp-dock-lead">
+                  <span class="exp-dock-title-row">
+                    <span class="exp-entry-main">本局扩展</span>
+                    <em class="exp-dock-count${enabledCount > 0 ? ' is-on' : ''}">${enabledCount > 0 ? `已启 ${enabledCount} 项` : '纯净原版'}</em>
+                  </span>
+                  <span class="exp-dock-chips">${battlePackChipsHtml}</span>
+                </span>
+                <span class="exp-dock-cta">配置扩展 ▸</span>
+              </button>
+            </section>`;
+
       const battleViewFull = `
             ${opponentField}
+            ${battlePackDock}
             ${!levelOn ? `<section class="setup-presets" aria-label="推荐开局">
               <div class="setup-section-head"><b>推荐开局</b><button type="button" class="btn btn-sm" data-act="save-user-preset" title="保存当前时代、尺寸、AI与扩展组合">+ 存为我的预设</button></div>
               <div class="setup-preset-grid">
@@ -1901,15 +2014,6 @@ export function openSetupPanel(
                 <span class="pool-open-go">展开</span>
               </button>
               <div class="field-hint">至少保留一种；高时代兵种需升级城市。</div>
-            </section>
-
-            <section class="field">
-              <div class="field-label">扩展配置 <span class="field-hint">按题材分类，勾选即生效</span></div>
-              <button type="button" class="exp-entry" data-act="configure-packs">
-                <span class="exp-entry-main">扩展配置</span>
-                <span class="exp-entry-sub">${config.expansionIds.length > 0 ? `已选 ${config.expansionIds.length} 项 · 点开调整` : '点开选择扩展'}</span>
-                <span class="exp-entry-arrow">▸</span>
-              </button>
             </section>
 
             <section class="field">
@@ -2906,6 +3010,28 @@ export function openSetupPanel(
                 ? '<div class="field-hint">无双模式下，击杀敌军可获得金币。选中守军查看进化树，同一处分叉只能选一条路线。</div>' : ''}
             </section>
 
+            <section class="field exp-dock-section" aria-label="本关扩展">
+              <button type="button" class="exp-entry exp-dock" data-act="configure-packs">
+                <span class="exp-dock-lead">
+                  <span class="exp-dock-title-row">
+                    <span class="exp-entry-main">${extraPacks.length > 0 ? `本关扩展 · 已加 ${extraPacks.length} 项` : '本关扩展'}</span>
+                    ${lockedRequire.size > 0 ? `<em class="exp-dock-count is-req">必开 ${lockedRequire.size}</em>` : ''}
+                    ${extraPacks.length > 0 ? `<em class="exp-dock-count is-on">额外 ${extraPacks.length}</em>` : '<em class="exp-dock-count">默认配置</em>'}
+                  </span>
+                  <span class="exp-dock-chips">${
+                    lockedRequire.size === 0 && extraPacks.length === 0
+                      ? '<span class="exp-dock-empty">无额外扩展 · 可自由加装扩展改变体验与难度</span>'
+                      : [
+                          ...[...lockedRequire].map((id) => `<span class="exp-dock-chip is-req">${esc(nameOf(id))} · 必开</span>`),
+                          ...extraPacks.map((id) => `<span class="exp-dock-chip">${esc(nameOf(id) === id ? '自定义扩展' : nameOf(id))}</span>`),
+                        ].join('')
+                  }</span>
+                </span>
+                <span class="exp-dock-cta">配置扩展 ▸</span>
+              </button>
+              ${expLockNote}
+            </section>
+
             ${
               defense
                 ? `<section class="field">
@@ -2955,16 +3081,6 @@ export function openSetupPanel(
                   ? `<div class="field-hint">这一关有 ${(config.level?.events ?? []).length} 个事件。</div>`
                   : ''
               }
-              ${expLockNote}
-            </section>
-
-            <section class="field">
-              <div class="field-label">换扩展重打 <span class="field-hint">可选，会改变难度</span></div>
-              <button type="button" class="exp-entry" data-act="configure-packs">
-                <span class="exp-entry-main">${extraPacks.length > 0 ? `${extraPacks.length} 个额外扩展在生效` : '没有额外扩展'}</span>
-                <span class="exp-entry-sub">${extraPacks.length > 0 ? extraPacks.map(id => esc(nameOf(id) === id ? '自定义扩展' : nameOf(id))).join('、') : '点开挑'}</span>
-                <span class="exp-entry-arrow">▸</span>
-              </button>
             </section>`;
 
       /*
@@ -3064,16 +3180,19 @@ export function openSetupPanel(
           </aside>
 
           <div class="start-col">
-            <div class="modal-head">
+            <div class="modal-head${tab === 'battle' ? ' has-actions' : ''}">
               ${
                 tab === 'battle'
                   ? levelOn
-                    ? `<h2>任务简报</h2>
-                       <p>地图、兵力与时代由关卡指定。</p>`
-                    : `<h2>${compact ? '设置对局' : '战役'}</h2>`
+                    ? `<div><h2>任务简报</h2>
+                       <p>地图、兵力与时代由关卡指定。</p></div>`
+                    : `<div><h2>${compact ? '设置对局' : '战役'}</h2></div>
+                       <button type="button" class="exp-head-btn${enabledCount > 0 ? ' is-on' : ''}" data-act="configure-packs-head">
+                         <span>扩展配置</span><em>${enabledCount > 0 ? `${enabledCount}` : '原版'}</em>
+                       </button>`
                   : tab === 'levels'
                     ? `<h2>关卡</h2>
-                       <p>选择关卡</p>`
+                       <p>选择关卡（点击关卡卡片可在简报顶部配置扩展）</p>`
                     : tab === 'expedition'
                       ? `<h2>远征搜掠</h2>
                          <p>编队 · 搜箱 · 撤离</p>`
@@ -3509,7 +3628,39 @@ export function openSetupPanel(
         }
         return;
       }
-      if (target.closest('[data-act="configure-packs"]')) {
+      const expCatBtn = target.closest<HTMLElement>('[data-exp-cat]');
+      if (expCatBtn?.dataset.expCat) {
+        packCat = expCatBtn.dataset.expCat;
+        paint();
+        return;
+      }
+      const expRemoveBtn = target.closest<HTMLElement>('[data-exp-remove]');
+      if (expRemoveBtn?.dataset.expRemove) {
+        closePackCascade(expRemoveBtn.dataset.expRemove);
+        paint();
+        return;
+      }
+      if (target.closest('[data-act="clear-extra-packs"]')) {
+        const forbid = config.level?.expansions?.forbid ?? [];
+        const keep = expandPrerequisites([...requiredPacks()], forbid);
+        const keepSet = new Set(keep);
+        const gone = new Set(
+          config.expansionIds
+            .filter((id) => !keepSet.has(id))
+            .flatMap((id) => (expansionById(id)?.units ?? []).map((u) => u.id)),
+        );
+        if (gone.size > 0) {
+          config.disabledUnits = (config.disabledUnits ?? []).filter((x) => !gone.has(x));
+        }
+        config.expansionIds = keep;
+        reconcileAfterPackChange();
+        rememberFreePacks();
+        expNote = '已清空全部额外扩展。';
+        expNoteIsBad = false;
+        paint();
+        return;
+      }
+      if (target.closest('[data-act="configure-packs"]') || target.closest('[data-act="configure-packs-head"]')) {
         openPacks();
         return;
       }
@@ -4066,15 +4217,12 @@ export function openSetupPanel(
         return;
       }
       if (act === 'challenge-all' && config.level) {
-        const lvKey = progressKeyOfLevel(config.level.id);
-        const curProg = readProgress(localStorage);
-        if (curProg[lvKey]?.cleared) {
-          const all = resolveLevelChallenges(config.level);
-          const cur = new Set(config.levelChallenges ?? []);
-          const allOn = all.length > 0 && all.every((c) => cur.has(c.id));
-          config.levelChallenges = allOn ? undefined : all.map((c) => c.id);
-          paint();
-        }
+        // 与单项勾选共用可选范围，首次挑战也允许全选。
+        const all = resolveLevelChallenges(config.level);
+        if (!all.length) return;
+        const cur = new Set(config.levelChallenges ?? []);
+        config.levelChallenges = all.every(c => cur.has(c.id)) ? undefined : all.map(c => c.id);
+        paint();
         return;
       }
       if (act === 'brief-cancel') {
@@ -4278,43 +4426,9 @@ export function openSetupPanel(
         expNoteIsBad = false;
         config.expansionIds.push(...added);
       } else {
-        /*
-         * 2026-12-24 晚用户：取消一个扩展包时，**连带把依赖它的扩展包一起取消**（不再拦）。
-         * 和上帝弹窗的 `closePackCascade` 同一个口径：传递闭包——关掉 id 之后，凡是 `requires`
-         * 还指着已关包的也一起关，直到没有新的被关掉。
-         */
-        const closed = new Set<string>([id]);
-        let grew = true;
-        while (grew) {
-          grew = false;
-          for (const pack of config.expansionIds) {
-            if (closed.has(pack)) continue;
-            const req = expansionById(pack)?.requires ?? [];
-            if (!req.some((need) => closed.has(need))) continue;
-            closed.add(pack);
-            grew = true;
-          }
-        }
-        const cascadedNames = [...closed]
-          .filter((x) => x !== id)
-          .map((x) => expansionById(x)?.name ?? x);
-        expNote = cascadedNames.length > 0 ? `已连带取消依赖它的「${cascadedNames.join('、')}」。` : '';
-        /* 「已连带取消」是说明、不是错误：别用红色错提示样式 */
-        expNoteIsBad = cascadedNames.length === 0;
-        /*
-         * 2026-12-24：父卡取消 = 关包本体，**同包的子条目也一起关**（用户要求：
-         * 关闭包本体就把所有子条目一起关掉）。
-         */
-        const subsOfThis = subRulesOf(id).map((r) => r.id);
-        config.expansionIds = config.expansionIds.filter((x) => !closed.has(x) && !subsOfThis.includes(x));
-        // 这一包的兵从名单里消失了，那些"关掉"的记录也就没了意义——
-        // 留着的话，下次再把这一包勾回来，玩家会发现几条船还是关着的，
-        // 而他上次关它们可能已经是好几局以前的事。
-        /* 级联关掉的包（closed 里全部）的出勤记录一起清 */
-        const gone = new Set([...closed].flatMap((x) => (expansionById(x)?.units ?? []).map((u) => u.id)));
-        if (gone.size > 0) {
-          config.disabledUnits = (config.disabledUnits ?? []).filter((x) => !gone.has(x));
-        }
+        closePackCascade(id);
+        paint();
+        return;
       }
       reconcileAfterPackChange();
       rememberFreePacks();

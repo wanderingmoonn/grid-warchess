@@ -25,7 +25,7 @@ export async function localRoomLab() {
   }
   async function open(state) {
     const tokens = { A: randomUUID(), B: randomUUID() };
-    const { snapshot } = await post('', { mode: 'current', state, token: tokens.A, fog: state.fog });
+    const { snapshot } = await post('', { mode: 'current', state, token: tokens.A, hostKey: randomUUID(), fog: state.fog });
     const { code } = snapshot;
     const send = (seat, op, body = {}, expected) =>
       post('/' + code + '/' + op, { token: tokens[seat], ...body }, expected);

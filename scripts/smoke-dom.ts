@@ -4515,9 +4515,10 @@ await checkAsync('自检结论要么"通"，要么说清楚断在哪（不能只
   );
 });
 
-check('面板写清了房间码就是钥匙', () => {
+check('联机面板区分邀请用的房间码和管理原房所需的凭证', () => {
   const text = doc.querySelector('.modal')?.textContent ?? '';
-  assert.ok(text.includes('房间码就是钥匙'), '应该有这句说明');
+  assert.ok(/房间[码号]|邀请码/.test(text) && /加入|进入/.test(text), '说明如何进入朋友的房间');
+  assert.ok(/凭证|原席/.test(text) && /房主/.test(text), '提醒房主保留管理房间所需的身份信息');
 });
 
 check('邀请链接：保留 sharecode、换成当前房间、去掉旧席位参数', () => {
@@ -17993,6 +17994,10 @@ check('关卡困难模式：未通关也可勾选 0~3 项星级要求并联动�
     assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 3, '未通关前简报也应展示 3 项困难通关要求');
     const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
     assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length,
+      doc.querySelectorAll('[data-challenge-id]').length, '首次进关也能一键全选可用挑战');
+    click('[data-act="challenge-all"]');
     click('[data-act="brief-cancel"]');
 
     // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选

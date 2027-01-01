@@ -56,6 +56,7 @@
 import { migrateRuins } from './city.ts';
 import { migrateBridges } from './bridges.ts';
 import { normalizeUnitTypes } from './customUnits.ts';
+import { CONFUSE, DIVINE, GODS, godType, signOf } from './gods/data.ts';
 import { pruneLegacyDraftPool } from './draft.ts';
 import { aliasExpansionIds, expansionById } from './expansions.ts';
 import { addItem, itemTableFor, itemDefIn } from './items.ts';
@@ -911,6 +912,24 @@ function refreshStockUnitRules(s: GameState, use: DecodeUse): void {
   }
   // 旧存档的兵种表是快照。只续接原装产线已有的项目，保留关卡、改造名单和战报。
   if (use === 'play') {
+    // 首批试玩局保存了整张兵种表。仅纠正命中旧官方名字的显示字段，保留自制关、录像和改过的数值。
+    for (const [key, label, glyph] of [
+      ['uriel', '阿耆尼', '火'], ['cthulhu', '厄里斯', '乱'],
+      ['chimera', '赫淮斯托斯', '锻'], ['zonbi', '阿努比斯', '冥'],
+    ] as const) {
+      const id = godType(key);
+      const old = s.unitTypes[id];
+      if (old?.id !== id || old.name !== label || s.config?.level?.units?.[id] ||
+          !old.abilities?.includes(DIVINE) || !old.abilities.includes(signOf(key))) continue;
+      const stock = GODS.find(d => d.id === id)!;
+      const skill = stock.skills?.find(v => v.id === CONFUSE);
+      patch(id, {
+        name: stock.name,
+        ...(old.short === glyph ? { short: stock.short } : {}),
+        ...(skill && old.skills ? { skills: old.skills.map(v =>
+          v.id === CONFUSE && v.name === '金苹果' ? { ...v, name: skill.name } : v) } : {}),
+      });
+    }
     for (const [pack, id] of [['armor-era7', 'armor_engineer'], ['naval', 'nv-dock']] as const) {
       const old = s.unitTypes[id];
       if (!old || old.id !== id || old.cityEraUnlocks !== undefined || s.config?.level?.units?.[id]) continue;

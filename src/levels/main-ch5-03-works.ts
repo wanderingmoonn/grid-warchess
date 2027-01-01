@@ -1,44 +1,44 @@
-/** 5-3　中路长桥适合压城，南北两条厂道先拿军费。两侧厂房相隔九格，单次溅射不可兼得。 */
+/** 5-3　西段分兵断电或抢攻桥头；东段运河错开两座桥，选择渡口后会遇到东城预备队。 */
 import { eraDef } from '../core/config.ts';
 import type { LevelDef } from '../core/level.ts';
 import { WORKS_OBJECTIVE } from '../core/level-objective.ts';
-import { at, built, guard, place } from './main-ch5-common.ts';
+import { at, built, guard, place } from './level-tools.ts';
 
 const startEra = 5;
 
 export const mainCh5Works: LevelDef = {
   id: 'level:main-ch5-works',
-  version: 1,
+  version: 2,
   name: '停产令',
   brief: WORKS_OBJECTIVE,
   map: {
     id: 'levelmap:main-ch5-works',
     name: '停产令',
     source: 'builtin',
-    w: 24, h: 16,
+    w: 39, h: 16,
     rows: [
-      'fff..^^h.f.f..^...h...f.',
-      '..h..^....h^^fhh..f....f',
-      'f.....ff..h....h.ff...hh',
-      '.hf..f.................^',
-      '.f..f..hh...........~~f^',
-      '~......~.~~h..f.f....f~~',
-      '~~.....~~~~~~~.~~.....~.',
-      '~......==========.......',
-      '~......~~~~~~~~~~.......',
-      '.~f....~~.~~f~~~.....~f~',
-      '....ff.^..~.~.h.....f...',
-      'h.....^.h...~h...h....^f',
-      '.hf...h..f........h....^',
-      '...f.h..f......f.^..ff..',
-      '^f....f..^^.....f^^h..h.',
-      '^^....f...^........f..f.',
+      'fff..^^h.f.f..^...h...f...h~~~~.f..hf^^',
+      '..h..^....h^^fhh..f....f..hf.~~...f.f.^',
+      'f.....ff..h....h.ff...hh.h...~~~......h',
+      '.hf..f.................^....~~....h....',
+      '.f..f..hh...........~~f^....==.........',
+      '~......~.~~h..f.f....f~~....~~~...f...f',
+      '~~.....~~~~~~~.~~.....~....f.~~~~.....h',
+      '~......==========...........~~~~~......',
+      '~......~~~~~~~~~~.........f.~~~........',
+      '.~f....~~.~~f~~~.....~f~....~~........f',
+      '....ff.^..~.~.h.....f.......==.........',
+      'h.....^.h...~h...h....^f..f.~~..ff...h.',
+      '.hf...h..f........h....^..h..~~....fh..',
+      '...f.h..f......f.^..ff.....h.~~~.hf...^',
+      '^f....f..^^.....f^^h..h.f.^..~~.h.^..^^',
+      '^^....f...^........f..f.^^..~~~~.^^..^.',
     ],
     citiesA: [at('D8')],
-    citiesB: [at('T8')],
+    citiesB: [at('T8'), at('AJ8')],
   },
   seats: { count: 2, ai: ['B'], noUpgrade: ['B'] },
-  setup: { startEra, firstSide: 'A', fog: false, gold: { A: 530, B: 120 } },
+  setup: { startEra, firstSide: 'A', fog: false, gold: { A: 650, B: 30 } },
   banUnits: ['artillery'],
   units: {
     switch_room: {
@@ -61,9 +61,12 @@ export const mainCh5Works: LevelDef = {
       guard('mg', 'S9', 2, { patrolTo: 'P8', post: 'Q13', counterTo: 'N8' }),
       guard('artillery', 'V8', 2, { patrolTo: 'S8' }),
       guard('halberdier', 'S5', 3, { patrolTo: 'Q5', post: 'Q4', counterTo: 'N4' }),
+      guard('rifleman', 'AA6', 2, { patrolTo: 'X5' }),
+      guard('mg', 'AB11', 2, { patrolTo: 'X11' }),
+      guard('mortar', 'AH11', 2, { patrolTo: 'AG11' }),
     ],
   },
-  goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'all', label: '东城' }],
+  goals: [{ kind: 'takeCity', seat: 'A', target: 'B', which: 'all', label: '桥头城与东城' }],
   challenges: [
     {
       id: 'no-tank', title: '坦克封存',
@@ -72,7 +75,7 @@ export const mainCh5Works: LevelDef = {
     },
     {
       id: 'cut-power', title: '拉闸再攻',
-      desc: '东城受损前摧毁 Q4、Q13 两座配电房。', hint: '断电前勿伤东城',
+      desc: '两城受损前摧毁 Q4、Q13 两座配电房。', hint: '断电前勿伤两城',
       check: { kind: 'avoidEvent', eventId: 'live-wall', progress: ['顺序正常', '城墙先受损'] },
     },
     {
@@ -100,7 +103,19 @@ export const mainCh5Works: LevelDef = {
     },
     {
       id: 'unplugged', when: { kind: 'noUnits', owner: 'B', type: 'switch_room' },
-      do: [{ kind: 'log', text: '两座配电房已停机。' }],
+      do: [
+        { kind: 'log', text: '两座配电房已停机，援军抵达桥头。' },
+        { kind: 'spawn', owner: 'A', units: [place('armoredcar', 'P8'), place('commando', 'R9')] },
+      ],
+    },
+    {
+      id: 'canal', when: { kind: 'enter', owner: 'A', zone: { x0: 23, y0: 0, x1: 38, y1: 15 } },
+      do: [
+        { kind: 'log', text: '运河对岸的预备队正向两座桥集结。' },
+        { kind: 'spawn', owner: 'B', units: [
+          place('armoredcar', 'AI5', 'chaser'), place('rifleman', 'AJ11', 'chaser'),
+        ] },
+      ],
     },
   ],
 };

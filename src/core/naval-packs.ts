@@ -34,6 +34,7 @@
  * E4 0.50~0.54、E5 0.38~0.52、E6 0.24~0.37。
  */
 
+import { eraDef } from './config.ts';
 import { terrainNavigable } from './terrain-defs.ts';
 import { isNaval } from './naval.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
@@ -42,7 +43,7 @@ import { attackBonusAgainst, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts
 import { cityWorksExternalBonus } from './city-works.ts';
 import { activeExpansions } from './expansions.ts';
 import type { Expansion } from './expansions.ts';
-import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
+import { addMark, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
 import type { City, GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 
@@ -212,15 +213,13 @@ const ASW: AbilityDef = {
 const LAY_MINES: AbilityDef = {
   id: 'nv-lay-mines',
   name: '布雷',
-  summary: '自己回合开始时，在两格以内的水面上布一枚水雷（全场最多 6 枚，只炸敌舰）。',
+  summary: '自己回合开始时，在两格以内的水面上布一枚水雷（不限总量，只炸敌舰）。',
   group: 'support',
   hooks: {
     onTurnStart: [
       {
         stage: TURN_START.support,
         apply: (c) => {
-          const CAP = 6;
-          if (markCountOf(c.state, 'nv-mine', c.owner) >= CAP) return;
           const s = c.state;
           const spots: Array<{ x: number; y: number }> = [];
           // 半径 2（不含自己这一格）：布雷舰布的是"一片雷区"，不是"脚边一枚"。
@@ -313,15 +312,15 @@ const SURFACE_STRIKE: AbilityDef = {
 const AA_COVER: AbilityDef = {
   id: 'nv-aa-cover',
   name: '区域防空',
-  summary: '对空中层目标造成 +12 伤害。空军扩展上线后是舰队的伞。',
+  summary: '对空中层目标造成 +25 伤害。空军扩展上线后是舰队的伞。',
   group: 'defense',
   hooks: {
-    damage: [attackBonusAgainst(12, (c, target) => c.api.isAirborne(c.state, target))],
+    damage: [attackBonusAgainst(25, (c, target) => c.api.isAirborne(c.state, target))],
   },
 };
 
 /**
- * 海上补给：回合开始时，相邻的友方水面单位回 3 点。
+ * 海上补给：回合开始时，相邻的友方水面单位按比例回血。
  *
  * 用的是 `TURN_START.aura` 这个时机（治疗光环就在这一段），
  * 也就是"轮到我方回合，先处理各种补给，再干活"。
@@ -330,7 +329,7 @@ const AA_COVER: AbilityDef = {
 const FLEET_REPAIR: AbilityDef = {
   id: 'nv-fleet-repair',
   name: '海上补给',
-  summary: '回合开始时，相邻的己方水面舰艇回复 3 点生命。潜艇由潜母维修。',
+  summary: '回合开始时，相邻的己方水面舰艇回复 10% 生命上限（至少 8 点）。潜艇由潜母维修。',
   group: 'support',
   hooks: {
     onTurnStart: [
@@ -343,11 +342,12 @@ const FLEET_REPAIR: AbilityDef = {
             if (!isSurfaceShip(c.state, u) || distBetweenUnits(c.state, u, c.self) > 1) continue;
             const max = c.api.utype(c.state, u.type).maxHp;
             if (u.hp >= max) continue;
-            u.hp = Math.min(max, u.hp + 3);
+            const gain = Math.max(8, Math.ceil(max * 0.1));
+            u.hp = Math.min(max, u.hp + gain);
             healed += 1;
           }
           if (healed > 0) {
-            c.api.pushLog(c.state, c.owner, `海上补给：${c.api.utype(c.state, c.self.type).name} 给 ${healed} 艘友舰各补 3 点`);
+            c.api.pushLog(c.state, c.owner, `海上补给：${c.api.utype(c.state, c.self.type).name} 维修了 ${healed} 艘友舰`);
           }
         },
       },
@@ -402,7 +402,7 @@ const FLEET_COMMAND: AbilityDef = {
 const SUB_TENDER: AbilityDef = {
   id: 'nv-sub-tender',
   name: '潜母',
-  summary: '每回合开始时，相邻的友方潜艇回复 6 点生命（只对潜艇有效）。',
+  summary: '每回合开始时，相邻的友方潜艇回复 15% 生命上限（至少 10 点，只对潜艇有效）。',
   group: 'support',
   hooks: {
     onTurnStart: [
@@ -416,7 +416,8 @@ const SUB_TENDER: AbilityDef = {
             if (!(def.abilities ?? []).includes('nv-submerge')) continue; // 只修潜艇
             if (boardIdOf(u) !== boardIdOf(c.self) || c.api.distance(u, c.self) > 1) continue;
             if (u.hp >= def.maxHp) continue;
-            u.hp = Math.min(def.maxHp, u.hp + 6);
+            const gain = Math.max(10, Math.ceil(def.maxHp * 0.15));
+            u.hp = Math.min(def.maxHp, u.hp + gain);
             fixed += 1;
           }
           if (fixed > 0) {
@@ -1079,9 +1080,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 1350,
     move: 3,
-    atk: 26,
-    armor: 15,
-    maxHp: 299,
+    atk: 34,
+    armor: 18,
+    maxHp: 360,
     range: 5,
     vision: 11,
     // 2×2：占四格、四格都挡路、只在四格里挨一份伤害（见 rules 的 distBetweenUnits）。
@@ -1100,8 +1101,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     //   · 好处：四格一起挡路，是一条能封锁航道的船；只在四格里挨一份溅射；
     //   · 代价：需要 2×2 的开阔水面才能造、才能停（一寸宽的河里开不进航母），
     //     而且移动力压到 3——这么大的船掉头本来就慢。
-    //   · 血量从 200 提到 260、护甲 14→15、造价 1250→1350：占到四格之后
-    //     被围住的风险更高，光靠 200 血撑不住一轮集火。
+    //   · 血量 360、护甲 18、造价 1350：占到四格之后被围住的风险更高，
+    //     作为第六代旗舰需能承受高强度集火。
     //
     // 核心卖点：4 机位甲板 + 起飞赋予常驻「旗舰编队」增益（+16 攻 / +6 甲再 +15%，不限半径）+ 视野 11 + 防空。
   },
@@ -1113,9 +1114,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 1050,
     move: 5,
-    atk: 85,
-    armor: 17,
-    maxHp: 175,
+    atk: 112,
+    armor: 21,
+    maxHp: 225,
     range: 8,
     vision: 8,
     abilities: ['armor-pierce', 'nv-shore-bombard', 'naval-surface'],
@@ -1130,9 +1131,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 880,
     move: 5,
-    atk: 72,
-    armor: 15,
-    maxHp: 150,
+    atk: 92,
+    armor: 18,
+    maxHp: 195,
     range: 8,
     vision: 9,
     abilities: ['nv-aa-cover', 'armor-pierce', 'naval-surface'],
@@ -1146,9 +1147,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 900,
     move: 5,
-    atk: 92,
-    armor: 9,
-    maxHp: 100,
+    atk: 118,
+    armor: 12,
+    maxHp: 130,
     range: 6,
     vision: 7,
     layer: 'underwater',
@@ -1163,16 +1164,16 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 520,
     move: 5,
-    atk: 74,
-    armor: 7,
-    maxHp: 72,
+    atk: 94,
+    armor: 9,
+    maxHp: 94,
     range: 6,
     vision: 6,
     layer: 'underwater',
     abilities: ['nv-submerge', 'nv-surface-strike', 'naval-surface', 'naval-underwater'],
     /*
      * AIP 常规潜艇（基洛 / 苍龙）：不开核反应堆也能在水下憋两周。
-     * 适合守家门口的水道（移 5、血 72，被发现就危险）。
+     * 适合守家门口的水道（移 5、血 94，被发现就危险）。
      */
   },
   {
@@ -1183,9 +1184,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 760,
     move: 5,
-    atk: 22,
-    armor: 12,
-    maxHp: 165,
+    atk: 32,
+    armor: 15,
+    maxHp: 215,
     range: 4,
     vision: 8,
     // 两种装法并存：舱里的陆战队，甲板上的直升机。
@@ -1201,13 +1202,13 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 400,
     move: 7,
-    atk: 58,
-    armor: 5,
-    maxHp: 58,
+    atk: 74,
+    armor: 7,
+    maxHp: 76,
     range: 6,
     vision: 7,
     abilities: ['naval-surface'],
-    // 空潜快里的"快"：高速导弹突击艇，代价是甲 5、血 58。
+    // 空潜快里的"快"：高速导弹突击艇，代价是甲 7、血 76。
   },
   {
     id: 'nv_lcs',
@@ -1217,9 +1218,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 520,
     move: 7,
-    atk: 56,
-    armor: 10,
-    maxHp: 100,
+    atk: 74,
+    armor: 13,
+    maxHp: 130,
     range: 7,
     vision: 7,
     abilities: ['armor-pierce', 'naval-surface'],
@@ -1235,9 +1236,9 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     category: 'combat',
     cost: 240,
     move: 8,
-    atk: 26,
-    armor: 2,
-    maxHp: 26,
+    atk: 36,
+    armor: 4,
+    maxHp: 36,
     range: 6,
     vision: 6,
     abilities: ['naval-surface'],
@@ -1254,8 +1255,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     cost: 430,
     move: 4,
     atk: 0,
-    armor: 10,
-    maxHp: 130,
+    armor: 13,
+    maxHp: 170,
     range: 0,
     vision: 7,
     abilities: ['nv-fleet-oiler', 'naval-surface'],
@@ -1278,8 +1279,8 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
     buildRange: 6,
     move: 0,
     atk: 0,
-    armor: 6,
-    maxHp: 90,
+    armor: 9,
+    maxHp: 125,
     range: 0,
     vision: 4,
     abilities: ['terrain-income', 'placement', 'camp', 'naval-surface'],
@@ -1302,9 +1303,17 @@ const MODERN_FLEET_UNITS: UnitTypeDef[] = [
 
 /** 城市矩形到某点的曼哈顿距离（在城内为 0）。和 rules 里那套算法同一个口径 */
 
-/** 封锁的税额：每座 8 金，最多 24 */
-const BLOCKADE_PER_CITY = 8;
-const BLOCKADE_CAP = 24;
+/** 封锁税损比例：每座被封锁城市扣除该城时代基础收入的 40%（不设总上限） */
+const BLOCKADE_INCOME_RATIO = 0.4;
+
+function blockadeLossOf(city: City): number {
+  return Math.round(eraDef(city.era).cityIncome * BLOCKADE_INCOME_RATIO);
+}
+
+/** 港口抢修单回合回复量：15% 生命上限（至少 8 点） */
+function portRepairHealOf(def: UnitTypeDef): number {
+  return Math.max(8, Math.ceil(def.maxHp * 0.15));
+}
 
 /**
  * 被封锁的城市少交多少税。
@@ -1317,8 +1326,7 @@ function blockedIncome(state: GameState, player: PlayerId, income: number): numb
   for (const city of state.cities) {
     if (city.owner !== player || !isActiveCity(city)) continue;
     if (!blockaded(state, city, player)) continue;
-    lost += BLOCKADE_PER_CITY;
-    if (lost >= BLOCKADE_CAP) return Math.max(0, income - BLOCKADE_CAP);
+    lost += blockadeLossOf(city);
   }
   return Math.max(0, income - lost);
 }
@@ -1338,12 +1346,12 @@ function blockaded(s: GameState, city: City, owner: PlayerId): boolean {
  * 共用规则：两个包都会用到，所以只写一份
  *
  * 「海战」和「现代海军」都要封锁与抢修。两个包各写一遍的话，同时勾上就会
- * **跑两次**：城回血被掐两次（无害），港口修理却会变成每回合回 8 点（有害）。
+ * **跑两次**：城回血被掐两次（无害），港口修理却会变成每回合回双倍（有害）。
  * 所以这里写成两个共享函数，并且修理带一个"这一回合已经修过"的标记——
  * 幂等靠数据，不靠"玩家不会同时勾两个包"这种假设。
  * ------------------------------------------------------------------------- */
 
-/** 港口抢修：贴着自家城的水面单位每回合 +4（同回合只算一次） */
+/** 港口抢修：贴着自家城的舰船每回合回复 15% 生命上限（至少 8 点，同回合只算一次） */
 function portRepair(state: GameState, player: PlayerId): void {
   for (const u of state.units) {
     if (u.owner !== player) continue;
@@ -1355,7 +1363,7 @@ function portRepair(state: GameState, player: PlayerId): void {
     // 两个包同时开时这个钩子会被叫两次，靠哨兵挡住第二次
     if (u.custom?.portRepairedTurn === state.turn) continue;
     u.custom = { ...(u.custom ?? {}), portRepairedTurn: state.turn };
-    u.hp = Math.min(def.maxHp, u.hp + 4);
+    u.hp = Math.min(def.maxHp, u.hp + portRepairHealOf(def));
   }
 }
 
@@ -1392,11 +1400,11 @@ function navalPanelLines(state: GameState, unit: Unit): string[] {
   const deck = deckLine(state.unitTypes[unit.type], unit);
   if (deck) lines.push(deck);
   const def = state.unitTypes[unit.type];
-  if (isNaval(def)) {
+  if (isNaval(def) && def) {
     const enemyCity = state.cities.find((c) => !sameTeam(state, c.owner, unit.owner) && atActivePort(state, c, unit));
-    if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${BLOCKADE_PER_CITY} 金`);
+    if (enemyCity) lines.push(`正在封锁敌城外港：它这一回合少收 ${blockadeLossOf(enemyCity)} 金`);
     const ownCity = state.cities.find((c) => c.owner === unit.owner && atActivePort(state, c, unit));
-    if (ownCity) lines.push('停在自家港口：每回合回复 4 点');
+    if (ownCity) lines.push(`停在自家港口：每回合回复 ${portRepairHealOf(def)} 点`);
   }
   return lines;
 }
@@ -1613,8 +1621,8 @@ const MODERN_SHIPYARDS: UnitTypeDef[] = [
     cost: 460,
     move: 0,
     atk: 0,
-    armor: 8,
-    maxHp: 190,
+    armor: 11,
+    maxHp: 240,
     range: 0,
     vision: 7,
     buildCost: 44,
