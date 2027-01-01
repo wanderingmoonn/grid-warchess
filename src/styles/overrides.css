@@ -4787,3 +4787,486 @@ button.chapter-node.is-done.active {
   .main.board-docked .side-drawer[data-expanded='false'] .drawer-state { display: none; }
   .main.board-docked .side-drawer[data-expanded='false'] .drawer-toggle::after { content: '⌃'; }
 }
+
+/* ── 2027-01-01 三模式统一扩展选择入口（Exp Dock）与扩展工坊弹窗 ── */
+.start-col > .modal-head.has-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.exp-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 6px 12px;
+  border: 1px solid var(--a);
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.exp-head-btn:hover {
+  background: var(--a);
+  color: var(--panel);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--a) 28%, transparent);
+}
+
+.exp-head-btn em {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--a) 18%, transparent);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+}
+
+.exp-head-btn:hover em {
+  background: color-mix(in srgb, var(--panel) 22%, transparent);
+  color: var(--panel);
+}
+
+.exp-dock-section {
+  margin-bottom: 12px;
+}
+
+.exp-entry.exp-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1.5px solid color-mix(in srgb, var(--a) 45%, var(--line-strong));
+  border-left: 4px solid var(--a);
+  border-radius: var(--r-md, 10px);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--a-soft) 72%, var(--panel)) 0%, var(--panel-2) 100%);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--a) 8%, transparent);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+}
+
+.exp-entry.exp-dock:hover {
+  border-color: var(--a);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--a) 16%, transparent);
+  transform: translateY(-1px);
+}
+
+.exp-dock-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.exp-dock-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-dock-title-row .exp-entry-main {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.exp-dock-count {
+  font-style: normal;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+
+.exp-dock-count.is-on {
+  border-color: color-mix(in srgb, var(--a) 45%, transparent);
+  background: var(--a-soft);
+  color: var(--a);
+}
+
+.exp-dock-count.is-req {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn-deep);
+}
+
+.exp-dock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.exp-dock-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--a) 30%, var(--line));
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.exp-dock-chip.is-req {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  color: var(--warn-deep);
+}
+
+.exp-dock-chip.is-more {
+  background: var(--a-soft);
+  color: var(--a);
+  font-weight: 700;
+}
+
+.exp-dock-empty {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.exp-dock-cta {
+  flex: none;
+  padding: 7px 13px;
+  border-radius: 8px;
+  background: var(--a);
+  color: var(--panel);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--a) 26%, transparent);
+}
+
+.exp-entry.exp-dock:hover .exp-dock-cta {
+  filter: brightness(1.06);
+}
+
+/* 远征营地顶部头栏与 Dock */
+.rogue-embed-inner > .modal-head.rb-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rogue-embed-inner > .modal-head.rb-head-bar .rb-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.rb-head-pack-btn {
+  margin-right: 12px;
+  margin-bottom: 4px;
+}
+
+.rb-pack-dock-wrap {
+  margin: 10px 0 12px;
+}
+
+/* 重构后的共用「扩展配置」弹层（扩展工坊） */
+.pack-picker {
+  width: min(920px, 96vw);
+  max-height: min(88vh, 820px);
+}
+
+.pack-picker-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-lg, 16px);
+}
+
+.pack-mode-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.pack-count-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.exp-active-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.rb-active-bar {
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.exp-active-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.exp-active-label {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-2);
+  margin-right: 2px;
+}
+
+.exp-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--a) 45%, transparent);
+  border-radius: 999px;
+  background: var(--a-soft);
+  color: var(--a);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.exp-active-chip:hover {
+  background: var(--a);
+  color: var(--panel);
+}
+
+.exp-active-chip.is-locked {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn-deep);
+  cursor: default;
+}
+
+.exp-active-chip.is-locked em {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  opacity: 0.85;
+}
+
+.exp-active-empty {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.exp-clear-btn {
+  flex: none;
+}
+
+.exp-cat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.rb-packs .exp-cat-tabs {
+  padding: 0 0 10px;
+  margin-bottom: 10px;
+  background: transparent;
+}
+
+.exp-cat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.exp-cat-tab:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.exp-cat-tab.active {
+  border-color: var(--a);
+  background: var(--a);
+  color: var(--panel);
+}
+
+.exp-cat-tab em {
+  font-style: normal;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  font-size: var(--fs-micro);
+}
+
+.exp-cat-tab em.is-on {
+  background: var(--a-soft);
+  color: var(--a);
+}
+
+.exp-cat-tab.active em {
+  background: color-mix(in srgb, var(--panel) 24%, transparent);
+  color: var(--panel);
+}
+
+.exp-group.is-cat-hidden,
+.rb-pack-section.is-cat-hidden {
+  display: none;
+}
+
+.exp-group-total {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+/* 扩展开关卡片视觉升级 */
+.setup-packs .expansion-item {
+  border-left: 3px solid transparent;
+  border-radius: 10px;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.setup-packs .expansion-item.on {
+  border-color: color-mix(in srgb, var(--a) 55%, var(--line));
+  border-left-color: var(--a);
+  background: color-mix(in srgb, var(--a-soft) 55%, var(--panel));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--a) 10%, transparent);
+}
+
+.setup-packs .expansion-item:hover:not(.is-locked) {
+  border-color: var(--a);
+}
+
+.exp-switch-pill {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.exp-switch-pill.is-on {
+  border-color: color-mix(in srgb, var(--a) 45%, transparent);
+  background: var(--a);
+  color: var(--panel);
+}
+
+.exp-switch-pill.is-req {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn-deep);
+}
+
+.exp-switch-pill.is-off {
+  border-color: color-mix(in srgb, var(--danger-strong) 40%, transparent);
+  background: color-mix(in srgb, var(--danger-strong) 12%, transparent);
+  color: var(--danger-strong);
+}
+
+/* 远征扩展卡同步升级 */
+.rb-pack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-left: 3px solid transparent;
+  border-radius: 10px;
+}
+
+.rb-pack-card[data-selected="true"] {
+  border-color: color-mix(in srgb, var(--a) 55%, var(--line));
+  border-left-color: var(--a);
+  background: color-mix(in srgb, var(--a-soft) 55%, var(--panel));
+}
+
+.rb-pack-card-head {
+  gap: 6px;
+}
+
+.rb-pack-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rb-pack-desc {
+  flex: 1;
+}
+
+.rb-pack-req {
+  color: var(--text-2);
+}
+
+.rb-pack-toggle {
+  width: 100%;
+  margin-top: auto;
+  justify-content: center;
+}
+
+.rb-pack-toggle.is-on {
+  border-color: var(--a);
+  background: var(--a-soft);
+  color: var(--a);
+  font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  .exp-entry.exp-dock {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .exp-dock-cta {
+    text-align: center;
+  }
+  .rogue-embed-inner > .modal-head.rb-head-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rb-head-pack-btn {
+    margin: 0 0 6px auto;
+  }
+  .exp-active-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
