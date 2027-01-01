@@ -35,7 +35,8 @@ import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
-import { ASCEND, SEND } from './core/gods/data.ts';
+import { ASCEND, ASCEND_PREFIX, SEND } from './core/gods/data.ts';
+import { chooseOfferings } from './ui/ascension.ts';
 import { owns as hasGateAbility } from './core/gods/faith.ts';
 import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
@@ -6320,6 +6321,18 @@ function handleAction(act: string, el: HTMLElement): void {
       const id = el.dataset.id;
       const actionId = el.dataset.action;
       if (!id || !actionId) return;
+      if (actionId.startsWith(ASCEND_PREFIX)) {
+        const altar = state.units.find(u => u.id === id && u.owner === state.current);
+        const chosen = state.units.find(u => u.id === actionId.slice(ASCEND_PREFIX.length) && u.owner === state.current);
+        if (!altar || !chosen) return;
+        const original = state;
+        chooseOfferings(state, altar, chosen, targetIds => {
+          if (original !== state) { toast('局面已变化，请重新选择献祭对象'); return; }
+          dispatch({ type: 'UNIT_ACTION', unitId: id, actionId, targetIds });
+          render();
+        });
+        return;
+      }
       // 破坏性操作（遗弃法术……）由扩展在按钮上声明确认文案，核心只负责弹
       const confirmText = el.dataset.confirm;
       if (confirmText && !window.confirm(confirmText)) return;

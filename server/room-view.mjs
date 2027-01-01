@@ -1,6 +1,6 @@
 import { boardIdOf, boardIds, boardOf, EARTH, idxOn } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
-import { ASCENDED, GATE } from '../src/core/gods/data.ts';
+import { ASCENDED, ASCEND_POWER, GATE, ascensionPoints } from '../src/core/gods/data.ts';
 import { visibleRites } from '../src/core/gods/faith.ts';
 import { visibleSouls } from '../src/core/gods/actions.ts';
 import { cityTiles, eggSpots } from '../src/core/rules.ts';
@@ -73,6 +73,7 @@ export function roomView(full, seat, publicSeed, view) {
       extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
       armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
       ...(gate && unit.extraAbilities?.includes(ASCENDED) ? { layer: unit.layer, extraAbilities: [ASCENDED, 'fly-over'] } : {}),
+      ...(gate && ascensionPoints(unit) ? { custom: { [ASCEND_POWER]: ascensionPoints(unit) } } : {}),
     };
   });
   const players = Object.fromEntries(Object.keys(source.players).map((id) => [

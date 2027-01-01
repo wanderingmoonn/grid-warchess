@@ -26,6 +26,7 @@ import type { AuraSpec } from './ability-hooks.ts';
 
 import { addMark, marksAt } from './marks.ts';
 import { addItem } from './items.ts';
+import { ascensionGain, ascensionPoints } from './gods/data.ts';
 
 /* ===========================================================================
  * 0. 装甲的运行时状态
@@ -946,9 +947,14 @@ export function fitsFrame(u: Unit, def: UnitTypeDef, m: ModuleDef): boolean {
 /** 这台单位此刻的全部武器（素体自带撞击不算在内） */
 export function weaponsOf(u: Unit): { id: string; m: ModuleDef; w: WeaponProfile }[] {
   const out: { id: string; m: ModuleDef; w: WeaponProfile }[] = [];
+  // 装甲命中时走独立武器面板，不读普通兵的攻击和射程。只调整本机实例。
+  const points = ascensionPoints(u);
+  const gain = points ? ascensionGain(points) : null;
   for (const id of modulesOf(u)) {
     const m = MODULES[id];
-    if (m?.weapon) out.push({ id, m, w: m.weapon });
+    if (!m?.weapon) continue;
+    const w = m.weapon;
+    out.push({ id, m, w: gain ? { ...w, damage: w.damage + gain.atk, range: w.range + gain.range } : w });
   }
   return out;
 }
@@ -1342,7 +1348,13 @@ export function extraHpCap(s: GameState, u: Unit): number {
 
 /** 素体的撞击伤害：一件武器都没有时的唯一手段 */
 export function ramAtkOf(s: GameState, u: Unit): number {
-  return s.unitTypes[u.type]?.ramAtk ?? 0;
+  const points = ascensionPoints(u);
+  return (s.unitTypes[u.type]?.ramAtk ?? 0) + (points ? ascensionGain(points).atk : 0);
+}
+
+export function ramRangeOf(u: Unit): number {
+  const points = ascensionPoints(u);
+  return 1 + (points ? ascensionGain(points).range : 0);
 }
 
 /** 这台装了「陀螺稳定器」吗：移动后开火不再吃 ×0.7 */
@@ -1437,7 +1449,7 @@ export function resolveArmorWeapon(
   }
 
   // 没有任何武器可打：退到撞击（素体永远不会"不能还手"）
-  return { kind: 'ram', moduleId: null, w: { damage: ramAtkOf(s, u), range: 1 } };
+  return { kind: 'ram', moduleId: null, w: { damage: ramAtkOf(s, u), range: ramRangeOf(u) } };
 }
 
 /** 这件武器这一回合还能不能再打一次 */

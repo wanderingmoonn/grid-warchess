@@ -4036,7 +4036,7 @@ type ActionBase =
    * 不用往 `Action` 里长一个新分支，也就不会让 AI / 回放 / 联机各自漏一处。
    * 按钮由扩展的 `unitActions` 钩子自己列（见 expansions.ts），面板只管画。
    */
-  | { type: 'UNIT_ACTION'; unitId: string; actionId: string }
+  | { type: 'UNIT_ACTION'; unitId: string; actionId: string; targetIds?: string[] }
   /** 把待落位的蛋放到这一格（不死鸟） */
   | { type: 'PLACE_EGG'; x: number; y: number }
   /** 认输：直接把胜利判给对方，不用把棋盘走完 */

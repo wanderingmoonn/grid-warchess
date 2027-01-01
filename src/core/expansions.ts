@@ -729,7 +729,7 @@ export interface ExpansionHooks {
   /** 对局动作全部结算完成后，统一维护进出光环的实例状态。 */
   afterAction?: (c: { state: GameState; previous: GameState; action: Action; api: AbilityApi }) => void;
   /** 只影响复活候选名单，不能抹掉本次战损。返回 false 表示不留下可供复生的遗体。 */
-  recordFallen?: (c: { state: GameState; unit: Unit; record: FallenRecord }) => boolean;
+  recordFallen?: (c: { state: GameState; unit: Unit; record: FallenRecord; action: Action }) => boolean;
   disbandProblem?: (c: { state: GameState; unit: Unit }) => string | null;
 
   /**
@@ -1352,6 +1352,8 @@ export interface ExpansionHooks {
     state: GameState;
     unit: Unit;
     actionId: string;
+    /** 需要同时处理多个目标时，由扩展重新核实每个单位的资格。 */
+    targetIds?: string[];
     api: AbilityApi;
   }) => string | null;
 

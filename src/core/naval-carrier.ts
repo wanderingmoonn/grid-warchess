@@ -41,7 +41,7 @@
 
 import type { GameState, Unit, UnitTypeDef } from './types.ts';
 import { deckCarryOf } from './carry.ts';
-import { ASCENDED } from './gods/data.ts';
+import { ASCENDED, ascensionPoints } from './gods/data.ts';
 import { hasAbility } from './abilities.ts';
 
 /** 拥有此能力的航母起飞舰载机时，为起飞飞机赋予常驻出击增益（不限半径，返舰重置） */
@@ -58,7 +58,7 @@ export interface StowedPlane {
   /** 累计击杀，跟着飞机走（老兵不死那类规则靠它） */
   kills?: number;
   /** 登神随飞机归舰，继续占神位。只保留永久加成，不复制物品或临时光环。 */
-  ascension?: Pick<Unit, 'atkBonus' | 'maxHpBonus'>;
+  ascension?: Pick<Unit, 'atkBonus' | 'maxHpBonus'> & { faith?: number };
   /** 记录本回合已消耗的行动。旧存档和完成整备的飞机都不带此字段。 */
   sortie?: Pick<Unit, 'acted' | 'attacksLeft' | 'countersLeft'>;
 }
@@ -138,7 +138,7 @@ export function stowPlane(
     type: plane.type,
     hp: plane.hp,
     ...(plane.extraAbilities?.includes(ASCENDED)
-      ? { ascension: { atkBonus: plane.atkBonus, maxHpBonus: plane.maxHpBonus } } : {}),
+      ? { ascension: { atkBonus: plane.atkBonus, maxHpBonus: plane.maxHpBonus, faith: ascensionPoints(plane) } } : {}),
     ...(plane.kills > 0 ? { kills: plane.kills } : {}),
     ...(acted || attacksLeft !== undefined || countersLeft !== undefined
       ? { sortie: { acted, attacksLeft, countersLeft } }

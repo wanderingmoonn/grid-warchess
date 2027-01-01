@@ -37,7 +37,7 @@ const ACTION_FIELDS = {
   RECHARGE: ['unitId'], LAUNCH: ['unitId'], RECOVER: ['unitId','planeId'], LOAD: ['unitId','cargoId'],
   UNLOAD: ['unitId','cargoId','x','y'], UPGRADE: ['cityId'], SET_ORDERS: ['queue','sites'],
   SET_DIRECTIVE: ['directive'], DISBAND: ['unitId'], HERO_SKILL: ['unitId','skillId','targetX','targetY','input'],
-  UNIT_ACTION: ['unitId','actionId'], PLACE_EGG: ['x','y'], SURRENDER: [], TOGGLE_RULE: ['ruleId','on'], END_TURN: [],
+  UNIT_ACTION: ['unitId','actionId','targetIds'], PLACE_EGG: ['x','y'], SURRENDER: [], TOGGLE_RULE: ['ruleId','on'], END_TURN: [],
   DRAFT_START: [], DRAFT_SKIP: [], DRAFT_BAN: ['unitId'], DRAFT_PICK: ['unitId'], DRAFT_TIMEOUT: [],
 };
 
@@ -287,6 +287,9 @@ function actionFrom(raw) {
     if (value === undefined) continue;
     if (['x','y','targetX','targetY'].includes(field)) {
       if (!Number.isInteger(value) || Math.abs(value) > 128) fail(400, '格子坐标无效');
+    } else if (field === 'targetIds') {
+      if (!Array.isArray(value) || !value.length || value.length > 16384 ||
+          !value.every(id => typeof id === 'string' && id.length && id.length <= 128)) fail(400, '单位目标列表无效');
     } else if (field === 'queue' || field === 'sites') {
       if (!Array.isArray(value) || value.length > 32 || !value.every((part) => typeof part === 'string' && part.length <= 128)) {
         fail(400, '作战计划无效');
