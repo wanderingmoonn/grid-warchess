@@ -7,6 +7,7 @@ import { distToUnit, sameTeam, tilesOfUnit, underConstruction, unitInView } from
 import { canPay } from '../resources.ts';
 import type { Action, ProduceSource, Unit, UnitTypeDef } from '../types.ts';
 import { ascensionSources, occupied, unitActions } from './actions.ts';
+import { patronBonuses, usePatron } from './tactics.ts';
 import {
   ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, DIVINE, GATE, GODS, PANTHEON,
   SEND, SEND_CAP, SEND_RADIUS, SHRINE, SUMMON, TEMPLE, godType,
@@ -44,6 +45,9 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
         (a.type === 'RECRUIT' && patrons.has(a.unitType))) pool.splice(i, 1);
   }
 
+  for (const god of ready) {
+    if (owns(s, god, DIVINE)) usePatron(c, god, pool, limits, add);
+  }
   // 先处理威胁。只送走可见敌神，绝不为腾位置送走己方登神者。
   const senders = ready.filter(u => owns(s, u, SEND));
   for (const altar of senders) {
@@ -148,14 +152,13 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
 
   if (free && points >= firstFaith && invoke.length) {
     let price = Infinity;
-    const wounded = fighters.filter(u => u.hp < s.unitTypes[u.type]!.maxHp / 2).length;
+    const bonuses = patronBonuses(c, fighters);
     for (const camp of invoke) {
       if (produceCooldownLeft(s, camp, s.unitTypes[camp.type]!) > 0) continue;
       for (const p of PANTHEON) {
         const d = s.unitTypes[godType(p.key)];
         if (!d || points < p.faith || !available(d.id)) continue;
-        const support = p.key === 'medicine' ? Math.min(5, wounded) * 65 :
-          p.key === 'uriel' ? Math.min(6, fighters.length) * 9 : 0;
+        const support = bonuses[p.key] ?? 0;
         const value = p.atk * ('burst' in p ? p.burst : 1) + p.hp / 10 + p.range * 5 + support;
         price = Math.min(price, purchase({ kind: 'camp', camp }, d, 260 + value / 2));
       }
@@ -179,7 +182,23 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
   // 已有台优先利用。前期以请神为主，进入能造登神台的时代且有合适的原兵时转向献祭。
   const ascend = has(ASCEND) || (!has(SUMMON) && c.era >= 4 && fighters.length >= 2 && available(ASCEND));
   const target = ascend ? ASCEND : SUMMON;
-  const need = ascend ? ASCEND_NEED : firstFaith;
+  let need = ascend ? ASCEND_NEED : firstFaith;
+  // 尚未建台且有余钱时，为有明确战术收益的神多准备信仰。已有请神台不等远期门槛。
+  if (!ascend && !has(SUMMON) && !canCounter && investment && !c.urgent && available(TEMPLE) && available(SUMMON)) {
+    const bonuses = patronBonuses(c, fighters);
+    let best = 99;
+    for (const p of PANTHEON) {
+      const bonus = bonuses[p.key] ?? 0;
+      const id = godType(p.key);
+      if (bonus <= best || !available(id)) continue;
+      const works = Math.max(0, Math.ceil((p.faith - points) / 5));
+      const price = s.unitTypes[id]!.cost + s.unitTypes[SUMMON]!.cost + works * s.unitTypes[TEMPLE]!.cost;
+      if (price <= gold) {
+        best = bonus;
+        need = p.faith;
+      }
+    }
+  }
   const stalled = mine.find(u => buildings.has(u.type) && underConstruction(u) && !buildAuraRateOn(s, u));
   let site: string;
   if (canCounter) site = SEND;

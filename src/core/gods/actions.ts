@@ -73,6 +73,7 @@ export const recordFallen: NonNullable<ExpansionHooks['recordFallen']> = ({ stat
 };
 type Offer = {
   option: UnitActionOption;
+  soul?: Soul;
   execute: (api: AbilityApi, targetIds?: string[]) => string | null;
 };
 export const occupied = (u: Unit) => !!(u.cargo?.length || stowedUnitsOfCarrier(u).length || deckOf(u).length);
@@ -129,14 +130,14 @@ function offers(s: GameState, actor: Unit): Offer[] {
   const wallet = s.players[owner];
   const wait = gateUseSpent(s, actor) || actor.bornTurn === s.turn;
   function offer(id: string, name: string, price: number, detail: string,
-                 problem: string | null, perform: Offer['execute']) {
+                 problem: string | null, perform: Offer['execute'], soul?: Soul) {
     const note = problem ?? (wait ? '下个己方回合可用' : wallet.gold < price ? '还差 ' + (price - wallet.gold) + ' 金' : null);
     const option: UnitActionOption = {
       id: 'gate:' + id, label: name + ' · ' + price + ' 金', detail,
       group: send ? '送神' : ascend ? '登神' : recruit ? '黄泉追兵' : '归魂',
       ...(note ? { disabled: true, note } : { confirm: name + '，支付 ' + price + ' 金？' + detail }),
     };
-    result.push({ option, execute(api, targetIds) {
+    result.push({ option, soul, execute(api, targetIds) {
       if (note) return note;
       const reason = perform(api, targetIds);
       if (reason) return reason;
@@ -193,12 +194,17 @@ function offers(s: GameState, actor: Unit): Offer[] {
             if (g.custom?.[LEDGER]) g.custom[LEDGER] = souls(g).filter((v) => v.id !== r.id);
           }
           return null;
-        });
+        }, r);
     }
   }
   return result;
 }
 
+/** AI 从同一份有效菜单读取原主和兵种，魂名记录不进入公开操作选项。 */
+export function raiseOptions(s: GameState, actor: Unit) {
+  return offers(s, actor).flatMap(({ option, soul }) =>
+    soul && !option.disabled ? [{ actionId: option.id, soul }] : []);
+}
 export const unitActions: NonNullable<ExpansionHooks['unitActions']> = ({ state, unit, viewer }) =>
   viewer === unit.owner ? offers(state, unit).map((o) => o.option) : [];
 export const onUnitAction: NonNullable<ExpansionHooks['onUnitAction']> = ({ state, unit, actionId, targetIds, api }) => {
