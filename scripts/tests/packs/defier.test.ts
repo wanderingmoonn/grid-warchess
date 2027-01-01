@@ -163,6 +163,28 @@ export function run() {
     assert.equal(u.status?.banner, 2, '增益没被清掉');
   });
 
+  test('万邪不侵：每回合开始时清掉身上的普通负面，收容物负面和增益留存', () => {
+    const s = flat(['cultivation', 'containment']);
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    addExp(u, s, 10);
+    setCultivationRank(u, s, MAX_RANK);
+    // 获得「万邪不侵」之前就带在身上的普通负面（毒）＋收容物负面（腐烂，带信息深度、不随回合到期）＋增益（圣旗，回合数给足免得自己到期）
+    u.status = { ...(u.status ?? {}), poison: 3, 'possession-mask-rot': 1, banner: 9 };
+    refreshMemory(s);
+    // A 结束 → B 结束 → 回到 A 自己的回合开始（onTurnStart 能力钩子在这里跑）
+    let cur = s;
+    for (let i = 0; i < 2; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      cur = r.state;
+    }
+    const after = cur.units.find((x) => x.id === u.id);
+    assert.ok(after, '修士还在');
+    assert.equal(after.status?.poison, undefined, '普通负面（中毒）在新回合开始时被清掉');
+    assert.ok((after.status?.['possession-mask-rot'] ?? 0) > 0, '收容物负面（腐烂，带信息深度）不被清');
+    assert.ok((after.status?.banner ?? 0) > 0, '增益（圣旗）不被清');
+  });
+
   test('万邪不侵不管收容物负面：带信息深度的收容物负面向深照样贴得上，普通负面挡不住', () => {
     const s = flat(['cultivation', 'containment']);
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);

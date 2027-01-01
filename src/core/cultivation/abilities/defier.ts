@@ -34,12 +34,15 @@
  *     施加来源带信息深度、或状态自身带 `containment:infoDepth` → 放行（`undefined`），
  *     交给收容包自己的信息深度裁决（烤面包机 26、蜡像化 99、蜡化 103…）。
  *   · 不走 `immuneDebuffTier: 3`（只挡 1~3 级负面，挡不住 4 级以上的普通负面）。
+ *   · 每自己回合开始再清一遍：身上残留的普通负面（等级不限）作废——把「获得前就中了的毒」
+ *     这类绕开施加入口留下来的清掉；收容物负面（带信息深度）不动。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import type { Unit } from '../../types.ts';
 import { getRank, onRankUp, baseLifespanOf, MAX_RANK } from '../progression.ts';
 import { isCultivatorUnit } from '../identity.ts';
-import { registerStatus, STATUS_REGISTRY, type StatusDef } from '../../statuses.ts';
+import { registerStatus, STATUS_REGISTRY, statusTraitDepth, type StatusDef } from '../../statuses.ts';
+import { TURN_START } from '../../ability-hooks.ts';
 
 /** 「逆天者」能力 id（取代原来的 `anomaly`；老存档里的 `anomaly` 仍按逆天者认） */
 export const DEFIER_ABILITY_ID = 'defier-of-heaven';
@@ -228,13 +231,34 @@ export const DEFIER: AbilityDef = {
 export const WAN_XIE: AbilityDef = {
   id: WAN_XIE_ABILITY_ID,
   name: WAN_XIE_NAME,
-  summary: '渡劫期所得：清除并抵抗所有负面状态。',
+  summary: '渡劫期所得：清除并抵抗所有负面状态；每回合开始再清一遍身上的普通负面。',
   group: 'defense',
   hooks: {
     /* 免疫所有负面 = 挡负面的钩子（核心只在 debuff 上问它，增益 / 中性到不了这里）。
      * 收容物的负面更「高级」：来源带信息深度（> 0）或状态自身带深度 → 放行，
      * 交给收容包的信息深度裁决；其余普通负面一律挡。 */
     diffBlocksDebuff: (c) => (c.infoDepth > 0 ? undefined : true),
+    onTurnStart: [
+      {
+        /* 每自己回合开始：清掉身上残留的「普通」负面（等级不限，收容物负面不算）。
+         * 用途：获得能力之前被贴上的负面（比如渡劫那次突破之前就已经中的毒），
+         * 以及任何绕开施加入口留在身上的普通负面。 */
+        stage: TURN_START.self,
+        apply: (c) => {
+          const u = c.self;
+          if (!u.status) return;
+          let cleared = 0;
+          const rest: Record<string, number> = {};
+          for (const [k, v] of Object.entries(u.status)) {
+            const def = STATUS_REGISTRY[k];
+            const isOrdinaryDebuff = def?.polarity === 'debuff' && statusTraitDepth(def) === 0;
+            if (isOrdinaryDebuff) { cleared += 1; continue; }
+            rest[k] = v as number;
+          }
+          if (cleared > 0) u.status = rest;
+        },
+      },
+    ],
   },
 };
 
