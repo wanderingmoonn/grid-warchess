@@ -11,15 +11,17 @@
  * 每个建筑的工作方式各自跑一次这个判断，而不是各自查城市——
  * 这样以后"定居点要升到某代才开机"这种改动只有一处。
  *
- * ── 为什么它们不走 `yield`/`income` 字段 ─────────────────────────────
+ * ── 产出走哪条路（2027-01-01 15:29 改） ──────────────────────────────
  *
- * 兵种的产出字段（`income` / `incomeByTerrain`）是**无条件**的：
- * 只要它站在那儿、没在施工，`unitYield` 就给钱。而这几座建筑要"有定居点才给"，
- * 是一个**条件产出**。硬要塞进 `yieldByTerrain` 也得不出"看全方有没有一座城"。
- * 所以产出统一走扩展的 `modifyIncome`（和微重力研究室同一条路）：
- * 规则层算完基础收入 → 扩展按"几座在工作的建筑"加一笔。
+ * 氦-3 采集站 / 钛采矿站的钱现在写在**自己的 `incomeByTerrain`**（挂 `terrain-income` 能力），
+ * 走 `unitYield` 这条普通经济单位的同一条路——这样：
+ *   · 界面里点它能看到「每回合多少金」（unitYield），城郭的 modifyYield 也看得到它的金币；
+ *   · 「有定居点、没在施工才给」不靠地形：`space-age.ts` 的 `modifyYield` 里判 `lunarWorks` +
+ *     施工状态，不满足就把 gold 清掉；
+ *   · 以前是 `modifyIncome` 里 `lunarIncomeOf` 打包加一笔（和微重力研究室同路），
+ *     已经去掉——它和 unitYield 两条路，城郭算那份「额外产出」时看不到。
  *
- * 这也保证界面上的收入预估（`incomeOf`）和真实结算同源——它们本来就是同一个函数。
+ * 纪念碑 / 质量投射器不产金币，只靠 `monumentWorks` / `lunarWorks` 判定要不要生效。
  */
 
 import type { GameState, PlayerId, SkillDef, UnitTypeDef } from '../types.ts';
@@ -96,7 +98,13 @@ export const HELIUM3: UnitTypeDef = {
   /** 月壤平地（和定居点一样）；环形山不给——那是钛矿的活 */
   buildOn: ['regolith'],
   requiresPack: 'pack-contemporary',
-  abilities: ['LUNAR_BUILDING_ABILITY', 'placement'],
+  abilities: ['terrain-income', LUNAR_BUILDING_ABILITY, 'placement'],
+  /**
+   * 2027-01-01：改成逐单位产出金币（照普通经济单位走 `unitYield`）——之前走 `modifyIncome` 的
+   * `lunarIncomeOf` 打包结算，城郭的 `modifyYield` 看不到它的金币，多给的那份矿石/粗钛永远算不出来。
+   * 「有定居点、没在施工才产」由 `modifyYield` 钩子负责（不是靠地形）。
+   */
+  incomeByTerrain: { regolith: HELIUM3_PER_TURN },
 };
 
 /* ── 2. 钛采矿站 ────────────────────────────────────────────────── */
@@ -126,7 +134,9 @@ export const TITANIUM: UnitTypeDef = {
    */
   buildOn: ['crater'],
   requiresPack: 'armor-era7',
-  abilities: [LUNAR_BUILDING_ABILITY, 'placement'],
+  abilities: ['terrain-income', LUNAR_BUILDING_ABILITY, 'placement'],
+  /** 同氦站：逐单位产出金币（`unitYield`），有定居点才给——见 `space-age.ts` 的 modifyYield */
+  incomeByTerrain: { crater: TITANIUM_PER_TURN },
 };
 
 /* ── 3. 纪念碑 ──────────────────────────────────────────────────── */
@@ -377,7 +387,11 @@ function cellName(x: number, y: number): string {
 
 export const LUNAR_BUILDINGS: UnitTypeDef[] = [HELIUM3, TITANIUM, MONUMENT, MASS_DRIVER];
 
-/** 每座"在工作"的氦站给多少钱 / 每座钛站给多少钱 */
+/**
+ * 每座"在工作"的氦站 / 钛站合计多少金币（**已改为逐单位产出**：见两颗矿站的 `incomeByTerrain`）。
+ * 2027-01-01 15:29 起不进 `modifyIncome` 了（和 unitYield 重复算两次就翻倍）；只剩「按座数汇总」的用途
+ * ——现在没有调用方（测试/调试除外）。
+ */
 export function lunarIncomeOf(s: GameState, owner: PlayerId): number {
   return (
     activeLunarCount(s, owner, HELIUM3_ID) * HELIUM3_PER_TURN

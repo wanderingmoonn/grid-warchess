@@ -211,7 +211,8 @@ import {
   payRes,
   registerResource,
   type ResourceCost,
-  incomeLabel
+  incomeLabel,
+  resourceLiveUnder,
 } from './resources.ts';
 import type {
   ActionResult,
@@ -4551,6 +4552,9 @@ export function recruitCost(
   source?: ProduceSource,
 ): number {
   if (revivalType(s, player, def.id)) return def.cost * 2;
+  // 2027-01-01：供奉（gate-offering）——**造价不被任何机制修正，只花金币**。
+  // 不走任何 modifyCost；原价返回（城郭/大征兵/闪电战/月球翻倍…全部不生效）。
+  if (def.abilities?.includes('gate-offering')) return Math.max(0, def.cost);
   let cost = def.cost;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
@@ -4589,6 +4593,8 @@ export function recruitResCost(
 ): ResourceCost {
   const gold = recruitCost(s, player, def, source);
   if (revivalType(s, player, def.id)) return { [GOLD]: gold };
+  // 供奉：只花金币——资源那一段不（多出）加；原 costRes 照旧（理论上供奉单位不带 costRes）
+  if (def.abilities?.includes('gate-offering')) return gold > 0 ? { [GOLD]: gold } : {};
   let extra: ResourceCost = { ...(def.costRes ?? {}) };
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyResourceCost) {
@@ -4622,7 +4628,7 @@ export function recruitResCost(
  * 结果什么都没发生，还找不出原因。所以这个口径只能有一份。
  *
  * `price` 是兵价、`unlockFee` 是这次要额的解锁费、`total` 是两者之和
- * （多资源扩展下 `price` 里可能还有粮食/建材），`gold` 是 `total` 里的金币段——
+ * （多资源扩展下 `price` 里可能还有矿石/木头等资源），`gold` 是 `total` 里的金币段——
  * 界面和 AI 平时只关心这一个数，省得各自去查 `GOLD`。
  */
 export function recruitPriceOf(
@@ -11227,11 +11233,18 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     const livePacks = enabledExpansionIds(plan.ids);
     const liveSubs = enabledSubRuleIds(plan.ids);
     for (const id of livePacks) {
-      for (const r of expansionById(id)?.resources ?? []) registerResource(r);
+      for (const r of expansionById(id)?.resources ?? []) {
+        // E1 联动开关：资源写了 requiresPack / requiresAny 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
+        if (!resourceLiveUnder(r, livePacks)) continue;
+        registerResource(r);
+      }
     }
     for (const e of EXPANSIONS) {
       for (const r of e.subRules ?? []) {
-        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) registerResource(res);
+        if (liveSubs.has(r.id)) for (const res of r.resources ?? []) {
+          if (!resourceLiveUnder(res, livePacks)) continue;
+          registerResource(res);
+        }
       }
     }
   }
@@ -12283,6 +12296,11 @@ function doEndTurn(s: GameState): ActionResult {
   // 战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
   // 但**收入结算本身照旧**——以前连 settleIncome 一起删了，经济规则不生效、9 条收入测试红。
   settleIncome(s, nextPlayer);
+  /* 电力接入（2027-01-01 由武装时代开放）：收入结算后、扩展钩子之前叫一声，
+   * 让各扩展的「吃电设备」（城郭的真空熔炼炉等）在这一步结电下料。 */
+  for (const e of activeExpansions(s)) {
+    e.hooks.onPowerSettled?.({ state: s, player: nextPlayer });
+  }
   /* 收入刚结算完的口子（2026-12-24 R4/D1「半衰期」）：夹在收入之后、城市回血与
    * onTurnStart 之前，让「结算完收入再对资源动手」的规则（半衰期=减半）能挂上。 */
   for (const e of activeExpansions(s)) {

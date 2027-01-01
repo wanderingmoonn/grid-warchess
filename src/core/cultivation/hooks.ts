@@ -5,6 +5,7 @@ import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { hasAbility } from '../abilities.ts';
+import { cityWorksExternalBonus } from '../city-works.ts';
 import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isSpirit, UNIT_IDS } from './identity.ts';
 import {
   SECT_ID,
@@ -783,7 +784,17 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return move + moveModifier(unit, state.unitTypes[unit.type]);
 	},
   modifyYield: ({ state, unit, yields }) => {
-    if (!hasAbility(state.unitTypes[unit.type], 'mine-mountain-bonus')) return yields;
+    // 2027-01-01 16:28：灵田 → 灵草、灵矿 → 玄铁（照无人矿队 / 钛采矿站先例）。
+    // 只加不减（灵石照旧）；物料包开着才多给。
+    const def = state.unitTypes[unit.type];
+    if (def && (def.id === 'cultivation-spirit-field' || def.id === 'cultivation-spirit-mine')) {
+      if (state.config.expansionIds.includes('city-works')) {
+        const out: typeof yields = { ...yields };
+        cityWorksExternalBonus(def, out.gold ?? 0, out);
+        yields = out;
+      }
+    }
+    if (!hasAbility(def, 'mine-mountain-bonus')) return yields;
     let mountainCount = 0;
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (const [dx, dy] of dirs) {

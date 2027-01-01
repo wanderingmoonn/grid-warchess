@@ -64,7 +64,7 @@ check('收容 R4 新增 5 个单位全部完成美术注册与动效接入', () 
 
 check('城郭/收容/黑暗动乱全部固定建筑均已接入建筑受击判定', () => {
   const buildings = [
-    'granary', 'quarry', 'brickworks', 'cementworks', 'materialbase',
+    'quarry', // 2027-01-01 F 步：粮仓/砖窑/水泥厂/建材基地已删，城郭只剩采矿场
     'reality-anchor',
     'slumber-site', 'black-cocoon', 'funerary-urn', 'imperial-stele',
   ];

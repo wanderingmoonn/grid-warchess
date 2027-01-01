@@ -347,7 +347,7 @@ export function draftAlwaysAllowed(def: UnitTypeDef): boolean {
   if (def.campOnly) return true;
   if (def.category === 'economy' || def.category === 'builder') return true;
   /*
-   * 经济建筑（磨坊/水车/工厂/粮仓/采石场/砖窑/工业园…）不进卡池。
+   * 经济建筑（磨坊/水车/工厂/采矿场/工业园…）不进卡池。
    *
    * 2026-11-07 挪出来的。理由和军营、桥是同一类，只是之前漏了：
    * **"这一局能不能盖磨坊"不该是选卡做的决定**。它不参与战斗，选到它

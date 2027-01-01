@@ -44,7 +44,7 @@ async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> 
 
 console.log('\n正式服 / 测试服渠道分流与隔离测试');
 
-check('正式服战役与远征开放装甲和聚变，城郭与物料及肉鸽 2.0 仍限测试服', () => {
+check('正式服战役与远征开放装甲和聚变；城郭与物料 2026-12-31 起正式服也开放', () => {
   setChannelForTest('prod', '');
   try {
     assert.equal(appChannel(), 'prod');
@@ -52,7 +52,7 @@ check('正式服战役与远征开放装甲和聚变，城郭与物料及肉鸽 
     assert.equal(isRogue2Enabled(), false);
 
     const visibleIds = new Set(availableExpansions().map((e) => e.id));
-    assert.equal(visibleIds.has('city-works'), false, '正式服应隐藏城郭与物料');
+    assert.equal(visibleIds.has('city-works'), true, '2026-12-31 起正式服也开放城郭与物料');
     const expedition = new Set(expeditionPackCatalog().map(e => e.id));
     for (const id of ['armor-era7', 'armor-era8']) {
       assert.ok(visibleIds.has(id) && expedition.has(id) && isAllowedExpeditionPack(id), id);
@@ -60,12 +60,12 @@ check('正式服战役与远征开放装甲和聚变，城郭与物料及肉鸽 
     assert.equal(visibleIds.has('containment'), true, '正式服应保留收容扩展');
     assert.equal(visibleIds.has('dark-turmoil'), true, '正式服应保留黑暗动乱');
 
-    assert.equal(expedition.has('city-works'), false);
+    assert.equal(expedition.has('city-works'), true, '远征目录里也开放城郭与物料');
 
     // 引擎仍保留注册（保障旧存档/回放兼容）
     assert.ok(expansionById('city-works'));
     assert.ok(expansionById('armor-era7'));
-    assert.equal(isExpansionHidden(expansionById('city-works')!), true);
+    assert.equal(isExpansionHidden(expansionById('city-works')!), false, '城郭与物料不再隐藏');
   } finally {
     setChannelForTest(null, null);
   }

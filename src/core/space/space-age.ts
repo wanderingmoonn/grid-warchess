@@ -118,7 +118,8 @@ import {
   LUNAR_BUILDINGS,
   MONUMENT_ATK_PCT,
   MONUMENT_ID,
-  lunarIncomeOf,
+  isLunarBuilding,
+  lunarWorks,
   monumentWorks,
 } from './moon-buildings.ts';
 import {
@@ -131,6 +132,8 @@ import {
   settlementRazed,
 } from './settlement.ts';
 import { seatsOf } from '../types.ts';
+import { cityWorksExternalBonus } from '../city-works.ts';
+import { activeExpansions } from '../expansions.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
@@ -533,15 +536,37 @@ export const SPACE_AGE: Expansion = {
      *
      * 按**比例**而不是固定值：收入随城市和地形涨，固定值到后期就等于没有。
      */
+    /**
+     * 2027-01-01：两颗矿站（氦-3 / 钛）改成**逐单位产出金币**——它们的 `incomeByTerrain` 写好了，
+     * 但「有定居点、没在施工」是`modifyYield` 负责挡的（地形上本来就只能建在月壤/环形山，所以按地形给钱就等于按位置给钱）。
+     *
+     * 另外钛采矿站顺便产粗钛（照无人矿队 / 海上钻井平台的先例）：物料包开着才多给，
+     * 这时 `yields.gold` 已经是它自己那份金币，`cityWorksExternalBonus` 按它折一份粗钛。
+     */
+    modifyYield: ({ state, unit, yields }) => {
+      const def = state.unitTypes[unit.type];
+      // 月球建筑：没定居点 / 还在施工 → 一分金币都没有（和原来 lunarIncomeOf 里 activeLunarCount 的判定一致）
+      if (def && isLunarBuilding(def)) {
+        const working = lunarWorks(state, unit.owner)
+          && (unit.buildNeed ?? 0) <= (unit.buildDone ?? 0);
+        if (!working) {
+          const out: typeof yields = { ...yields };
+          delete out.gold;
+          return out;
+        }
+        // 有定居点、已完工：照常给（它自己按地形那份金币）。不走下面的「钛站额外粗钛」分支的提前 return，
+        // 所以下面统一用 yields.gold 折粗钛（否则钛站永远走不到粗钛）。
+      }
+      if (unit.type !== 'moon_titanium') return yields;
+      if (!activeExpansions(state).some((e) => e.id === 'city-works')) return yields;
+      const out: typeof yields = { ...yields };
+      cityWorksExternalBonus(state.unitTypes[unit.type]!, yields.gold ?? 0, out);
+      return out;
+    },
     modifyIncome: ({ state, player, income }) => {
       /*
-       * 两层，都是"加法叠乘"：
-       *   1. 微重力研究室按比例放大**基础收入**（原来就有）；
-       *   2. 月球建筑按**固定额**加一笔（氦站 / 钛站）。
-       *
-       * 顺序是先月亮后比例？不——先比例再定额。理由：比例那一层说的是
-       * "地面经济更值钱"，而氦-3 是**从月球挖出来卖的钱**，不该被地面经济
-       * 的加成放大。反过来的话，一座氦站会被微重力堆到离谱。
+       * 微重力研究室按比例放大基础收入（2027-01-01 15:29 起，月球建筑的金币已改走自己的
+       * `incomeByTerrain` + `modifyYield`，这里不再给它们加固定额）。
        */
       let out = income;
       const n = activeModuleCount(state, player, STATION_LAB_GRAVITY_ID);
@@ -549,7 +574,7 @@ export const SPACE_AGE: Expansion = {
         const rate = Math.min(GRAVITY_CAP, GRAVITY_PER * n);
         out = Math.round(out * (1 + rate));
       }
-      out += lunarIncomeOf(state, player);
+      // 月球建筑（氦-3 / 钛矿站）的金币已改为逐单位产出（`incomeByTerrain` + modifyYield），这里不再加
       return out;
     },
 

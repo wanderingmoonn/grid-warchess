@@ -475,6 +475,7 @@ import {
 } from '../src/core/snapshot.ts';
 import { GOLD, RESOURCES, registerResourceName, resourceName, resourceShort } from '../src/core/resources.ts';
 import { isEcoBuilding } from '../src/core/city-works.ts';
+import { settleCrucibles } from '../src/core/city-works/production.ts';
 import { lineBetween } from '../src/core/grid-line.ts';
 import { REPORT_VERSION, balanceReport, buildMatchReport, reportSignature, reportFileName, reportJson } from '../src/core/report.ts';
 import { DEFAULT_SIZE_FOR_ERA as eraSize } from '../src/ui/setup-panel.ts';
@@ -738,6 +739,20 @@ export function fresh(extra?: Partial<MatchConfig>, seed = 12345): GameState {
   pinCities(s);
   refreshMemory(s);
   return s;
+}
+
+/**
+ * 把「城郭与物料」的新资源给 A 席塞满（测试用）。
+ *
+ * 2026-12-31 A 步起，兵种造价按「时代 → 资源」表折算成新资源（`cw-*`）——
+ * 只塞旧粮/材不够了。这个 helper 把本局所有新资源都填成 `n`。
+ */
+function fillCityWorksRes(s: GameState, n: number, seat: 'A' | 'B' = 'A'): void {
+  const p = s.players[seat];
+  const roster = p.res ?? (p.res = {});
+  for (const r of RESOURCES) {
+    if (r.id.startsWith('cw-')) roster[r.id] = n;
+  }
 }
 
 /**
@@ -6371,36 +6386,19 @@ test('多个扩展可以同时生效', () => {
   assert.equal(computeDamage(s, cav, b), UNIT_TYPES.scout.atk - UNIT_TYPES.militia.armor);
 });
 
-test('扩展冲突：互斥的两包不能同时生效，先勾的赢', () => {
+test('扩展关系：没有声明冲突的两包可以同时生效', () => {
   /*
-   * 城郭把造价换成粮/材、修真整套经济长在金币与灵石上——两套规则互相拆台，
-   * 一起开会在"造兵几乎不花钱"和"修士靠金币堆"之间得到一个解释不通的中间态。
-   *
-   * 冲突只在城郭那一侧写一次（`conflicts`），所以这条同时验"双向判"。
+   * 2026-12-31 重置（A 步）：城郭不再覆盖配方表（改成只把金币折算成资源），
+   * 所以它和修真**不再互斥**——两包一起开都进场，配方互不覆盖。
    */
-  assert.equal(expansionsClash('city-works', 'cultivation'), true, '写在一侧也要认');
-  assert.equal(expansionsClash('cultivation', 'city-works'), true, '反方向同样成立');
-  assert.equal(expansionsClash('city-works', 'seasons'), false, '无关的包不算冲突');
+  assert.equal(expansionsClash('city-works', 'cultivation'), false, '改完配方后不再互斥');
+  assert.equal(expansionsClash('cultivation', 'city-works'), false, '反方向也一样');
 
-  const a = enabledExpansionIds(['city-works', 'cultivation']);
-  assert.equal(a.has('city-works'), true, '配置里排前面的留下');
-  assert.equal(a.has('cultivation'), false, '排后面的被剔掉');
-
-  const b = enabledExpansionIds(['cultivation', 'city-works']);
-  assert.equal(b.has('cultivation'), true, '换个顺序，赢的也换人');
-  assert.equal(b.has('city-works'), false);
-
-  // 面板要在**两个包**的卡片上都写出这层关系（只写一侧的话另一张卡是空的）
-  assert.deepEqual(conflictIdsOf('cultivation'), ['city-works']);
-  assert.deepEqual(conflictIdsOf('city-works'), ['cultivation']);
-  // 勾选时用来"指名道姓"的那个查询
-  assert.deepEqual(conflictsWith(['city-works', 'seasons'], 'cultivation'), ['city-works']);
-
-  // 真开一局：只有先勾的那包进场
+  // 真开一局：两包都进场
   const s = fresh({ expansionIds: ['city-works', 'cultivation'] });
   const live = activeExpansions(s).map((e) => e.id);
   assert.ok(live.includes('city-works'), '城郭生效');
-  assert.ok(!live.includes('cultivation'), '修真整包不进场');
+  assert.ok(live.includes('cultivation'), '修真也进场');
 });
 
 test('扩展联动：只是提示，不参与门控', () => {
@@ -8479,7 +8477,7 @@ test('"没武器"的判定跨扩展：只有真能造成伤害的才算有武器
     [['fantasy'], 'earth-wall'],
     [['era-arms'], 'anc_palisade'],
     [['naval'], 'nv_repair_ship'],
-    [['city-works'], 'granary'],
+    [['city-works'], 'quarry'],
     [['cultivation'], 'cultivation-guard-formation'],
     [['air'], 'af_balloon'],
   ];
@@ -11787,9 +11785,9 @@ test('编队模板：一屋子近战之后，AI 会去补远程和支援', () =>
   }
   assert.equal(placed, 5, `城边应该摆得下五个民兵，只摆下 ${placed} 个`);
 
-  // 城郭与物料下粮/材才是主成本，只给金币等于没给钱
+  // 城郭与物料这一局也开了：造价已折算成新资源（`cw-*`），只塞金币等于没给钱
   s.players.A.gold = 3000;
-  s.players.A.res = { food: 3000, material: 3000 };
+  fillCityWorksRes(s, 3000);
   s.current = 'A';
   refreshMemory(s);
 
@@ -14012,51 +14010,67 @@ test('空中层的推进图不把深水当墙：AI 的飞机会飞过海', () =>
   );
 });
 
-test('多资源：活人吃粮、建筑耗材，缺粮就造不出来', () => {
+test('多资源：金币折算成新资源，缺哪种就点名哪种', () => {
+  /*
+   * 2026-12-31 A 步：造价 = 金币 2 成 + 当代次要 2 成 + 主资源（往代累加、2/3 递减、<10 截断）。
+   * 不再按「活人吃粮 / 建筑吃材」分——而是每个兵种按它的**时代**拿那一代的资源。
+   */
   const s = fresh({ expansionIds: ['city-works'] });
   const militia = s.unitTypes.militia!;
   const cost = recruitResCost(s, 'A', militia);
   assert.ok((cost.gold ?? 0) > 0, '金币还是要的');
   assert.ok((cost.gold ?? 0) < militia.cost, `金币只占一部分：${JSON.stringify(cost)}`);
-  assert.ok((cost.food ?? 0) > 0, '活人要吃粮');
+  // 1 代兵吃 1 代的主资源（铜）和次资源（木头）
+  assert.ok((cost['cw-copper'] ?? 0) > 0, '步兵要吃当时代的主资源（铜）');
+  assert.ok((cost['cw-wood'] ?? 0) > 0, '步兵要吃当代的次资源（木头）');
+  // B 步：配料表落在单位自己的 costRes 里（单位自带，不是每次现算）
+  assert.ok((militia.costRes ?? {})['cw-copper']! > 0, '配料表要写在兵种的 costRes 里（单位自带）');
 
+  // 建筑一样按时代折算，不按类别分
   const towerCost = recruitResCost(s, 'A', s.unitTypes.tower!);
-  assert.ok((towerCost.material ?? 0) > 0, '建筑要建材');
-  assert.equal(towerCost.food ?? 0, 0, '建筑不吃粮');
+  assert.ok((towerCost['cw-copper'] ?? 0) > 0, '建筑也要主资源');
+  assert.ok((towerCost['cw-wood'] ?? 0) > 0, '建筑也要次资源');
 
-  // 粮/材必须是主成本，金币只是零头。
-  // 上一版是金币六成、粮材四成，实战里金币直接见底——因为经济单位的
-  // 金币产出有六成被转成了粮/材，收入结构和支出结构反着来。
+  // 主资源占大头：金币不是主成本
   for (const [name, c] of [['民兵', cost], ['箭塔', towerCost]] as const) {
-    const res = (c.food ?? 0) + (c.material ?? 0);
+    const res = Object.entries(c).filter(([id]) => id !== 'gold').reduce((n, [, v]) => n + (v ?? 0), 0);
     const gold = c.gold ?? 0;
-    assert.ok(res > gold, `${name}：粮/材应该比金币贵，实际 金 ${gold} / 粮材 ${res}`);
+    assert.ok(res > gold, `${name}：资源应该比金币贵，实际 金 ${gold} / 资源 ${res}`);
     const ratio = res / (res + gold);
-    assert.ok(ratio > 0.6, `${name}：粮/材占比应该超过六成，实际 ${(ratio * 100).toFixed(0)}%`);
+    assert.ok(ratio > 0.6, `${name}：资源占比应该超过六成，实际 ${(ratio * 100).toFixed(0)}%`);
   }
 
-  // 钱够、粮不够：造不出来，而且理由要点名缺的是粮不是钱
+  // 钱够、资源不够：造不出来，而且理由要点名缺的是哪种资源
   s.players.A.gold = 5000;
-  s.players.A.res = { food: 0, material: 0 };
+  s.players.A.res = {};
   const city = citiesOf(s, 'A')[0]!;
   const r = applyAction(s, { type: 'RECRUIT', cityId: city.id, unitType: 'militia' });
-  assert.equal(r.ok, false, '没粮就该失败');
-  assert.match((r as { reason: string }).reason, /粮食/, '失败原因要说清缺什么');
+  assert.equal(r.ok, false, '资源不够就该失败');
+  assert.match((r as { reason: string }).reason, /铜|木头/, '失败原因要说清缺什么');
 });
 
-test('经济单位按脚下地形出货：平地打粮、林地出材', () => {
+test('经济单位按脚下地形出货：平原出木头、林地出木头、丘陵出矿石', () => {
+  // 2027-01-01 F 步新口径：原版经济单位（农民/伐木工/牧民）一律按地形把一部分金币折成木头或矿石
   const s = fresh({ expansionIds: ['city-works'] });
   const farmer = place2(s, 'A', 'farmer', 5, 5);
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'plain';
   const plain = unitYield(s, farmer);
-  assert.ok((plain.food ?? 0) > 0, '平原上种出来的是粮');
-  assert.equal(plain.material ?? 0, 0, '平原不出建材');
-  assert.ok((plain.gold ?? 0) < (s.unitTypes.farmer!.incomeByTerrain?.plain ?? 0), '金币被拆走一部分');
+  assert.ok((plain['cw-wood'] ?? 0) > 0, '平原上出木头');
+  assert.ok((plain.gold ?? 0) < (s.unitTypes.farmer!.incomeByTerrain?.plain ?? 0), '金币被折走一部分');
+  assert.equal(plain.food ?? 0, 0, '不再产粮');
+  assert.equal(plain.material ?? 0, 0, '不再产建材');
 
-  // 同一支农民挪到林子里：产出换成了建材
+  // 同一支农民挪到林子里：金币没了，但木头出得出来（森林按金币 100% 折木头）
   s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'forest';
   const wood = unitYield(s, farmer);
-  assert.ok((wood.material ?? 0) > 0, '林子里的产出是建材');
-  assert.equal(wood.food ?? 0, 0, '林子不产粮');
+  assert.ok((wood['cw-wood'] ?? 0) > 0, '林地里折出木头');
+  assert.equal(wood.gold ?? 0, 0, '林地折得更狠（金币全折成木头）');
+
+  // 丘陵：折成矿石
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'hill';
+  const hill = unitYield(s, farmer);
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上出矿石');
+  assert.equal(hill.food ?? 0, 0, '丘陵不产粮');
 });
 
 /**
@@ -14068,37 +14082,37 @@ test('经济单位按脚下地形出货：平地打粮、林地出材', () => {
  * 断言用比例而不是硬编码数字：口径再调（比如退回 6:4）时，这条测试会先红，
  * 提醒去看 `ECO_UNIT_OUTPUT_SHARE` 的注释——那里写着为什么曾从 6:4 改到 8:2。
  */
-test('城郭与物料：粮/材与金币按 8:2 分，单位与建筑同一口径', () => {
+test('城郭与物料：经济单位折一部分留一部分金，不是全折掉', () => {
+  // 2027-01-01 F 步新口径：经济单位把一部分金币折成木头/矿石，留一部分金币；
+  // 经济建筑（磨坊）**不再折**——金币原样（旧「折八成粮材」已删）。
   const s = fresh({ expansionIds: ['city-works'] });
   const city = citiesOf(s, 'A')[0]!;
 
   const place = (id: string, dx: number): { gold: number; res: number; total: number } => {
     const x = city.x + dx;
     const y = city.y;
-    // 强制平地：这一条只量比例，不该被地形（林丘出材）干扰
     s.tiles[y * s.w + x]!.terrain = 'plain';
     const u = { id: `probe-${id}`, type: id, owner: 'A' as const, x, y, hp: 10, maxHp: 10 };
     s.units.push(u as never);
     const yv = unitYield(s, u as never);
     s.units.pop();
     const gold = yv.gold ?? 0;
-    const res = (yv.food ?? 0) + (yv.material ?? 0);
+    const res = (yv['cw-wood'] ?? 0) + (yv['cw-metal-ore'] ?? 0);
     return { gold, res, total: gold + res };
   };
 
-  for (const [name, id, dx] of [['农民（单位）', 'farmer', 3], ['磨坊（建筑）', 'mill', 4]] as const) {
-    const r = place(id, dx);
-    assert.ok(r.total > 0, `${name} 应该有产出`);
-    const resShare = r.res / r.total;
-    assert.ok(
-      resShare >= 0.75,
-      `${name}：粮/材应占八成，实际 ${(resShare * 100).toFixed(0)}%（金 ${r.gold} / 粮材 ${r.res}）`,
-    );
-    assert.ok(
-      r.gold / r.total <= 0.25,
-      `${name}：金币只该留两成，实际 ${((r.gold / r.total) * 100).toFixed(0)}%`,
-    );
-  }
+  // 农民（经济单位）：金币留一部分、折一部分资源
+  const r = place('farmer', 3);
+  assert.ok(r.total > 0, '农民应该有产出');
+  assert.ok(r.gold > 0, `农民：金币不能全折掉，实际金 ${r.gold}`);
+  assert.ok(r.res > 0, `农民：也应折出一部分资源，实际资源 ${r.res}`);
+  const resShare = r.res / r.total;
+  assert.ok(resShare < 1, `农民：资源不能占 100%（要留金），实际 ${(resShare * 100).toFixed(0)}%`);
+
+  // 磨坊（经济建筑）：旧折粮材已删 → 金币原样给，不折资源
+  const m = place('mill', 4);
+  assert.ok(m.gold > 0, '磨坊照旧产金');
+  assert.equal(m.res, 0, '磨坊不再折成资源（旧粮材口径已删）');
 });
 
 test('城郭与物料：主城 3×3，经济建筑更值钱但不再当墙', () => {
@@ -14129,47 +14143,453 @@ test('城郭与物料：主城 3×3，经济建筑更值钱但不再当墙', () 
     '非经济建筑还是原来的耐久',
   );
 
-  // 隘口的真实尺度：粮仓挡得住追兵，挡不住一支有备而来的部队。
-  // 二代骑士（攻 17）拆它必须落在四下以内——以前是五下。
-  const granary = s.unitTypes.granary!;
-  const hits = Math.ceil(granary.maxHp / Math.max(1, s.unitTypes.knight!.atk - granary.armor));
-  assert.ok(hits <= 4, `骑士拆粮仓要 ${hits} 下，应该不超过 4 下`);
 });
 
-test('经济建筑：造价降下来，回本压到四五个回合', () => {
+test('经济建筑也按时代配方折算，不再免金币', () => {
+  /*
+   * 2026-12-31 A 步：经济建筑不再有「时代 1-2 免金币 / 只吃粮材」的特例——
+   * 它和普通单位走同一张「时代 → 资源」配方表（金币 2 成 + 次 2 成 + 主 6 成）。
+   * 旧版「产什么就吃什么」的特例已取消（那是旧粮材体系的东西）。
+   */
   const s = fresh({ expansionIds: ['city-works'] });
+  for (const id of ['quarry']) {
+    const d = s.unitTypes[id]!;
+    const c = recruitResCost(s, 'A', d);
+    assert.ok((c.gold ?? 0) > 0, `${id} 也要金币（不再有免金币特例）`);
+    assert.ok((c['cw-copper'] ?? 0) > 0 || Object.keys(c).some((k) => k.startsWith('cw-')), `${id} 要吃新资源`);
+  }
+});
 
-  // 粮仓：55 的六成 = 33 粮，一分金币都不要（"起步靠粮"那一段）
-  const granary = s.unitTypes.granary!;
-  const gc = recruitResCost(s, 'A', granary);
-  assert.equal(gc.gold ?? 0, 0, '前期经济建筑不收金币');
-  assert.equal(gc.food, 33, '粮仓只花 33 粮');
-  const gPayback = gc.food / (granary.yield?.food ?? 1);
-  assert.ok(gPayback <= 4, `粮仓回本要 ${gPayback.toFixed(1)} 回合，应该 ≤ 4`);
+test('青铜时代生产线：坩埚炉按原始配方×速度投料，缺料就不产', () => {
+  /*
+   * 2026-12-31 C 步（青铜先行版，20:55 改）：
+   * 冶炼铜的**原始配方** = 2 金属矿石 + 1 木头 → 2 铜；坩埚炉速度 5 → 每回合 5 次投料
+   *   → 扣 10 矿 + 5 木，产 10 铜。**缺任何一种原料就不产、也不扣**。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const crucible = s.unitTypes.crucible!;
+  const speed = Number(crucible.traits?.['city-works:smeltSpeed'] ?? 0);
+  assert.ok(speed > 0, '坩埚炉要有冶炼速度');
 
-  // 采石场：产什么就吃什么——它吃建材，不吃粮
-  const qc = recruitResCost(s, 'A', s.unitTypes.quarry!);
-  assert.equal(qc.gold ?? 0, 0, '前期经济建筑不收金币');
-  assert.equal(qc.food ?? 0, 0, '采石场是建材建筑，不该吃粮');
-  assert.equal(qc.material, 54, '采石场 90 的六成 = 54 材');
-  assert.ok(54 / (s.unitTypes.quarry!.yield?.material ?? 1) <= 4.5, '采石场回本 ≤ 4.5 回合');
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 30, 'cw-wood': 30, 'cw-copper': 0 };
+  const f0 = place2(s, 'A', 'crucible', 5, 5);
+  // 默认配方 = 停止生产（2026-12-31 22:32 用户定）→ 先选「冶炼铜」再结算
+  f0.custom = { ...(f0.custom ?? {}), 'cw:recipe': 'copper' };
 
-  // 后期经济建筑仍要金币，但只有两成（普通兵是三成）
-  const brick = s.unitTypes.brickworks!;
-  const bc = recruitResCost(s, 'A', brick);
-  assert.equal(bc.gold, Math.round(brick.cost * 0.2), '后期经济建筑金币占两成');
-  assert.equal(bc.material, Math.round(brick.cost * 0.55), '建材占五成半');
-  assert.ok(bc.material / (brick.yield?.material ?? 1) <= 5, '砖窑回本 ≤ 5 回合');
+  // 一次结算：5 次投料 → 扣 10 矿 + 5 木，产 10 铜
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 10, '5 次投料应产 10 铜');
+  assert.equal(p.res['cw-metal-ore'], 20, '应扣掉 10 金属矿石');
+  assert.equal(p.res['cw-wood'], 25, '应扣掉 5 木头');
 
-  // 降价只给经济建筑：普通兵的金币/资源结构一个字没动
-  const militia = recruitResCost(s, 'A', s.unitTypes.militia!);
-  assert.equal(militia.gold, Math.round(s.unitTypes.militia!.cost * 0.3), '普通兵还是三成金币');
+  // 木头不够了（只剩 3 < 5）：不产、也不扣
+  p.res['cw-wood'] = 3;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 10, '木头不够时不该产出');
+  assert.equal(p.res['cw-metal-ore'], 20, '木头不够时不该扣矿');
+
+  // 停止生产：不耗不产
+  const furnace = s.units.find((u) => u.type === 'crucible')!;
+  furnace.custom = { ...(furnace.custom ?? {}), 'cw:recipe': 'stop' };
+  p.res['cw-wood'] = 30;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-copper'], 10, '停止生产不该产出');
+  assert.equal(p.res['cw-metal-ore'], 20, '停止生产不该扣料');
+
+  // 造价：10 金 + 10 金属矿石 + 10 木头（不走默认配比，检查没有死锁）
+  const cost = recruitResCost(s, 'A', crucible);
+  assert.equal(cost.gold, 10, '坩埚炉 10 金');
+  assert.equal(cost['cw-metal-ore'], 10, '坩埚炉 10 金属矿石');
+  assert.equal(cost['cw-wood'], 10, '坩埚炉 10 木头');
+});
+
+test('铁器时代生产线：土高炉多配方（含煤铜/木铁/煤铁），比坩埚炉更快还有产能', () => {
+  /*
+   * 2026-12-31 21:19 时代 2 先行版（22:45 改：木头燃料的配方在**高炉及以上**被去掉；
+   * 土高炉 / 化铁炉 仍可用「木冶炼铁」）：
+   *   · 土高炉（时代 2，速度 8、产能 20%）能选的配方比坩埚炉多（铜/煤铜/木铁/铁 + 停止生产）；
+   *   · 配方是「原始配方」：煤冶炼铜 = 3 矿 + 1 煤 → 4 铜；木冶炼铁 = 3 矿 + 2 木 → 2 铁；
+   *     冶炼铁 = 2 矿 + 1 煤 → 2 铁；
+   *   · 煤矿场专职产煤。
+   * 断言趋势/关系：土高炉的速度与产能都高于坩埚炉；多配方可选、换配方生效；缺料不产不扣。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const crucible = s.unitTypes.crucible!;
+  const blast = s.unitTypes['blast-furnace']!;
+  assert.ok(blast, '应该带来土高炉');
+  assert.ok(crucible, '应该有坩埚炉');
+
+  // 速度快、产能高（趋势：铁器比青铜快）
+  const blastSpeed = Number(blast.traits?.['city-works:smeltSpeed'] ?? 0);
+  const crucibleSpeed = Number(crucible.traits?.['city-works:smeltSpeed'] ?? 0);
+  assert.ok(blastSpeed > crucibleSpeed, `土高炉速度 ${blastSpeed} 应高于坩埚炉 ${crucibleSpeed}`);
+  assert.ok(Number(blast.traits?.['city-works:smeltBonusPct'] ?? 0) > 0, '土高炉应有产能加成');
+
+  // 多配方：土高炉能选的配方比坩埚炉多
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const blastActions = cw!.hooks.unitActions({ state: s, unit: { id: 'bt', type: 'blast-furnace', owner: 'A', x: 5, y: 5, hp: 48, custom: {} } as never, viewer: 'A' }) ?? [];
+  const crucibleActions = cw!.hooks.unitActions({ state: s, unit: { id: 'ct', type: 'crucible', owner: 'A', x: 5, y: 5, hp: 40, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(blastActions.length > crucibleActions.length, `土高炉配方数 ${blastActions.length} 应多于坩埚炉 ${crucibleActions.length}`);
+  assert.ok(blastActions.some((a) => a.label.includes('铁')), '土高炉能炼铁');
+  assert.ok(blastActions.some((a) => a.label.includes('停止生产')), '有停止生产');
+
+  // 配方生效：选「冶炼铁」扣料产铁；煤不够则不产不扣
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 200, 'cw-coal': 50, 'cw-wood': 50, 'cw-copper': 0, 'cw-iron': 0 };
+  place2(s, 'A', 'blast-furnace', 5, 5);
+  const bf = s.units.find((u) => u.type === 'blast-furnace')!;
+  bf.custom = { ...(bf.custom ?? {}), 'cw:recipe': 'iron' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-iron'] ?? 0) > 0, '矿和煤都够时应该出铁');
+  assert.equal(p.res['cw-copper'] ?? 0, 0, '选冶炼铁不该出铜');
+  const iron1 = p.res['cw-iron'] ?? 0;
+
+  p.res['cw-coal'] = 0; // 煤不够
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-iron'], iron1, '煤不够时不该产铁');
+  const ore1 = p.res['cw-metal-ore'];
+  assert.ok(ore1 > 0, '煤不够时不该扣矿（矿还留着）');
+
+  // 煤矿场：专职产煤
+  const coalMine = s.unitTypes['coal-mine']!;
+  assert.ok(coalMine, '应该带来煤矿场');
+  assert.ok((coalMine.yield?.['cw-coal'] ?? 0) > 0, '煤矿场应产煤');
+});
+
+test('火器时代生产线：化铁炉下放一个时代可造，新增冶炼铅/烧炭/烧木炭配方', () => {
+  /*
+   * 2026-12-31 21:57 时代 3 先行版：
+   *   · 从时代 3 的冶炼设施开始**下放一个时代**（era 2 就能造）+ 造价走默认配比；
+   *   · 资源对调：时代 3 主=铅、次=碳（煤只有一种，不再有煤3）；
+   *   · 新配方：冶炼铅 3矿+2煤→3铅；烧炭 3煤→2碳；烧木炭 5木→2碳。
+   * 断言规则：化铁炉时代 < 3（下放）；有这几条配方且能产出；缺料不产。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const cupola = s.unitTypes.cupola!;
+  assert.ok(cupola, '应该带来化铁炉');
+  assert.ok(cupola.era < 3, `化铁炉下放一个时代（实际 era=${cupola.era}）`);
+  // 时代3 的兵吃的是铅 + 碳（不是煤）
+  const musk = recruitResCost(s, 'A', s.unitTypes.musketeer!);
+  assert.ok((musk['cw-lead'] ?? 0) > 0, '时代3 兵要吃铅');
+  assert.ok((musk['cw-carbon'] ?? 0) > 0, '时代3 兵要吃碳');
+  assert.ok(!('cw-coal3' in musk), '时代3 不再用单独的煤3');
+
+  // 能选这些配方（动作可读）
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'ct', type: 'cupola', owner: 'A', x: 5, y: 5, hp: 56, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('铅')), '化铁炉能冶炼铅');
+  assert.ok(acts.some((a) => a.label.includes('烧炭')), '化铁炉能烧炭');
+  assert.ok(acts.some((a) => a.label.includes('烧木炭')), '化铁炉能烧木炭');
+
+  // 冶炼铅能产出（缺料就不产）
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 200, 'cw-coal': 200, 'cw-wood': 200, 'cw-lead': 0, 'cw-carbon': 0 };
+  place2(s, 'A', 'cupola', 5, 5);
+  const cu = s.units.find((u) => u.type === 'cupola')!;
+  cu.custom = { ...(cu.custom ?? {}), 'cw:recipe': 'lead' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-lead'] ?? 0) > 0, '矿和煤都够时应该出铅');
+
+  cu.custom = { ...(cu.custom ?? {}), 'cw:recipe': 'carbon-coal' };
+  p.res['cw-coal'] = 0; // 煤不够
+  const before = p.res['cw-carbon'] ?? 0;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-carbon'] ?? 0, before, '煤不够时不该产碳');
+});
+
+test('蒸汽时代生产线：高炉能炼钢、化工作坊能出橡胶，高炉不再有木头燃料配方', () => {
+  /*
+   * 2026-12-31 22:45 时代 4 先行版：
+   *   · 高炉（时代 4 冶炼设施，**下放一个时代** era 3、默认配比、速度 14 / 产能 45%）；
+   *   · 冶炼钢 10 铁 + 1 碳 → 8 钢；煤冶炼钢 10 铁 + 1 煤 → 6 钢；
+   *   · 化工作坊（化工配方，机制和冶炼一样）：橡胶制造 10 木头 → 3 橡胶；默认停止生产；
+   *   · **高炉及以上**的冶炼炉：用木头作燃料的配方全去掉（只能用煤或碳）。
+   * 断言规则：高炉 era<4（下放）、能炼钢出钢、化工作坊能出橡胶、高炉配方里没有木头燃料。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const hf = s.unitTypes['high-furnace']!;
+  assert.ok(hf, '应该带来高炉');
+  assert.ok(hf.era < 4, `高炉下放一个时代（实际 era=${hf.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const hfActs = cw!.hooks.unitActions({ state: s, unit: { id: 'hf', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 64, custom: {} } as never, viewer: 'A' }) ?? [];
+  // 高炉能不选木头燃料的配方（冶炼铜/烧木炭 已去掉）
+  assert.ok(!hfActs.some((a) => a.label.includes('烧木炭')), '高炉不该再有烧木炭（木头燃料）');
+  assert.ok(hfActs.some((a) => a.label.includes('钢')), '高炉能炼钢');
+
+  // 炼钢能出钢
+  p.res = { ...(p.res ?? {}), 'cw-iron': 500, 'cw-carbon': 500, 'cw-coal': 500, 'cw-steel': 0 };
+  place2(s, 'A', 'high-furnace', 5, 5);
+  const hfu = s.units.find((u) => u.type === 'high-furnace')!;
+  hfu.custom = { ...(hfu.custom ?? {}), 'cw:recipe': 'steel' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-steel'] ?? 0) > 0, '铁和碳都够时应该出钢');
+
+  // 化工作坊：默认停止生产 → 先选橡胶制造才出橡胶
+  const ws = s.unitTypes['chemistry-workshop']!;
+  assert.ok(ws, '应该带来化工作坊');
+  p.res = { ...(p.res ?? {}), 'cw-wood': 500, 'cw-rubber': 0 };
+  const wu = place2(s, 'A', 'chemistry-workshop', 6, 5);
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-rubber'] ?? 0, 0, '化工作坊默认停止生产：不该出橡胶');
+  wu.custom = { ...(wu.custom ?? {}), 'cw:recipe': 'rubber' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-rubber'] ?? 0) > 0, '选了橡胶制造后应该出橡胶');
+});
+
+test('机械化时代生产线：电弧炉只用碳（冶炼钢+电弧铜/铁/铅），化工厂继承化工作坊配方，石油钻井产油', () => {
+  /*
+   * 2026-12-31 23:37 时代 5 先行版：
+   *   · 电弧炉（时代 5，下放一个时代 era 4，默认配比）：**燃料只能用碳**；
+   *     配方 = 冶炼钢 + 电弧铜（5矿+1碳→8铜）/ 电弧铁（4矿+1碳→5铁）/ 电弧铅（5矿+1碳→8铅）；
+   *   · 化工厂（时代 5，下放 era 4）：继承化工作坊（橡胶制造 / 铝土离心）+ 石油橡胶 / 塑料 / 电解铝 / 铝合金；
+   *   · 石油钻井（时代 5，下放 era 4）：产石油。
+   * 断言规则：电弧炉 era<5（下放）、配方全吃碳、电弧铜能出铜；化工厂能选化工作坊的配方；石油钻井产油。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
+  const p = s.players.A;
+  const arc = s.unitTypes['arc-furnace']!;
+  assert.ok(arc, '应该带来电弧炉');
+  assert.ok(arc.era < 5, `电弧炉下放一个时代（实际 era=${arc.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const arcActs = cw!.hooks.unitActions({ state: s, unit: { id: 'a', type: 'arc-furnace', owner: 'A', x: 5, y: 5, hp: 70, custom: {} } as never, viewer: 'A' }) ?? [];
+  // 电弧炉只用碳：配方里不该有煤/木头燃料
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铜')), '电弧炉有电弧铜');
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铁')), '电弧炉有电弧铁');
+  assert.ok(arcActs.some((a) => a.label.includes('电弧铅')), '电弧炉有电弧铅');
+  assert.ok(arcActs.some((a) => a.label.includes('冶炼钢')), '电弧炉有冶炼钢');
+
+  // 电弧铜能出铜
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 999, 'cw-carbon': 999, 'cw-copper': 0 };
+  place2(s, 'A', 'arc-furnace', 5, 5);
+  const au = s.units.find((u) => u.type === 'arc-furnace')!;
+  au.custom = { ...(au.custom ?? {}), 'cw:recipe': 'arc-copper' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-copper'] ?? 0) > 0, '电弧铜应该出铜');
+
+  // 化工厂继承化工作坊的配方（橡胶制造能选）
+  const cplant = s.unitTypes['chemical-plant']!;
+  assert.ok(cplant, '应该带来化工厂');
+  const plantActs = cw!.hooks.unitActions({ state: s, unit: { id: 'c', type: 'chemical-plant', owner: 'A', x: 6, y: 5, hp: 58, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(plantActs.some((a) => a.label.includes('橡胶制造')), '化工厂继承化工作坊的橡胶制造');
+  assert.ok(plantActs.some((a) => a.label.includes('塑料')), '化工厂能造塑料');
+
+  // 石油钻井：产石油
+  const drill = s.unitTypes['oil-drill']!;
+  assert.ok(drill, '应该带来石油钻井');
+  assert.ok((drill.yield?.['cw-oil'] ?? 0) > 0, '石油钻井产石油');
+});
+
+test('E1 联动开关：联动资源带 requiresPack 门（没开那个包就不注册 / 不出现）', () => {
+  /*
+   * 2027-01-01 用户定（E1）：**联动资源要有开关**——「粗稀土在原版 1-5 都用不上，理论上不应该出现」。
+   * 照 UnitTypeDef.requiresPack：资源写了 requiresPack，开那个包才注册进本局。
+   * 时代 6 → pack-contemporary（信息化）｜7 → armor-era7（装甲）｜8 → armor-era8（聚变）。
+   *
+   * 注意：RESOURCES 是跨建局**累加**的（注册过就一直存在），所以这里不测「没开就没注册」的运行时，
+   * 而是测**门本身**：那几个资源带着正确的 requiresPack（注册时按它过滤）。
+   */
+  const gate = (id: string): string | undefined => RESOURCES.find((r) => r.id === id)?.requiresPack;
+  assert.equal(gate('cw-silicon'), 'pack-contemporary', '硅 要开信息化包');
+  assert.equal(gate('cw-rare-earth'), 'pack-contemporary', '稀土 要开信息化包');
+  // 2027-01-01 15:06：粗稀土 / 石英砂改成「信息化或太空任一开就启用」（requiresAny）
+  const anyGate = (id: string): string[] | undefined => RESOURCES.find((r) => r.id === id)?.requiresAny;
+  assert.deepEqual(anyGate('cw-rare-earth-ore'), ['pack-contemporary', 'space-age'], '粗稀土：信息化或太空任一开就启用');
+  assert.deepEqual(anyGate('cw-quartz-sand'), ['pack-contemporary', 'space-age'], '石英砂：信息化或太空任一开就启用');
+  assert.equal(gate('cw-titanium-alloy'), 'space-age', '钛合金 要开太空包');
+  assert.equal(gate('cw-optical-device'), 'space-age', '光学器件 要开太空包');
+  assert.equal(gate('cw-crude-titanium'), 'space-age', '粗钛 要开太空包');
+  assert.equal(gate('cw-tungsten-steel'), 'armor-era7', '钨钢 要开装甲包');
+  assert.equal(gate('cw-uranium'), 'armor-era7', '铀 要开装甲包');
+  assert.equal(gate('cw-superconducting-alloy'), 'armor-era8', '超导合金 要开聚变包');
+  assert.equal(gate('cw-lithium'), 'armor-era8', '锂 要开聚变包');
+  // 前 5 代的资源不该有门（城郭包自己开着就该有）
+  assert.equal(gate('cw-copper'), undefined, '铜 不带门');
+  assert.equal(gate('cw-steel'), undefined, '钢 不带门');
+});
+
+test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英砂/稀土/生物塑料，且要开信息化包', () => {
+  /*
+   * 2027-01-01 时代 6 先行版：
+   *   · 半导体炉（时代 6 冶炼设施，下放 era 5，**requiresPack 信息化**）：炼硅 1石英砂+1碳→1硅；
+   *   · 电子化工厂（时代 6 化工设施，下放 era 5，requiresPack 信息化）：矿石分选 / 稀土精炼 / 生物塑料；
+   *   · 没开信息化包 → 两台设施不出现（requiresPack）。
+   * 断言规则：要开信息化包才有；炼硅能出硅；稀土精炼能出稀土；生物塑料能出塑料。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary'], godMode: true }));
+  const p = s.players.A;
+  const furn = s.unitTypes['semiconductor-furnace']!;
+  const plant = s.unitTypes['electronic-plant']!;
+  assert.ok(furn, '应该带来半导体炉');
+  assert.ok(plant, '应该带来电子化工厂');
+  assert.ok(furn.era < 6, `半导体炉下放一个时代（实际 era=${furn.era}）`);
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'f', type: 'semiconductor-furnace', owner: 'A', x: 5, y: 5, hp: 76, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('炼硅')), '半导体炉能炼硅');
+
+  // 炼硅能出硅
+  p.res = { ...(p.res ?? {}), 'cw-quartz-sand': 999, 'cw-carbon': 999, 'cw-silicon': 0 };
+  place2(s, 'A', 'semiconductor-furnace', 5, 5);
+  const fu = s.units.find((u) => u.type === 'semiconductor-furnace')!;
+  fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'silicon' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-silicon'] ?? 0) > 0, '炼硅应该出硅');
+
+  // 电子化工厂：稀土精炼能出稀土
+  p.res = { ...(p.res ?? {}), 'cw-oil': 999, 'cw-rare-earth-ore': 999, 'cw-rare-earth': 0 };
+  const eu = place2(s, 'A', 'electronic-plant', 6, 5);
+  eu.custom = { ...(eu.custom ?? {}), 'cw:recipe': 'rare-earth' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-rare-earth'] ?? 0) > 0, '稀土精炼应该出稀土');
+});
+
+test('电力约束：装甲电站的电先保装甲，余电够的炉子先开工、不够的停工', () => {
+  /*
+   * 规则：时代 7 的设施吃装甲电站的电（接的是装甲那套电力系统）。
+   * 一座燃煤电站 120 电；九台装甲素体（各 14 电）吃光 120 电 → 余 0，不够一座真空熔炼炉（30 电）
+   * → 两台都停工、不扣料；拆到只剩三台（42 电）→ 余 78，两台都开工。
+   * 断言只看「停工/开工」，不钉设备的数值。
+   */
+  let s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
+  place2(s, 'A', 'armor_coal', 9, 9);
+  const f1 = place2(s, 'A', 'vacuum-furnace', 5, 5);
+  const f2 = place2(s, 'A', 'vacuum-furnace', 6, 5);
+  f1.custom = { ...(f1.custom ?? {}), 'cw:recipe': 'tungsten' };
+  f2.custom = { ...(f2.custom ?? {}), 'cw:recipe': 'tungsten' };
+  s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-metal-ore': 99999, 'cw-tungsten': 0 };
+  for (const [x, y] of [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 6], [7, 7], [8, 8], [2, 9]] as const) place2(s, 'A', 'armor_hawk', x, y);
+
+  // A 结束 → B 交回 → 轮到 A 并给 A 结算：电表先算余量（外部耗电设备也计入需求）
+  s = applyAction(s, { type: 'END_TURN' }).state;
+  if (s.current !== 'A') s = applyAction(s, { type: 'END_TURN' }).state;
+  assert.equal(s.current, 'A', '应该又轮到 A');
+  assert.equal(s.players.A.res['cw-tungsten'] ?? 0, 0, '余电不够 → 两台炉子都停工（不产）');
+  assert.equal(s.players.A.res['cw-metal-ore'] ?? 0, 99999, '停工也不扣料');
+
+  // 剩下三台素体（42 电）→ 余 78 → 两台炉子各 30 都开得起
+  let drop = 6;
+  s.units = s.units.filter((u) => {
+    if (drop > 0 && u.type === 'armor_hawk') {
+      drop -= 1;
+      return false;
+    }
+    return true;
+  });
+  s = applyAction(s, { type: 'END_TURN' }).state;
+  if (s.current !== 'A') s = applyAction(s, { type: 'END_TURN' }).state;
+  assert.equal(s.current, 'A');
+  assert.ok((s.players.A.res['cw-tungsten'] ?? 0) > 0, '余电够了，炉子应开工（出钨）');
+  assert.ok((s.players.A.res['cw-metal-ore'] ?? 0) < 99999, '开工要扣料');
+});
+
+test('聚变时代生产线：超导炉/原子锻炉吃电出超导合金与锂，且要开聚变包', () => {
+  /*
+   * 2027-01-01 时代 8：
+   *   · 超导炉（era 7、requiresPack armor-era8、耗电）：继承真空熔炼炉全部 + 超导合金 / 超导催化；
+   *   · 原子锻炉（era 7、requiresPack armor-era8、耗电）：继承装配厂全部 + 锂提取 / 碳纳米管 / 纳米增殖。
+   */
+  let s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7', 'armor-era8'], godMode: true }));
+  assert.ok(s.unitTypes['superconduct-furnace'], '开了聚变包应有超导炉');
+  assert.ok(s.unitTypes['atomic-forge'], '开了聚变包应有原子锻炉');
+  assert.equal(s.unitTypes['electronic-plant']!.name, '电子化工厂', '电子化工厂名字没被改');
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works')!;
+  const acts = cw.hooks.unitActions({ state: s, unit: { id: 'x', type: 'superconduct-furnace', owner: 'A', x: 5, y: 5, hp: 92, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('超导合金')), '超导炉能超导合金');
+  assert.ok(acts.some((a) => a.label.includes('钨冶炼')), '超导炉继承真空熔炼炉配方');
+  const acts2 = cw.hooks.unitActions({ state: s, unit: { id: 'y', type: 'atomic-forge', owner: 'A', x: 5, y: 5, hp: 76, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts2.some((a) => a.label.includes('锂提取')), '原子锻炉能锂提取');
+  assert.ok(acts2.some((a) => a.label.includes('生物塑料')), '原子锻炉继承装配厂配方');
+
+  // 电站给超导炉分电，再结算：超导合金要稀土/铀/铅/铜/碳纳米管
+  place2(s, 'A', 'armor_coal', 9, 9);
+  s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-rare-earth': 99999, 'cw-uranium': 99999, 'cw-lead': 99999, 'cw-copper': 99999, 'cw-carbon-nanotube': 99999, 'cw-superconducting-alloy': 0 };
+  const fu = place2(s, 'A', 'superconduct-furnace', 5, 5);
+  fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'superconduct' };
+  cw.hooks.onPowerSettled!({ state: s, player: 'A' });
+  settleCrucibles(s, 'A');
+  assert.ok((s.players.A.res['cw-superconducting-alloy'] ?? 0) > 0, '超导合金应该出超导合金');
+
+  // 原子锻炉（耗电）：锂提取
+  s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-oil': 99999, 'cw-metal-ore': 99999, 'cw-carbon': 99999, 'cw-lithium': 0 };
+  const lu = place2(s, 'A', 'atomic-forge', 6, 5);
+  lu.custom = { ...(lu.custom ?? {}), 'cw:recipe': 'lithium' };
+  cw.hooks.onPowerSettled!({ state: s, player: 'A' });
+  settleCrucibles(s, 'A');
+  assert.ok((s.players.A.res['cw-lithium'] ?? 0) > 0, '锂提取应该出锂');
+});
+
+test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂出模块化构件，且要开装甲包', () => {
+  /*
+   * 2027-01-01 时代 7：
+   *   · 真空熔炼炉（era 6 下放、requiresPack armor-era7、**耗电**）：复合冶炼 / 电离炼钢 / 钨冶炼 / 钨钢冶炼；
+   *     不继承前代配方（没有炼铜/冶炼钢这些老配方）；
+   *   · 化工装配厂（era 6、requiresPack armor-era7）：碳纤维固化 / 烧制石油焦 / 组装模块化构件；
+   *   · 模块化构件 = 装甲时代主资源（原来主资源位置的钨钢变成中间产物）。
+   */
+  // 没开装甲包：两台设施不出现
+  const bare = fresh({ expansionIds: ['city-works', 'pack-contemporary'] });
+  assert.equal(bare.unitTypes['vacuum-furnace'], undefined, '没开装甲包不该有真空熔炼炉');
+  assert.equal(bare.unitTypes['assembly-plant'], undefined, '没开装甲包不该有化工装配厂');
+
+  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
+  const p = s.players.A;
+  const vf = s.unitTypes['vacuum-furnace']!;
+  const ap = s.unitTypes['assembly-plant']!;
+  assert.ok(vf && ap, '开了装甲包应该有两台设施');
+  assert.ok(vf.era < 7, '真空熔炼炉下放一个时代');
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'vf', type: 'vacuum-furnace', owner: 'A', x: 5, y: 5, hp: 84, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('钨冶炼')), '真空熔炼炉能钨冶炼');
+  assert.ok(!acts.some((a) => a.label.includes('冶炼钢')), '真空熔炼炉不继承前代配方');
+  const acts2 = cw!.hooks.unitActions({ state: s, unit: { id: 'ap', type: 'assembly-plant', owner: 'A', x: 6, y: 5, hp: 68, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts2.some((a) => a.label.includes('橡胶制造')), '化工装配厂继承化工厂的配方（橡胶制造）');
+  assert.ok(acts2.some((a) => a.label.includes('生物塑料')), '化工装配厂继承电子化工厂的配方（生物塑料，信息化是装甲前置必然开着）');
+  assert.ok(acts.some((a) => (a.group ?? '').includes('耗电')), '耗电设施的配方分组写着耗电');
+
+  // 给一座电站（120 电）+ 两台设施：钨冶炼能出钨
+  place2(s, 'A', 'armor_coal', 9, 9);
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 9999, 'cw-tungsten': 0, 'cw-carbon': 9999, 'cw-iron': 9999, 'cw-steel': 0 };
+  const fu = place2(s, 'A', 'vacuum-furnace', 5, 5);
+  fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'tungsten' };
+  // 电：走装甲电表 → 城郭的 onPowerSettled 分配电，再结算配料
+  cw!.hooks.onPowerSettled!({ state: s, player: 'A' });
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-tungsten'] ?? 0) > 0, '钨冶炼应该出钨');
+
+  // 化工装配厂：组装模块化构件能出模块化构件
+  p.res = { ...(p.res ?? {}), 'cw-aluminum-alloy': 9999, 'cw-carbon-fiber': 9999, 'cw-tungsten-steel': 9999, 'cw-lead': 9999, 'cw-modular-part': 0 };
+  const au = place2(s, 'A', 'assembly-plant', 6, 5);
+  au.custom = { ...(au.custom ?? {}), 'cw:recipe': 'modular-part' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-modular-part'] ?? 0) > 0, '组装模块化构件应该出模块化构件');
+
+  // 没电：拆掉电站后，电表判炉子没电 → 本回合停产（不产也不扣料）
+  s.units = s.units.filter((u) => u.type !== 'armor_coal');
+  const before = p.res['cw-metal-ore'] ?? 0;
+  const beforeW = p.res['cw-tungsten'] ?? 0;
+  cw!.hooks.onPowerSettled!({ state: s, player: 'A' });
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-metal-ore'], before, '没电不该扣料');
+  assert.equal(p.res['cw-tungsten'], beforeW, '没电不该产出');
 });
 
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
+
+  // 伐木工是原版单位（2026-12-31 21:34 用户明确：**不动**）——2027-01-01 F 步起
+  // 原版经济单位一律按地形把一部分金币折成木头/矿石（不再有粮/材）。
+  const wood = place2(s, 'A', 'lumberjack', 5, 5);
+  s.tiles[wood.y * s.w + wood.x]!.terrain = 'forest';
+  assert.ok((unitYield(s, wood)['cw-wood'] ?? 0) > 0, '原版伐木工：森林里折出木头');
+
+  // 城郭自己的三兄弟（采矿工/矿队/采矿公司）**全部改成产出矿石** → 量「金属矿石」，
+  // 从采石工起逐代往上走。
   const chain = [
-    ['lumberjack', 2, 'forest'],
     ['quarrier', 3, 'hill'],
     ['minecrew', 4, 'hill'],
     ['materials', 5, 'hill'],
@@ -14184,26 +14604,54 @@ test('建材产线：伐木工之后每一代都有人接，产出逐代往上�
 
     const u = place2(s, 'A', id, 5, 5);
     s.tiles[u.y * s.w + u.x]!.terrain = terrain;
-    const material = unitYield(s, u).material ?? 0;
-    assert.ok(material > prev, `${id} 的建材产出 ${material} 应该高于上一代 ${prev}`);
-    prev = material;
+    const ore = unitYield(s, u)['cw-metal-ore'] ?? 0;
+    assert.ok(ore > prev, `${id} 的矿石产出 ${ore} 应该高于上一代 ${prev}`);
+    prev = ore;
   }
-  // 时代 5 单支建材兵得顶得上半座建材基地，否则"换人"这件事没有意义。
-  // 门槛 2026-11-04 曾降到 19（那天把平原/丘陵/森林上的比例对调成"六成留金"，
-  // 建材产出掉三分之一）；**2026-11-06 回撤那次对调，门槛跟着回到 24**。
-  assert.ok(prev >= 24, `时代 5 的建材兵该有 24 材以上，实际 ${prev}`);
+  // 时代 5 单支采矿兵要够顶得上半座采矿场（采矿场 13 矿/回合），"换人"才值得。
+  assert.ok(prev >= 24, `时代 5 的采矿兵该有 24 矿以上，实际 ${prev}`);
 });
 
-test('城郭：经济单位全折，按地形定产什么（粮 / 材 / 金）', () => {
+test('城郭：各代矿场/伐木场给资源，深层矿井占 2×2，跨包单位只加不减', () => {
   /*
-   * 2026-11-10 用户定的新口径，取代"一律 8:2 折成粮材"：
-   *   · 平原、水域 → 全粮；
-   *   · 城市 → 全金（城里做买卖，不种地）；
-   *   · 其它地形（森林、丘陵……）→ 全材；
-   *   · 牧民是特例：粮食与材料各一半。
-   *
-   * 这条用例同时钉住"全折"这件事：以前留着两成金币，现在经济单位在野外
-   * 一分金币都不产——金币要靠城市里的经济单位、经济建筑和税官。
+   * 2027-01-01 用户定：
+   *   · 露天煤矿场（era2，8 煤）、洞穴煤矿场（era3，20 煤）、深层煤矿场（era4，50 煤）、
+   *     伐木场（era3，20 木）、深层矿井（era6，400 矿石，占地 2×2）；
+   *   · 跨包单位（装甲无人矿队 / 海军海上钻井平台）不改本体：开了城郭包只是**额外**产等量矿石/石油。
+   */
+  const s = fresh({ expansionIds: ['city-works'] });
+  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
+  const sx = spot % s.w, sy = Math.floor(spot / s.w);
+  const yAt = (id: string): Record<string, number> => {
+    const u = place2(s, 'A', id, sx, sy);
+    return unitYield(s, u) as Record<string, number>;
+  };
+  assert.equal(s.unitTypes['coal-mine'].name, '露天煤矿场', '煤矿场改名露天煤矿场');
+  assert.ok((yAt('coal-mine')['cw-coal'] ?? 0) > 0, '露天煤矿场产煤');
+  assert.ok((yAt('coal-mine3')['cw-coal'] ?? 0) > (yAt('coal-mine')['cw-coal'] ?? 0), '洞穴煤矿场比露天煤多');
+  assert.ok((yAt('coal-mine4')['cw-coal'] ?? 0) > (yAt('coal-mine3')['cw-coal'] ?? 0), '深层煤矿场比洞穴煤多');
+  assert.ok((yAt('lumber-yard')['cw-wood'] ?? 0) > 0, '伐木场产木头');
+  const deep = s.unitTypes['deep-mine'];
+  assert.ok(deep && (yAt('deep-mine')['cw-metal-ore'] ?? 0) > 0, '深层矿井产矿石');
+  assert.equal(deep!.footprint, 2, '深层矿井占地 2×2');
+
+  // 跨包：装甲无人矿队——金币照旧 + 额外等量矿石；海军海上钻井平台——金币照旧 + 额外等量石油
+  const armorS = fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'] });
+  const u = place2(armorS, 'A', 'armor_minecrew', 5, 5);
+  armorS.tiles[u.y * armorS.w + u.x]!.terrain = 'hill';
+  const wy = unitYield(armorS, u) as Record<string, number>;
+  assert.ok((wy.gold ?? 0) > 0, '无人矿队本体照旧产金（不改它本体）');
+  // 多出来的矿石 = 主口径本会折走的那部分（开了城郭包只会多拿，不会少拿）
+  // 开了城郭包：照样有金币收入（本体没被改），还额外有矿石（多出来的那份）
+  assert.ok((wy['cw-metal-ore'] ?? 0) > 0, '无人矿队额外产矿石');
+});
+
+test('城郭：经济单位按地形把一部分金币折成木头/矿石，采矿三兄弟只出矿', () => {
+  /*
+   * 2027-01-01 F 步：旧粮/材已删。新口径——
+   *   · 采矿工/矿队/采矿公司：只出矿石、不产金（城里收金）；
+   *   · 其余经济单位（含原版伐木工/牧民）：按地形把一部分金币折成木头（平原 50% / 森林 100%）
+   *     或矿石（丘陵/台地/盆地 50%），留剩下金币；城里收金不折。
    */
   const s = fresh({ expansionIds: ['city-works'] });
   const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
@@ -14216,125 +14664,95 @@ test('城郭：经济单位全折，按地形定产什么（粮 / 材 / 金）',
     return unitYield(s, u) as Record<string, number>;
   };
 
-  // 采石工：丘陵 26 / 森林 14 / 平原 6 / 城 6
+  // 采矿工：完全只出金属矿石，不产金
   const hill = at('quarrier', 'hill');
-  assert.equal(hill.gold ?? 0, 0, '丘陵上不留金币');
-  assert.equal(hill.material, 26, '丘陵上的经济单位全出材料');
+  assert.equal(hill.gold ?? 0, 0, '采矿工不产金币（金币部分也折成矿）');
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0, '丘陵上的采矿工出金属矿石');
 
-  const forest = at('quarrier', 'forest');
-  assert.equal(forest.gold ?? 0, 0, '森林上也不留金币');
-  assert.equal(forest.material, 14, '森林同样出材料');
-
-  const plain = at('quarrier', 'plain');
-  assert.equal(plain.gold ?? 0, 0, '平原上不留金币');
-  assert.equal(plain.food, 6, '平原上的经济单位全出粮食');
-
-  // 城郊：原来是八成折粮，现在原样收金
+  // 城里：原样收金，不折
   const city = at('quarrier', 'city');
-  assert.equal(city.gold, 6, '城里的经济单位产出全为金钱');
-  assert.equal(city.food ?? 0, 0, '城里不产粮');
+  assert.ok((city.gold ?? 0) > 0, '城里收金');
+  assert.equal(city['cw-metal-ore'] ?? 0, 0, '城里不产矿');
 
-  // 农民：平原 7 → 全粮；丘陵 4 → 全材（本体兵种，被扩展改写）
-  assert.equal(at('farmer', 'plain').food, 7, '农民在平原全出粮');
-  assert.equal(at('farmer', 'hill').material, 4, '农民在丘陵全出材');
+  // 农民：平原折木头、森林更多木头、丘陵折矿石；留一部分金
+  const fPlain = at('farmer', 'plain');
+  assert.ok((fPlain['cw-wood'] ?? 0) > 0, '农民在平原折出木头');
+  assert.ok((fPlain.gold ?? 0) > 0, '农民留一部分金币');
+  assert.equal(fPlain.food ?? 0, 0, '不再产粮');
+  // 森林：金币那份也折成木头 → 金币为 0、还有木头
+  const fForest = at('farmer', 'forest');
+  assert.ok((fForest['cw-wood'] ?? 0) > 0, '森林折出木头');
+  assert.equal(fForest.gold ?? 0, 0, '森林折得更狠（金币全折成木头）');
+  assert.equal(fForest.food ?? 0, 0, '不再产粮');
+  assert.ok((at('farmer', 'hill')['cw-metal-ore'] ?? 0) > 0, '农民在丘陵折出矿石');
 
-  // 牧民是特例：丘陵 8 → 4 粮 + 4 材
+  // 牧民不再是特例：和农民同一个口径（丘陵折矿石，不留粮/材）
   const herderHill = at('herder', 'hill');
-  assert.equal(herderHill.gold ?? 0, 0, '牧民不产金');
-  assert.equal(herderHill.food, 4, '牧民一半产粮');
-  assert.equal(herderHill.material, 4, '牧民一半产材');
-  const herderPlain = at('herder', 'plain');
-  assert.equal(herderPlain.food, 2);
-  assert.equal(herderPlain.material, 2);
+  assert.ok((herderHill['cw-metal-ore'] ?? 0) > 0, '牧民在丘陵折出矿石');
+  assert.ok((herderHill.gold ?? 0) > 0, '牧民也留金币');
+  assert.equal(herderHill.food ?? 0, 0, '牧民不再产粮');
 });
 
-test('城郭：税官按全场粮材抽成，数量上限等于时代', () => {
+test('城郭：税官光环——半径3格内非金币资源产出减半向下取整，减掉的一半换金币向上取整；没有数量上限', () => {
   /*
-   * 税官的产出不写在兵种表里（那张表全是 0），全靠 `modifyYield` 现算：
-   *   税 = round((全场粮 + 全场材) × TAX_RATE)
-   *
-   * 守三件事：
-   *   ① 产出跟着别的产业走（多摆产业，税就变多）；
-   *   ② 税官自己不进税基（否则互抽越叠越高）；
-   *   ③ 数量上限 = 当前时代（1 代只能有 1 个）。
+   * 2027-01-01 17:09 用户定：税官做成光环——
+   *   · 半径 3 格内所有非金币资源产出减半（向下取整）；
+   *   · 获得「减少量的一半」（向上取整）的等值金币；
+   *   · 不要数量上限。
    */
-  // 先清掉开局自带的兵：老农民站在平原上会给税基贡献 7 粮，
-  // 税就从 5 变 6——那不是税算错了，是场地没扫干净。
-  // （只清兵、留城：下面要拿城问产兵上限）
-  const s = fresh({ expansionIds: ['city-works'], startEra: 1 });
+  const s = arena(fresh({ expansionIds: ['city-works'], startEra: 1, godMode: true }));
   s.units = [];
-  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
-  const sx = spot % s.w;
-  const sy = Math.floor(spot / s.w);
-  const put = (id: string, terrain: string, dx = 0) => {
-    const u = place2(s, 'A', id, sx + dx, sy);
-    s.tiles[u.y * s.w + u.x]!.terrain = terrain as never;
-    return u;
-  };
+  for (let y = 2; y <= 6; y++) for (let x = 2; x <= 10; x++) {
+    const t = s.tiles[y * s.w + x]!;
+    t.terrain = 'plain';
+    delete (t as { cityId?: string }).cityId;
+  }
+  // 一个农民站在丘陵上：金 2 + 矿石 2
+  const farmer = place2(s, 'A', 'farmer', 3, 3);
+  s.tiles[3 * s.w + 3]!.terrain = 'hill';
+  const alone = unitYield(s, farmer);
+  assert.equal(alone.gold ?? 0, 2, '没光环时农民丘陵：金 2');
+  assert.equal(alone['cw-metal-ore'] ?? 0, 2, '没光环时农民丘陵：矿石 2');
 
-  // 两个采石工在丘陵：26 + 26 = 52 材料
-  put('quarrier', 'hill', 0);
-  put('quarrier', 'hill', 1);
-  const tax = put('tax_collector', 'plain', 2);
-  const first = unitYield(s, tax).gold ?? 0;
-  assert.ok(first > 0, `税官该有产出，实际 ${first}`);
-  assert.equal(first, Math.round(52 * 0.1), '税 = 全场粮材 × 一成');
+  // 3 格内放个税官 → 矿石 2 减半取整 1；减掉的 1 的一半（向上取整）换 1 金
+  const tax = place2(s, 'A', 'tax_collector', 5, 3);
+  const taxed = unitYield(s, farmer);
+  assert.equal(taxed['cw-metal-ore'] ?? 0, 1, '光环内：矿石 2 → 1（减半向下取整）');
+  assert.equal(taxed.gold ?? 0, 3, '光环内：金币 2 + 1（减掉的 1 的一半，向上取整）');
 
-  // 再加一座产业：税基变大，税更多
-  put('quarrier', 'hill', 3);
-  const grown = unitYield(s, tax).gold ?? 0;
-  assert.ok(grown > first, `多一座产业，税该更多：${first} → ${grown}`);
-  assert.equal(grown, Math.round(78 * 0.1));
+  // 光圈外的农民不受影响（距离 > 3）
+  const far = place2(s, 'A', 'farmer', 9, 3);
+  s.tiles[3 * s.w + 9]!.terrain = 'hill';
+  const farY = unitYield(s, far);
+  assert.equal(farY['cw-metal-ore'] ?? 0, 2, '光圈外：矿石不减半');
+  assert.equal(farY.gold ?? 0, 2, '光圈外：金币不变');
 
-  // 税官自己不进税基
-  const tax2 = put('tax_collector', 'plain', 4);
-  assert.equal(unitYield(s, tax).gold, grown, '另一个税官不该让这个税官多收');
-  assert.ok((unitYield(s, tax2).gold ?? 0) > 0, '第二个税官自己也要收得到');
-
-  // 上限：1 代只能有 1 个
-  const city = citiesOf(s, 'A')[0]!;
-  assert.equal(
-    s.units.filter((u) => u.owner === 'A' && u.type === 'tax_collector').length,
-    2,
-    '此时盘上已经摆了两个（place2 绕过规则）',
-  );
-  const check = produceAt(s, { kind: 'city', city }, s.unitTypes['tax_collector']!);
-  assert.equal(check.ok, false, '超过时代上限就该拦住');
-  assert.match(check.ok ? '' : check.reason, /税官最多 1 个/, '理由要说清上限');
+  // 税官自己：产出表全是 0（不吃自己的光环）
+  assert.equal(unitYield(s, tax).gold ?? 0, 0, '税官自己不产金');
 });
 
-test('建材建筑按代分工兵：劳工只有砖窑，建筑队三样全会', () => {
+test('城郭：税官没有数量上限（可以随便造）', () => {
+  // 2027-01-01 17:09：旧「最多 = 当前时代」的上限已删
+  const s = fresh({ expansionIds: ['city-works'], startEra: 1 });
+  const city = citiesOf(s, 'A')[0]!;
+  const res = produceAt(s, { kind: 'city', city }, s.unitTypes['tax_collector']!);
+  assert.equal(res.ok, true, '税官没有数量上限，开局时代 1 也能造');
+});
+
+test('城郭旧建材建筑已删：粮仓/砖窑/水泥厂/建材基地都不在兵种表，建造白名单只剩采矿场+煤矿/伐木场', () => {
+  // 2027-01-01 F 步：旧粮/材清理，四座旧建筑连定义一起删，建筑队的白名单也跟着清
   const s = fresh({ expansionIds: ['city-works'] });
+  for (const id of ['granary', 'brickworks', 'cementworks', 'materialbase']) {
+    assert.equal(s.unitTypes[id], undefined, `${id} 应该已经删掉`);
+  }
   const builds = (id: string) => s.unitTypes[id]?.builds ?? [];
-
-  assert.ok(builds('engineer').includes('brickworks'), '劳工起手就是砖窑');
-  assert.equal(builds('engineer').includes('cementworks'), false, '水泥厂是蒸汽时代的东西');
-  assert.ok(builds('foreman').includes('cementworks'), '工程师会盖水泥厂');
-  assert.equal(builds('foreman').includes('materialbase'), false, '建材基地要现代建筑队');
-  for (const id of ['brickworks', 'cementworks', 'materialbase']) {
-    assert.ok(builds('crew').includes(id), `建筑队应该会盖 ${id}`);
-  }
-
-  // 产出阶梯：采石场 13 → 砖窑 24 → 水泥厂 40 → 建材基地 58
-  const step = ['quarry', 'brickworks', 'cementworks', 'materialbase'].map(
-    (id) => s.unitTypes[id]!.yield?.material ?? 0,
-  );
-  for (let i = 1; i < step.length; i++) {
-    assert.ok(step[i]! > step[i - 1]!, `建材产出应该逐级上升：${step.join(' → ')}`);
-  }
-  assert.ok(step[3]! >= 58, `建材基地该有 58 材/回合，实际 ${step[3]}`);
-
-  // 高级建材建筑的卖点不是"每材更划算"，是"同样几格地里挤得更多"：
-  // 回本控制在 5 个回合出头，比采石场慢一点，但上限高一个量级。
-  // 另外它们都只吃建材——不要跟粮食抢同一笔钱。
-  for (const id of ['brickworks', 'cementworks', 'materialbase']) {
-    const c = recruitResCost(s, 'A', s.unitTypes[id]!);
-    assert.equal(c.food ?? 0, 0, `${id} 不吃粮`);
-    assert.ok((c.material ?? 0) > 0, `${id} 要建材`);
-    const total = (c.gold ?? 0) + (c.material ?? 0);
-    const payback = total / (s.unitTypes[id]!.yield?.material ?? 1);
-    assert.ok(payback <= 5.2, `${id} 回本 ${payback.toFixed(1)} 回合，应该 ≤ 5.2`);
-  }
+  assert.ok(builds('engineer').includes('quarry'), '工兵会盖采矿场');
+  assert.ok(builds('engineer').includes('coal-mine3'), '工兵会盖洞穴煤矿场');
+  assert.ok(builds('engineer').includes('lumber-yard'), '工兵会盖伐木场');
+  assert.ok(builds('crew').includes('quarry') && builds('crew').includes('lumber-yard'), '建筑队会盖采矿场和伐木场');
+  // 采矿场还在（改产矿石）
+  assert.ok(s.unitTypes['quarry'], '采矿场还在');
+  assert.ok((s.unitTypes['quarry']!.yield?.['cw-metal-ore'] ?? 0) > 0, '采矿场产矿石');
 });
 
 test('箭塔：两回合施工，工地开不了火', () => {
@@ -14351,7 +14769,7 @@ test('箭塔：两回合施工，工地开不了火', () => {
   // 清出一块确定的平地：测试不该赌生成器给出的地形
   s.tiles[7 * s.w + 8]!.terrain = 'plain';
   s.players.A.gold = 5000;
-  s.players.A.res = { food: 999, material: 999 };
+  fillCityWorksRes(s, 999);
   const built = applyAction(s, {
     type: 'BUILD',
     unitId: laborer.id,
@@ -14401,19 +14819,21 @@ test('后期经济与工程兵种拿到了攻击和血量', () => {
 });
 
 test('多资源收入：incomeResOf 和真实结算同源', () => {
+  // 2027-01-01 F 步：旧粮/材已删，经济单位按地形折成木头/矿石
   const s = fresh({ expansionIds: ['city-works'] });
-  place2(s, 'A', 'farmer', 5, 5);
+  const farmer = place2(s, 'A', 'farmer', 5, 5);
+  s.tiles[farmer.y * s.w + farmer.x]!.terrain = 'forest';
   const expect = incomeResOf(s, 'A');
   assert.ok((expect.gold ?? 0) > 0, '金币还有收入');
-  assert.ok((expect.food ?? 0) > 0, '粮食也有收入');
+  assert.ok((expect['cw-wood'] ?? 0) > 0, '木头也有收入（森林上的农民折出木头）');
 
   const before = { ...(s.players.A.res ?? {}) };
   const r = applyAction(s, { type: 'END_TURN' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
   // 结算给的是"接手那一方"，所以这里要把 A 的收入单独再算一遍对比
-  const gainFood = (s.players.A.res?.food ?? 0) - (before.food ?? 0);
-  assert.ok(gainFood >= 0, '结束回合不会让资源倒退');
-  assert.ok((expect.food ?? 0) > 0, '估算与结算读的是同一套产出');
+  const gainWood = (s.players.A.res?.['cw-wood'] ?? 0) - (before['cw-wood'] ?? 0);
+  assert.ok(gainWood >= 0, '结束回合不会让资源倒退');
+  assert.ok((expect['cw-wood'] ?? 0) > 0, '估算与结算读的是同一套产出');
 });
 
 test('AI 不会对着施工现场开炮，开了城郭的整局也走得下去', () => {
@@ -14480,6 +14900,10 @@ test('AI 不会对着施工现场开炮，开了城郭的整局也走得下去',
     );
     seedBuilder(state, 'A');
     seedBuilder(state, 'B');
+    // 2026-12-31：开了城郭的局要多资源才盖得起东西（造价已折算成新资源）——给两边塞满，
+    // 不然 AI 一路没钱盖工地，这条测试就什么都没考到。
+    fillCityWorksRes(state, 9999, 'A');
+    fillCityWorksRes(state, 9999, 'B');
     const budget = { maxRecruit: 2, maxUpgrade: 1, recruited: 0, upgraded: 0 };
     let turns = 0;
     while (turns < 18 && !state.winner) {
@@ -14524,27 +14948,27 @@ test('建造点数：建筑难度从造价派生，工兵能力逐代递增', ()
   }
 });
 
-test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回合立起来', () => {
+test('建造点数：同一座采矿场，弱工兵先落工地、强工兵当回合立起来', () => {
   const mk = () => {
     const st = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
     st.players.A.gold = 9999;
-    st.players.A.res = { food: 9999, material: 9999 };
+    fillCityWorksRes(st, 9999);
     // 试验台上的地形不一定平，抹出一块确定的空地，别赌生成器
     for (const [x, y] of [[5, 5], [6, 5]]) st.tiles[y * st.w + x]!.terrain = 'plain';
     return st;
   };
 
   const s = mk();
-  const need = buildCostOf(s.unitTypes.granary!);
+  const need = buildCostOf(s.unitTypes.quarry!);
   const weak = buildPowerValueOf(s.unitTypes.laborer!);
   const strong = buildPowerValueOf(s.unitTypes.crew!);
-  assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 粮仓(${need}) ≤ ${strong}`);
+  assert.ok(need > weak && need <= strong, `这个用例需要 ${weak} < 采矿场(${need}) ≤ ${strong}`);
 
   // 弱工兵：这一下只够落一块工地
   const a = place2(s, 'A', 'laborer', 5, 5);
-  const r1 = applyAction(s, { type: 'BUILD', unitId: a.id, unitType: 'granary', x: 6, y: 5 });
+  const r1 = applyAction(s, { type: 'BUILD', unitId: a.id, unitType: 'quarry', x: 6, y: 5 });
   assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-  const weakSite = r1.state.units.find((u) => u.type === 'granary')!;
+  const weakSite = r1.state.units.find((u) => u.type === 'quarry')!;
   assert.equal(underConstruction(weakSite), true, '奴隶一回合修不完，先落工地');
   assert.equal(weakSite.buildNeed, need, '工地记着总点数');
   assert.equal(weakSite.buildDone, weak, '这一下投进去的正好是这个工兵的能力');
@@ -14552,16 +14976,16 @@ test('建造点数：同一座粮仓，弱工兵先落工地、强工兵当回�
   // 强工兵：同样的建筑，当回合成型
   const s2 = mk();
   const b = place2(s2, 'A', 'crew', 5, 5);
-  const r2 = applyAction(s2, { type: 'BUILD', unitId: b.id, unitType: 'granary', x: 6, y: 5 });
+  const r2 = applyAction(s2, { type: 'BUILD', unitId: b.id, unitType: 'quarry', x: 6, y: 5 });
   assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-  const strongSite = r2.state.units.find((u) => u.type === 'granary')!;
-  assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的粮仓，应该当回合完工`);
+  const strongSite = r2.state.units.find((u) => u.type === 'quarry')!;
+  assert.equal(underConstruction(strongSite), false, `建筑队 ${strong} 点修 ${need} 点的采矿场，应该当回合完工`);
 });
 
 test('建造光环：两个工兵的光环罩同一座工地，每回合各加各的（合力）', () => {
   const s = arena(fresh({ expansionIds: ['city-works'], godMode: true }));
   s.players.A.gold = 9999;
-  s.players.A.res = { food: 9999, material: 9999 };
+  fillCityWorksRes(s, 9999);
   for (const [x, y] of [[4, 5], [5, 5], [6, 5], [7, 5]]) s.tiles[y * s.w + x]!.terrain = 'plain';
 
   const first = place2(s, 'A', 'laborer', 5, 5);
@@ -17394,11 +17818,12 @@ test('TOGGLE_RULE：子条目开关（开一条 / 关整包下的一条 / 开包
   assert.ok(activeExpansions(r3.state).some((e) => e.id === 'armor-era7'), '目标包生效');
   assert.ok(activeExpansions(r3.state).some((e) => e.id === 'pack-contemporary'), '前置也一起开了');
 
-  // ④ 冲突拒绝
+  // ④ 2026-12-31 重置：城郭与修真不再互斥 → 中途开修真可以成功
   const s4 = fresh({ expansionIds: ['city-works'] });
   const r4 = applyAction(s4, { type: 'TOGGLE_RULE', ruleId: 'cultivation', on: true });
-  assert.equal(r4.ok, false, '和已开的城郭冲突：要拒绝');
-  assert.ok(!r4.ok && r4.reason.includes('修真') && r4.reason.includes('城郭'), `拒绝要说清和谁冲突，实际：${!r4.ok ? r4.reason : ''}`);
+  assert.equal(r4.ok, true, '已开的城郭不和修真冲突，能开');
+  assert.ok(activeExpansions(r4.state).some((e) => e.id === 'cultivation'), '修真进场');
+  assert.ok(activeExpansions(r4.state).some((e) => e.id === 'city-works'), '城郭还在');
 
   // ⑤ 关还有依赖的前置 → 连带把依赖它的包一起关掉（2026-12-24 作者要求：不拦住，级联关）
   const s5 = fresh({ expansionIds: ['pack-contemporary', 'armor-era7'] });
@@ -30346,6 +30771,189 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     assert.ok(ass.abilities?.includes('armor-pierce'));
     assert.ok(ass.abilities?.includes('first-strike'));
   }
+});
+
+
+test('太空时代联动：配方按包拦按钮、配方时代5起往后继承、太空单位主/次换成钛合金/光学器件', () => {
+  /*
+   * 2027-01-01 15:02 / 15:06 用户定：
+   *   · 5 条新配方挂在已有设施上（不新建炉子），带 requiresPack: space-age，**只拦按钮**；
+   *   · 时代 5 起往后继承：电弧炉 / 半导体炉 / 真空熔炼炉 / 超导炉带 4 条冶炼，化工厂及以后的化工带光学器件；
+   *   · 太空包的单位当代主/次换成钛合金 / 光学器件，往前累加照旧。
+   */
+  // 半导体炉挂 requiresPack 信息化；开太空 + 信息化一起看「往后继承」
+  const space = fresh({ expansionIds: ['city-works', 'space-age', 'pack-contemporary'] });
+  const noSpace = fresh({ expansionIds: ['city-works'] });
+  // 不挂太空包 → 按钮里没有这几条（只拦按钮）
+  const arcNo = noSpace.unitTypes['arc-furnace'];
+  const dummy = { id: 'u1', type: 'arc-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noSpace.units.push(dummy);
+  const cwNo = activeExpansions(noSpace).find((e) => e.id === 'city-works');
+  const actsNo = cwNo?.hooks.unitActions?.({ state: noSpace, unit: dummy }) ?? [];
+  assert.ok(!actsNo.some((a) => a.label === '粗钛提取'), '没有太空包 → 粗钛提取不在按钮上');
+  // 开了太空包 → 按钮里有
+  const u2 = { id: 'u2', type: 'arc-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(u2);
+  const cwS = activeExpansions(space).find((e) => e.id === 'city-works');
+  const actsS = cwS?.hooks.unitActions?.({ state: space, unit: u2 }) ?? [];
+  assert.ok(actsS.some((a) => a.label === '冶炼钛'), '开了太空包 → 冶炼钛在按钮上（冶炼）');
+  assert.ok(actsS.some((a) => a.label === '矿石煅烧'), '矿石煅烧不挂门，一直有');
+  // 化工：粗钛提取 / 光学器件（化工厂）
+  const chemU = { id: 'u2c', type: 'chemical-plant', owner: 'A', x: 8, y: 8, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(chemU);
+  const actsC = cwS?.hooks.unitActions?.({ state: space, unit: chemU }) ?? [];
+  assert.ok(actsC.some((a) => a.label === '粗钛提取'), '开了太空包 → 粗钛提取在化工按钮上');
+  assert.ok(actsC.some((a) => a.label === '光学器件'), '开了太空包 → 光学器件在化工按钮上');
+  // 金属设施继承：半导体炉也有「冶炼钛」
+  const semi = { id: 'u3', type: 'semiconductor-furnace', owner: 'A', x: 7, y: 7, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(semi);
+  const semiActs = cwS?.hooks.unitActions?.({ state: space, unit: semi }) ?? [];
+  assert.ok(semiActs.some((a) => a.label === '钛合金'), '半导体炉继承太空冶炼配方');
+  // 太空单位配方换成钛合金 / 光学器件
+  const rocket = space.unitTypes['rocket_silo']!;
+  assert.ok((rocket.costRes?.['cw-titanium-alloy'] ?? 0) > 0, '太空单位吃钛合金（当代主材料）');
+  assert.ok((rocket.costRes?.['cw-optical-device'] ?? 0) > 0, '太空单位吃光学器件（当代次材料）');
+  assert.deepEqual(Object.keys(rocket.costRes ?? {}).filter((k) => k === 'cw-aluminum-alloy'), [], '不再吃原主材料轻质框架');
+  // 非太空单位不受影响（城郭自己的设施：轻质框架还在——不传太空包时算）
+  const plainArc = noSpace.unitTypes['arc-furnace'];
+  if (plainArc) assert.equal(plainArc.costRes?.['cw-titanium-alloy'] ?? 0, 0, '非太空单位不吃钛合金');
+  void arcNo;
+});
+
+test('太空时代联动：本局不存在的资源，配方生产它时产 0（粗稀土副产物自动消失）', () => {
+  /*
+   * 2027-01-01 15:06：只开太空包时粗稀土不注册 → 粗钛提取 / 冶炼钛的「+1 粗稀土」自动产 0。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works', 'space-age', 'pack-contemporary'], startEra: 5, godMode: true }));
+  // 用化学厂当一台化工设施，只证明「粗钛提取能产粗钛」
+  const plant = place2(s, 'A', 'chemical-plant', 5, 5);
+  // 只开太空 + 城郭时粗稀土没注册；这里开着信息化，按「存在」逻辑它会产——为了测「不存在就产 0」，
+  // 临时把粗稀土从本局流通表里摘掉（模拟没注册）
+  const rareOre = RESOURCES.find((r) => r.id === 'cw-rare-earth-ore');
+  const idx = RESOURCES.indexOf(rareOre);
+  if (idx >= 0) RESOURCES.splice(idx, 1);
+  const players = s.players.A;
+  players.res = { ...(players.res ?? {}) };
+  const add = (id: string, n: number) => { players.res![id] = (players.res![id] ?? 0) + n; };
+  add('cw-metal-ore', 1000); add('cw-oil', 1000);
+  plant.custom = { ...(plant.custom ?? {}), 'cw:recipe': 'crude-titanium' };
+  // 顺便确认按钮上能看到粗钛提取（开了太空包）
+  const cwExp = activeExpansions(s).find((e) => e.id === 'city-works');
+  assert.ok(cwExp?.hooks.unitActions!({ state: s, unit: plant }).some((a) => a.id === 'cw-recipe:crude-titanium'), '设施上应能看到粗钛提取这条配方');
+  settleCrucibles(s, 'A');
+  if (idx >= 0) RESOURCES.splice(idx, 0, rareOre);
+  assert.ok((players.res!['cw-crude-titanium'] ?? 0) > 0, '粗钛提取产粗钛（哪怕没开信息化）');
+  assert.equal(players.res!['cw-rare-earth-ore'] ?? 0, 0, '资源本局不存在 → 粗稀土副产物产 0');
+});
+
+
+test('奇想联动：元素水晶/符文石 era3 起换当代主次、六条配方按包拦按钮、高炉起往后继承', () => {
+  /*
+   * 2027-01-01 16:03 用户定：主=元素水晶、次=符文石、era3 起换、挂现有设施；
+   * 六条冶炼：自然元素锻造 / 水元素锻造 / 火元素锻造 / 地元素锻造 / 元素催化 / 符文石锻造。
+   */
+  const has = fresh({ expansionIds: ['city-works', 'fantasy'] });
+  const noF = fresh({ expansionIds: ['city-works'] });
+  // era3 奇想兵换成了元素水晶 + 符文石；era2 没换
+  const paladin = has.unitTypes['paladin']!;
+  assert.ok((paladin.costRes?.['cw-element-crystal'] ?? 0) > 0, '奇想 era3 兵吃元素水晶（主）');
+  assert.ok((paladin.costRes?.['cw-rune-stone'] ?? 0) > 0, '奇想 era3 兵吃符文石（次）');
+  const priest = has.unitTypes['priest']!;
+  assert.ok((priest.costRes?.['cw-element-crystal'] ?? 0) === 0, '奇想 era2 兵不换（还是老表）');
+  // 按钮：没开奇想看不到这几条；开了能看到
+  const dummyNo = { id: 'u1', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noF.units.push(dummyNo);
+  const cwNo = activeExpansions(noF).find((e) => e.id === 'city-works');
+  const actsNo = cwNo?.hooks.unitActions?.({ state: noF, unit: dummyNo }) ?? [];
+  assert.ok(!actsNo.some((a) => a.label === '自然元素锻造'), '没开奇想 → 元素锻造不在按钮上');
+  const dummyYes = { id: 'u2', type: 'high-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  has.units.push(dummyYes);
+  const cwYes = activeExpansions(has).find((e) => e.id === 'city-works');
+  const actsYes = cwYes?.hooks.unitActions?.({ state: has, unit: dummyYes }) ?? [];
+  assert.ok(actsYes.some((a) => a.label === '自然元素锻造'), '开了奇想 → 高炉能选自然元素锻造');
+  assert.ok(actsYes.some((a) => a.label === '符文石锻造'), '开了奇想 → 高炉能选符文石锻造');
+});
+
+test('修真联动：玄铁/灵草 era3 起换当代主次、三条配方按包拦按钮、灵田/灵矿产额外资源且灵石不减', () => {
+  /*
+   * 2027-01-01 16:28 用户定：主=玄铁、次=灵草、era3 起换；三条配方（玄铁×2 冶炼、灵草×1 化工）挂现有设施；
+   * 灵田 → 灵草、灵矿 → 玄铁（照无人矿队 / 钛采矿站先例，只加不减，灵石照旧）。
+   */
+  const s = fresh({ expansionIds: ['city-works', 'cultivation'] });
+  // era3 修真兵换成玄铁 + 灵草；era2 不换
+  const blood = s.unitTypes['blood-cultivator']!;
+  assert.ok((blood.costRes?.['cw-dark-iron'] ?? 0) > 0, '修真 era3 兵吃玄铁（主）');
+  assert.ok((blood.costRes?.['cw-spirit-herb'] ?? 0) > 0, '修真 era3 兵吃灵草（次）');
+  const sword = s.unitTypes['sword-cultivator']!;
+  assert.ok((sword.costRes?.['cw-dark-iron'] ?? 0) === 0, '修真 era2 兵不换');
+  // 按钮：没开修真看不到；开了能看到
+  const noC = fresh({ expansionIds: ['city-works'] });
+  const dNo = { id: 'u1', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noC.units.push(dNo);
+  const cwNo = activeExpansions(noC).find((e) => e.id === 'city-works');
+  const aNo = cwNo?.hooks.unitActions?.({ state: noC, unit: dNo }) ?? [];
+  assert.ok(!aNo.some((a) => a.label === '玄铁（铁）'), '没开修真 → 玄铁配方不在按钮上');
+  const dYes = { id: 'u2', type: 'high-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  s.units.push(dYes);
+  const cwS = activeExpansions(s).find((e) => e.id === 'city-works');
+  const aYes = cwS?.hooks.unitActions?.({ state: s, unit: dYes }) ?? [];
+  assert.ok(aYes.some((a) => a.label === '玄铁（铁）') && aYes.some((a) => a.label === '玄铁（钢）'), '开了修真 → 高炉能选两条玄铁配方');
+  // 灵田/灵矿：开城郭 → 多出灵草/玄铁，灵石一份不少
+  const withCW = fresh({ expansionIds: ['city-works', 'cultivation'] });
+  const only = fresh({ expansionIds: ['cultivation'] });
+  const fieldSpot = { x: 4, y: 4 };
+  const f1 = place2(withCW, 'A', 'cultivation-spirit-field', fieldSpot.x, fieldSpot.y);
+  const f0 = place2(only, 'A', 'cultivation-spirit-field', fieldSpot.x, fieldSpot.y);
+  withCW.tiles[fieldSpot.y * withCW.w + fieldSpot.x]!.terrain = 'plain';
+  only.tiles[fieldSpot.y * only.w + fieldSpot.x]!.terrain = 'plain';
+  assert.equal(unitYield(withCW, f1)['spirit-stone'] ?? 0, unitYield(only, f0)['spirit-stone'] ?? 0, '灵田的灵石不因城郭而减少');
+  assert.ok((unitYield(withCW, f1)['cw-spirit-herb'] ?? 0) > 0, '开城郭 → 灵田多给灵草');
+});
+
+test('供奉单位：造价不被任何机制修正、只花金币（城郭/大征兵/闪电战都改不了它）', () => {
+  /*
+   * 2027-01-01 16:39 用户定：供奉（gate-offering）= 造价不被修正、只花金币。
+   * 这里用最会改价的城郭 + 大征兵一起开，看神殿的价还是原价、只收金币。
+   */
+  const s = fresh({ expansionIds: ['city-works', 'gate-of-the-gods', 'conscription'] });
+  const temple = Object.values(s.unitTypes).find((d) => d?.abilities?.includes('gate-offering') && d.cost > 0)!;
+  assert.ok(temple, '本局应该有供奉单位');
+  assert.equal(recruitCost(s, 'A', temple), temple.cost, '供奉单位金币价 = 原价（不被任何机制改）');
+  const res = recruitResCost(s, 'A', temple);
+  assert.deepEqual(Object.keys(res).filter((k) => k !== 'gold'), [], '供奉单位只收金币，不带资源');
+});
+test('F 步清理：旧粮/材资源与四座旧建筑已删，经济单位按地形把金币折成木头/矿石', () => {
+  /*
+   * 2027-01-01 16:50 用户定：
+   *   · 旧粮/材删掉；粮仓/砖窑/水泥厂/建材基地删掉；无用美术删掉；
+   *   · 伐木工/牧民不要特殊待遇：和其他原版单位一样，按地形把一部分金币折成木头或矿石；
+   *   · 税官先留着（以后处理）。
+   */
+  const s = fresh({ expansionIds: ['city-works'] });
+  // 旧资源不在核心资源表里了
+  assert.equal(RESOURCES.some((r) => r.id === 'food'), false, '粮食资源已从资源表删掉');
+  assert.equal(RESOURCES.some((r) => r.id === 'material'), false, '建材资源已从资源表删掉');
+  // 旧建筑不在兵种表里
+  for (const id of ['granary', 'brickworks', 'cementworks', 'materialbase']) {
+    assert.equal(s.unitTypes[id], undefined, `${id} 已删`);
+  }
+  // 经济单位按地形折木头/矿石（不是粮/材）
+  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
+  const sx = spot % s.w, sy = Math.floor(spot / s.w);
+  const put = (id: string, terrain: string) => {
+    const u = place2(s, 'A', id, sx, sy);
+    s.tiles[u.y * s.w + u.x]!.terrain = terrain as never;
+    return unitYield(s, u) as Record<string, number>;
+  };
+  const plain = put('farmer', 'plain');
+  assert.ok((plain['cw-wood'] ?? 0) > 0 && (plain.food ?? 0) === 0, '平原农民折木头、不再出粮');
+  const hill = put('farmer', 'hill');
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0 && (hill.material ?? 0) === 0, '丘陵农民折矿石、不再出材');
+  // 砍树工 forest 也折木头；牧人不再特殊（丘陵折矿石）
+  assert.ok((put('lumberjack', 'forest')['cw-wood'] ?? 0) > 0, '砍树工森林折木头');
+  assert.ok((put('herder', 'hill')['cw-metal-ore'] ?? 0) > 0, '牧人丘陵折矿石（不再对半出粮/材）');
+  // 税官还在（先留着）
+  assert.ok(s.unitTypes['tax_collector'], '税官先留着（用户以后处理）');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);

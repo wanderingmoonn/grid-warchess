@@ -1136,7 +1136,7 @@ function paintMill(ctx: CanvasRenderingContext2D, pal: TeamClothPalette, opts: A
   ctx.stroke();
   ctx.restore();
 
-  // 门前堆放两只鼓囊囊的粗麻谷袋（强化粮食产出的直觉读数）
+  // 门前堆放两只鼓囊囊的粗麻谷袋（强化"种地/产出"的直觉读数）
   const drawSack = (sx: number, sy: number) => {
     poly(ctx, [[sx - 2.2, sy], [sx - 1.6, sy - 3.4], [sx + 1.6, sy - 3.4], [sx + 2.3, sy], [sx, sy + 1.1]], m.hempLit, m.edge, 0.55);
     poly(ctx, [[sx, sy - 3.3], [sx + 1.5, sy - 3.3], [sx + 2.1, sy], [sx, sy + 1.0]], m.hempShade);

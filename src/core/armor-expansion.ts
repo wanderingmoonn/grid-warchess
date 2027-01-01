@@ -26,6 +26,8 @@ import {
   doUnmount,
 } from './armor.ts';
 import { marksAt } from './marks.ts';
+import { cityWorksExternalBonus } from './city-works.ts';
+import { activeExpansions } from './expansions.ts';
 import { allOwnedUnits, stowedEntries } from './stowed-units.ts';
 
 /* ===========================================================================
@@ -510,6 +512,17 @@ export const ARMOR_ERA7: Expansion = {
      * `mount:<模块>` / `unmount:<模块>` 的 `onUnitAction` 保留（老存档 / 回放 / 旧测试还发）。
      */
     unitActions: () => [],
+    /**
+     * 开了「城郭与物料」时：无人矿队（本包的单位）额外给一份等量金币的矿石（2027-01-01 用户定）。
+     * 本包的兵种定义一个字段都不动；只在这里往产出里加。
+     */
+    modifyYield: ({ state, unit, yields }) => {
+      if (unit.type !== 'armor_minecrew') return yields;
+      if (!activeExpansions(state).some((e) => e.id === 'city-works')) return yields;
+      const out: typeof yields = { ...yields };
+      cityWorksExternalBonus(state.unitTypes[unit.type]!, yields.gold ?? 0, out);
+      return out;
+    },
     onUnitAction: ({ state, unit, actionId }) => {
       const m = /^(mount|unmount):(.+)$/.exec(actionId);
       if (!m) return `认不出这个操作：${actionId}`;

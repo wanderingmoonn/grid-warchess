@@ -776,24 +776,20 @@ function incomeNoteOf(s: GameState, income: string): string {
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
 }
 
-const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['food', 'material', 'spirit-stone'];
+const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['spirit-stone'];
 const battleExtraSigs = new WeakMap<HTMLElement, string>();
 
 /**
- * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序：粮食 → 建材 → 灵石 → 其余自定义资源）。
+ * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序看 `EXTRA_RESOURCE_ORDER`，其余按发现顺序）。
  *
  * - 纯原版只玩金币时返回空数组，不给顶栏和侧栏添多余空徽章；
- * - 启用了「城郭与物料」时固定显示粮食/建材，启用了「修真」等自带资源的扩展时固定显示其声明资源——
+ * - 扩展自带的资源（如修真的灵石、城郭的矿石/木头）照 `Expansion.resources` 固定显示——
  *   即使当下恰好花到 0 也保持常驻可见，不让玩家误以为计数器消失；
  * - 若关卡/编辑器额外塞了其它资源余额或回合产出，也自动一并列出。
  */
 export function activeExtraResourceIds(s: GameState, me: PlayerId): ResourceId[] {
   const found = new Set<ResourceId>();
   const exps = s.config.expansionIds;
-  if (exps.includes('city-works')) {
-    found.add('food');
-    found.add('material');
-  }
   for (const expId of exps) {
     for (const def of expansionById(expId)?.resources ?? []) {
       if (def.id !== 'gold') found.add(def.id);
@@ -825,8 +821,6 @@ export function extraResourceSummary(s: GameState, me: PlayerId): string {
 }
 
 function resourceIconHtml(id: ResourceId): string {
-  if (id === 'food') return uiIcon('food', 'stat-ico stat-ico-food');
-  if (id === 'material') return uiIcon('material', 'stat-ico stat-ico-material');
   if (id === 'spirit-stone') return uiIcon('spirit', 'stat-ico stat-ico-spirit');
   const col = resourceById(id)?.color;
   const style = col ? ` style="color:${escapeHtml(col)}"` : '';
@@ -1648,7 +1642,7 @@ function unitActionBlock(
         }),
         { key, open: opts.folds.has(key), limit: keep, noun: '项' },
       );
-      return `<div class="card-title" style="margin-top:14px">${escapeHtml(title)}</div>
+      return `<div class="card-title" style="margin-top:14px;white-space:pre-line">${escapeHtml(title)}</div>
     <div class="recruit-list">${body}</div>`;
     })
     .join('');
@@ -2244,7 +2238,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
             : ''
         }
         ${
-          // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
+          // 条件看"产出表非空"而不是"金币 > 0"：只产资源的单位以前整行都不出现。
           // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
           Object.keys(yields).length > 0
             ? `<div class="info-row"><span>每回合收入${riverside ? ' · 临水翻倍' : ''}</span><b>${costLabel(yields)}</b></div>`
@@ -3236,7 +3230,7 @@ function emptyRecruitHint(
 
 /** 建造按钮上"产出 X"那半句：只看兵种表里写了什么，不猜运行时换算 */
 function yieldShort(def: UnitTypeDef): string {
-  // 只写 yield 的建筑（粮仓、砖窑、建材基地……）产多少就是它的全部卖点，
+  // 只写 yield 的建筑（采矿场、灵田……）产多少就是它的全部卖点，
   // 所以这里印数值而不是只印一个"材"字——建造按钮上那行字是玩家唯一会读的地方。
   if (def.yield) {
     const flat = Object.entries(def.yield)

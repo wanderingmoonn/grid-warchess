@@ -694,7 +694,7 @@ function godMapManageHtml(ui: GodUi): string {
       <div class="card-title">地图</div>
       <div class="hint">随便增删这一局的图。删图会把图上的人和东西一起删掉。</div>
       <div class="god-map-list">${rows}</div>
-      ${addable.length > 0 ? `<div class="chip-row" style="margin-top:6px">${adds}</div>` : '<div class="hint" style="margin-top:6px">没有能加的地图（要有在地图声明里的包或收容物，比如太空包的月球、收容包的曲速泡）</div>'}
+      ${addable.length > 0 ? `<div class="chip-row" style="margin-top:6px">${adds}</div>` : '<div class="hint" style="margin-top:6px">没有能加的地图</div>'}
     </div>`;
 }
 

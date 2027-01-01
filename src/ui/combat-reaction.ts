@@ -94,12 +94,8 @@ const works = new Set([
   'cultivation-ling-shen',
   'cultivation-miao-men',
   'cultivation-hun-deng',
-  // 城郭与物料（city-works）5 座建筑
-  'granary',
+  // 城郭与物料（city-works）建筑（2027-01-01 F 步：粮仓/砖窑/水泥厂/建材基地已删，只剩采矿场）
   'quarry',
-  'brickworks',
-  'cementworks',
-  'materialbase',
   // 收容（containment）固定结构/静止单位
   'reality-anchor',
   'chicken-egg',

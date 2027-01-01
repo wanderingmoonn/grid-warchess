@@ -170,7 +170,7 @@ export function produceCooldownLeft(
 /**
  * 按倍率缩放一份造价。
  *
- * 造价在这里是"资源包"（可能同时含金币、粮食、建材），不是单个数字——
+ * 造价在这里是"资源包"（可能同时含金币和别的资源），不是单个数字——
  * 直接乘会把多资源包压成一个金币数，所以逐个资源乘完再四舍五入。
  */
 export function scaleCost(cost: ResourceCost, scale: number): ResourceCost {

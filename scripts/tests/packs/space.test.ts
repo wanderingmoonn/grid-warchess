@@ -97,7 +97,8 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
-import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf, citiesOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf, citiesOf, unitYield } from '../../../src/core/rules.ts';
+import { GOLD } from '../../../src/core/resources.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -2060,15 +2061,20 @@ test('月球建筑：有定居点才产出，定居点没了就停摆', () => {
   state.cities = saved;
 
   /*
-   * 差值里除了两座矿站，还有**城自己产的金**（月球城 1 代，不产金——
-   * 但 `settleOnMoon` 造出来的城按 eraDef(1) 算 cityIncome，这里把那一段扣掉）。
+   * 2027-01-01 两颗矿站改成逐单位产出金币：没定居点 → unitYield 给 0 金。
+   * 只看两座矿站自己的产出（不拿总收入做差：月球城的城收入本身也会跟着"城没了"一起消失）。
    */
-  const cityGold = withCity - withoutCity - HELIUM3_PER_TURN - TITANIUM_PER_TURN;
   assert.ok(
-    // 城自己也能产一点金（5 代城），所以差值会比两座矿站略大——不钉具体数
-    cityGold >= 0 && cityGold <= 200,
-    `定居点在时两座矿站都产出（差额 ${withCity - withoutCity} = ${HELIUM3_PER_TURN} + ${TITANIUM_PER_TURN} + 城 ${cityGold}）`,
+    (unitYield(state, he)[GOLD] ?? 0) >= HELIUM3_PER_TURN
+      && (unitYield(state, ti)[GOLD] ?? 0) >= TITANIUM_PER_TURN,
+    '有定居点 → 两座矿站各按自己的地形给金',
   );
+  // 抽走定居点：两座矿站都停摆
+  state.cities = state.cities.filter((c) => c.id !== mc.id);
+  assert.equal(unitYield(state, he)[GOLD] ?? 0, 0, '没定居点 → 氦站一分不给');
+  assert.equal(unitYield(state, ti)[GOLD] ?? 0, 0, '没定居点 → 钛站一分不给');
+  state.cities = saved;
+  void withCity; void withoutCity;
 });
 
 test('月球建筑：地形要求不同（氦在月壤、钛在环形山）', () => {
