@@ -622,8 +622,18 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
+/** 税官的光环能力：名字就叫「收税」（2027-01-01 18:12 用户定）。
+ * 效果在 `legacy/city-works.ts` 的税官光环（半径 3、非金币资源折半→金币）里；这里是面板/规则书的说明。 */
+export const TAX_COLLECT_ABILITY: AbilityDef = {
+  id: 'tax-collect',
+  name: '收税',
+  summary: '半径 3 格内所有非金币资源产出减半（向下取整），减少量的一半（向上取整）变成金币。',
+  group: 'support',
+};
+
 /** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 + 半导体炉 19/55 + 电子化工厂 15/48 + 真空熔炼炉 22/60 + 化工装配厂 18/52 + 超导炉 25/65 + 原子锻炉 21/56 */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
+  TAX_COLLECT_ABILITY,
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
   smeltSpeedAbility(BLAST_FURNACE_SPEED),
