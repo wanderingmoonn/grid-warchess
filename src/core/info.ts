@@ -320,6 +320,20 @@ export function describeUnit(
 }
 
 /**
+ * 单位卡「说明」区的**全部**文字（2027-01-01 加）：`describeUnit` 的行 +
+ * 各扩展 `getUnitPanelLines` 的纯文本行。面板和场上搜索共用这一份——
+ * 玩家在说明里看到的字，搜索也能搜到，不会两边各算一份。
+ */
+export function unitPanelNoteLines(s: GameState, def: UnitTypeDef, owner?: PlayerId, unit?: Unit): string[] {
+  const out = describeUnit(s, def, owner, unit);
+  for (const expansion of activeExpansions(s)) {
+    const lines = expansion.hooks.getUnitPanelLines?.({ state: s, unit: unit as Unit, viewer: owner });
+    if (lines) out.push(...lines);
+  }
+  return out;
+}
+
+/**
  * 属性在「属性精研」下的实际效果，一句话版（面板上那行小字）。
  *
  * 数值的真相在 `fantasy-packs.ts` 的 `element-mastery` 里，这里只负责

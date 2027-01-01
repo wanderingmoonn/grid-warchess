@@ -9,6 +9,7 @@
 import { test, assert, stats, fresh, place2 } from './support.ts';
 import { searchUnitTiles, searchItemTiles } from '../../src/ui/god-search.ts';
 import { searchVisibleTiles } from '../../src/core/search.ts';
+import { abilityById } from '../../src/core/ability-registry.ts';
 
 function flat() {
   const s = fresh({ expansionIds: ['containment'], holdWinner: true });
@@ -84,7 +85,7 @@ export function run() {
     return s;
   }
 
-  test('普通搜索：看得见的兵种搜得到、视野外的搜不到', () => {
+  test('普通搜索：只搜看得见的——兵种 / 地形 / 物品，视野外的和藏起来的都搜不到', () => {
     const s = foggy();
     const w = s.w;
     const a = place2(s, 'A', 'militia', 5, 5);
@@ -94,33 +95,55 @@ export function run() {
     assert.ok(hits.includes(near.y * w + near.x), '视野内的弓手搜得到');
     assert.ok(!hits.includes(far.y * w + far.x), '视野外的弓手搜不到');
     assert.ok(searchVisibleTiles(s, 'earth', 'A', '民兵').includes(a.y * w + a.x), '自家单位搜得到');
-  });
 
-  test('普通搜索：藏起来的敌人（潜行）搜不到；自家单位不受影响', () => {
-    const s = foggy();
-    const w = s.w;
-    place2(s, 'A', 'militia', 5, 5);
-    s.unitTypes.militia = { ...s.unitTypes.militia, abilities: ['stealth'] };
-    const hid = place2(s, 'B', 'militia', 5, 7);
-    s.tiles[7 * w + 5].terrain = 'forest';
-    const hits = searchVisibleTiles(s, 'earth', 'A', 'militia');
-    assert.ok(!hits.includes(hid.y * w + hid.x), '藏在森林里的敌人搜不到');
-    assert.ok(hits.includes(5 * w + 5), '自家单位照常搜得到');
-  });
+    /* 藏起来的敌人（潜行：站在森林上没出手）搜不到；自家单位不受影响 */
+    const s2 = foggy();
+    place2(s2, 'A', 'militia', 5, 5);
+    s2.unitTypes.militia = { ...s2.unitTypes.militia, abilities: ['stealth'] };
+    const hid = place2(s2, 'B', 'militia', 5, 7);
+    s2.tiles[7 * w + 5].terrain = 'forest';
+    const hiddenHits = searchVisibleTiles(s2, 'earth', 'A', 'militia');
+    assert.ok(!hiddenHits.includes(hid.y * w + hid.x), '藏在森林里的敌人搜不到');
+    assert.ok(hiddenHits.includes(5 * w + 5), '自家单位照常搜得到');
 
-  test('普通搜索：地形也只搜视野内的；物品按持有者 / 地上掉落搜', () => {
-    const s = foggy();
-    const w = s.w;
-    place2(s, 'A', 'militia', 5, 5);
-    s.tiles[5 * w + 6].terrain = 'forest';
-    s.tiles[10 * w + 10].terrain = 'forest';
-    assert.deepEqual(searchVisibleTiles(s, 'earth', 'A', '森林'), [5 * w + 6], '视野外的森林不框');
-    const holder = place2(s, 'A', 'militia', 5, 6);
+    /* 地形只看视野内的；物品按持有者 / 地上掉落搜（视野外的都不框） */
+    const s3 = foggy();
+    place2(s3, 'A', 'militia', 5, 5);
+    s3.tiles[5 * w + 6].terrain = 'forest';
+    s3.tiles[10 * w + 10].terrain = 'forest';
+    assert.deepEqual(searchVisibleTiles(s3, 'earth', 'A', '森林'), [5 * w + 6], '视野外的森林不框');
+    const holder = place2(s3, 'A', 'militia', 5, 6);
     holder.items = [{ id: 'dossier', uid: 'i1', count: 1 }];
-    s.drops.push({ x: 10, y: 10, fromType: 'item:dossier' });
-    const itemHits = searchVisibleTiles(s, 'earth', 'A', 'dossier');
+    s3.drops.push({ x: 10, y: 10, fromType: 'item:dossier' });
+    const itemHits = searchVisibleTiles(s3, 'earth', 'A', 'dossier');
     assert.ok(itemHits.includes(6 * w + 5), '持有者所在格搜得到');
     assert.ok(!itemHits.includes(10 * w + 10), '视野外的地上物品搜不到');
+  });
+
+  test('普通搜索：能力名和说明里的文字也能搜到（说明 / 能力只认看得见的单位）', () => {
+    // 2027-01-01 用户：能力搜索塞进同一个框；「说明」里出现的描述也要能搜。
+    const s = foggy();
+    s.fog = false; // 说明文字跟单位走，这里先验「能搜到」这一半
+    const w = s.w;
+    place2(s, 'A', 'militia', 2, 2);
+    const scout = place2(s, 'A', 'scout', 5, 5); // 斥候带「潜行」能力
+    const stealthText = abilityById('stealth')?.summary ?? '';
+    const word = stealthText.slice(0, 4); // 取能力说明里的几个字
+    assert.ok(word.length >= 2, '潜行能力要有说明文字');
+    assert.ok(searchVisibleTiles(s, 'earth', 'A', '潜行').includes(5 * w + 5), '能力名搜得到带它的单位');
+    assert.ok(searchVisibleTiles(s, 'earth', 'A', word).includes(5 * w + 5), '能力说明里的字也搜得到');
+    assert.ok(searchVisibleTiles(s, 'earth', 'A', '青铜').includes(2 * w + 2), '兵种说明里的字搜得到（民兵：来自青铜时代）');
+    s.tiles[3 * w + 2].terrain = 'forest';
+    assert.ok(searchVisibleTiles(s, 'earth', 'A', '树木').includes(3 * w + 2), '地形说明里的字搜得到（森林：树木丛生）');
+
+    /* 这条规则的另一半：说明 / 能力也跟单位一样只认看得见的——视野外的斥候搜不到 */
+    const s2 = foggy();
+    s2.fog = true;
+    place2(s2, 'A', 'militia', 5, 5);
+    const farScout = place2(s2, 'B', 'scout', 11, 11);
+    assert.ok(!searchVisibleTiles(s2, 'earth', 'A', '潜行').includes(11 * w + 11), '视野外单位的能力搜不到');
+    assert.ok(!searchVisibleTiles(s2, 'earth', 'A', '飞行').length, '没命中任何可见单位的词 → 空');
+    void farScout;
   });
 }
 
