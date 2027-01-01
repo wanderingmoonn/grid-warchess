@@ -1114,3 +1114,28 @@ src/core/city-works/
 - 太空单位配方：`era-table.applyPackOverride` + `spaceSecondaryId`；`writeCostRecipes` 用 `unitSourceIdOf(def.id) === 'space-age'` 识别（不用名单）。
 - 钛采矿站：`cityWorksExternalBonus` 多一支 `moon_titanium → 粗钛`；`space-age.ts` 的 `modifyYield` 照无人矿队先例调它。
 - 测试：`scripts/test-rules.ts` 两条（按包拦按钮 + 往后继承 + 单位配方替换；不存在资源产 0）；E1 那条改成测 `requiresAny` 与新资源门。`npm run test:rules` 2134 ok、`tsc` 绿。
+
+### 15.12 钛采矿站「不是逐单位金币」的原因与修正（2027-01-01 15:29）
+
+用户问：「为什么钛采矿站不是逐单位金币产出，还有别的收入吗，如果有，说明这里做错了，我们来处理把它做成正常的收入途径」。
+
+**原因**：月球建筑（氦-3 采集站 / 钛采矿站）以前不是逐单位产金——
+- 两颗矿站的兵种定义里**没有** `income` / `incomeByTerrain`，也不挂 `terrain-income` 能力 →
+  `unitYield(单位)` 给的是 **0 金**；
+- 它们的钱写在 **`modifyIncome` 钩子里的 `lunarIncomeOf()`**：按「本方有月球定居点 × 几座没在施工的矿站」打包加一笔（和微重力研究室同一条路）。
+
+所以城郭的「钛站金币 → 折一份粗钛」拿到的 `yields.gold` 永远是 0 —— 之前说「不产粗钛」的根因。
+
+**已处理（做成正常的收入途径）**：
+- 两颗矿站的 `UnitTypeDef` 加上 `terrain-income` 能力 + `incomeByTerrain: { regolith: 127 }` / `{ crater: 175 }`；
+- `space-age.ts` 的 `modifyYield`：月球建筑**没定居点 / 还在施工** → 清掉 gold（沿用原来 `activeLunarCount` 的两个条件）；
+  钛采矿站再照「无人矿队 / 海上钻井平台」先例调 `cityWorksExternalBonus` 折一份粗钛；
+- `modifyIncome` 里 `lunarIncomeOf(...)` 一行**删掉**（再算就翻倍）；`lunarIncomeOf` 函数保留但没调用方；
+- 城郭的 `modifyYield` 遇到太空包的单位（`unitSourceIdOf(def.id) === 'space-age'`）**不把她折成粮材**
+  （城郭把经济建筑金币折粮材的那段会打到月球建筑；它们是月球经济，不该折）；
+  城郭开局的「经济建筑收益 +20%」照旧叠在它们身上（钛站 175 → 210，粗钛按 210 那份给）。
+- 机器数字：有定居点时 氦站 127 金 / 钛站 210 金（开了城郭时）+ 粗钛 210（开了城郭时）；没定居点 → 0。
+- 测试：`space.test.ts` 那条「有定居点才产出」改成逐单位 `unitYield` 断言（有定居点 ≥ 自己的常量、没定居点 = 0）。
+
+**顺带发现的历史笔误**：之前把 `LUNAR_BUILDING_ABILITY` 写成了字符串字面量 `'LUNAR_BUILDING_ABILITY'`（能力名不是 `lunar-building`），
+`isLunarBuilding` 永远返回 false；已改回常量。规则书 `public/manual-pack-space-age.html` 里氦站那格还印着旧字面量（要 `npm run manual` 重生成才行）。

@@ -468,7 +468,8 @@ export function cityWorksExternalBonus(def: UnitTypeDef, gold: number, out: Reso
     const n = Math.max(0, Math.round(gold));
     if (n > 0) out[OIL.id] = (out[OIL.id] ?? 0) + n;
   } else if (def.id === 'moon_titanium') {
-    // 2027-01-01 15:02：太空包的钛采矿站顺便产粗钛（照无人矿队 / 海上钻井平台的先例）
+    // 2027-01-01 15:02：太空包的钛采矿站顺便产粗钛（照无人矿队 / 海上钻井平台的先例）；
+    // 15:29 起它的金币走 incomeByTerrain（有定居点才有），所以这里直接收 `gold` 原样折。
     const n = Math.max(0, Math.round(gold));
     if (n > 0) out[CRUDE_TITANIUM.id] = (out[CRUDE_TITANIUM.id] ?? 0) + n;
   }
@@ -578,6 +579,10 @@ export const CITY_WORKS: Expansion = {
 
       // 经济建筑维持原口径：磨坊磨粮、工厂出材，折八成
       if (ecoBuilding) {
+        // 2027-01-01：太空包的月球建筑（氦-3 采集站 / 钛采矿站）**不折**——它们靠「月球定居点 + 月面地形」
+        // 才产出金币，折成粮材等于把它们从月球经济里推出去；城郭开着时保持原样，钛站额外那份粗钛由
+        // 太空包自己的 modifyYield 加（cityWorksExternalBonus）。
+        if (unitSourceIdOf(def.id) === 'space-age') return yields;
         const res = ecoResOf(def);
         const converted = Math.max(1, Math.round(gold * ECO_OUTPUT_SHARE));
         const out = { ...yields };
