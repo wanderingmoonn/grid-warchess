@@ -161,8 +161,7 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 	 *
 	 * 这两条必须常驻：法术的按钮会因为"灵力不够"变灰，而灰按钮不会告诉你
 	 * "还差多少"——面板上得有一个数，玩家才知道"再等一回合"还是"这辈子放不起"。
-	 * 法术位同理：`0 / 0` 是最容易被当成 bug 的状态，所以连"境界给几个、
-	 * 藏经阁给几个"一起拆开写。
+	 * 法术位同理：写成「已学 / 上限」，上限 = 境界 + 1（藏经阁不再给额度）。
 	 */
 	lines.push(`灵力：${manaOf(unit)} / ${maxManaOf(unit)}（每回合 +${MANA_REGEN}）`);
 

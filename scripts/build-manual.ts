@@ -4242,7 +4242,7 @@ function cultivationRules(): string {
         <li><b>${ALCHEMY_FURNACE.name}</b>（${ALCHEMY_FURNACE.era} 代，1×1，
           ${ALCHEMY_FURNACE.cost} 金 + ${ALCHEMY_FURNACE.costRes?.['spirit-stone'] ?? 0} 灵石，
           ${ALCHEMY_FURNACE.maxHp} 血 / ${ALCHEMY_FURNACE.armor} 甲，执事修）：
-          修士<b>站在它旁边</b>才炼得动。它不限选址（不像藏经阁要贴着宗门）——
+          修士<b>站在它旁边</b>才炼得动。它不限选址——
           丹药是补给，前线后方都该能起炉子。</li>
         <li><b>发起动作的是修士，不是炉子</b>：选中修士，在面板的「炼丹」里点
           <b>炼制「某某」</b>，花金币和灵石，丹<b>直接进这个修士自己的袋子</b>。

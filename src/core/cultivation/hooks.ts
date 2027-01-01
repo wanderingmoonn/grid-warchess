@@ -118,7 +118,7 @@ import { distBetweenUnits, underConstruction, coversTile, sameTeam } from '../qu
 /**
  * 写一条**公开**战报。
  *
- * 研发、遗弃、学会法术这三件事对面迟早会通过"对面多了一门法术"察觉，
+ * 研发、学会法术、遗忘这几件事对面迟早会通过"对面多了一门法术"察觉，
  * 藏着反而像是 bug（"他什么时候会这个的"）。所以统一走 open: true。
  */
 function push(s: GameState, player: PlayerId, text: string): void {

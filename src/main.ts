@@ -6337,7 +6337,7 @@ function handleAction(act: string, el: HTMLElement): void {
         });
         return;
       }
-      // 破坏性操作（遗弃法术……）由扩展在按钮上声明确认文案，核心只负责弹
+      // 破坏性操作（遗忘法术……）由扩展在按钮上声明确认文案，核心只负责弹
       const confirmText = el.dataset.confirm;
       if (confirmText && !window.confirm(confirmText)) return;
       // dispatch 自己会 toast 失败原因，这里只管发
