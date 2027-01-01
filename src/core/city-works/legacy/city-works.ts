@@ -840,7 +840,7 @@ export const CITY_WORKS: Expansion = {
         } else {
           const eat = r.eat.map((e) => `${e.n} ${resourceName(e.resource)}`).join(' + ');
           const make = r.make.map((mm) => `${mm.n} ${resourceName(mm.resource)}`).join(' + ');
-          detail = `每次投料扣 ${eat} → 产 ${make}`;
+          detail = `${eat} → ${make}`;
         }
         return {
           id: `cw-recipe:${r.id}`,
@@ -924,5 +924,5 @@ function smeltNowText(r: CrucibleRecipe, n: number, m: number): string {
   // 产出那边再乘 (1+m%)、向上取整。
   const eat = r.eat.map((e) => `${e.n * n} ${resourceName(e.resource)}`).join(' + ');
   const make = r.make.map((mm) => `${smeltTurnOutput(mm.n, n, m)} ${resourceName(mm.resource)}`).join(' + ');
-  return `每回合扣 ${eat} → 产 ${make}`;
+  return `${eat} → ${make}`;
 }
