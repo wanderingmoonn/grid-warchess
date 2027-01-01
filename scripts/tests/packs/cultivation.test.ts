@@ -2861,11 +2861,10 @@ export function run() {
     assert.ok(line!.includes('×2'), `要把倍率写出来：${line}`);
   });
 
-  // ── 法术 / 灵力 / 藏经阁 / 研发（2026-11-08）──────────────
+  // ── 法术 / 灵力 / 藏经阁 / 研发（2027-01-01 重置后口径）──────────────
   //
-  // 两条**互不相干**的上限，别再混起来：
-  //   · 研发额度（阵营级）= 2 × 生效中的藏经阁 —— 这一方"知道"多少门法术；
-  //   · 法术位（修士级）= ⌊境界 ÷ 2⌋ —— 一个修士"记得住"多少门。
+  // 只有一条上限：法术位（修士级）= 境界 + 1 —— 一个修士"记得住"多少门。
+  // 研发额度 / 研发过 / 遗弃 / 取阅归还都取消了；研发挂修士身上（站宗门附近）。
 
   /** 宗门（4,4 起 2×2）+ 贴着它的藏经阁（6,4） */
   const spellScene = () => {
@@ -5370,7 +5369,7 @@ export function run() {
     return { s, sect, lib, silent };
   };
 
-  test('静心阁：和藏经阁对称（1×1、时代 3、只能贴宗门、执事会盖）', () => {
+  test('静心阁：和藏经阁对称（1×1、时代 3、都不限选址、执事会盖）', () => {
     const s = fresh({ expansionIds: ['cultivation'] });
     const def = s.unitTypes['cultivation-silent-pavilion'];
     const lib = s.unitTypes['cultivation-scripture-pavilion'];
@@ -5378,7 +5377,8 @@ export function run() {
     assert.equal(def.footprint ?? 1, 1, '1×1');
     assert.equal(def.era, lib.era, '和藏经阁同一个时代');
     assert.equal(def.cost, lib.cost, '造价对齐');
-    assert.deepEqual(def.adjacent, lib.adjacent, '选址条件对齐：贴着宗门');
+    assert.equal(def.adjacent, undefined, '静心阁不限选址');
+    assert.equal(lib.adjacent, undefined, '藏经阁不限选址');
     assert.ok(s.unitTypes['cultivation-deacon'].builds?.includes('cultivation-silent-pavilion'), '执事会盖');
     assert.ok(s.unitTypes['cultivation-steward'].builds?.includes('cultivation-silent-pavilion'), '管事继承');
   });
