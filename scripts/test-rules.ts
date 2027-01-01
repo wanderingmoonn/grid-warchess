@@ -30931,5 +30931,39 @@ test('供奉单位：造价不被任何机制修正、只花金币（城郭/大�
   const res = recruitResCost(s, 'A', temple);
   assert.deepEqual(Object.keys(res).filter((k) => k !== 'gold'), [], '供奉单位只收金币，不带资源');
 });
+test('F 步清理：旧粮/材资源与四座旧建筑已删，经济单位按地形把金币折成木头/矿石', () => {
+  /*
+   * 2027-01-01 16:50 用户定：
+   *   · 旧粮/材删掉；粮仓/砖窑/水泥厂/建材基地删掉；无用美术删掉；
+   *   · 伐木工/牧民不要特殊待遇：和其他原版单位一样，按地形把一部分金币折成木头或矿石；
+   *   · 税官先留着（以后处理）。
+   */
+  const s = fresh({ expansionIds: ['city-works'] });
+  // 旧资源不在核心资源表里了
+  assert.equal(RESOURCES.some((r) => r.id === 'food'), false, '粮食资源已从资源表删掉');
+  assert.equal(RESOURCES.some((r) => r.id === 'material'), false, '建材资源已从资源表删掉');
+  // 旧建筑不在兵种表里
+  for (const id of ['granary', 'brickworks', 'cementworks', 'materialbase']) {
+    assert.equal(s.unitTypes[id], undefined, `${id} 已删`);
+  }
+  // 经济单位按地形折木头/矿石（不是粮/材）
+  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
+  const sx = spot % s.w, sy = Math.floor(spot / s.w);
+  const put = (id: string, terrain: string) => {
+    const u = place2(s, 'A', id, sx, sy);
+    s.tiles[u.y * s.w + u.x]!.terrain = terrain as never;
+    return unitYield(s, u) as Record<string, number>;
+  };
+  const plain = put('farmer', 'plain');
+  assert.ok((plain['cw-wood'] ?? 0) > 0 && (plain.food ?? 0) === 0, '平原农民折木头、不再出粮');
+  const hill = put('farmer', 'hill');
+  assert.ok((hill['cw-metal-ore'] ?? 0) > 0 && (hill.material ?? 0) === 0, '丘陵农民折矿石、不再出材');
+  // 砍树工 forest 也折木头；牧人不再特殊（丘陵折矿石）
+  assert.ok((put('lumberjack', 'forest')['cw-wood'] ?? 0) > 0, '砍树工森林折木头');
+  assert.ok((put('herder', 'hill')['cw-metal-ore'] ?? 0) > 0, '牧人丘陵折矿石（不再对半出粮/材）');
+  // 税官还在（先留着）
+  assert.ok(s.unitTypes['tax_collector'], '税官先留着（用户以后处理）');
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
