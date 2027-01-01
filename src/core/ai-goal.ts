@@ -151,10 +151,11 @@ export interface AiGoalStep {
    */
   actions?: (c: AiGoalCtx) => Array<{ action: Action; score: number }>;
   /** 采购、建造候选齐备后协调下一步和预算。只给自主决策用，仍走统一合法性过滤。 */
-  plan?: (c: AiGoalCtx, pool: Array<{ action: Action; score: number; fundedBuild?: boolean }>, limits: {
+  plan?: (c: AiGoalCtx, pool: Array<{ action: Action; score: number; fundedBuild?: boolean; safeVolley?: boolean }>, limits: {
     mayRecruit: boolean; mayAttack: boolean; rebuilding: boolean;
     idle: ReadonlySet<string>; rejected: ReadonlySet<string>;
-    rules: Pick<typeof planRules, 'buildAuraRateOn' | 'canMove' | 'incomeOf' | 'produceAt' | 'productionQuote' |
+    rules: Pick<typeof planRules, 'abilityApi' | 'activeSkillsOf' | 'movePower' | 'isAirborne' | 'terrainChangeVeto' | 'terrainWalkableOn' |
+      'previewAttack' | 'buildAuraRateOn' | 'canMove' | 'incomeOf' | 'produceAt' | 'productionQuote' |
       'reachableTiles' | 'recruitCost' | 'recruitResCost' | 'recruitSpawnCells' | 'unitInLayerOn'>;
     canUseType: typeof canUseType;
   }) => void;

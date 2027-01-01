@@ -212,6 +212,8 @@ interface Candidate {
   score: number;
   /** 已由产业链协调过预算的工地，不能动用重建预留金。 */
   fundedBuild?: boolean;
+  /** 产业链已按实战预览核实不会被反击的齐射。 */
+  safeVolley?: boolean;
   /**
    * 跳过"推演削分"（下面 lookahead 那一段）。
    *
@@ -10033,7 +10035,8 @@ function aiNextActionCoreInner(
    */
   // 开火闸门由 `DECISIVE_PLAN` 给（`holdFire`），不再是这里临时算的一个布尔
   if (!commander && !order && !orderSite && goalSteps.some(g => g.step.plan)) {
-    coordinateGoalPlans(goalCtx, goalSteps, candidates, { mayRecruit, mayAttack,
+    // holdFire 只管普攻换血。劣势时仍允许用控制和改造地形自救，战略禁令照常有效。
+    coordinateGoalPlans(goalCtx, goalSteps, candidates, { mayRecruit, mayAttack: authorized,
       rebuilding: plan.savingFor === 'rebuild' || !!front.length, idle: claimedIdleIds(view), rejected });
   }
   const post = depth === 0 && front.length && mayAttack && plan.stance !== 'trade'
@@ -10047,7 +10050,8 @@ function aiNextActionCoreInner(
     if (!mayAttack && (action.type === 'ATTACK' || action.type === 'SIEGE')) {
       // 暂缓决战时，仍可从安全炮位射击、敲墙或窃金。指挥官禁攻时没有自主任务。
       const duty = tasks?.duties.get(action.unitId);
-      if (!duty?.firing && !(action.type === 'SIEGE' && duty?.action?.type === 'SIEGE' &&
+      const volley = authorized && action.type === 'ATTACK' && candidates[i]!.safeVolley;
+      if (!volley && !duty?.firing && !(action.type === 'SIEGE' && duty?.action?.type === 'SIEGE' &&
           duty.action.cityId === action.cityId)) {
         candidates.splice(i, 1);
         continue;
