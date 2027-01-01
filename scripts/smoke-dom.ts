@@ -6759,12 +6759,12 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0,
   });
-  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-round-set']) {
     assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
   }
   const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
-  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldText.includes(`轮数 ${st.round ?? 1}`), '要把当前轮数写出来');
   assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
   const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
   assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
@@ -8282,18 +8282,21 @@ check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模�
   }
 });
 
-check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+check('世界修改页：地形笔刷 + 纬度/轮数都在侧栏第三页；工具栏里不再有它们', () => {
   /*
    * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
    * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
    * 全收进来。工具栏里不再有它们。
+   *
+   * 2027-01-01 用户：季节/天气改成按轮算 → 这个旋钮从「手数」改成「轮数」
+   * （拨的是 `state.round`，正是气候吃的那个数）。
    */
   const st = godArena(424259);
   const w = bootWith(st);
   const d = w.document;
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number; round: number };
 
   // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜细则修改（2026-12-25 改名）
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
@@ -8315,7 +8318,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
   assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
 
-  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  // ③ 点「世界修改」：地形 chip 与 纬度/轮数 都在
   godTab('world', d);
   const side = d.querySelector('#side')?.textContent ?? '';
   assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
@@ -8323,8 +8326,8 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
   for (const delta of ['-10', '-1', '1', '10']) {
     assert.ok(
-      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
-      `手数 ±${delta} 在`,
+      d.querySelector(`#side [data-act="god-round-set"][data-round="${delta}"]`),
+      `轮数 ±${delta} 在`,
     );
   }
 
@@ -8336,10 +8339,10 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   );
   assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
 
-  // ⑤ 点手数 +1 → state.turn 变了
-  const beforeTurn = saved().turn;
-  click('#side [data-act="god-turn-set"][data-turn="1"]');
-  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
+  // ⑤ 点轮数 +1 → state.round 变了（拨的是轮，不是手）
+  const beforeRound = saved().round;
+  click('#side [data-act="god-round-set"][data-round="1"]');
+  assert.equal(saved().round, beforeRound + 1, '轮数 +1 生效');
 });
 
 check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {

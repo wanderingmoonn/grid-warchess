@@ -126,7 +126,7 @@ export function seasonLabel(round: number): string {
   // 入参是**第几轮**（state.round，走完一圈才 +1），不是行动序号——见 climate.ts 的 seasonOf
   const season = seasonOf(round);
   const left = SEASON_TURNS - ((Math.max(1, round) - 1) % SEASON_TURNS);
-  return `${SEASON_NAME[season]} · 剩 ${left} 回合`;
+  return `${SEASON_NAME[season]} · 剩 ${left} 轮`;
 }
 
 /**

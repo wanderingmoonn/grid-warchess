@@ -33,7 +33,7 @@ import type { GameState, Terrain } from '../types.ts';
 
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 
-/** 每 10 回合换一个季节 */
+/** 每 10 轮换一个季节（一轮 = 各席位各走一次，见 `state.round`） */
 export const SEASON_TURNS = 10;
 
 /** 季节顺序（春→夏→秋→冬）。`field.ts` 按它算"这一季的中点"，所以导出。 */
@@ -49,8 +49,8 @@ export const SEASON_NAME: Record<Season, string> = {
 /**
  * 现在是什么季节。
  *
- * 从回合数派生而不是存进 state：存档不用多一个字段，旧档读进来也不会算错。
- * 第 1~10 回合是春，11~20 是夏，以此类推，40 回合一年。
+ * 从轮数派生而不是存进 state：存档不用多一个字段，旧档读进来也不会算错。
+ * 第 1~10 轮是春，11~20 轮是夏，以此类推，40 轮一年。
  *
  * 2026-12-18 第 8 节：入参是**第几轮**（`state.round`，走完一圈才 +1），
  * 不是行动序号 `state.turn`——3 人局下「每 10 回合换季」原来会变成 3.3 轮一季。

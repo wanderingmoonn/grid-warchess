@@ -7436,11 +7436,11 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     /*
-     * ── 测试旋钮：纬度 / 手数（2026-12-14）──────────────────────
+     * ── 测试旋钮：纬度 / 轮数（2026-12-14；2027-01-01 手数改轮数）─────
      *
      * 天气那一整套（气温 / 年温差 / 地转偏向力 / 季节曲线）都挂在两个数上：
-     * 种子派生的纬度、以及 turn。想在沙盒里观察"赤道图会不会有严冬"
-     * "第 35 手是不是仲冬"，就得能原地改这两个数。
+     * 种子派生的纬度、以及 round（第几轮）。想在沙盒里观察"赤道图会不会有严冬"
+     * "第 35 轮是不是仲冬"，就得能原地改这两个数。
      *
      * 两个都**只改状态、不动棋盘**：不重新生成地形、不动兵和城。
      * 所以改完看到的是"同一张图换了个气候前提"，变量只有一个。
@@ -7479,22 +7479,25 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'god-turn-set': {
+    case 'god-round-set': {
       /*
-       * 拨手数。
+       * 拨轮数。
        *
-       * 调的是 `state.turn`——它就是顶栏那个"第 N 回合"，每次结束回合 +1。
+       * 2027-01-01 用户：季节 / 天气都改成按**轮**（`state.round`，各席位各走一次
+       * 才 +1）算，这个旋钮也从"手数"跟着改成"轮数"——拨的就是气候真正吃的那个数。
+       * （原来拨 `state.turn` 是行动次数，一轮拨两下才等于过了一轮。）
+       *
        * 往前拨（+1/+10）**不走 `doEndTurn`**：那会顺便切行动方、扣维护费、
-       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 手"。
+       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 轮"。
        *
        * 所以拨完之后**必须重跑一遍气候场**（`refreshAfterKnob` 里做），
-       * 否则温度还停在上一手：季节是由 turn 算的，而场是每回合走一步攒出来的。
-       * 不重跑的话，玩家会看到"拨到第 35 手、天还是春天"。
+       * 否则温度还停在上一轮：季节是由 round 算的，而场是每轮走一步攒出来的。
+       * 不重跑的话，玩家会看到"拨到第 35 轮、天还是春天"。
        */
-      const delta = Number(el.dataset.turn ?? 0);
+      const delta = Number(el.dataset.round ?? 0);
       if (!Number.isFinite(delta) || delta === 0) return;
-      state.turn = Math.max(1, state.turn + delta);
-      refreshAfterKnob('turn');
+      state.round = Math.max(1, (state.round ?? 1) + delta);
+      refreshAfterKnob('round');
       return;
     }
 
@@ -10796,28 +10799,28 @@ function godSelectionForUi(): { w: number; h: number; cells: number; units: numb
 }
 
 /**
- * 改完「测试」旋钮之后统一收尾（纬度 / 手数，2026-12-14）。
+ * 改完「测试」旋钮之后统一收尾（纬度 / 轮数，2026-12-14；2027-01-01 手数改轮数）。
  *
  * 三件事：
- *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每回合走一步），
- *      换了纬度或 turn 之后不重跑，场上还是旧气候——玩家会看到
- *      "明明调到赤道了，还是冷的"。这里从当前 turn 起跑几步，让场重新收敛。
+ *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每轮走一步），
+ *      换了纬度或 round 之后不重跑，场上还是旧气候——玩家会看到
+ *      "明明调到赤道了，还是冷的"。这里从当前轮起跑几步，让场重新收敛。
  *   2. 作废视图缓存：`cachedView` 里存着"这个状态算出来的视野"，
  *      天气一变，气温/风速这些读出来的东西也跟着变。
- *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/手数"
+ *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/轮数"
  *      停在旧数上，看着像没生效）。
  *
  * **不压撤销**：这两个旋钮是"改前提再看一遍"，不是一步棋。
  * 压进撤销栈的话，玩家想撤回一手棋会先撤回十次调纬度，很烦。
  */
-function refreshAfterKnob(what: 'latitude' | 'turn'): void {
+function refreshAfterKnob(what: 'latitude' | 'round'): void {
   /*
-   * 从当前 turn 起跑三步气候场。
+   * 从当前轮起跑三步气候场。
    *
-   * 为什么不从第 1 手重跑一遍：那要跑几十上百步（一年 40 回合 × 每回合 2 步），
+   * 为什么不从第 1 轮重跑一遍：那要跑几十上百步（一年 40 轮 × 每轮 1 步），
    * 沙盒里点一下卡一下。三步足够让温度朝"这一季的目标"靠过去一大半，
    * 而玩家真正要看的"这个纬度上大概多少度"已经能读出来了。
-   * 要精确复现某一手的天气，得重开一局——那是另一件事。
+   * 要精确复现某一轮的天气，得重开一局——那是另一件事。
    */
   for (let i = 0; i < 3; i++) stepClimateField(state);
   cachedView = null;
@@ -10828,7 +10831,7 @@ function refreshAfterKnob(what: 'latitude' | 'turn'): void {
   render();
   const lat = latitudeOf(state.seed);
   const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
-  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.turn} 手`);
+  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.round ?? 1} 轮`);
 }
 
 /**
