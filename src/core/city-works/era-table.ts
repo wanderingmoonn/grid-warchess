@@ -58,11 +58,11 @@ export function recipeShares(era: number, baseCost: number): RecipeShares {
 }
 
 /**
- * 2027-01-01 14:45 / 15:02：**太空时代**（`space-age`）的单位/设施，把「当代主 / 次」换成
- * **钛合金 / 光学器件**，再照原规则往前推（往前累加的照旧）。
- *
- * 用法：先 `recipeShares(era, base)`，再按来源判包（`unitSourceIdOf`），属于太空时代就调这个换掉「这一代」的两项。
- * 不依赖手写名单——来源 id 和界面上的「所属」是同一份数据。
+ * 联动包的单位/设施**换当代主 / 次**（往前累加的照旧；不依赖手写名单——来源 id 走 `unitSourceIdOf`，
+ * 和界面上的「所属」是同一份数据）。目前两家：
+ *   · **太空时代**（`space-age`，2027-01-01 14:45 / 15:02）：当代主 / 次 → 钛合金 / 光学器件；
+ *   · **奇想**（`fantasy`，2027-01-01 16:03）：**era 3 起**，当代主 / 次 → 元素水晶 / 符文石（见 `applyFantasyOverride`）。
+ * 用法：先 `recipeShares(era, base)`，再按来源判包调它。
  */
 export function applyPackOverride(shares: RecipeShares, era: number, baseCost: number, packId: string | null): RecipeShares {
   if (packId === 'fantasy') {
