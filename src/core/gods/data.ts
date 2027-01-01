@@ -151,7 +151,7 @@ export const GATE_UNITS: UnitTypeDef[] = [
 ];
 const passive = (id: string, name: string, summary: string): AbilityDef => ({ id, name, summary, group: 'support' });
 export const GATE_ABILITIES: AbilityDef[] = [
-  passive(OFFERING, '供奉', '诸神之门开启时才可生产。只需金币，城建规则不将费用折为粮食或材料。'),
+  passive(OFFERING, '供奉', '诸神之门开启时才可生产。造价不被任何机制修正——只花金币（不折成粮食、材料或别的资源）。'),
   passive(DIVINE, '神位', '可飞行。一方只能同时拥有一位真神或登神者，信仰只用于解锁。'),
   passive(ASCENDED, '登神者', '保留原技能并飞行。按登神时献祭的供奉结算一次。' + ASCEND_RULE),
   passive(PRAYER, '祈祷', `提供 0.5 信仰。己方回合开始时为 ${PRAYER_RADIUS} 格内受伤最重的一支普通友军恢复至多 ${PRAYER_HEAL} 点生命。`),

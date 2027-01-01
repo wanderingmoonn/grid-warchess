@@ -4552,6 +4552,9 @@ export function recruitCost(
   source?: ProduceSource,
 ): number {
   if (revivalType(s, player, def.id)) return def.cost * 2;
+  // 2027-01-01：供奉（gate-offering）——**造价不被任何机制修正，只花金币**。
+  // 不走任何 modifyCost；原价返回（城郭/大征兵/闪电战/月球翻倍…全部不生效）。
+  if (def.abilities?.includes('gate-offering')) return Math.max(0, def.cost);
   let cost = def.cost;
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyCost) cost = e.hooks.modifyCost({ state: s, player, unitType: def, cost, source });
@@ -4590,6 +4593,8 @@ export function recruitResCost(
 ): ResourceCost {
   const gold = recruitCost(s, player, def, source);
   if (revivalType(s, player, def.id)) return { [GOLD]: gold };
+  // 供奉：只花金币——资源那一段不（多出）加；原 costRes 照旧（理论上供奉单位不带 costRes）
+  if (def.abilities?.includes('gate-offering')) return gold > 0 ? { [GOLD]: gold } : {};
   let extra: ResourceCost = { ...(def.costRes ?? {}) };
   for (const e of activeExpansions(s)) {
     if (e.hooks.modifyResourceCost) {

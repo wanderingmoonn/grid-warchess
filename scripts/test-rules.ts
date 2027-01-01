@@ -30927,5 +30927,18 @@ test('修真联动：玄铁/灵草 era3 起换当代主次、三条配方按包�
   assert.equal(unitYield(withCW, f1)['spirit-stone'] ?? 0, unitYield(only, f0)['spirit-stone'] ?? 0, '灵田的灵石不因城郭而减少');
   assert.ok((unitYield(withCW, f1)['cw-spirit-herb'] ?? 0) > 0, '开城郭 → 灵田多给灵草');
 });
+
+test('供奉单位：造价不被任何机制修正、只花金币（城郭/大征兵/闪电战都改不了它）', () => {
+  /*
+   * 2027-01-01 16:39 用户定：供奉（gate-offering）= 造价不被修正、只花金币。
+   * 这里用最会改价的城郭 + 大征兵一起开，看神殿的价还是原价、只收金币。
+   */
+  const s = fresh({ expansionIds: ['city-works', 'gate-of-the-gods', 'conscription'] });
+  const temple = Object.values(s.unitTypes).find((d) => d?.abilities?.includes('gate-offering') && d.cost > 0)!;
+  assert.ok(temple, '本局应该有供奉单位');
+  assert.equal(recruitCost(s, 'A', temple), temple.cost, '供奉单位金币价 = 原价（不被任何机制改）');
+  const res = recruitResCost(s, 'A', temple);
+  assert.deepEqual(Object.keys(res).filter((k) => k !== 'gold'), [], '供奉单位只收金币，不带资源');
+});
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
