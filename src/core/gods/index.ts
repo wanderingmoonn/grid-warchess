@@ -1,4 +1,5 @@
 import type { Expansion } from '../expansions.ts';
+import { gateGoal } from './ai.ts';
 import { forgetSouls, onUnitAction, recordFallen, recordSoul, unitActions } from './actions.ts';
 import {
   ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, ALTAR_RATE, BLESSED, CONFUSION, CHIMERA_TURNS,
@@ -20,6 +21,7 @@ export const GATE_OF_THE_GODS: Expansion = {
   summary: '神像、神殿与牧师提供信仰。达标后可花金币请神，也可献祭信仰来源让原兵登神。每方一个神位，送回己神后下轮可更换。',
   abilities: GATE_ABILITIES,
   units: GATE_UNITS,
+  aiGoals: [gateGoal],
   statuses,
   manualColumns: [{
     label: '信仰门槛', after: 'vision', cls: 'num',

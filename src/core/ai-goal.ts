@@ -33,6 +33,8 @@
  */
 
 import { EXPANSIONS } from './expansions.ts';
+import * as planRules from './rules.ts';
+import { canUseType } from './draft.ts';
 import { isBridgeDef } from './bridges.ts';
 import type { Action, AiCommit, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
 
@@ -148,6 +150,14 @@ export interface AiGoalStep {
    * 返回的动作会和别的候选一起比分数——**没有插队，也没有后门**。
    */
   actions?: (c: AiGoalCtx) => Array<{ action: Action; score: number }>;
+  /** 采购、建造候选齐备后协调下一步和预算。只给自主决策用，仍走统一合法性过滤。 */
+  plan?: (c: AiGoalCtx, pool: Array<{ action: Action; score: number; fundedBuild?: boolean }>, limits: {
+    mayRecruit: boolean; mayAttack: boolean; rebuilding: boolean;
+    idle: ReadonlySet<string>; rejected: ReadonlySet<string>;
+    rules: Pick<typeof planRules, 'buildAuraRateOn' | 'canMove' | 'incomeOf' | 'produceAt' | 'productionQuote' |
+      'reachableTiles' | 'recruitCost' | 'recruitResCost' | 'recruitSpawnCells' | 'unitInLayerOn'>;
+    canUseType: typeof canUseType;
+  }) => void;
 }
 
 export interface AiGoal {
@@ -219,6 +229,25 @@ export function allAiGoals(): AiGoal[] {
 /** 测试用 */
 export function resetAiGoalWarnings(): void {
   warned.clear();
+}
+
+// 由 AI 侧注入规则查询，避免扩展注册时依赖尚未初始化的规则引擎。
+type GoalPlan = NonNullable<AiGoalStep['plan']>;
+export function coordinateGoalPlans(
+  c: AiGoalCtx, goals: ReturnType<typeof goalStepsInPlay>, pool: Parameters<GoalPlan>[1],
+  limits: Omit<Parameters<GoalPlan>[2], 'rules' | 'canUseType'>,
+): void {
+  for (const { step } of goals) {
+    if (!step.plan) continue;
+    try {
+      const next = pool.slice();
+      step.plan(c, next, { ...limits, rules: planRules, canUseType });
+      pool.length = 0;
+      for (const item of next) pool.push(item);
+    } catch (err) {
+      warnOnce('plan:' + step.id, '[ai-goal] 跳过目标协调 ' + step.id + ' ' + String(err));
+    }
+  }
 }
 
 /**

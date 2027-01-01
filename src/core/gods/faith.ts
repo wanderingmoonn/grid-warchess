@@ -73,8 +73,9 @@ function book(s: GameState, create = false): RecordOfTurn | undefined {
 export function returned(s: GameState, owner: PlayerId): void {
   book(s, true).returned = owner;
 }
+export const returnedThisTurn = (s: GameState, p: PlayerId) => book(s)?.returned === p;
 export function invocationProblem(s: GameState, p: PlayerId, need: number): string | null {
-  if (book(s)?.returned === p) return '本轮已送回己神，下个己方回合才能请神或登神';
+  if (returnedThisTurn(s, p)) return '本轮已送回己神，下个己方回合才能请神或登神';
   if (seatTaken(s, p)) return '已有神在场，真神与登神者共用一个神位';
   return threshold(s, p, need);
 }
@@ -83,7 +84,7 @@ function threshold(s: GameState, p: PlayerId, need: number): string | null {
   return have >= need ? null : '需 ' + need + ' 信仰，尚缺 ' + (need - have) + '，信仰不会扣除';
 }
 export function slotSummary(s: GameState, p: PlayerId): string {
-  if (book(s)?.returned === p) return '下轮换神';
+  if (returnedThisTurn(s, p)) return '下轮换神';
   const one = s.units.find((u) => u.hp > 0 && u.owner === p && divine(s, u));
   return one ? titleOf(s, one) : seatTaken(s, p) ? '神位已占' : '神位空闲';
 }

@@ -75,7 +75,7 @@ type Offer = {
   option: UnitActionOption;
   execute: (api: AbilityApi, targetIds?: string[]) => string | null;
 };
-const occupied = (u: Unit) => !!(u.cargo?.length || stowedUnitsOfCarrier(u).length || deckOf(u).length);
+export const occupied = (u: Unit) => !!(u.cargo?.length || stowedUnitsOfCarrier(u).length || deckOf(u).length);
 /** 只限制原兵与台的距离。供奉者按全场实际贡献筛选，界面与结算共用。 */
 export function ascensionSources(s: GameState, actor: Unit, chosen: Unit) {
   const sources: { unit: Unit; points: number }[] = [];

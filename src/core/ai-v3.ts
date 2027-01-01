@@ -167,6 +167,7 @@ import {
   DEFAULT_GOAL_SAVE_SCORE,
   buildBudgetFor,
   goalStepsInPlay,
+  coordinateGoalPlans,
   registerCoreGoal,
   resolveCommit,
 } from './ai-goal.ts';
@@ -209,6 +210,8 @@ const WADE_COST = 14;
 interface Candidate {
   action: Action;
   score: number;
+  /** 已由产业链协调过预算的工地，不能动用重建预留金。 */
+  fundedBuild?: boolean;
   /**
    * 跳过"推演削分"（下面 lookahead 那一段）。
    *
@@ -9927,15 +9930,14 @@ function aiNextActionCoreInner(
    * 一场只问一次：这些是**席位级**的决定，跟着每个兵问一遍只会得到重复候选。
    * 扩展写的 handler 抛错只警告一次、跳过——一个写坏的目标不该把整局打死。
    */
-  {
-    const goalCtx = goalCtxOf(view, me, fields.era, fields.urgent, fields.threat, fields.goalCommit);
-    for (const { step } of goalStepsInPlay(goalCtx)) {
-      if (!step.actions) continue;
-      try {
-        for (const c of step.actions(goalCtx)) candidates.push(c);
-      } catch (err) {
-        unitAiWarn(`goal-actions:${step.id}`, `[ai-goal] 目标段「${step.id}」的动作抛错，跳过：${String(err)}`);
-      }
+  const goalCtx = goalCtxOf(view, me, fields.era, fields.urgent, fields.threat, fields.goalCommit);
+  const goalSteps = goalStepsInPlay(goalCtx);
+  for (const { step } of goalSteps) {
+    if (!step.actions) continue;
+    try {
+      for (const c of step.actions(goalCtx)) candidates.push(c);
+    } catch (err) {
+      unitAiWarn(`goal-actions:${step.id}`, `[ai-goal] 目标段「${step.id}」的动作抛错，跳过：${String(err)}`);
     }
   }
 
@@ -10030,6 +10032,10 @@ function aiNextActionCoreInner(
    * 拦得太宽会让双方一起龟缩（P4 的教训），所以这条闸故意开得很窄。
    */
   // 开火闸门由 `DECISIVE_PLAN` 给（`holdFire`），不再是这里临时算的一个布尔
+  if (!commander && !order && !orderSite && goalSteps.some(g => g.step.plan)) {
+    coordinateGoalPlans(goalCtx, goalSteps, candidates, { mayRecruit, mayAttack,
+      rebuilding: plan.savingFor === 'rebuild' || !!front.length, idle: claimedIdleIds(view), rejected });
+  }
   const post = depth === 0 && front.length && mayAttack && plan.stance !== 'trade'
     ? defendRebuiltCities(playerViewNow, front, fields.tactical, candidates, claimedIdleIds(view), rejected, cityDistanceField)
     : undefined;
@@ -10066,7 +10072,8 @@ function aiNextActionCoreInner(
       // 扩展也能直接提 BUILD。与普通工匠共用预算，并复核雾中可能被占用的工地。
       const builder = s.units.find((u) => u.id === action.unitId);
       const def = view.unitTypes[action.unitType];
-      if (!builder || !def || !mayBuild(def) || buildSiteError(s, def, builder, action.x, action.y)) {
+      const funded = candidates[i]!.fundedBuild && plan.savingFor !== 'rebuild';
+      if (!builder || !def || (!funded && !mayBuild(def)) || buildSiteError(s, def, builder, action.x, action.y)) {
         candidates.splice(i, 1);
       }
     }
