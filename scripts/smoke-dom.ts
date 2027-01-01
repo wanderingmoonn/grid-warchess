@@ -10215,9 +10215,8 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
   // class 选择器只能精确匹配，所以这里用正则找 `weather-badge w-xxx`
   assert.ok(/weather-badge w-[a-zA-Z]+/.test(side), '徽标要带气候 class，才能按天气上色');
-  // 2027-01-01 用户二改：天气块最上面的徽标是「旧 → 新」（天气没变时只剩一个徽标），
-  // 下面三行是温度/湿度/风两列对齐的「旧值 → 新值」
-  assert.ok(side.includes('weather-badge'), '要有天气徽标');
+  // 2027-01-01 三改：最上面徽标是「旧 → 新」（没变就单个），紧接着就是温度/湿度/风三行
+  // 「现在 → 下一轮」；原来那行「12°C · 相对湿度 · 风力」不再单独写（预报三行取代它）
   assert.ok(side.includes('weather-badge-pair') || /weather-badge w-[a-zA-Z]+"[^>]*>/.test(side), '徽标要么是旧→新一对，要么是单徽标（天气没变）');
   const fcEl = d.querySelector('.weather-forecast');
   assert.ok(fcEl, '预报区（温度/湿度/风三行）存在');
@@ -10225,6 +10224,9 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   for (const c of Array.from(fcEl!.children)) {
     assert.equal(c.querySelectorAll('.wfc-before, .wfc-arrow, .wfc-after').length, 3, '每行三段：旧值 / 箭头 / 新值');
   }
+  // 预报就在徽标下面，中间不再插一行单独读数
+  assert.equal(fcEl!.previousElementSibling?.className.includes('weather-badge'), true, '预报三行紧跟在徽标后面');
+  assert.ok(!side.includes('相对湿度 '), '有预报时不再单独写「相对湿度 xx%」那行');
 });
 
 check('天气预报：天气变了时徽标变成旧→新一对', () => {

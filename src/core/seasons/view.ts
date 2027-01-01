@@ -199,8 +199,6 @@ export function weatherBlock(
     lines.length === 0
       ? `<div class="weather-none">这一格没有额外影响。</div>`
       : `<div class="unit-notes">${lines.map((l) => `<div>· ${l}</div>`).join('')}</div>`;
-  // 风力放在读数里：不然"大风"只是个名字，玩家不知道风有多大、
-  // 也不知道往哪边吹——而这两件事正是它唯一的规则含义。
   const dir = windArrow(windAt(s, x, y));
   const fc = forecastNextRound(s, x, y);
   // 最上面：旧徽标 → 新徽标（天气没变就只写当前徽标；没预报时也只能写当前徽标）
@@ -209,22 +207,24 @@ export function weatherBlock(
     wCells && wCells.next
       ? `<span class="weather-badge-pair">${weatherBadge(fc!.now.climate)}<span class="weather-arrow">→</span>${weatherBadge(fc!.next.climate)}</span>`
       : weatherBadge(c);
-  // 下面三行：两列对齐的「旧值 → 新值」，没变只写旧值
-  const rowsHtml = fc
-    ? `<div class="weather-forecast">${forecastRows(fc)
+  /*
+   * 读数 + 预报合成一块（2027-01-01 三改）：上面不再单独写一行"现在多少度"，
+   * 温度/湿度/风三行直接就是「现在 → 下一轮」。没有预报时退回原来的单行读数
+   * （降水那半句只在这里有，预报的三行装不下）。
+   */
+  const nowLine =
+    `<div class="weather-readout">${formatTemp(d.temp)} · 相对湿度 ${d.rh}%` +
+    `${d.precip === 'none' ? '' : ` · ${precipLabel(d.precip)}`}` +
+    ` · 风力 ${windLevelOf(d.wind)} 级${dir}</div>`;
+  const fcHtml = fc
+    ? `<div class="weather-readout weather-forecast">${forecastRows(fc)
         .map(
           (r) =>
             `<div class="weather-fc-row"><span class="wfc-before">${r.before}</span><span class="wfc-arrow">${r.arrow}</span><span class="wfc-after">${r.after}</span></div>`,
         )
         .join('')}</div>`
-    : '';
-  return (
-    `<div class="weather-box">${badgeHtml}` +
-    `<div class="weather-readout">${formatTemp(d.temp)} · 相对湿度 ${d.rh}%` +
-    `${d.precip === 'none' ? '' : ` · ${precipLabel(d.precip)}`}` +
-    ` · 风力 ${windLevelOf(d.wind)} 级${dir}</div>` +
-    `${body}${rowsHtml}</div>`
-  );
+    : nowLine;
+  return `<div class="weather-box">${badgeHtml}${fcHtml}${body}</div>`;
 }
 
 /**

@@ -1654,14 +1654,14 @@
   font-size: var(--fs-sm);
   color: var(--text-3, var(--text-2));
 }
+/* 三改：预报三行直接顶掉原来的单行读数，排在徽标下面。
+   第一列定宽 + 箭头固定列宽，保证「转」在同一条竖线上；没变的那行箭头留空 */
 .weather-forecast {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--line);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: 6.5em auto auto;
   justify-items: start;
-  column-gap: 10px;
+  column-gap: 8px;
+  margin: 4px 0 6px;
   font-size: var(--fs-xs);
   color: var(--text-3, var(--text-2));
   font-variant-numeric: tabular-nums;
