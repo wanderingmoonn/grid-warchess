@@ -1050,7 +1050,7 @@ src/core/city-works/
 
 | 项 | 内容 | 挂门 |
 |---|---|---|
-| 资源（3 个主/次 + 2 个中间产物） | **钛合金**（主，`cw-titanium-alloy`）、**光学器件**（次，`cw-optical-device`）；中间产物 **粗钛** `cw-crude-titanium`、**钛** `cw-titanium`、**粗稀土** 已存在（`cw-rare-earth-ore`，现挂 `pack-contemporary`——**要改挂 `space-age` 才能让太空包自己拿来用**） | 新资源都挂 `space-age` |
+| 资源（3 个主/次 + 2 个中间产物） | **钛合金**（主，`cw-titanium-alloy`）、**光学器件**（次，`cw-optical-device`）；中间产物 **粗钛** `cw-crude-titanium`、**钛** `cw-titanium`、**粗稀土** 已存在（`cw-rare-earth-ore`，现挂 `pack-contemporary`） | 新资源挂 `space-age`；**石英砂 / 粗稀土** 改成「信息化或太空任一开就启用」（见 15.10） |
 | 化工：粗钛提取 | 10 矿石 + 3 石油 = 5 粗钛 + 1 粗稀土 | `space-age` |
 | 冶炼：冶炼钛 | 5 粗钛 = 4 钛 + 1 粗稀土 | `space-age` |
 | 冶炼：钛合金 | 3 钛 + 1 钢 = 5 钛合金 | `space-age` |
@@ -1069,13 +1069,37 @@ src/core/city-works/
   要不要让**更早的**（高炉/化工作坊/化铁炉）也带？——按「时代 5 起」就不带。**默认按这个做，你有意见再说。**
 - **矿石煅烧的门**：它没提要不要挂门。如果**不挂**，没开信息化包也能在电弧炉里把矿石烧成石英砂（石英砂挂 `pack-contemporary`，没开包时资源不注册，原料会变成「看不见」）；
   如果**挂 `pack-contemporary`**，那「这些配方从时代 5 就有」对它就变成「开了信息化才有」。
-  **我倾向：矿石煅烧也挂门，和石英砂一致**（不然会出现「配方在、原料没注册」的怪状态）。等你一句话。
+  ~~**我倾向：矿石煅烧也挂门，和石英砂一致**~~ → **15:06 已改定**：石英砂「信息化或太空任一开就启用」+「不存在的资源产 0」，所以矿石煅烧**不挂门**——没开这两个包时它产 0 个石英砂（等于白烧），开了任一个就正常产。
 
 **开工清单（等上一处确认后动手）**：
 
 - `src/core/city-works/resources.ts`：加 `cw-titanium-alloy`、`cw-optical-device`、`cw-crude-titanium`、`cw-titanium`（都挂 `space-age`）；`cw-rare-earth-ore` 的挂门从 `pack-contemporary` 改 `space-age`（或在两个包里都出现——见问题）。
 - `src/core/city-works/production.ts`：4 条冶炼配方 + 1 条化工配方（`CrucibleRecipe` 加可选 `requiresPack`）；电弧炉/半导体炉/真空熔炼炉/超导炉 的配方表加上这 4 条；化工厂/电子化工厂/化工装配厂/原子锻炉 的配方表加上「光学器件」。
 - `src/core/city-works/legacy/city-works.ts`：`unitActions` 过滤掉没开门的配方；`onUnitAction` 拒掉没开门的配方；导出「钛采矿站额外产出粗钛」的小入口。
+- `src/core/resources.ts` + `setup.ts` / `rules.ts` 注册处：`ResourceDef.requiresAny`（任一包开就注册）；`cw-quartz-sand`、`cw-rare-earth-ore` 改成 `requiresAny: ['pack-contemporary', 'space-age']`。
+- `production.ts` 的 `settleCrucibles`：产出里「本局没注册的资源」产 0 个；扣料里「本局没注册的资源」当作不够 → 不产。
 - `src/core/space/`：钛采矿站那边调入口（照 `armor-expansion.ts` / `naval-packs.ts` 的写法）。
 - `src/core/city-works/legacy/city-works.ts` 的 `writeCostRecipes` / `era-table.ts`：**配方覆盖层**——`unitSourceIdOf(def.id) === 'space-age'` 的单位，当代主/次换成钛合金/光学器件；往前累加照旧。
 - `scripts/test-rules.ts`：一条规则测试（开太空包 → 有这 5 条配方、钛采矿站产粗钛、太空单位吃钛合金/光学器件；不开 → 都没有）。
+
+### 15.10 门与缺失资源（2027-01-01 15:06 用户定）
+
+用户 15:06：
+> 「让石英砂这个资源不仅信息化时代能启用，太空时代开了也能启用」
+> 「粗稀土的话如果只开太空包，这个副产物就自动消失，开了信息化和太空包才有这个副产物」
+> 「为了避免麻烦，不如搞成，某种资源如果当前对局不存在，那这个配方生产这个资源的时候就直接生产 0 个」
+
+**两条新规矩**：
+
+1. **资源的门可以是「任一包开就启用」**：`ResourceDef.requiresPack` 从「单个包」扩成「一个包或一组包」——
+   石英砂：`pack-contemporary` 或 `space-age` 任一开着就注册；粗稀土同（同样两个包任一）。
+   实现上在 `ResourceDef` 加 `requiresAny?: string[]`（保留 `requiresPack` 不变），注册处（`setup.ts` / `rules.ts` 两处）
+   写成「`requiresPack` 在 live 里 **或** `requiresAny` 有一个在 live 里」。两个都写就取「且」？——不用，现阶段只用一个。
+2. **配方产出里，对当前局不存在的资源 → 产 0**（对扣料也一样：吃一个不存在的资源，就当成不够，整条不产）。
+   落点在 `settleCrucibles`：产出时查「这个资源 id 在本局注册了吗」（`RESOURCES` 里有 → 产；没有 → 跳过，产 0）。
+   这样「只开太空包」时，粗钛提取 / 冶炼钛的副产物「1 粗稀土」自动变 0，**不用给配方写条件**。
+   （配方按钮上的说明文字也应显示成 0，或在预览里不显示那一项。）
+
+**顺带定的**：
+- 以后「副产物依赖某个包」都走这条「不存在就产 0」，不再给每条配方写条件。
+- 配方本身的「按包显示」仍然只在太空包那 5 条上用，**粗稀土不单独挂门**。
