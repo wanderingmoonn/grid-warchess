@@ -27,9 +27,13 @@
  *
  * ## 万邪不侵（`wan-xie-bu-qin`）
  *
- * 渡劫期获得：**清除并抵抗 tier3 及以下的负面状态**。
- *   · 获得时立刻清掉身上所有 tier ≤ 3 的负面状态（含天人五衰——寿元 ∞ 不再是限制）；
- *   · 之后免疫 tier ≤ 3 的负面状态：`immuneDebuffTier: 3`（核心的「免疫 N 级负面」判据）。
+ * 渡劫期获得：**清除并抵抗所有负面状态**（2027-01-02 用户：不再只挡 tier3 及以下）。
+ *   · 获得时立刻清掉身上所有负面状态（含天人五衰——寿元 ∞ 不再是限制）；
+ *   · 之后免疫所有负面状态：走能力钩子 `diffBlocksDebuff` —— 普通负面一律否决（`true`）。
+ *   · **收容物的负面更「高级」，不归它管**（2027-01-02 用户：免疫所有负面不包含收容物的东西）：
+ *     施加来源带信息深度、或状态自身带 `containment:infoDepth` → 放行（`undefined`），
+ *     交给收容包自己的信息深度裁决（烤面包机 26、蜡像化 99、蜡化 103…）。
+ *   · 不走 `immuneDebuffTier: 3`（只挡 1~3 级负面，挡不住 4 级以上的普通负面）。
  */
 import type { AbilityDef } from '../../abilities.ts';
 import type { Unit } from '../../types.ts';
@@ -165,19 +169,18 @@ export function burnHeavenlyDecay(u: Unit, layers = 1): number {
   return next;
 }
 
-/** 给这个单位挂上万邪不侵（新获得返回 true）；同时清除身上 tier3 及以下的负面状态 */
+/** 给这个单位挂上万邪不侵（新获得返回 true）；同时清除身上所有负面状态 */
 export function grantWanXie(u: Unit): boolean {
   const list = u.extraAbilities ?? [];
   if (list.includes(WAN_XIE_ABILITY_ID)) return false;
   u.extraAbilities = [...list, WAN_XIE_ABILITY_ID];
-  /* 「清除 tier3 及以下负面」：直接清（不走 purgeDebuffsWith 的「状态移除前」裁决——那套是给
+  /* 「清除所有负面」：直接清（不走 purgeDebuffsWith 的「状态移除前」裁决——那套是给
    * 收容物比信息深度的；万邪不侵是修士自己的清除，不该被天人五衰的深度挡住）。 */
   const st = (u.status ?? {}) as Record<string, number>;
   const rest: Record<string, number> = {};
   for (const [k, v] of Object.entries(st)) {
     const def = STATUS_REGISTRY[k];
-    const tier = def?.tier ?? 999;
-    if (def?.polarity === 'debuff' && tier <= 3) continue;
+    if (def?.polarity === 'debuff') continue;
     rest[k] = v;
   }
   u.status = rest;
@@ -225,11 +228,13 @@ export const DEFIER: AbilityDef = {
 export const WAN_XIE: AbilityDef = {
   id: WAN_XIE_ABILITY_ID,
   name: WAN_XIE_NAME,
-  summary: '渡劫期所得：清除并抵抗 tier3 及以下的负面状态。',
+  summary: '渡劫期所得：清除并抵抗所有负面状态。',
   group: 'defense',
   hooks: {
-    /* 「抵抗 tier3 及以下负面」= 核心的免疫判据「免疫 N 级负面」（`isImmuneToStatus` 读 immuneDebuffTier） */
-    immuneDebuffTier: 3,
+    /* 免疫所有负面 = 挡负面的钩子（核心只在 debuff 上问它，增益 / 中性到不了这里）。
+     * 收容物的负面更「高级」：来源带信息深度（> 0）或状态自身带深度 → 放行，
+     * 交给收容包的信息深度裁决；其余普通负面一律挡。 */
+    diffBlocksDebuff: (c) => (c.infoDepth > 0 ? undefined : true),
   },
 };
 

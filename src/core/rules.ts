@@ -2832,6 +2832,8 @@ import {
   dropStatusData,
   consumedByFreeShot,
   blocksDebuffsOf,
+  isDebuffStatus,
+  statusTraitDepth,
   statusGrantsHidden,
   clearStatusesGrantingHidden,
 } from './statuses.ts';
@@ -2868,7 +2870,10 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
   if (def?.polarity !== 'debuff') return false;
   const tier = def.tier;
   if (tier == null || tier <= 0) return false;
-  return immuneDebuffTierOf(utype(s, target.type), abilitiesOf(s, target)) >= tier;
+  if (immuneDebuffTierOf(utype(s, target.type), abilitiesOf(s, target)) >= tier) return true;
+  /* 免疫所有负面（`diffBlocksDebuff`，渡劫「万邪不侵」这类）：不知道施加来源时
+   * 按"来源深度 0"问——普通负面被挡；收容物负面（状态自身带深度）也放行。 */
+  return rejectsAllDebuffsOn(s, target, key);
 }
 
 
@@ -2930,6 +2935,30 @@ function statusApplyGate(
     if (verdict === false) return false;
   }
   return undefined;
+}
+
+/**
+ * 目标身上有没有能力声明「这条负面不收」（`AbilityHooks.diffBlocksDebuff`）。
+ *
+ * 2027-01-02：渡劫「万邪不侵」从「只挡 tier≤3 的负面」改成「免疫所有负面」。
+ * 和 `diffStatusEffect` 分开：那个按信息深度比大小（更深的能力能压过抵抗方），
+ * 这条是「免疫所有负面」——收容物的负面不归它管（`infoDepth > 0` 的来源 / 状态自身
+ * 有深度都算收容物），所以这里把查好的 `infoDepth` 交给钩子自己判。
+ *
+ * 只看目标身上的能力：天赋 + 后天的（和 `statusApplyGate` 同一套筛选）。
+ */
+function rejectsAllDebuffsOn(s: GameState, target: Unit, key: string, sourceAbility?: string): boolean {
+  if (!isDebuffStatus(key)) return false;
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def?.abilities ?? []), ...(ids ?? [])].filter((id) => !(target.abilitiesOff ?? []).includes(id));
+  const infoDepth = Math.max(abilityInfoDepthOf(sourceAbility), statusTraitDepth(STATUS_REGISTRY[key]));
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffBlocksDebuff;
+    if (!hook) continue;
+    if (hook({ state: s, target, status: key, sourceAbility, infoDepth }) === true) return true;
+  }
+  return false;
 }
 
 /**
@@ -3340,6 +3369,12 @@ function putStatusOn(
    */
   const gate = statusApplyGate(s, target, key, turns, source, sourceAbility);
   if (gate === true) return false;
+  /* 免疫所有负面（渡劫「万邪不侵」这类）：走目标身上的 `diffBlocksDebuff` 能力钩子。
+   * 它管的是**普通负面**——收容物的负面（来源带信息深度 / 状态自身带深度）不归它管，
+   * 钩子拿到 `infoDepth` 自己放行（见 defier）。所以这里必须排在 `statusApplyGate`
+   * 之后、等级免疫之前：更深的收容物施加方先被 info-depth 裁决放行，
+   * 普通负面才落进这条。只对 debuff 生效，增益 / 中性不受影响。 */
+  if (rejectsAllDebuffsOn(s, target, key, sourceAbility)) return false;
   /* 扩展可以声明「这次施加跳过兵种等级免疫」（收容包：收容物负面永远走信息深度，不和 tier 比）。
    * 核心只给时机，判定规则在扩展的 `classTierBypass` 里。 */
   const bypassTier = gate !== false && activeExpansions(s).some((e) => e.hooks.classTierBypass?.({

@@ -28,7 +28,7 @@ export const CULTIVATOR_ABILITY_UNLOCKS: Array<{ rank: number; abilityId: string
   // 逆天者（原「异象」）：1 级就挂上——它是**负面**能力，越早越好，正是给对手的劫杀理由
   { rank: DEFIER_MIN_RANK, abilityId: DEFIER_ABILITY_ID, name: DEFIER_NAME },
   { rank: SPIRIT_ASCENSION_RANK, abilityId: 'spirit-ascension', name: '灵体道果' },
-  // 万邪不侵：渡劫期（rank 9）获得——清除并抵抗 tier3 及以下负面
+  // 万邪不侵：渡劫期（rank 9）获得——清除并抵抗所有负面（2027-01-02 起不分等级）
   { rank: MAX_RANK, abilityId: WAN_XIE_ABILITY_ID, name: WAN_XIE_NAME },
 ];
 

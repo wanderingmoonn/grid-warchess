@@ -2,8 +2,10 @@
  * 「收容物负面跳过兵种等级免疫」的统一判定（挂在 `CONTAINMENT.hooks.classTierBypass`）。
  *
  * 口径（用户定的）：**收容物的负面状态走信息深度比较，不和状态 `tier` 的等级免疫比**。
- * 渡劫期修士的「万邪不侵」（`immuneDebuffTier: 3`）只该挡 tier ≤ 3 的普通负面
- * （中毒 / 灼烧 / 减速…），不该挡收容物的负面（烤面包机 26、蜡像化 99、蜡化 103…）。
+ * 只有「按等级免疫」（`immuneDebuffTier`，如独角兽重骑士的圣洁免疫 = 一级、圣洁免疫
+ * 这类）才有这条：一级免疫挡不住烤面包机 26、蜡像化 99、蜡化 103…
+ * （渡劫期修士的「万邪不侵」原先也是 `immuneDebuffTier: 3`，2027-01-02 起改成「所有负面
+ * 一律挡」——走 `diffBlocksDebuff`，在 `statusApplyGate` 之前就否决、不归这条管）。
  *
  * 核心只给时机（`putStatusOn` 里在 `statusApplyGate` 之后、`isImmuneToStatus` 之前问），
  * 判定规则写在这里：**施加来源 `sourceAbility` 指向的是一条带信息深度的能力**（`infoDepth > 0`），

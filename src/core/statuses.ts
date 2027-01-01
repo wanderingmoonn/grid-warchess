@@ -567,7 +567,7 @@ type StatusRemoveGateImpl = (c: {
 let statusRemoveGateImpl: StatusRemoveGateImpl | null = null;
 
 /** 一条状态自己的信息深度（`traits['containment:infoDepth']`；没写 = 0） */
-function statusTraitDepth(def: StatusDef | undefined): number {
+export function statusTraitDepth(def: StatusDef | undefined): number {
   const v = def?.traits?.['containment:infoDepth'];
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }

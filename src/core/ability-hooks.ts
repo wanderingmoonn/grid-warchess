@@ -1554,6 +1554,25 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
+  /**
+   * 挡负面（2027-01-02，渡劫「万邪不侵」改成「免疫所有负面」用）。
+   *
+   * 和 `diffStatusEffect` 分开：那个按信息深度比大小（更深的能力能压过抵抗方），
+   * 这条是「免疫所有负面」——核心在 `putStatusOn` 的 `statusApplyGate` 之后、等级免疫
+   * 之前，只对 debuff 调它。返回 true = 这次负面施加作废；不表态 / false = 照常走后面的
+   * 等级免疫与写入。**收容物的负面（来源带信息深度 / 状态自身带深度）不归它管**——
+   * 钩子拿得到 core 给的 `infoDepth`，自己选择是否放行（万邪不侵放行，见 defier）。
+   * 只看目标身上（天赋 + 已挂上的能力）。
+   */
+  diffBlocksDebuff?: (c: {
+    state: GameState;
+    target: Unit;
+    status: string;
+    /** 这次施加来源的能力 id（没有 = undefined） */
+    sourceAbility?: string;
+    /** 来源的信息深度（能力 infoDepth / 状态自身 containment:infoDepth；没有 = 0） */
+    infoDepth: number;
+  }) => boolean | null | undefined;
   /** 「状态移除前」的裁决（信息深度，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
   diffStatusRemoval?: DiffStatusRemovalFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */
