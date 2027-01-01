@@ -108,10 +108,19 @@ export const TITANIUM = def('cw-titanium', '钛', '钛', '#b9c6d2', '中间产�
 /** 太空时代的两个资源（主 / 次，挂在 ERA_RESOURCES 之外——靠「太空包开了」启用） */
 export const SPACE_ERA_RESOURCES: readonly ResourceDef[] = [TITANIUM_ALLOY, OPTICAL_DEVICE];
 
+/* ── 奇想（2027-01-01 16:03）：主材料元素水晶、次材料符文石（era 3 起换） ── */
+
+export const ELEMENT_CRYSTAL = def('cw-element-crystal', '元素水晶', '素晶', '#7f7fd0', '奇想的主要资源：木头、煤、矿石等自然元素炼成的元素水晶，奇想时代 3 起的单位都吃它。', 'fantasy');
+export const RUNE_STONE = def('cw-rune-stone', '符文石', '符', '#c98f3f', '奇想的次要资源：元素水晶和矿石刻成的符文石。', 'fantasy');
+
+/** 奇想的两个资源（主 / 次，挂在 ERA_RESOURCES 之外——靠「奇想包开了」启用） */
+export const FANTASY_ERA_RESOURCES: readonly ResourceDef[] = [ELEMENT_CRYSTAL, RUNE_STONE];
+
 /** 全部主/次资源（注册用）——含太空时代那两个 */
 export const ALL_ERA_RESOURCES: readonly ResourceDef[] = [
   ...ERA_RESOURCES.flatMap((e) => [e.primary, e.secondary]),
   ...SPACE_ERA_RESOURCES,
+  ...FANTASY_ERA_RESOURCES,
 ];
 
 /** 中间产物清单（不进配方、不注册成消耗资源——等 C 步生产线接上） */

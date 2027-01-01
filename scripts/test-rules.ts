@@ -30864,5 +30864,32 @@ test('太空时代联动：本局不存在的资源，配方生产它时产 0（
   assert.equal(players.res!['cw-rare-earth-ore'] ?? 0, 0, '资源本局不存在 → 粗稀土副产物产 0');
 });
 
+
+test('奇想联动：元素水晶/符文石 era3 起换当代主次、六条配方按包拦按钮、高炉起往后继承', () => {
+  /*
+   * 2027-01-01 16:03 用户定：主=元素水晶、次=符文石、era3 起换、挂现有设施；
+   * 六条冶炼：自然元素锻造 / 水元素锻造 / 火元素锻造 / 地元素锻造 / 元素催化 / 符文石锻造。
+   */
+  const has = fresh({ expansionIds: ['city-works', 'fantasy'] });
+  const noF = fresh({ expansionIds: ['city-works'] });
+  // era3 奇想兵换成了元素水晶 + 符文石；era2 没换
+  const paladin = has.unitTypes['paladin']!;
+  assert.ok((paladin.costRes?.['cw-element-crystal'] ?? 0) > 0, '奇想 era3 兵吃元素水晶（主）');
+  assert.ok((paladin.costRes?.['cw-rune-stone'] ?? 0) > 0, '奇想 era3 兵吃符文石（次）');
+  const priest = has.unitTypes['priest']!;
+  assert.ok((priest.costRes?.['cw-element-crystal'] ?? 0) === 0, '奇想 era2 兵不换（还是老表）');
+  // 按钮：没开奇想看不到这几条；开了能看到
+  const dummyNo = { id: 'u1', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noF.units.push(dummyNo);
+  const cwNo = activeExpansions(noF).find((e) => e.id === 'city-works');
+  const actsNo = cwNo?.hooks.unitActions?.({ state: noF, unit: dummyNo }) ?? [];
+  assert.ok(!actsNo.some((a) => a.label === '自然元素锻造'), '没开奇想 → 元素锻造不在按钮上');
+  const dummyYes = { id: 'u2', type: 'high-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  has.units.push(dummyYes);
+  const cwYes = activeExpansions(has).find((e) => e.id === 'city-works');
+  const actsYes = cwYes?.hooks.unitActions?.({ state: has, unit: dummyYes }) ?? [];
+  assert.ok(actsYes.some((a) => a.label === '自然元素锻造'), '开了奇想 → 高炉能选自然元素锻造');
+  assert.ok(actsYes.some((a) => a.label === '符文石锻造'), '开了奇想 → 高炉能选符文石锻造');
+});
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

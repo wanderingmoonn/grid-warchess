@@ -31,7 +31,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { GOLD, RESOURCES, addRes, resOf } from '../resources.ts';
-import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, CRUDE_TITANIUM, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, OPTICAL_DEVICE, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, SUPERCONDUCTING_ALLOY, TITANIUM, TITANIUM_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, CRUDE_TITANIUM, ELEMENT_CRYSTAL, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, OPTICAL_DEVICE, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, RUNE_STONE, SILICON, STEEL, SUPERCONDUCTING_ALLOY, TITANIUM, TITANIUM_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -805,10 +805,89 @@ export const GUNPOWDER_RECIPES: readonly CrucibleRecipe[] = [
  * 用户 2026-12-31 22:45 定：**高炉以及以上时代的冶炼炉，把用木头作燃料的配方全部去掉，
  * 只能用煤或者碳**。所以这里滤掉「冶炼铜」（2 矿 + 1 木头）和「烧木炭」（5 木头）。
  */
+/* ── 奇想配方（2027-01-01 16:03 用户定；按包拦按钮：requiresPack: 'fantasy'；era 3 高炉起往后继承） ── */
+
+/** 自然元素锻造（冶炼）：10 木头 = 10 元素水晶 */
+export const RECIPE_ELEMENT_NATURE: CrucibleRecipe = {
+  id: 'element-nature',
+  name: '自然元素锻造',
+  requiresPack: 'fantasy',
+  eat: [{ resource: WOOD.id, n: 10 }],
+  make: [{ resource: ELEMENT_CRYSTAL.id, n: 10 }],
+};
+
+/** 水元素锻造（冶炼）：5 木头 + 5 石油 = 30 元素水晶 */
+export const RECIPE_ELEMENT_WATER: CrucibleRecipe = {
+  id: 'element-water',
+  name: '水元素锻造',
+  requiresPack: 'fantasy',
+  eat: [
+    { resource: WOOD.id, n: 5 },
+    { resource: OIL.id, n: 5 },
+  ],
+  make: [{ resource: ELEMENT_CRYSTAL.id, n: 30 }],
+};
+
+/** 火元素锻造（冶炼）：10 煤 = 12 元素水晶 */
+export const RECIPE_ELEMENT_FIRE: CrucibleRecipe = {
+  id: 'element-fire',
+  name: '火元素锻造',
+  requiresPack: 'fantasy',
+  eat: [{ resource: COAL.id, n: 10 }],
+  make: [{ resource: ELEMENT_CRYSTAL.id, n: 12 }],
+};
+
+/** 地元素锻造（冶炼）：10 矿石 = 5 元素水晶 */
+export const RECIPE_ELEMENT_EARTH: CrucibleRecipe = {
+  id: 'element-earth',
+  name: '地元素锻造',
+  requiresPack: 'fantasy',
+  eat: [{ resource: METAL_ORE.id, n: 10 }],
+  make: [{ resource: ELEMENT_CRYSTAL.id, n: 5 }],
+};
+
+/** 元素催化（冶炼）：5 木头 + 5 石油 + 5 煤 + 5 矿石 + 5 元素水晶 = 50 元素水晶 */
+export const RECIPE_ELEMENT_CATALYST: CrucibleRecipe = {
+  id: 'element-catalyst',
+  name: '元素催化',
+  requiresPack: 'fantasy',
+  eat: [
+    { resource: WOOD.id, n: 5 },
+    { resource: OIL.id, n: 5 },
+    { resource: COAL.id, n: 5 },
+    { resource: METAL_ORE.id, n: 5 },
+    { resource: ELEMENT_CRYSTAL.id, n: 5 },
+  ],
+  make: [{ resource: ELEMENT_CRYSTAL.id, n: 50 }],
+};
+
+/** 符文石锻造（冶炼）：20 元素水晶 + 10 矿石 = 5 符文石 */
+export const RECIPE_RUNE_STONE: CrucibleRecipe = {
+  id: 'rune-stone',
+  name: '符文石锻造',
+  requiresPack: 'fantasy',
+  eat: [
+    { resource: ELEMENT_CRYSTAL.id, n: 20 },
+    { resource: METAL_ORE.id, n: 10 },
+  ],
+  make: [{ resource: RUNE_STONE.id, n: 5 }],
+};
+
+/** 奇想「冶炼」六条（高炉 era 3 起往后继承）：五种元素锻造 + 符文石锻造 */
+export const FANTASY_SMELT_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_ELEMENT_NATURE,
+  RECIPE_ELEMENT_WATER,
+  RECIPE_ELEMENT_FIRE,
+  RECIPE_ELEMENT_EARTH,
+  RECIPE_ELEMENT_CATALYST,
+  RECIPE_RUNE_STONE,
+];
+
 export const STEAM_RECIPES: readonly CrucibleRecipe[] = [
   ...GUNPOWDER_RECIPES.filter((r) => r.id !== RECIPE_STOP.id && !r.eat.some((e) => e.resource === WOOD.id)),
   RECIPE_STEEL,
   RECIPE_STEEL_COAL,
+  ...FANTASY_SMELT_RECIPES,
   RECIPE_STOP,
 ];
 
@@ -987,6 +1066,7 @@ export const SPACE_SMELT_RECIPES: readonly CrucibleRecipe[] = [
 /** 太空时代「化工」两条（化工厂及以后的化工设施都带）：粗钛提取 / 光学器件 */
 export const SPACE_CHEM_RECIPES: readonly CrucibleRecipe[] = [RECIPE_CRUDE_TITANIUM, RECIPE_OPTICAL_DEVICE];
 
+
 /**
  * 电弧炉的配方（用户 23:37 定）：**冶炼钢 + 电弧铜 / 电弧铁 / 电弧铅 = 4 条**。
  * 电弧炉燃料**只能用碳**（电弧配方都吃碳；冶炼钢也是铁 + 碳）。
@@ -996,6 +1076,7 @@ export const ARC_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_COPPER,
   RECIPE_ARC_IRON,
   RECIPE_ARC_LEAD,
+  ...FANTASY_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
@@ -1075,6 +1156,7 @@ export const SEMICONDUCTOR_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_IRON,
   RECIPE_ARC_LEAD,
   RECIPE_SILICON,
+  ...FANTASY_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
@@ -1172,6 +1254,7 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ION_STEEL,
   RECIPE_TUNGSTEN,
   RECIPE_TUNGSTEN_STEEL,
+  ...FANTASY_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];

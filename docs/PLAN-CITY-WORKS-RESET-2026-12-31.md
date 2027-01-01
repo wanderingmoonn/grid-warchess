@@ -1206,3 +1206,19 @@ src/core/city-works/
 4. **配方**（数字占位）：元素水晶怎么炼（矿石/稀土/硅？）、次材料怎么炼。
 5. **要不要跟属性（火/水/光/暗）挂钩**：建议不挂。
 6. **英雄的解锁费**：保持金币，还是也折资源：建议保持金币。
+
+### 16.5 定稿与落地（2027-01-01 16:03 用户定，同日落地）
+
+用户 16:03：
+> 主=元素水晶，次=符文石；从时代 3 起换；挂现有设施上；
+> 新冶炼配方：自然元素锻造：10 木头=10 元素水晶；水元素锻造：5 木头+5 石油=30 元素水晶；火元素锻造：10 煤=12 元素水晶；
+> 地元素锻造：10 矿石=5 元素水晶；元素催化：5 木头+5 石油+5 煤+5 矿石+5 元素水晶=50 元素水晶；符文石锻造：20 元素水晶+10 矿石=5 符文石；
+> 其他按照你说的来。
+
+**落地内容**：
+- 资源（`city-works/resources.ts`）：`cw-element-crystal` 元素水晶（主）、`cw-rune-stone` 符文石（次），都挂 `fantasy`；`FANTASY_ERA_RESOURCES` 进 `ALL_ERA_RESOURCES`。
+- 配方（`production.ts`）：六条冶炼配方（全部 `requiresPack: 'fantasy'`，只拦按钮），`FANTASY_SMELT_RECIPES`。
+- 继承：**高炉**（STEAM_RECIPES）→ 电弧炉 → 半导体炉 → 真空熔炼炉 → 超导炉（自动继承真空）都带这六条。
+- 单位配方：`era-table.applyFantasyOverride`（era ≥ 3 才换；主 = 60% 元素水晶）+ `fantasySecondaryId()`；`writeCostRecipes` 里判断 `unitSourceIdOf === 'fantasy' && era >= 3`。
+  实测：3 代圣骑士 = 元素水晶 129 + 符文石 43 + 铁 86 + 铜 57；2 代祭司不换（还是煤/铁/铜）。
+- 测试：`scripts/test-rules.ts` 一条（era3 换、era2 不换、按包拦按钮）；`npm run test:rules` 2135 ok、`tsc` 绿。

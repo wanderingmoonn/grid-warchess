@@ -33,7 +33,7 @@ import type { GameState, PlayerId, Terrain, Unit, UnitTypeDef } from '../../type
 import type { ResourceCost } from '../../resources.ts';
 import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
-import { applyPackOverride, recipeShares, spaceSecondaryId } from '../era-table.ts';
+import { applyPackOverride, fantasySecondaryId, recipeShares, spaceSecondaryId } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
 import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL, CRUDE_TITANIUM } from '../resources.ts';
 import { activeExpansions, unitSourceIdOf } from '../../expansions.ts';
@@ -882,7 +882,9 @@ function writeCostRecipes(state: GameState): void {
     const folded = applyPackOverride(recipeShares(def.era, def.cost), def.era, def.cost, srcPack);
     const extra: ResourceCost = { ...(def.costRes ?? {}) };
     if (folded.secondary > 0) {
-      const secId = srcPack === 'space-age' ? spaceSecondaryId() : eraResourceOf(def.era).secondary.id;
+      const secId = srcPack === 'space-age' ? spaceSecondaryId()
+        : srcPack === 'fantasy' && def.era >= 3 ? fantasySecondaryId()
+        : eraResourceOf(def.era).secondary.id;
       extra[secId] = (extra[secId] ?? 0) + folded.secondary;
     }
     for (const p of folded.primaries) {
