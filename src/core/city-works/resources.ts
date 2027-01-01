@@ -80,6 +80,7 @@ export const ALL_ERA_RESOURCES: readonly ResourceDef[] = ERA_RESOURCES.flatMap((
 /* ── 中间产物（2026-12-31 19:54）：**不写进配方、不会被直接消耗**，只在线里流转（C 步用） ── */
 
 export const METAL_ORE = def('cw-metal-ore', '矿石', '矿', '#7d6b5a', '中间产物：从矿脉挖出的矿石，炼成各种金属。');
+export const CARBON_NANOTUBE = def('cw-carbon-nanotube', '碳纳米管', '碳管', '#3d4a57', '中间产物：碳和石油炼成的碳纳米管，用来做超导合金。', 'armor-era8');
 export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', 'pack-contemporary');
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
@@ -98,6 +99,7 @@ export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
   TUNGSTEN,
   TUNGSTEN_STEEL,
   CARBON_FIBER,
+  CARBON_NANOTUBE,
   URANIUM_ORE,
   BAUXITE,
   QUARTZ_SAND,
