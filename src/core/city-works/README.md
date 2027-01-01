@@ -15,8 +15,8 @@
 | `index.ts` | **装配车间**：把 `legacy/` 里的 `CITY_WORKS` 转手出去；以后的资源表 / 配方 / 产线 / 联动也在这里拼 | 加新东西 = 在 `index.ts` 里加一行 |
 | `legacy/city-works.ts` | 旧城郭（**2027-01-01 F 步清理后**：采矿场 + 税官/采矿工/矿队/采矿公司 + 搭在旧建筑上的钩子；粮仓/砖窑/水泥厂/建材基地与旧粮/材已删） | 逐步改造成新模式 |
 | `resources.ts` | 新资源表：8 个时代各 2 个（主/次）+ 中间产物（矿石/石油/铝/钨/铝土矿/石英砂/粗稀土/粗钛/钛…）+ 联动资源（太空：钛合金/光学器件；奇想：元素水晶/符文石；修真：玄铁/灵草）| 已建；6~8 代资源、联动资源都挂 `requiresPack`（E1）；石英砂/粗稀土挂 `requiresAny`（信息化或太空任一）；旧粮/材已删 |
-| `era-table.ts` | 配方算法：`recipeShares` / `recipeCost`（2 成金 + 2 成次 + 6 成主按 2/3 递减、<10 截断）；联动包的当代主/次覆盖 `applyPackOverride`（太空=钛合金/光学器件；奇想 era3 起=元素水晶/符文石） | 已建（A 步 + 太空/奇想联动） |
-| `production.ts` | 生产线：设施定义、冶炼/化工配方（含太空 5 条、奇想 6 条，都带 `requiresPack` 只拦按钮）、能力、每回合扣料结算 `settleCrucibles` | 已建（C 步）：1~8 代（6~8 代挂 `requiresPack`） |
+| `era-table.ts` | 配方算法：`recipeShares` / `recipeCost`（2 成金 + 2 成次 + 6 成主按 2/3 递减、<10 截断）；联动包的当代主/次覆盖 `applyPackOverride`（太空=钛合金/光学器件；奇想/修真 era3 起=元素水晶/符文石、玄铁/灵草） | 已建（A 步 + 四家联动） |
+| `production.ts` | 生产线：设施定义、冶炼/化工配方（含太空 5 条、奇想 6 条、修真 3 条，都带 `requiresPack` 只拦按钮）、能力（含税官光环「收税」`TAX_COLLECT_ABILITY`）、每回合扣料结算 `settleCrucibles` | 已建（C 步）：1~8 代（6~8 代挂 `requiresPack`） |
 | `linkage.ts` | 扩展联动（按 `requiresPack` 的资源门 + 配方门 + 单位配方覆盖 + 联动包单位的额外产出入口 `cityWorksExternalBonus`） | **不单独建文件**：分散在 `resources.ts` / `era-table.ts` / `production.ts` / `legacy/city-works.ts`（太空、奇想、修真已落地；诸神走「供奉」核心统一挡；详见计划 §十五~§十八） |
 
 ## 2. 依赖方向（红线）

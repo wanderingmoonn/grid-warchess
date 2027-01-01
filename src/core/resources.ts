@@ -2,7 +2,7 @@
  * 资源表与结算工具。
  *
  * 原版只流通金币，但规则层从第一天起就该认"资源不止一种"这件事：
- * 养兵吃粮、盖楼用材，这两条比金币更硬。之所以现在才补：
+ * 扩展会带自己的资源（城郭与物料的矿石/木头/铜、修真的灵石……）。之所以现在才补：
  * 金币在代码里是 `player.gold` 一个数字，散落在两百多处读写里，
  * 直接改成"资源表"会把每一处都变成 `?.` 容错；而先留出接口、
  * 让扩展去用，代价只有这个文件和几行 helper。
@@ -10,8 +10,9 @@
  * 三条约定：
  *   1. gold 永远是"主资源"，读写仍然走 `player.gold`（快、直观、旧存档能读）。
  *   2. 其它资源一律走 `player.res[id]`，默认 0，不用初始化。
- *   3. 规则层不认识"粮食""建材"这些名字，只认 id；名字和颜色在这个表里，
+ *   3. 核心不认识具体资源名（"木头""灵石"），只认 id；名字和颜色在这个表里，
  *      所以扩展加一种新资源只需要在这里注册一行。
+ *      （2027-01-01 F 步：城郭的旧粮/材「food / material」已从本表删掉。）
  */
 
 import { PLAYER_ORDER } from './types.ts';
@@ -22,7 +23,7 @@ export const GOLD: ResourceId = 'gold';
 
 export interface ResourceDef {
   id: ResourceId;
-  /** 中文全名（"粮食"） */
+  /** 中文全名（"灵石"） */
   name: string;
   /** 一个字的简称，印在 HUD 徽章和按钮上（"粮"） */
   short: string;
@@ -165,7 +166,7 @@ export function costLabel(cost: ResourceCost): string {
   return parts.length > 0 ? parts.join(' ') : '免费';
 }
 
-/** 资源不足的中文提示："粮食缺 12" */
+/** 资源不足的中文提示："灵石缺 12" */
 export function missingLabel(p: PlayerResources, cost: ResourceCost): string {
   const miss = missingRes(p, cost);
   const parts = Object.entries(miss).map(([id, n]) => `${resourceName(id)}缺 ${n}`);
@@ -177,7 +178,7 @@ export function startingResources(gold: number): PlayerResources {
   return { gold };
 }
 
-/** `{ food: 3 }` → 只保留正数的干净表（避免到处出现 0 值） */
+/** `{ wood: 3 }` → 只保留正数的干净表（避免到处出现 0 值） */
 export function cleanCost(cost: ResourceCost): ResourceCost {
   const out: ResourceCost = {};
   for (const [id, n] of Object.entries(cost)) {
@@ -219,7 +220,7 @@ export function incomeLabel(income: ResourceCost): string {
   const parts: string[] = [];
   for (const [id, n] of Object.entries(income)) {
     if (!n || n <= 0) continue;
-    // 战报里用全名（金币、粮食、灵石）
+    // 战报里用全名（金币、灵石……）
     parts.push(`${n} ${resourceName(id)}`);
   }
   return parts.length > 0 ? parts.join('、') : '没有收入';

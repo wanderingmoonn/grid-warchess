@@ -251,14 +251,14 @@ export interface MoveCtx {
 }
 
 /**
- * 金币之外那份价格的钩子（粮食、建材……）。
+ * 金币之外那份价格的钩子（矿石、木头、灵石……）。
  *
  * 和 modifyCost 分开：那个签名连着所有既有扩展，改成"价格对象"
  * 等于把每一个钩子都重写一遍，而它们关心的只有金币。
  * 这里进来的是**当前**的附加价格表，返回新的表即可（返回空表 = 不要额外资源）。
  *
  * baseCost 是兵种的原始金币价（没被 modifyCost 改过），goldCost 是折后价——
- * 想按"总价的 40% 收粮食"的扩展，应该用 baseCost 算，否则两次折价会叠加。
+ * 想按"总价的 40% 再收资源"的扩展，应该用 baseCost 算，否则两次折价会叠加。
  */
 export interface ResourceCostCtx {
   state: GameState;
@@ -625,9 +625,9 @@ export interface ExpansionHooks {
   modifyMove?: (c: MoveCtx) => number;
   /** 纯函数：修正兵种造价 */
   modifyCost?: (c: CostCtx) => number;
-  /** 纯函数：修正金币之外的那部分造价（粮食、建材……） */
+  /** 纯函数：修正金币之外的那部分造价（矿石、木头、灵石……） */
   modifyResourceCost?: (c: ResourceCostCtx) => ResourceCost;
-  /** 纯函数：修正单位每回合的产出（金币换成粮食这类改写走这里） */
+  /** 纯函数：修正单位每回合的产出（金币换成资源这类改写走这里） */
   modifyYield?: (c: YieldCtx) => ResourceCost;
   /** 纯函数：修正回合收入 */
   modifyIncome?: (c: IncomeCtx) => number;

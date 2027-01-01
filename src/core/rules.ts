@@ -4628,7 +4628,7 @@ export function recruitResCost(
  * 结果什么都没发生，还找不出原因。所以这个口径只能有一份。
  *
  * `price` 是兵价、`unlockFee` 是这次要额的解锁费、`total` 是两者之和
- * （多资源扩展下 `price` 里可能还有粮食/建材），`gold` 是 `total` 里的金币段——
+ * （多资源扩展下 `price` 里可能还有矿石/木头等资源），`gold` 是 `total` 里的金币段——
  * 界面和 AI 平时只关心这一个数，省得各自去查 `GOLD`。
  */
 export function recruitPriceOf(

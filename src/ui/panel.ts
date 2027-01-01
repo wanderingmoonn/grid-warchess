@@ -780,10 +780,10 @@ const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['spirit-stone'];
 const battleExtraSigs = new WeakMap<HTMLElement, string>();
 
 /**
- * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序：粮食 → 建材 → 灵石 → 其余自定义资源）。
+ * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序看 `EXTRA_RESOURCE_ORDER`，其余按发现顺序）。
  *
  * - 纯原版只玩金币时返回空数组，不给顶栏和侧栏添多余空徽章；
- * - 启用了「城郭与物料」时固定显示粮食/建材，启用了「修真」等自带资源的扩展时固定显示其声明资源——
+ * - 扩展自带的资源（如修真的灵石、城郭的矿石/木头）照 `Expansion.resources` 固定显示——
  *   即使当下恰好花到 0 也保持常驻可见，不让玩家误以为计数器消失；
  * - 若关卡/编辑器额外塞了其它资源余额或回合产出，也自动一并列出。
  */
@@ -2238,7 +2238,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
             : ''
         }
         ${
-          // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
+          // 条件看"产出表非空"而不是"金币 > 0"：只产资源的单位以前整行都不出现。
           // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
           Object.keys(yields).length > 0
             ? `<div class="info-row"><span>每回合收入${riverside ? ' · 临水翻倍' : ''}</span><b>${costLabel(yields)}</b></div>`
