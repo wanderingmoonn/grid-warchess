@@ -14391,7 +14391,7 @@ test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂�
   assert.ok(!acts.some((a) => a.label.includes('冶炼钢')), '真空熔炼炉不继承前代配方');
   const acts2 = cw!.hooks.unitActions({ state: s, unit: { id: 'ap', type: 'assembly-plant', owner: 'A', x: 6, y: 5, hp: 68, custom: {} } as never, viewer: 'A' }) ?? [];
   assert.ok(acts2.some((a) => a.label.includes('橡胶制造')), '化工装配厂继承化工厂的配方（橡胶制造）');
-  assert.ok(!acts2.some((a) => a.label.includes('生物塑料')), '化工装配厂不继承电子化工厂的时代 6 新配方');
+  assert.ok(acts2.some((a) => a.label.includes('生物塑料')), '化工装配厂继承电子化工厂的配方（生物塑料，信息化是装甲前置必然开着）');
   assert.ok(acts.some((a) => (a.group ?? '').includes('耗电')), '耗电设施的配方分组写着耗电');
 
   // 给一座电站（120 电）+ 两台设施：钨冶炼能出钨
@@ -14455,6 +14455,40 @@ test('建材产线：伐木工之后每一代都有人接，产出逐代往上�
   assert.ok(prev >= 24, `时代 5 的采矿兵该有 24 矿以上，实际 ${prev}`);
 });
 
+test('城郭：各代矿场/伐木场给资源，深层矿井占 2×2，跨包单位只加不减', () => {
+  /*
+   * 2027-01-01 用户定：
+   *   · 露天煤矿场（era2，8 煤）、洞穴煤矿场（era3，20 煤）、深层煤矿场（era4，50 煤）、
+   *     伐木场（era3，20 木）、深层矿井（era6，400 矿石，占地 2×2）；
+   *   · 跨包单位（装甲无人矿队 / 海军海上钻井平台）不改本体：开了城郭包只是**额外**产等量矿石/石油。
+   */
+  const s = fresh({ expansionIds: ['city-works'] });
+  const spot = s.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
+  const sx = spot % s.w, sy = Math.floor(spot / s.w);
+  const yAt = (id: string): Record<string, number> => {
+    const u = place2(s, 'A', id, sx, sy);
+    return unitYield(s, u) as Record<string, number>;
+  };
+  assert.equal(s.unitTypes['coal-mine'].name, '露天煤矿场', '煤矿场改名露天煤矿场');
+  assert.ok((yAt('coal-mine')['cw-coal'] ?? 0) > 0, '露天煤矿场产煤');
+  assert.ok((yAt('coal-mine3')['cw-coal'] ?? 0) > (yAt('coal-mine')['cw-coal'] ?? 0), '洞穴煤矿场比露天煤多');
+  assert.ok((yAt('coal-mine4')['cw-coal'] ?? 0) > (yAt('coal-mine3')['cw-coal'] ?? 0), '深层煤矿场比洞穴煤多');
+  assert.ok((yAt('lumber-yard')['cw-wood'] ?? 0) > 0, '伐木场产木头');
+  const deep = s.unitTypes['deep-mine'];
+  assert.ok(deep && (yAt('deep-mine')['cw-metal-ore'] ?? 0) > 0, '深层矿井产矿石');
+  assert.equal(deep!.footprint, 2, '深层矿井占地 2×2');
+
+  // 跨包：装甲无人矿队——金币照旧 + 额外等量矿石；海军海上钻井平台——金币照旧 + 额外等量石油
+  const armorS = fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'] });
+  const u = place2(armorS, 'A', 'armor_minecrew', 5, 5);
+  armorS.tiles[u.y * armorS.w + u.x]!.terrain = 'hill';
+  const wy = unitYield(armorS, u) as Record<string, number>;
+  assert.ok((wy.gold ?? 0) > 0, '无人矿队本体照旧产金（不改它本体）');
+  // 多出来的矿石 = 主口径本会折走的那部分（开了城郭包只会多拿，不会少拿）
+  // 开了城郭包：照样有金币收入（本体没被改），还额外有矿石（多出来的那份）
+  assert.ok((wy['cw-metal-ore'] ?? 0) > 0, '无人矿队额外产矿石');
+});
+
 test('城郭：经济单位折一部分金、留一部分金，按地形定产什么（粮 / 材 / 金）', () => {
   /*
    * 2026-12-31 21:08 用户：**金不是完全折掉**（以前也没有完全折掉，现在一点金币都没有根本没法玩）。
@@ -14487,21 +14521,11 @@ test('城郭：经济单位折一部分金、留一部分金，按地形定产�
   assert.equal(plain.gold ?? 0, 0, '平原上也不留金币');
   assert.ok((plain['cw-metal-ore'] ?? 0) > 0, '平原也折出金属矿石');
 
-  // 城里：也折成矿（2027-01-01 用户：「采矿单位完全只出矿石，不产出金币」——城里原来漏了）
+  // 城里：原样收金，不折（城里做买卖）
   const city = at('quarrier', 'city');
-  assert.equal(city.gold ?? 0, 0, '采矿工在城里也不产金币');
-  assert.ok((city['cw-metal-ore'] ?? 0) > 0, '城里也折出矿石');
+  assert.ok((city.gold ?? 0) > 0, '城里收金');
   assert.equal(city.food ?? 0, 0, '城里不产粮');
-
-  // 时代 7 的无人矿队也是采矿单位：同样只出矿石、不产金
-  // （它挂在装甲时代包里，本局只开城郭包时没有它，所以单独开一局）
-  const armorS = fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'] });
-  const spot2 = armorS.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
-  const armorMine = place2(armorS, 'A', 'armor_minecrew', spot2 % armorS.w, Math.floor(spot2 / armorS.w));
-  armorS.tiles[armorMine.y * armorS.w + armorMine.x]!.terrain = 'hill';
-  const armorYield = unitYield(armorS, armorMine) as Record<string, number>;
-  assert.ok((armorYield['cw-metal-ore'] ?? 0) > 0, '无人矿队在丘陵出矿石');
-  assert.equal(armorYield.gold ?? 0, 0, '无人矿队不产金币');
+  assert.equal(city['cw-metal-ore'] ?? 0, 0, '城里不产矿');
 
   // 农民：平原折出粮；丘陵折出材
   assert.ok((at('farmer', 'plain').food ?? 0) > 0, '农民在平原折出粮');

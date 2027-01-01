@@ -421,7 +421,7 @@ export const VACUUM_FURNACE_DEF: UnitTypeDef = {
 };
 
 /**
- * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：继承化工厂全部配方 + 装甲时代的新化工
+ * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：继承电子化工厂全部配方 + 装甲时代的新化工
  * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）。
  * 下放 era 6、requiresPack 装甲时代包；速度 18、产能 52%（电子化工厂 15 / 48%）。
  */
@@ -467,10 +467,85 @@ export const OIL_DRILL_DEF: UnitTypeDef = {
   yield: { [OIL.id]: 6 },
 };
 
-/** 煤矿场：时代 2 的专职产煤建筑（不产金，每回合固定出煤）。 */
+/** 洞穴煤矿场（时代 3 建筑，用户 2027-01-01 定）：每回合固定产煤 20，不产金。 */
+export const COAL_MINE3_DEF: UnitTypeDef = {
+  id: 'coal-mine3',
+  name: '洞穴煤矿场',
+  short: '煤',
+  era: 3,
+  category: 'building',
+  cost: 200,
+  costRes: { [METAL_ORE.id]: 50, [LEAD.id]: 40 },
+  move: 0,
+  atk: 0,
+  armor: 6,
+  maxHp: 60,
+  range: 0,
+  vision: 3,
+  yield: { [COAL.id]: 20 },
+};
+
+/** 深层煤矿场（时代 4 建筑，用户 2027-01-01 定）：每回合固定产煤 50，不产金。 */
+export const COAL_MINE4_DEF: UnitTypeDef = {
+  id: 'coal-mine4',
+  name: '深层煤矿场',
+  short: '煤',
+  era: 4,
+  category: 'building',
+  cost: 340,
+  costRes: { [METAL_ORE.id]: 80, [STEEL.id]: 30 },
+  move: 0,
+  atk: 0,
+  armor: 7,
+  maxHp: 72,
+  range: 0,
+  vision: 3,
+  yield: { [COAL.id]: 50 },
+};
+
+/** 伐木场（时代 3 建筑，用户 2027-01-01 定）：每回合固定产木头 20。 */
+export const LUMBER_YARD_DEF: UnitTypeDef = {
+  id: 'lumber-yard',
+  name: '伐木场',
+  short: '木',
+  era: 3,
+  category: 'building',
+  cost: 180,
+  costRes: { [METAL_ORE.id]: 40, [LEAD.id]: 30 },
+  move: 0,
+  atk: 0,
+  armor: 5,
+  maxHp: 56,
+  range: 0,
+  vision: 3,
+  yield: { [WOOD.id]: 20 },
+};
+
+/**
+ * 深层矿井（时代 6 建筑，用户 2027-01-01 定）：**占地 2×2**，每回合固定产矿石 400。
+ */
+export const DEEP_MINE_DEF: UnitTypeDef = {
+  id: 'deep-mine',
+  name: '深层矿井',
+  short: '井',
+  era: 6,
+  category: 'building',
+  cost: 500,
+  costRes: { [METAL_ORE.id]: 150, [STEEL.id]: 60, [CARBON.id]: 40 },
+  footprint: 2,
+  move: 0,
+  atk: 0,
+  armor: 8,
+  maxHp: 120,
+  range: 0,
+  vision: 3,
+  yield: { [METAL_ORE.id]: 400 },
+};
+
+/** 露天煤矿场（2027-01-01 用户改名）：时代 2 的专职产煤建筑（不产金，每回合固定出煤 8）。 */
 export const COAL_MINE_DEF: UnitTypeDef = {
   id: COAL_MINE_ID,
-  name: '煤矿场',
+  name: '露天煤矿场',
   short: '煤',
   era: 2,
   category: 'building',
@@ -951,12 +1026,13 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
 ];
 
 /**
- * 化工装配厂的配方（2027-01-01 用户定）：**继承化工厂全部配方** + 3 条新的
+ * 化工装配厂的配方（2027-01-01 用户定）：**继承电子化工厂全部配方** + 3 条新的
  * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）+ 停止生产。
- * 继承的是「化工厂」那张表（不是电子化工厂）——时代 6 的稀土/石英砂那几条属于信息化包的设施。
+ * 「信息化」是装甲时代的前置包，必然同时开着；所以化工厂 → 电子化工厂那一路
+ * （化工厂全部 + 矿石分选/稀土精炼/生物塑料）必须一并继承，不然产线就断了。
  */
 export const ASSEMBLY_PLANT_RECIPES: readonly CrucibleRecipe[] = [
-  ...CHEMICAL_PLANT_RECIPES.slice(0, -1),
+  ...ELECTRONIC_PLANT_RECIPES.slice(0, -1),
   RECIPE_CARBON_FIBER,
   RECIPE_PETROLEUM_COKE,
   RECIPE_MODULAR_PART,

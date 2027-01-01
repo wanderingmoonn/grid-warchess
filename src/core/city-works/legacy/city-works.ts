@@ -35,7 +35,7 @@ import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
 import { recipeShares } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
-import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE } from '../resources.ts';
+import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL } from '../resources.ts';
 import {
   CRUCIBLE_DEF,
   CRUCIBLE_ID,
@@ -63,6 +63,10 @@ import {
   smeltTurnOutput,
   VACUUM_FURNACE_DEF,
   ASSEMBLY_PLANT_DEF,
+  COAL_MINE3_DEF,
+  COAL_MINE4_DEF,
+  LUMBER_YARD_DEF,
+  DEEP_MINE_DEF,
   smeltPowerOf,
   smeltingPower,
 } from '../production.ts';
@@ -263,7 +267,7 @@ const TAX_UNIT = 'tax_collector';
  * 它们的 `incomeByTerrain` 表照旧当"该地形折多少矿"的基准：金币留 40%，
  * 剩下 60% 折成矿石。
  */
-const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials', 'armor_minecrew']);
+const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials']);
 
 /**
  * 每名税官每回合从"全场粮+材"里抽多少金币。
@@ -339,6 +343,22 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
  */
 function isPowerConsumer(def: UnitTypeDef, u: Unit): boolean {
   return smeltPowerOf(def) > 0 && (u.custom?.['cw:recipe'] as string | undefined) !== undefined && u.custom?.['cw:recipe'] !== 'stop';
+}
+
+/**
+ * 跨包单位在城郭包下的「额外产出」（2027-01-01 用户定）：
+ *   · `armor_minecrew`（装甲包·无人矿队）→ 额外产等量矿石；
+ *   · `nv_oil_platform`（海军包·海上钻井平台）→ 额外产等量石油。
+ * **不改它本身**（原金币收入照旧走主口径），只是额外多一份；量按「折完之后实际拿到的金币」
+ * （`out.gold`）算，所以开了城郭包不会比原来少拿钱。
+ * 只对开了城郭包时生效（本函数就在城郭包的 modifyYield 里）。
+ */
+function addExternalOreBonus(def: UnitTypeDef, gold: number, out: ResourceCost): void {
+  const add = (id: string, v: number) => {
+    if (v > 0) out[id] = (out[id] ?? 0) + v;
+  };
+  if (def.id === 'armor_minecrew') add(METAL_ORE.id, Math.max(0, Math.round(gold)));
+  else if (def.id === 'nv_oil_platform') add(OIL.id, Math.max(0, Math.round(gold)));
 }
 
 /** 这名玩家此刻的时代（取自家城的最高一代；没有城就按开局时代） */
@@ -436,9 +456,11 @@ const NEW_ECONOMY_UNITS: UnitTypeDef[] = [
 const EXTRA_BUILDS: Record<string, string[]> = {
   laborer: ['granary'],
   miller: ['quarry', 'granary'],
-  engineer: ['quarry', 'granary', 'brickworks'],
-  foreman: ['quarry', 'granary', 'brickworks', 'cementworks'],
-  crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase'],
+  // 时代 3 起：洞穴煤矿场 / 伐木场（2027-01-01 新增）
+  engineer: ['quarry', 'granary', 'brickworks', 'coal-mine3', 'lumber-yard'],
+  // 时代 4 起：深层煤矿场
+  foreman: ['quarry', 'granary', 'brickworks', 'cementworks', 'coal-mine3', 'coal-mine4', 'lumber-yard'],
+  crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase', 'coal-mine3', 'coal-mine4', 'lumber-yard'],
 };
 
 export function cityWorksRecruitBonus(s: GameState, player: PlayerId, earners: number, targetEarners: number): number {
@@ -470,7 +492,7 @@ export const CITY_WORKS: Expansion = {
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
   // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
   abilities: CITY_WORKS_ABILITIES,
-  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF, CUPOLA_DEF, HIGH_FURNACE_DEF, CHEMISTRY_WORKSHOP_DEF, ARC_FURNACE_DEF, CHEMICAL_PLANT_DEF, OIL_DRILL_DEF, SEMICONDUCTOR_FURNACE_DEF, ELECTRONIC_PLANT_DEF, VACUUM_FURNACE_DEF, ASSEMBLY_PLANT_DEF],
+  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF, CUPOLA_DEF, HIGH_FURNACE_DEF, CHEMISTRY_WORKSHOP_DEF, ARC_FURNACE_DEF, CHEMICAL_PLANT_DEF, OIL_DRILL_DEF, SEMICONDUCTOR_FURNACE_DEF, ELECTRONIC_PLANT_DEF, VACUUM_FURNACE_DEF, ASSEMBLY_PLANT_DEF, COAL_MINE3_DEF, COAL_MINE4_DEF, LUMBER_YARD_DEF, DEEP_MINE_DEF],
   hooks: {
     /*
      * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
@@ -539,7 +561,13 @@ export const CITY_WORKS: Expansion = {
        * 而且都是海战包的经济核心（按金/回合定的价），折成粮食等于把它推倒重来。
        * 所以水域经济单位直接放行，保持原样。
        */
-      if (isNaval(def)) return yields;
+      if (isNaval(def)) {
+        // 例外（2027-01-01 用户定）：海军包的「海上钻井平台」在水上不参与折算（金币照旧），
+        // 但开了城郭包时**额外**产等量石油（不改它本体）
+        const out = { ...yields };
+        addExternalOreBonus(def, out.gold ?? 0, out);
+        return out;
+      }
 
       // 经济建筑维持原口径：磨坊磨粮、工厂出材，折八成
       if (ecoBuilding) {
@@ -548,6 +576,7 @@ export const CITY_WORKS: Expansion = {
         const out = { ...yields };
         out.gold = Math.max(0, gold - converted);
         out[res] = (out[res] ?? 0) + converted;
+        addExternalOreBonus(def, out.gold ?? 0, out);
         return out;
       }
 
@@ -555,8 +584,8 @@ export const CITY_WORKS: Expansion = {
       //   金币那部分也折成矿石——`gold` 全数变成矿石（一分金币都不留）。
       //   城里不产（那是"城里做买卖"）→ 先看地形，city 直接原样收金。
       if (ORE_OUTPUT_UNITS.has(def.id)) {
-        // 这些单位**在任何地形都只出矿石、不出金**（2027-01-01 用户：「完全只出金属矿石，不产出金币」）
-        // 含城格：城里也折成矿石（以前城里原样收金，是漏了）。
+        if (terrain === 'city') return yields;
+        // 这些单位只出矿石、不出金（矿区：丘陵/森林/平原/台地/盆地）；城里原样收金
         const out: ResourceCost = { ...yields, gold: 0 };
         out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + Math.max(1, Math.round(gold));
         return out;
@@ -581,6 +610,7 @@ export const CITY_WORKS: Expansion = {
       // ── 经济单位按地形额外出货（2026-12-31 C 步起）：按 **gold 的比例** 加出 木头 / 矿石
       //    （平原→木头、森林→木头翻倍、丘陵/台地/坡地→矿石；见 addTerrainProduction）
       addTerrainProduction(def, terrain, gold, out);
+      addExternalOreBonus(def, out.gold ?? 0, out);
       return out;
     },
 
@@ -650,6 +680,14 @@ export const CITY_WORKS: Expansion = {
           const builds = new Set([...(eng.builds ?? []), VACUUM_FURNACE_DEF.id, ASSEMBLY_PLANT_DEF.id]);
           eng.builds = Array.from(builds);
         }
+      }
+      // 1c) 时代 7/8 的工程类单位：深层矿井（era 6 建筑）它们本来盖得起来，但白名单没写
+      for (const bid of Object.keys(state.unitTypes)) {
+        const bdef = state.unitTypes[bid];
+        if (bdef?.category !== 'builder' || bdef.era < 6) continue;
+        if (!state.unitTypes['deep-mine']) continue;
+        const builds = new Set([...(bdef.builds ?? []), 'deep-mine']);
+        bdef.builds = Array.from(builds);
       }
 
       // 2) 建筑数值：更耐打、更会挣、更不还手；防御塔退成"看得远、守得住"
