@@ -14389,6 +14389,9 @@ test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂�
   const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'vf', type: 'vacuum-furnace', owner: 'A', x: 5, y: 5, hp: 84, custom: {} } as never, viewer: 'A' }) ?? [];
   assert.ok(acts.some((a) => a.label.includes('钨冶炼')), '真空熔炼炉能钨冶炼');
   assert.ok(!acts.some((a) => a.label.includes('冶炼钢')), '真空熔炼炉不继承前代配方');
+  const acts2 = cw!.hooks.unitActions({ state: s, unit: { id: 'ap', type: 'assembly-plant', owner: 'A', x: 6, y: 5, hp: 68, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts2.some((a) => a.label.includes('橡胶制造')), '化工装配厂继承化工厂的配方（橡胶制造）');
+  assert.ok(!acts2.some((a) => a.label.includes('生物塑料')), '化工装配厂不继承电子化工厂的时代 6 新配方');
   assert.ok(acts.some((a) => (a.group ?? '').includes('耗电')), '耗电设施的配方分组写着耗电');
 
   // 给一座电站（120 电）+ 两台设施：钨冶炼能出钨
@@ -14484,11 +14487,21 @@ test('城郭：经济单位折一部分金、留一部分金，按地形定产�
   assert.equal(plain.gold ?? 0, 0, '平原上也不留金币');
   assert.ok((plain['cw-metal-ore'] ?? 0) > 0, '平原也折出金属矿石');
 
-  // 城里：原样收金，不折（城里做买卖）
+  // 城里：也折成矿（2027-01-01 用户：「采矿单位完全只出矿石，不产出金币」——城里原来漏了）
   const city = at('quarrier', 'city');
-  assert.ok((city.gold ?? 0) > 0, '城里收金');
+  assert.equal(city.gold ?? 0, 0, '采矿工在城里也不产金币');
+  assert.ok((city['cw-metal-ore'] ?? 0) > 0, '城里也折出矿石');
   assert.equal(city.food ?? 0, 0, '城里不产粮');
-  assert.equal(city['cw-metal-ore'] ?? 0, 0, '城里不产矿');
+
+  // 时代 7 的无人矿队也是采矿单位：同样只出矿石、不产金
+  // （它挂在装甲时代包里，本局只开城郭包时没有它，所以单独开一局）
+  const armorS = fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'] });
+  const spot2 = armorS.tiles.findIndex((t) => !t.cityId && t.terrain === 'plain');
+  const armorMine = place2(armorS, 'A', 'armor_minecrew', spot2 % armorS.w, Math.floor(spot2 / armorS.w));
+  armorS.tiles[armorMine.y * armorS.w + armorMine.x]!.terrain = 'hill';
+  const armorYield = unitYield(armorS, armorMine) as Record<string, number>;
+  assert.ok((armorYield['cw-metal-ore'] ?? 0) > 0, '无人矿队在丘陵出矿石');
+  assert.equal(armorYield.gold ?? 0, 0, '无人矿队不产金币');
 
   // 农民：平原折出粮；丘陵折出材
   assert.ok((at('farmer', 'plain').food ?? 0) > 0, '农民在平原折出粮');

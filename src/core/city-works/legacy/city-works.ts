@@ -263,7 +263,7 @@ const TAX_UNIT = 'tax_collector';
  * 它们的 `incomeByTerrain` 表照旧当"该地形折多少矿"的基准：金币留 40%，
  * 剩下 60% 折成矿石。
  */
-const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials']);
+const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials', 'armor_minecrew']);
 
 /**
  * 每名税官每回合从"全场粮+材"里抽多少金币。
@@ -337,18 +337,6 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
  *     分到电的写 `u.custom['cw:powered'] = true`（`settleCrucibles` 见它才开工），
  *     没分到的写 false（停工）。
  */
-/**
- * 本方可给一座**新造**的耗电设备腾出多少电：
- *   · 没开装甲时代（没有电站）→ 0（电表没电）；
- *   · 开了 → 装甲电表的余量（`energyBreakdown`）。
- * 上一轮已占用的设备会经 `powerDraw` 计进电表需求，所以这里不用再扣一遍。
- */
-function powerAvailableFor(s: GameState, owner: PlayerId): number {
-  const hasPowerSystem = Object.values(s.unitTypes).some((d) => (d.armorPower ?? 0) > 0);
-  if (!hasPowerSystem) return 0;
-  return energyBreakdown(s, owner).headroom;
-}
-
 function isPowerConsumer(def: UnitTypeDef, u: Unit): boolean {
   return smeltPowerOf(def) > 0 && (u.custom?.['cw:recipe'] as string | undefined) !== undefined && u.custom?.['cw:recipe'] !== 'stop';
 }
@@ -567,7 +555,8 @@ export const CITY_WORKS: Expansion = {
       //   金币那部分也折成矿石——`gold` 全数变成矿石（一分金币都不留）。
       //   城里不产（那是"城里做买卖"）→ 先看地形，city 直接原样收金。
       if (ORE_OUTPUT_UNITS.has(def.id)) {
-        if (terrain === 'city') return yields;
+        // 这些单位**在任何地形都只出矿石、不出金**（2027-01-01 用户：「完全只出金属矿石，不产出金币」）
+        // 含城格：城里也折成矿石（以前城里原样收金，是漏了）。
         const out: ResourceCost = { ...yields, gold: 0 };
         out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + Math.max(1, Math.round(gold));
         return out;
@@ -600,21 +589,9 @@ export const CITY_WORKS: Expansion = {
     // 走 `produceBlocked` 而不是在别处拦：这个钩子规则层、面板、AI 三处都认，
     // 面板上直接就是"造不了 + 一句理由"，不会出现"按钮亮着点下去被拒"。
     produceBlocked: ({ state, source, target }) => {
-      const srcOwner = source.kind === 'city' ? source.city.owner : source.camp.owner;
-      // 时代 7 耗电的冶炼设施：本方可用的电力余量不够它每回合耗的电，就不给造
-      // （装了电也不够就一直不产——干脆在出厂这一步拦住）。
-      // 余量 = 装甲电表 headroom（电站 + 模块 − 装甲 − 外部设备）− 本方可开产设备尚可分的电。
-      if (srcOwner && smeltPowerOf(target) > 0) {
-        const left = powerAvailableFor(state, srcOwner);
-        const draw = smeltPowerOf(target);
-        if (left < draw) {
-          return `电不够：${target.name} 每回合要 ${draw} 点电，本方余电只有 ${Math.max(0, left)}`;
-        }
-      }
       if (target.id !== TAX_UNIT) return null;
-      const owner = srcOwner;
+      const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
       if (!owner) return null;
-  if (!owner) return null;
       const era = playerEraOf(state, owner);
       const cap = Math.max(1, era);
       const have = allOwnedUnits(state, owner, { includeTimeGap: true }).filter(

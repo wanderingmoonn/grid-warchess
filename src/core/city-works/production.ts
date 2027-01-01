@@ -421,8 +421,8 @@ export const VACUUM_FURNACE_DEF: UnitTypeDef = {
 };
 
 /**
- * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：做装甲时代的化工与装配配方
- * （碳纤维固化 / 烧制石油焦 / 复合冶炼等 + 模块化构件）。
+ * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：继承化工厂全部配方 + 装甲时代的新化工
+ * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）。
  * 下放 era 6、requiresPack 装甲时代包；速度 18、产能 52%（电子化工厂 15 / 48%）。
  */
 export const ASSEMBLY_PLANT_SPEED = 18;
@@ -950,8 +950,13 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_STOP,
 ];
 
-/** 化工装配厂的配方：3 条化工（碳纤维固化 / 烧制石油焦 / 组装模块化构件）+ 停止生产。 */
+/**
+ * 化工装配厂的配方（2027-01-01 用户定）：**继承化工厂全部配方** + 3 条新的
+ * （碳纤维固化 / 烧制石油焦 / 组装模块化构件）+ 停止生产。
+ * 继承的是「化工厂」那张表（不是电子化工厂）——时代 6 的稀土/石英砂那几条属于信息化包的设施。
+ */
 export const ASSEMBLY_PLANT_RECIPES: readonly CrucibleRecipe[] = [
+  ...CHEMICAL_PLANT_RECIPES.slice(0, -1),
   RECIPE_CARBON_FIBER,
   RECIPE_PETROLEUM_COKE,
   RECIPE_MODULAR_PART,
