@@ -8,4 +8,4 @@
  * ⚠️ 别在这里加逻辑——加任何东西都会让"从文件夹迁移"又变成单文件大杂烩。
  */
 
-export { CITY_WORKS, isEcoBuilding, cityWorksRecruitBonus } from './city-works/index.ts';
+export { CITY_WORKS, isEcoBuilding, cityWorksRecruitBonus, cityWorksExternalBonus } from './city-works/index.ts';

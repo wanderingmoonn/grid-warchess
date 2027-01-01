@@ -39,6 +39,8 @@ import { isNaval } from './naval.ts';
 import { earthW, earthH, earthTiles } from './query.ts';
 import type { AbilityDef } from './abilities.ts';
 import { attackBonusAgainst, DAMAGE_STAGE, TURN_START } from './ability-hooks.ts';
+import { cityWorksExternalBonus } from './city-works.ts';
+import { activeExpansions } from './expansions.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markCountOf, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
 import type { MarkKindDef } from './marks.ts';
@@ -1747,8 +1749,15 @@ export const NAVAL: Expansion = {
       attachShipyards(state, SHIPYARDS.map((d) => d.id));
       attachShipyards(state, MODERN_SHIPYARDS.map((d) => d.id));
     },
-    /** 钻井平台：敌舰贴着就停产 */
-    modifyYield: ({ state, unit, yields }) => platformYield(state, unit, yields),
+    /** 钻井平台：敌舰贴着就停产；开了「城郭与物料」时平台额外给一份等量金币的石油（2027-01-01 用户定） */
+    modifyYield: ({ state, unit, yields }) => {
+      const out = platformYield(state, unit, yields);
+      if (unit.type !== 'nv_oil_platform') return out;
+      if (!activeExpansions(state).some((e) => e.id === 'city-works')) return out;
+      const next: typeof out = { ...out };
+      cityWorksExternalBonus(state.unitTypes[unit.type]!, out.gold ?? 0, next);
+      return next;
+    },
     /**
      * 封锁：敌方水面单位贴着你的城，那座城这一回合的税收断掉。
      *

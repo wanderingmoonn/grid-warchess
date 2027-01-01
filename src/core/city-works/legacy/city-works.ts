@@ -345,22 +345,6 @@ function isPowerConsumer(def: UnitTypeDef, u: Unit): boolean {
   return smeltPowerOf(def) > 0 && (u.custom?.['cw:recipe'] as string | undefined) !== undefined && u.custom?.['cw:recipe'] !== 'stop';
 }
 
-/**
- * 跨包单位在城郭包下的「额外产出」（2027-01-01 用户定）：
- *   · `armor_minecrew`（装甲包·无人矿队）→ 额外产等量矿石；
- *   · `nv_oil_platform`（海军包·海上钻井平台）→ 额外产等量石油。
- * **不改它本身**（原金币收入照旧走主口径），只是额外多一份；量按「折完之后实际拿到的金币」
- * （`out.gold`）算，所以开了城郭包不会比原来少拿钱。
- * 只对开了城郭包时生效（本函数就在城郭包的 modifyYield 里）。
- */
-function addExternalOreBonus(def: UnitTypeDef, gold: number, out: ResourceCost): void {
-  const add = (id: string, v: number) => {
-    if (v > 0) out[id] = (out[id] ?? 0) + v;
-  };
-  if (def.id === 'armor_minecrew') add(METAL_ORE.id, Math.max(0, Math.round(gold)));
-  else if (def.id === 'nv_oil_platform') add(OIL.id, Math.max(0, Math.round(gold)));
-}
-
 /** 这名玩家此刻的时代（取自家城的最高一代；没有城就按开局时代） */
 function playerEraOf(s: GameState, p: PlayerId): number {
   let era = 0;
@@ -463,6 +447,26 @@ const EXTRA_BUILDS: Record<string, string[]> = {
   crew: ['quarry', 'granary', 'brickworks', 'cementworks', 'materialbase', 'coal-mine3', 'coal-mine4', 'lumber-yard'],
 };
 
+/**
+ * 城郭包给**别的扩展包**单位（无人矿队 / 海上钻井平台）追加的产出（2027-01-01 用户定）。
+ *
+ * 用户的边界：采矿工/矿队/采矿公司是城郭包自己的单位；无人矿队（装甲包）、海上钻井平台（海军包）
+ * 是别人包的单位——**它们的定义与产出一个字段都不许动**。城郭包只额外给一份：
+ *   · 无人矿队（`armor_minecrew`）：等量金币的矿石；
+ *   · 海上钻井平台（`nv_oil_platform`）：等量金币的石油。
+ * 由装甲/海军那边（或任何调用的扩展）在 `modifyYield` 末尾调它、把它加进产出即可；本函数自身也
+ * 只在城郭包开着时才有意义（被调就说明调用方已经确认）。
+ */
+export function cityWorksExternalBonus(def: UnitTypeDef, gold: number, out: ResourceCost): void {
+  if (def.id === 'armor_minecrew') {
+    const n = Math.max(0, Math.round(gold));
+    if (n > 0) out[METAL_ORE.id] = (out[METAL_ORE.id] ?? 0) + n;
+  } else if (def.id === 'nv_oil_platform') {
+    const n = Math.max(0, Math.round(gold));
+    if (n > 0) out[OIL.id] = (out[OIL.id] ?? 0) + n;
+  }
+}
+
 export function cityWorksRecruitBonus(s: GameState, player: PlayerId, earners: number, targetEarners: number): number {
   if (!s.config.expansionIds.includes('city-works') || !(earners < targetEarners)) return 0;
   const res = s.players[player].res;
@@ -561,13 +565,7 @@ export const CITY_WORKS: Expansion = {
        * 而且都是海战包的经济核心（按金/回合定的价），折成粮食等于把它推倒重来。
        * 所以水域经济单位直接放行，保持原样。
        */
-      if (isNaval(def)) {
-        // 例外（2027-01-01 用户定）：海军包的「海上钻井平台」在水上不参与折算（金币照旧），
-        // 但开了城郭包时**额外**产等量石油（不改它本体）
-        const out = { ...yields };
-        addExternalOreBonus(def, out.gold ?? 0, out);
-        return out;
-      }
+      if (isNaval(def)) return yields;
 
       // 经济建筑维持原口径：磨坊磨粮、工厂出材，折八成
       if (ecoBuilding) {
@@ -576,7 +574,6 @@ export const CITY_WORKS: Expansion = {
         const out = { ...yields };
         out.gold = Math.max(0, gold - converted);
         out[res] = (out[res] ?? 0) + converted;
-        addExternalOreBonus(def, out.gold ?? 0, out);
         return out;
       }
 
@@ -610,7 +607,6 @@ export const CITY_WORKS: Expansion = {
       // ── 经济单位按地形额外出货（2026-12-31 C 步起）：按 **gold 的比例** 加出 木头 / 矿石
       //    （平原→木头、森林→木头翻倍、丘陵/台地/坡地→矿石；见 addTerrainProduction）
       addTerrainProduction(def, terrain, gold, out);
-      addExternalOreBonus(def, out.gold ?? 0, out);
       return out;
     },
 

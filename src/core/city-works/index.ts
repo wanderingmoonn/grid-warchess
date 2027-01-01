@@ -8,4 +8,4 @@
  * 2026-12-31 搬家：旧单文件 `city-works.ts` 原样搬进 `legacy/`，行为不变。
  */
 
-export { CITY_WORKS, isEcoBuilding, cityWorksRecruitBonus } from './legacy/city-works.ts';
+export { CITY_WORKS, isEcoBuilding, cityWorksRecruitBonus, cityWorksExternalBonus } from './legacy/city-works.ts';
