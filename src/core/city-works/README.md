@@ -14,11 +14,10 @@
 | `../city-works.ts` | **根入口薄壳**：re-export `CITY_WORKS` / `isEcoBuilding` / `cityWorksRecruitBonus` | 只有几行 export，**不加逻辑**。`expansions.ts` / `draft.ts` / `ai*.ts` / 测试只认它 |
 | `index.ts` | **装配车间**：把 `legacy/` 里的 `CITY_WORKS` 转手出去；以后的资源表 / 配方 / 产线 / 联动也在这里拼 | 加新东西 = 在 `index.ts` 里加一行 |
 | `legacy/city-works.ts` | 旧城郭的全部内容（9 个单位 + 5 个钩子），**原样搬来、行为不变** | 以后逐步改造成新模式 |
-| `resources.ts` | 新资源表：8 个时代各 2 个（主/次）+ 联动资源 | 尚未建（B 步） |
-| `era-table.ts` | 「时代 → 资源」表（配方按表算，§7.4 的 C 方案） | 尚未建（A 步） |
-| `recipe.ts` | 配方算法：权重折算、2/3 递减、<10 截断 | 尚未建（A 步） |
-| `production.ts` | 生产线：真扣料 | 尚未建（C 步） |
-| `linkage.ts` | 扩展联动（钛合金/玄铁/元素水晶） | 尚未建（E 步） |
+| `resources.ts` | 新资源表：8 个时代各 2 个（主/次）+ 中间产物（矿石/石油/铝/钨/铝土矿/石英砂/粗稀土…）| 已建（A/B 步）；6/7/8 代资源与相关中间产物挂 `requiresPack`（E1） |
+| `era-table.ts` | 配方算法：`recipeShares` / `recipeCost`（2 成金 + 2 成次 + 6 成主按 2/3 递减、<10 截断） | 已建（A 步） |
+| `production.ts` | 生产线：设施定义、冶炼/化工配方、能力、每回合扣料结算 `settleCrucibles` | 已建（C 步）：1~6 代 |
+| `linkage.ts` | 扩展联动（钛合金/玄铁/元素水晶） | **还没建**（E5，细节未定） |
 
 ## 2. 依赖方向（红线）
 

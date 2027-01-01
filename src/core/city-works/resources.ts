@@ -50,6 +50,7 @@ export const STEEL = def('cw-steel', '钢', '钢', '#9aa4b0', '蒸汽时代的�
 export const RUBBER = def('cw-rubber', '橡胶', '胶', '#3b4a3a', '蒸汽时代的次要资源：密封与轮胎用的橡胶。');
 
 export const ALUMINUM_ALLOY = def('cw-aluminum-alloy', '轻质框架', '架', '#c6cdd4', '机械化时代的主要资源：用钢、铜、铝和塑料拼成的轻质框架（原「铝合金」改名，2026-12-31 用户定）。');
+export const URANIUM_ORE = def('cw-uranium-ore', '铀矿', '铀矿', '#5d8a52', '中间产物：矿石经选矿浓集得到的铀矿，进一步提纯成铀。', 'armor-era7');
 export const PLASTIC = def('cw-plastic', '塑料', '塑', '#7a6b9e', '机械化时代的次要资源：注塑与绝缘用的塑料。');
 
 export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。', 'pack-contemporary');
@@ -82,7 +83,7 @@ export const METAL_ORE = def('cw-metal-ore', '矿石', '矿', '#7d6b5a', '中间
 export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', 'pack-contemporary');
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
-export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。');
+export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。', 'armor-era7');
 export const BAUXITE = def('cw-bauxite', '铝土矿', '铝土', '#b0836a', '中间产物：铝土离心得到的铝土矿，电解成铝。');
 export const QUARTZ_SAND = def('cw-quartz-sand', '石英砂', '石砂', '#d8cfa8', '中间产物：矿石分选得到的石英砂，炼成硅。', 'pack-contemporary');
 
@@ -93,6 +94,7 @@ export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
   OIL,
   ALUMINUM,
   TUNGSTEN,
+  URANIUM_ORE,
   BAUXITE,
   QUARTZ_SAND,
 ];

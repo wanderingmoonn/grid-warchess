@@ -1,11 +1,11 @@
 /**
- * 「城郭与物料」——生产线（C 步；2026-12-31 落地）。
+ * 「城郭与物料」——生产线。
  *
- * 已落地的一到五个时代（一代一代设计过去的）：
- *   1 青铜（坩埚炉）/ 2 铁器（土高炉）/ 3 火器（化铁炉）/ 4 蒸汽（高炉 + 化工作坊）/
- *   5 机械化（电弧炉 + 化工厂 + 石油钻井）。
- *   六代以后（信息化 / 装甲 / 聚变）**需要对应的扩展包**（pack-contemporary 等）才能解锁，
- *   属于**扩展联动**（E 步），还没做。
+ * 已落地的时代（一个时代一段）：
+ *   1 青铜（坩埚炉）/ 2 铁器（土高炉 + 煤矿场）/ 3 火器（化铁炉，era 2 下放）/
+ *   4 蒸汽（高炉 era 3 + 化工作坊 era 3）/ 5 机械化（电弧炉 + 化工厂 + 石油钻井，era 4）/
+ *   6 信息化（半导体炉 + 电子化工厂，era 5 下放，要开信息化包 pack-contemporary）。
+ *   7 装甲（armor-era7）/ 8 聚变（armor-era8）还没做。
  *
  * 口径：
  *   · **配方是「原始配方」**（每 1 次投料产什么），**不乘速度**。
@@ -16,9 +16,10 @@
  *     按钮上显示设备的速度与产能。**从时代 3 起，设施下放一个时代能造**（era 比配方档早 1）。
  *   · **时代 1 坩埚炉、时代 2 土高炉造价走定制价**（防死锁）；**时代 3 起走默认配比**。
  *   · **高炉及以上**（蒸汽起）的冶炼炉：**用木头作燃料的配方全去掉**（只能煤/碳）；
- *     **电弧炉（时代 5）燃料只能用碳**。
- *   · 另有一条旁支：**化工**（化工作坊 / 化工厂，机制同样，处理橡胶/塑料/轻质框架这类配方）。
- *   · 采矿：`quarrier` 采矿工 / `minecrew` 矿队 / `materials` 采矿公司 **只产金属矿石、不产金**。
+ *     **电弧炉（时代 5）起燃料只能用碳**。
+ *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 电子化工厂，机制同样，处理橡胶/塑料/轻质框架/稀土这类配方）。
+ *   · 时代 6 起设施挂 `requiresPack`（没开对应扩展包不出现）；资源侧的开关在 `resources.ts`（E1）。
+ *   · 采矿：`quarrier` 采矿工 / `minecrew` 矿队 / `materials` 采矿公司 **只产矿石（cw-metal-ore）、不产金**。
  */
 
 import type { AbilityDef } from '../abilities.ts';
@@ -428,7 +429,7 @@ export interface CrucibleRecipe {
 }
 
 /**
- * 冶炼铜（原始配方，不乘速度）：2 金属矿石 + 1 木头 → 2 铜。
+ * 冶炼铜（原始配方，不乘速度）：2 矿石 + 1 木头 → 2 铜。
  *
  * 木头作燃料的配方在**高炉及以上**会被滤掉（只能煤/碳）；青铜/铁器/火器时代仍可用它。
  */
@@ -443,7 +444,7 @@ export const RECIPE_COPPER: CrucibleRecipe = {
 };
 
 /**
- * 木冶炼铁（时代 2 配方）：3 金属矿石 + 2 木头 → 2 铁。
+ * 木冶炼铁（时代 2 配方）：3 矿石 + 2 木头 → 2 铁。
  * 木头燃料的配方在**高炉及以上**被滤掉；铁器/火器时代（土高炉、化铁炉）仍可用。
  */
 export const RECIPE_IRON_WOOD: CrucibleRecipe = {
@@ -457,7 +458,7 @@ export const RECIPE_IRON_WOOD: CrucibleRecipe = {
 };
 
 /**
- * 煤冶炼铜（时代 2 新配方，用户 21:19 定）：3 金属矿石 + 1 煤 → 4 铜。
+ * 煤冶炼铜（时代 2 新配方，用户 21:19 定）：3 矿石 + 1 煤 → 4 铜。
  * 烧煤比烧木头更省矿（同投料次数下产更多的铜）。
  */
 export const RECIPE_COPPER_COAL: CrucibleRecipe = {
@@ -470,7 +471,7 @@ export const RECIPE_COPPER_COAL: CrucibleRecipe = {
   make: [{ resource: COPPER.id, n: 4 }],
 };
 
-/** 冶炼铁（时代 2 新配方）：2 金属矿石 + 1 煤 → 2 铁。 */
+/** 冶炼铁（时代 2 新配方）：2 矿石 + 1 煤 → 2 铁。 */
 export const RECIPE_IRON: CrucibleRecipe = {
   id: 'iron',
   name: '冶炼铁',
@@ -489,7 +490,7 @@ export const RECIPE_STOP: CrucibleRecipe = {
   make: [],
 };
 
-/** 冶炼铅（时代 3 新配方，用户 21:51 定）：3 金属矿石 + 2 煤 → 3 铅。 */
+/** 冶炼铅（时代 3 新配方，用户 21:51 定）：3 矿石 + 2 煤 → 3 铅。 */
 export const RECIPE_LEAD: CrucibleRecipe = {
   id: 'lead',
   name: '冶炼铅',
@@ -585,7 +586,7 @@ export const CHEMISTRY_RECIPES: readonly CrucibleRecipe[] = [RECIPE_RUBBER, RECI
 
 /* ── 时代 5（机械化）配方（用户 23:10 / 23:37 定） ── */
 
-/** 电弧铜：5 金属矿石 + 1 碳 → 8 铜 */
+/** 电弧铜：5 矿石 + 1 碳 → 8 铜 */
 export const RECIPE_ARC_COPPER: CrucibleRecipe = {
   id: 'arc-copper',
   name: '电弧铜',
@@ -596,7 +597,7 @@ export const RECIPE_ARC_COPPER: CrucibleRecipe = {
   make: [{ resource: COPPER.id, n: 8 }],
 };
 
-/** 电弧铁：4 金属矿石 + 1 碳 → 5 铁 */
+/** 电弧铁：4 矿石 + 1 碳 → 5 铁 */
 export const RECIPE_ARC_IRON: CrucibleRecipe = {
   id: 'arc-iron',
   name: '电弧铁',
@@ -607,7 +608,7 @@ export const RECIPE_ARC_IRON: CrucibleRecipe = {
   make: [{ resource: IRON.id, n: 5 }],
 };
 
-/** 电弧铅：5 金属矿石 + 1 碳 → 8 铅 */
+/** 电弧铅：5 矿石 + 1 碳 → 8 铅 */
 export const RECIPE_ARC_LEAD: CrucibleRecipe = {
   id: 'arc-lead',
   name: '电弧铅',
@@ -618,7 +619,7 @@ export const RECIPE_ARC_LEAD: CrucibleRecipe = {
   make: [{ resource: LEAD.id, n: 8 }],
 };
 
-/** 铝土离心（时代 5 化工作坊配方）：10 金属矿石 → 5 铝土矿 */
+/** 铝土离心（时代 5 化工作坊配方）：10 矿石 → 5 铝土矿 */
 export const RECIPE_BAUXITE: CrucibleRecipe = {
   id: 'bauxite',
   name: '铝土离心',

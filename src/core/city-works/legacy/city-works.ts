@@ -136,7 +136,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     yield: { food: 10 },
   },
   {
-    // 2026-12-31 C 步：采石场 → **采矿场**（借它的美术），专职产金属矿石（不产金）。
+    // 2026-12-31 C 步：采石场 → **采矿场**（借它的美术），专职产矿石（不产金）。
     id: 'quarry',
     name: '采矿场',
     short: '矿',
@@ -153,7 +153,7 @@ const NEW_BUILDINGS: UnitTypeDef[] = [
     yield: { [METAL_ORE.id]: 13 },
   },
 
-  // ── 建材产线的后段（时代 3/4/5）──
+  // ── 建材产线的后段（时代 3/4/5）──（旧版设计：时代的「建材」已改产矿石/采集，见下）
   //
   // 伐木工（时代 2）之后，建材的"天花板"一直卡在采石场的 13/回合，
   // 而同期一个步枪兵的建材价已经是三位数。于是后期只有一条路：
@@ -251,12 +251,12 @@ const TAX_UNIT = 'tax_collector';
 
 /**
  * 旧建材产线（2026-12-31 21:31 用户改）：采石工→**采矿工**、矿队不变、
- * 建材公司→**采矿公司**，**全部改成产出矿石**（金属矿石）。
+ * 建材公司→**采矿公司**，**全部改成产出矿石**。
  *
  * 注意：**伐木工是原版单位，不动**（用户 21:34 明确）——它不进这张表，也就还走
  * 原来的「incomeByTerrain 金 → 折 60% 成粮/材」口径。这张表只放城郭自己做的单位。
  * 它们的 `incomeByTerrain` 表照旧当"该地形折多少矿"的基准：金币留 40%，
- * 剩下 60% 折成金属矿石。
+ * 剩下 60% 折成矿石。
  */
 const ORE_OUTPUT_UNITS = new Set(['quarrier', 'minecrew', 'materials']);
 
@@ -448,7 +448,7 @@ export const CITY_WORKS: Expansion = {
   // 主城 3×3：地图生成时就要知道，所以写在扩展上而不是开局钩子里
   citySize: 3,
   // 新资源表（2026-12-31）：8 个时代各 2 个（主/次），本局开了包才注册进本局。
-  // 中间产物（金属矿石等）也要注册——C 步的扣料（坩埚炉）要用。
+  // 中间产物（矿石等）也要注册——C 步的扣料（坩埚炉）要用。
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
   // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
   abilities: CITY_WORKS_ABILITIES,
@@ -533,8 +533,8 @@ export const CITY_WORKS: Expansion = {
         return out;
       }
 
-      // ── 旧建材产线改产矿（2026-12-31 21:31；21:40 用户改：**完全只出金属矿石，不产金**）。
-      //   金币那部分也折成矿石——`gold` 全数变成金属矿石（一分金币都不留）。
+      // ── 旧建材产线改产矿（2026-12-31 21:31；21:40 用户改：**完全只出矿石，不产金**）。
+      //   金币那部分也折成矿石——`gold` 全数变成矿石（一分金币都不留）。
       //   城里不产（那是"城里做买卖"）→ 先看地形，city 直接原样收金。
       if (ORE_OUTPUT_UNITS.has(def.id)) {
         if (terrain === 'city') return yields;
@@ -559,8 +559,8 @@ export const CITY_WORKS: Expansion = {
       } else {
         out[res] = (out[res] ?? 0) + converted;
       }
-      // ── 经济单位按地形额外出货（2026-12-31 C 步起）：按 **gold 的比例** 加出 木头 / 金属矿石
-      //    （平原→木头、森林→木头翻倍、丘陵/台地/坡地→金属矿石；见 addTerrainProduction）
+      // ── 经济单位按地形额外出货（2026-12-31 C 步起）：按 **gold 的比例** 加出 木头 / 矿石
+      //    （平原→木头、森林→木头翻倍、丘陵/台地/坡地→矿石；见 addTerrainProduction）
       addTerrainProduction(def, terrain, gold, out);
       return out;
     },
@@ -717,7 +717,7 @@ export const CITY_WORKS: Expansion = {
       // 按**炉子类型**取能选的配方（不是按时代：下放一个时代后 era 和配方档对不上）
       return smeltRecipesForUnit(def).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
-        // detail = 原始配方（不乘速度）：`每回合扣 2 金属矿石 + 1 木头 → 产 2 铜`
+        // detail = 原始配方（不乘速度）：`每回合扣 2 矿石 + 1 木头 → 产 2 铜`
         // （它其实是一次投料；写「每回合」会和上面的速度口径打架，改成「每次」）
         let detail: string;
         if (stopped) {
@@ -775,12 +775,12 @@ function writeCostRecipes(state: GameState): void {
 }
 
 /**
- * 青铜时代：经济单位按脚下地形**按比例**产出 木头 / 金属矿石（2026-12-31 C 步；
+ * 青铜时代：经济单位按脚下地形**按比例**产出 木头 / 矿石（2026-12-31 C 步；
  * 20:55 用户改：**不按固定值，按比例**）。
  *
  * 比例 = 该单位本来的**金币产出**（`gold`，被折掉那份）：
  *   · 平原 → 木头 = gold × 0.5；森林 → 木头 = gold × 1（翻倍）；
- *   · 丘陵 / 台地 / 盆地 → 金属矿石 = gold × 0.5；
+ *   · 丘陵 / 台地 / 盆地 → 矿石 = gold × 0.5；
  *   · 城市不产。
  * 有小数向上取整（至少 1）。
  */
