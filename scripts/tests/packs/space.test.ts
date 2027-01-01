@@ -41,6 +41,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
+import { addItem } from '../../../src/core/items.ts';
 import { ORBITAL_GUARD_ID, ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
@@ -3654,14 +3655,16 @@ test('两个扩展都挂单位动作时：谁列的按钮谁执行', () => {
   const s = fresh({ expansionIds: ['space-age', 'cultivation'], startEra: 5 });
   flatten(s, 'plain');
   place2(s, 'A', 'cultivation-sect', 6, 6);
-  place2(s, 'A', 'cultivation-scripture-pavilion', 8, 6);
+  const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 8, 6);
   const cult = place2(s, 'A', 'qi-cultivator', 9, 6);
+  // 新口径：藏经阁里得有书，修士在它旁边才有「学」的按钮
+  addItem(s, lib, 'book:palm-thunder', { slot: 'book' });
 
   const offered = activeExpansions(s).flatMap(
     (e) => e.hooks.unitActions?.({ state: s, unit: cult, viewer: 'A' }) ?? [],
   );
   const learn = offered.find((o) => o.id.startsWith('learn:'));
-  assert.ok(learn, '修士站在藏经阁旁该有「学法术」按钮');
+  assert.ok(learn, '修士站在有书的藏经阁旁该有「学」按钮');
 
   const r = applyAction(s, { type: 'UNIT_ACTION', unitId: cult.id, actionId: learn!.id });
   assert.notEqual(

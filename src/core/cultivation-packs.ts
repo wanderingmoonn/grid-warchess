@@ -59,7 +59,7 @@ import { PILL_ITEMS, pillCarryCap } from './cultivation/pills.ts';
 import { BOOK_ITEMS } from './cultivation/spells.ts';
 import { ARTIFACT_ITEMS } from './cultivation/artifacts.ts';
 import { isCultivatorDef } from './cultivation/identity.ts';
-import { spellSlotsOf } from './cultivation/spells.ts';
+import { CULTIVATOR_BOOK_CAP } from './cultivation/spells.ts';
 import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
@@ -104,10 +104,10 @@ export const CULTIVATION_PACK: Expansion = {
   slots: [
     { slot: 'pill', cap: (u) => pillCarryCap(u) },
     /*
-     * 藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
-     * （法器和宗门大殿/藏经阁不带这个槽；藏经阁书架写在兵种 `slots` 上，这里只给修士）。
+     * 藏书 `book` 槽 = 固定 2 格，只给**修士**（2027-01-01 起不随境界涨）。
+     * 法器和宗门大殿不带这个槽；藏经阁书架写在兵种 `slots` 上（4 格）。
      */
-    { slot: 'book', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? spellSlotsOf(u) : 0) },
+    { slot: 'book', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? CULTIVATOR_BOOK_CAP : 0) },
     /* 识海 `sea`：修士的背包（放法器），不设上限（给个大数） */
     { slot: 'sea', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? 99 : 0) },
   ],

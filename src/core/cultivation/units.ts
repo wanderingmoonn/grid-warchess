@@ -352,8 +352,6 @@ export const SILENT_PAVILION: UnitTypeDef = {
   maxHp: 60,
   range: 1,
   vision: 4,
-  adjacent: { unit: [UNIT_IDS.SECT] },
-  abilities: ['placement'],
 };
 
 // ── 炼丹炉（2026-11-08）────────────────────────────
@@ -387,18 +385,11 @@ export const ALCHEMY_FURNACE: UnitTypeDef = {
   vision: 3,
 };
 
-// ── 藏经阁（2026-11-08）────────────────────────────
+// ── 藏经阁（2027-01-01 重置）────────────────────────────
 //
-// 学法术的地方。必须**贴着自家宗门**：`adjacent` 是既有的选址条件（脚下 + 四邻），
-// 宗门的四格都算，所以贴着它任意一面墙都能起一座。
-//
-// 两件事都跟"贴着宗门"有关：
-//   · 建的时候：旁边必须已经有一座宗门（否则点不下去）；
-//   · 建成之后：宗门一旦被拆，这座楼**自动失效**——它给的 +2 法术位立刻消失，
-//     站在旁边也读不了书（见 spells.ts 的 libraryIsActive）。
-//
-// 没有数量上限：宗门周围的空位本身就是上限。堆十座藏经阁的代价是十格地和
-// 十次施工，而它们全都贴着同一座宗门——那是玩家的选择，不是需要额外拦的事。
+// 学法术的地方。**哪都能建**（不再要求贴着宗门，也没有「宗门被拆就失效」）：
+// 书可以放在它背包里（book 槽 4 格），丢在附近的书会自动收进来，也能把书「放下」
+// 塞给附近的修士。被打烂时书原地掉地上。
 
 export const SCRIPTURE_PAVILION: UnitTypeDef = {
   id: UNIT_IDS.SCRIPTURE_PAVILION,
@@ -406,9 +397,8 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   short: '经',
   era: 3,
   category: 'building',
-  /* 书架 2 格（藏书物品 `book` 槽） */
-  /* 书架 2 格（`LIBRARY_BOOK_SLOTS`，与 items.ts 同值；这里写字面量避免 units.ts ↔ items.ts 循环导入） */
-  slots: { book: 2 },
+  /* 书架 4 格（藏书物品 `book` 槽） */
+  slots: { book: 4 },
   cost: 120,
   costRes: { 'spirit-stone': 10 },
   // 执事每回合 18 点 → 两回合立起来。藏书楼不该比宗门还难盖
@@ -419,8 +409,6 @@ export const SCRIPTURE_PAVILION: UnitTypeDef = {
   maxHp: 60,
   range: 1,
   vision: 4,
-  adjacent: { unit: [UNIT_IDS.SECT] },
-  abilities: ['placement'],
 };
 
 // ── 宗门大殿（2026-11-08）──────────────────────────

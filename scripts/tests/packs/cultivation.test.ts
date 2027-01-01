@@ -103,18 +103,15 @@ import {
   pillAbilityIdOf,
 } from '../../../src/core/cultivation/pills.ts';
 import {
-  LIBRARY_SPELL_SLOTS,
-  RESEARCH_BASE_SLOTS,
+  CULTIVATOR_BOOK_CAP,
   activeLibrariesOf,
+  availableSpellsFor,
   forgetProblem,
-  isResearched,
   knownSpells,
   libraryIsActive,
   pavilionIsActive,
-  researchCapOf,
   researchCostOf,
   researchProblem,
-  researchedOf,
   silentPavilionNextTo,
   spellLearnProblem,
   spellOf,
@@ -1799,40 +1796,96 @@ export function run() {
     assert.ok(Math.abs(back!.x - qi.x) + Math.abs(back!.y - qi.y) <= 1, '放出来的单位贴着修士');
   });
 
-  test('藏书是物品：研发产出放进藏经阁书架（book 槽），书带在身上/地上不算会', () => {
+  test('藏书是物品：修士研发出的书进自己的背包（book 槽）', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
     s.current = 'A';
     for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
     s.players.A.res = { [SPIRIT_STONE]: 500 };
     const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
-    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
-    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    const qi = place2(s, 'A', 'qi-cultivator', 4, 6); // 贴着宗门大殿外圈
+    setCultivationExp(qi, expForRank(3));
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: 'research:palm-thunder' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
-    const libNow = r.state.units.find((u) => u.id === lib.id)!;
-    assert.ok(itemsOf(libNow).some((it) => it.id === 'book:palm-thunder' && it.slot === 'book'), '研发出了《掌心雷》放进书架');
-    assert.equal(r.state.researched, undefined, '不再记阵营账 state.researched');
-    assert.equal(isResearched(r.state, 'A', 'palm-thunder'), true, 'isResearched 改看藏书在哪');
+    const qiNow = r.state.units.find((u) => u.id === qi.id)!;
+    assert.ok(itemsOf(qiNow).some((it) => it.id === 'book:palm-thunder' && it.slot === 'book'), '书进了研发它的修士背包');
+    assert.ok(sect, '宗门大殿还在');
   });
 
-  test('学法术：站在贴藏经阁的宗门大殿旁边才行，挪远了学不了', () => {
+  test('藏经阁收书/静心阁销毁/藏经阁放下书：书在建筑旁边按规则走', () => {
+    const scene = () => {
+      const s = fresh({ expansionIds: ['cultivation'], godMode: true });
+      s.units = [];
+      s.current = 'A';
+      for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
+      s.players.A.res = { [SPIRIT_STONE]: 500 };
+      return s;
+    };
+    // ① 修士把书放（丢）在藏经阁旁边 → 收进藏经阁背包
+    {
+      const s = scene();
+      const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
+      setCultivationExp(qi, expForRank(3));
+      const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 5, 6);
+      addItem(s, qi, 'book:palm-thunder', { slot: 'book' });
+      const inst = itemsOf(qi).find((it) => it.id === 'book:palm-thunder')!;
+      const r = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `drop:${inst.uid}` });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      const libNow = r.state.units.find((u) => u.id === lib.id)!;
+      assert.ok(itemsOf(libNow).some((it) => it.id === 'book:palm-thunder'), '书被旁边的藏经阁收走');
+      assert.ok(!(r.state.drops ?? []).some((d) => d.fromType === 'item:book:palm-thunder'), '地上不留');
+    }
+    // ② 修士把书丢在静心阁旁边 → 直接销毁、不写战报
+    {
+      const s = scene();
+      const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
+      setCultivationExp(qi, expForRank(3));
+      place2(s, 'A', 'cultivation-silent-pavilion', 5, 6);
+      addItem(s, qi, 'book:palm-thunder', { slot: 'book' });
+      const inst = itemsOf(qi).find((it) => it.id === 'book:palm-thunder')!;
+      const before = s.log.length;
+      const r = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: `drop:${inst.uid}` });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      assert.ok(!(r.state.drops ?? []).some((d) => d.fromType === 'item:book:palm-thunder'), '静心阁旁的书被销毁');
+      assert.equal(r.state.log.length, before, '销毁不写战报');
+    }
+    // ③ 藏经阁「放下」书 → 附近修士背包有空位的接走（不会自己收自己）
+    {
+      const s = scene();
+      const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
+      setCultivationExp(qi, expForRank(3));
+      const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 5, 6);
+      addItem(s, lib, 'book:palm-thunder', { slot: 'book' });
+      const inst = itemsOf(lib).find((it) => it.id === 'book:palm-thunder')!;
+      const r = applyAction(s, { type: 'UNIT_ACTION', unitId: lib.id, actionId: `drop:${inst.uid}` });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      const qiNow = r.state.units.find((u) => u.id === qi.id)!;
+      assert.ok(itemsOf(qiNow).some((it) => it.id === 'book:palm-thunder'), '旁边的修士背包有空位就接走');
+      const libNow = r.state.units.find((u) => u.id === lib.id)!;
+      assert.ok(!itemsOf(libNow).some((it) => it.id === 'book:palm-thunder'), '藏经阁自己不再收回来');
+    }
+  });
+
+  test('学法术：背包里带着书就能学；没书就学不了', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
     s.current = 'A';
     for (let y = 3; y <= 9; y++) for (let x = 3; x <= 9; x++) s.tiles[y * s.w + x] = { terrain: 'plain', cityId: null };
     s.players.A.res = { [SPIRIT_STONE]: 500 };
-    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
-    const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 6, 4);
-    // 藏经阁挪到 (5,6) 贴着宗门大殿 (4,4 起 2×2)，修士站 (4,6)：同时贴着阁和殿
-    lib.x = 5; lib.y = 6;
+    place2(s, 'A', 'cultivation-sect', 4, 4);
     const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
     setCultivationExp(qi, expForRank(3));
-    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: sect.id, actionId: 'research:palm-thunder' });
+    const r = applyAction(s, { type: 'UNIT_ACTION', unitId: qi.id, actionId: 'research:palm-thunder' });
     assert.ok(r.ok, r.ok ? '' : r.reason);
     const learn = applyAction(r.state, { type: 'UNIT_ACTION', unitId: qi.id, actionId: 'learn:palm-thunder' });
     assert.ok(learn.ok, learn.ok ? '' : learn.reason);
     assert.equal(knownSpells(learn.state.units.find((u) => u.id === qi.id)!).length, 1, '学会了');
-    assert.ok(lib, '藏经阁还在');
+
+    // 另一名修士没书 → 学不了
+    const qi2 = place2(learn.state, 'A', 'qi-cultivator', 6, 6);
+    setCultivationExp(qi2, expForRank(3));
+    const learn2 = applyAction(learn.state, { type: 'UNIT_ACTION', unitId: qi2.id, actionId: 'learn:palm-thunder' });
+    assert.equal(learn2.ok, false, '够不着的书学不了');
   });
 
   test('器灵：出了修士神识移动力减半，修士死了也不算', () => {
@@ -2821,7 +2874,7 @@ export function run() {
     assert.equal(maxManaOf(after), manaLimitForRank(getRank(after)), '上限跟着境界走');
   });
 
-  test('藏经阁：只能贴着自家宗门建，宗门没了就失效', () => {
+  test('藏经阁：哪都能建，没有宗门也不失效', () => {
     const s = fresh({ expansionIds: ['cultivation'], godMode: true });
     s.units = [];
     s.current = 'A';
@@ -2832,6 +2885,7 @@ export function run() {
     }
     const deacon = place2(s, 'A', 'cultivation-deacon', 6, 6);
 
+    // 没有宗门也能盖
     const alone = applyAction(s, {
       type: 'BUILD',
       unitId: deacon.id,
@@ -2839,122 +2893,70 @@ export function run() {
       x: 7,
       y: 6,
     });
-    assert.equal(alone.ok, false, '没有宗门就不该能盖藏经阁');
-
-    const sect = place2(s, 'A', 'cultivation-sect', 4, 4);
-    const r = applyAction(s, {
-      type: 'BUILD',
-      unitId: deacon.id,
-      unitType: 'cultivation-scripture-pavilion',
-      x: 6,
-      y: 4,
-    });
-    assert.ok(r.ok, r.ok ? '' : r.reason);
-    const lib = r.state.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
-    assert.ok(libraryIsActive(r.state, lib), '贴着宗门就是生效的');
-    assert.equal(activeLibrariesOf(r.state, 'A').length, 1);
-
-    const gone = { ...r.state, units: r.state.units.filter((u) => u.id !== sect.id) };
-    assert.equal(libraryIsActive(gone, lib), false, '宗门没了，藏书楼就废了');
-    assert.equal(activeLibrariesOf(gone, 'A').length, 0);
+    assert.ok(alone.ok, alone.ok ? '' : alone.reason);
+    const lib = alone.state.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
+    assert.ok(libraryIsActive(alone.state, lib), '没有宗门也照样生效');
+    assert.equal(activeLibrariesOf(alone.state, 'A').length, 1);
   });
 
-  test('研发：额度来自藏经阁，花灵石，重复与额度满都会被拒', () => {
+  test('研发：修士站宗门附近、花灵石、书进自己背包；同一本书可以重复研发', () => {
     const { s, sect } = spellScene();
     const spell = spellOf('palm-thunder')!;
+    // 修士站在宗门大殿外圈（四邻 1 格或重合）
+    const qi = place2(s, 'A', 'qi-cultivator', 4, 6);
 
-    // 一座藏经阁 = 2 个研发额度
-    assert.equal(researchCapOf(s, 'A'), LIBRARY_SPELL_SLOTS, '一座藏经阁给 2 个额度');
-    assert.equal(researchedOf(s, 'A').length, 0);
-
-    // 灵石不够：拒
+    // 灵石不够：拒，要说清灵石不足
     s.players.A.res = { [SPIRIT_STONE]: 10 };
-    assert.ok((researchProblem(s, 'A', spell) ?? '').includes('灵石'), '要说清灵石不足');
-    const poor = doAction(s, sect.id, 'research:palm-thunder');
+    assert.ok((researchProblem(s, qi, spell) ?? '').includes('灵石'), '要说清灵石不足');
+    const poor = doAction(s, qi.id, 'research:palm-thunder');
     assert.equal(poor.ok, false, '灵石不够研发不了');
 
-    // 够了：研发成功、扣灵石、进目录
+    // 够了：研发成功、扣灵石、书进背包
     s.players.A.res = { [SPIRIT_STONE]: 100 };
-    const r = doAction(s, sect.id, 'research:palm-thunder');
+    const r = doAction(s, qi.id, 'research:palm-thunder');
     assert.ok(r.ok, r.ok ? '' : r.reason);
-    assert.equal(researchedOf(r.state, 'A').length, 1);
-    assert.ok(isResearched(r.state, 'A', 'palm-thunder'));
+    const qiNow = r.state.units.find((u) => u.id === qi.id)!;
+    assert.ok(itemsOf(qiNow).some((it) => it.id === 'book:palm-thunder' && it.slot === 'book'), '书进了研发它的修士背包');
     assert.equal(r.state.players.A.res![SPIRIT_STONE], 100 - researchCostOf(spell), '扣灵石');
+    assert.equal(researchCostOf(spell), 50 + 10 * (spell.minRank ?? 0), '研发费 = 50 + 10n');
     assert.ok(r.state.log.some((l) => l.text.includes('研发')), '战报要写明研发了什么');
 
-    // 重复研发：拒（而且面板上不会再出现"研发"那条按钮）
-    const again = doAction(r.state, sect.id, 'research:palm-thunder');
-    assert.equal(again.ok, false, '不能研发第二遍');
+    // 同一本书可以重复研发（没有「研发过」这回事）；背包 book 槽只有 2 格 → 第 3 本掉地上
+    const again = doAction(r.state, qi.id, 'research:palm-thunder');
+    assert.ok(again.ok, again.ok ? '' : again.reason);
 
-    // 额度满（F 步：藏书物品）——把藏经阁书架塞满两本书
-    const full = { ...r.state, units: r.state.units.map((u) => ({ ...u, items: u.items ? u.items.slice() : undefined })) };
-    const libNow = full.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
-    /* 用一门「还没研发过」的法术来测额度（spell 本身已经研发过，会被先拦在"已经研发过"） */
-    assert.equal(addItem(full, libNow, 'book:mie-shen-qiang', { slot: 'book' }) instanceof Object, true);
-    assert.ok((researchProblem(full, 'A', spellOf('gang-wind')!) ?? '').includes('额度'), '额度满了要说额度');
-    /* 注意：藏经阁书架只有 2 格——再加一本会被槽位上限拒（addItem 返回原因），
-     * 所以「额度满」这一条只塞到 2 本（含研发出来的那本）就够触发。 */
-    // 没有藏经阁（= 没有额度）：理由指向藏经阁
-    // 注意要用"还没研发过"的那份状态，否则会先被"已经研发过"拦下来
-    const noLib = { ...s, units: s.units.filter((u) => u.type !== 'cultivation-scripture-pavilion') };
-    assert.equal(researchCapOf(noLib, 'A'), RESEARCH_BASE_SLOTS);
-    assert.ok((researchProblem(noLib, 'A', spell) ?? '').includes('藏经阁'), '要说清是缺藏经阁');
+    // 不在宗门附近：不能研发
+    const far = place2(r.state, 'A', 'qi-cultivator', 15, 15);
+    assert.ok((researchProblem(r.state, far, spell) ?? '').includes('宗门'), '要说清要站宗门附近');
+    assert.ok(sect, '宗门大殿还在');
   });
 
-  test('遗弃：腾出研发额度，已经学会的修士保留', () => {
+  test('遗弃已取消：宗门大殿上不再有研发/遗弃按钮', () => {
     const { s, sect } = spellScene();
-    const qi = place2(s, 'A', 'qi-cultivator', 6, 5);
-    setCultivationExp(qi, expForRank(1)); // 2 期，1 个法术位
-
-    let cur = s;
-    const r1 = doAction(cur, sect.id, 'research:palm-thunder');
-    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-    cur = r1.state;
-
-    const learn = doAction(cur, qi.id, 'learn:palm-thunder');
-    assert.ok(learn.ok, learn.ok ? '' : learn.reason);
-    cur = learn.state;
-
-    // 遗弃：目录清空，但那个修士还留着它
-    const r2 = doAction(cur, sect.id, 'abandon:palm-thunder');
-    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
-    assert.equal(researchedOf(r2.state, 'A').length, 0, '研发额度腾出来了');
-    assert.equal(
-      knownSpells(r2.state.units.find((u) => u.id === qi.id)!).length,
-      1,
-      '已经学会的人不受影响（遗忘是静心阁的事）',
-    );
-
-    // 再遗弃一次：没有可遗弃的
-    const r3 = doAction(r2.state, sect.id, 'abandon:palm-thunder');
-    assert.equal(r3.ok, false);
+    const acts = CULTIVATION_HOOKS.unitActions!({ state: s, unit: sect, viewer: 'A' });
+    assert.equal(acts.length, 0, '宗门大殿不再列任何法术按钮');
   });
 
-  test('学法术：必须先研发；法术位只看境界，与藏经阁无关', () => {
-    const { s, sect } = spellScene();
+  test('学法术：书在背包里就行（不用先研发）；法术位 = 境界 + 1', () => {
+    const { s } = spellScene();
     const qi = place2(s, 'A', 'qi-cultivator', 6, 5);
     const spell = spellOf('palm-thunder')!;
+    setCultivationExp(qi, expForRank(1)); // 2 期 → 法术位 3
 
-    setCultivationExp(qi, expForRank(1)); // 2 期
-    // 没研发：拒绝，理由指向宗门大殿
-    assert.ok((spellLearnProblem(s, qi, spell) ?? '').includes('研发'), '没研发的学不了');
+    // 没书：够不着，学不了
     const early = doAction(s, qi.id, 'learn:palm-thunder');
-    assert.equal(early.ok, false);
+    assert.equal(early.ok, false, '没有书学不了');
 
-    const r = doAction(s, sect.id, 'research:palm-thunder');
-    assert.ok(r.ok, r.ok ? '' : r.reason);
-    const learned = doAction(r.state, qi.id, 'learn:palm-thunder');
+    // 给修士一本书（不用先研发）：就能学
+    addItem(s, qi, 'book:palm-thunder', { slot: 'book' });
+    assert.ok(availableSpellsFor(s, qi).some((x) => x.skill.id === 'palm-thunder'), '带着书就够得着');
+    const learned = doAction(s, qi.id, 'learn:palm-thunder');
     assert.ok(learned.ok, learned.ok ? '' : learned.reason);
 
     /*
-     * 法术位**只按境界**（2026-12-14 改写）。
-     *
-     * 原来断言 "2 期 1 个 / 3 期 1 个 / 6 期 3 个"——三个写死的槽位数。
-     * 那等于把"每 2 期 +1 个"这条数值曲线抄了一遍，调它就会红。
-     *
-     * 现在守的是两件**规则**：
-     *   ① 境界越高槽位不减少，且满级确实比刚开始多（"随境界涨"是真的）
-     *   ② 藏经阁**不给**槽位（它只管研发额度）——这才是标题里"与藏经阁无关"的意思
+     * 法术位 = 境界等级 + 1（2027-01-01 改）。只守两条规则：
+     *   ① 境界越高槽位越多（单调不减，满级确实比入门多）
+     *   ② 满级比入门多
      */
     const slotAt = (阶段: number) => {
       const u = place2(s, 'A', 'qi-cultivator', 2 + 阶段, 8);
@@ -2962,24 +2964,13 @@ export function run() {
       return spellSlotsOf(u);
     };
     let prevSlots = 0;
-    for (const stage of [1, 2, 5, 8]) {
+    for (const stage of [0, 1, 2, 5, 8]) {
       const slots = slotAt(stage);
       assert.ok(slots >= prevSlots, `${stage} 期的法术位不能比更低境界少（${slots} < ${prevSlots}）`);
       prevSlots = slots;
     }
-    assert.ok(
-      slotAt(8) > slotAt(1),
-      '满级法术位必须比刚入门多，否则"按境界给"是句空话',
-    );
-
-    /*
-     * ② "与藏经阁无关"这条**不需要摆一座藏经阁来验**：
-     * `spellSlotsOf(u: Unit)` 的签名里根本没有 `state`，
-     * 它想读藏经阁也读不到——这是用类型保证的，不是用测试保证的。
-     *
-     * 原先这里摆了一座 `cultivation-library`（本局兵种表里压根没有这个 id，
-     * 那条断言其实是**空跑**）。删掉：测"函数拿不到 state"没有意义。
-     */
+    assert.ok(slotAt(8) > slotAt(0), '满级法术位必须比 0 期多');
+    assert.ok(spellSlotsOf(qi) >= 1, '0 期也有 1 个法术位');
   });
 
   test('掌心雷：无视护甲、扣灵力、灵力够就能连放、超射程不生效', () => {
@@ -2987,11 +2978,13 @@ export function run() {
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(8)); // 9 期：灵力上限 130，够连放两发
 
-    const r0 = doAction(s, sect.id, 'research:palm-thunder');
+    // 修士自己研发（要站宗门附近）——先把书塞给他也行，这里走研发路径
+    const r0 = doAction(s, mage.id, 'research:palm-thunder');
     assert.ok(r0.ok, r0.ok ? '' : r0.reason);
     const r1 = doAction(r0.state, mage.id, 'learn:palm-thunder');
     assert.ok(r1.ok, r1.ok ? '' : r1.reason);
     let cur = r1.state;
+    assert.ok(sect, '宗门大殿还在');
     const caster = cur.units.find((u) => u.id === mage.id)!;
 
     const heavy = place2(cur, 'B', 'body-cultivator', 5, 7); // 护甲 2、血 30；距离 3 格
@@ -3111,7 +3104,7 @@ export function run() {
     const { s, sect } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(3)); // 3 期才够格学
-    const researched = doAction(s, sect.id, 'research:mie-shen-qiang');
+    const researched = doAction(s, mage.id, 'research:mie-shen-qiang');
     assert.ok(researched.ok, researched.ok ? '' : researched.reason);
     const learned = doAction(researched.state, mage.id, 'learn:mie-shen-qiang');
     assert.ok(learned.ok, learned.ok ? '' : learned.reason);
@@ -5292,47 +5285,45 @@ export function run() {
   });
 
   test('罡风：4 期才学得会——法术位之外还有一道境界门槛', () => {
-    const { s, sect } = spellScene();
+    const { s } = spellScene();
     const low = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(low, expForRank(2)); // 3 期
     assert.equal(spellOf('gang-wind')!.minRank, GANG_WIND_MIN_RANK, '法术池里要登记门槛');
 
-    const r = doAction(s, sect.id, 'research:gang-wind');
-    assert.ok(r.ok, r.ok ? '' : r.reason);
-
-    const early = doAction(r.state, low.id, 'learn:gang-wind');
+    // 给低期修士这本书（书在背包里就能学，但境界不够 → 拒）
+    addItem(s, low, 'book:gang-wind', { slot: 'book' });
+    const early = doAction(s, low.id, 'learn:gang-wind');
     assert.equal(early.ok, false, '3 期不该学得会');
     assert.ok(early.ok ? '' : /境界/.test(early.reason), `理由要说境界：${early.ok ? '' : early.reason}`);
 
-    // F 步：读藏书要站在贴着藏经阁的宗门大殿旁边（宗门 2×2 在 (4,4)，殿外一圈）
-    // 先把这座藏经阁挪到贴宗门的位置 (5,6)，再站到贴着它又贴着殿的 (6,6)
-    const libNow = r.state.units.find((u) => u.type === 'cultivation-scripture-pavilion')!;
-    libNow.x = 5; libNow.y = 6;
-    const mid = place2(r.state, 'A', 'qi-cultivator', 4, 6);
+    // 4 期修士站在宗门附近研发（书进背包）→ 能学
+    const mid = place2(s, 'A', 'qi-cultivator', 4, 6);
     setCultivationExp(mid, expForRank(3)); // 4 期
+    const r = doAction(s, mid.id, 'research:gang-wind');
+    assert.ok(r.ok, r.ok ? '' : r.reason);
     const ok = doAction(r.state, mid.id, 'learn:gang-wind');
     assert.ok(ok.ok, ok.ok ? '' : ok.reason);
   });
 
-  test('宗门大殿的按钮：研发一组、遗弃一组，遗弃带确认文案', () => {
-    const { s, sect } = spellScene();
-    const before = CULTIVATION_HOOKS.unitActions!({ state: s, unit: sect, viewer: 'A' });
+  test('修士的按钮：站在宗门附近有「研发」一组；没有遗弃；别人看不到', () => {
+    const { s } = spellScene();
+    const qi = place2(s, 'A', 'qi-cultivator', 4, 6); // 贴着宗门大殿
+    setCultivationExp(qi, expForRank(3));
+    const before = CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'A' });
     const research = before.find((b) => b.id === 'research:palm-thunder');
-    assert.ok(research, '没研发过时要列「研发」');
+    assert.ok(research, '站宗门附近要列「研发」');
     assert.equal(research!.group, '研发');
     assert.ok(!research!.confirm, '研发是花钱做好事，不该弹确认');
+    assert.ok(!before.some((b) => b.id.startsWith('abandon:')), '不再有遗弃按钮');
 
-    // 研发之后变成「遗弃」，而且是破坏性操作
-    const r = doAction(s, sect.id, 'research:palm-thunder');
+    // 研发之后：背包多一本书、按钮还在（同一本书可以重复研发）
+    const r = doAction(s, qi.id, 'research:palm-thunder');
     assert.ok(r.ok, r.ok ? '' : r.reason);
-    const after = CULTIVATION_HOOKS.unitActions!({ state: r.state, unit: sect, viewer: 'A' });
-    const abandon = after.find((b) => b.id.startsWith('abandon:'));
-    assert.ok(abandon, '研发过之后要给「遗弃」按钮');
-    assert.equal(abandon!.group, '遗弃');
-    assert.ok(abandon!.confirm && abandon!.confirm.includes('遗弃'), '遗弃必须带确认文案');
+    const after = CULTIVATION_HOOKS.unitActions!({ state: r.state, unit: r.state.units.find((u) => u.id === qi.id)!, viewer: 'A' });
+    assert.ok(after.find((b) => b.id === 'research:palm-thunder'), '研发过的书还能再研发');
 
-    // 别人的宗门：一个按钮都不给
-    assert.equal(CULTIVATION_HOOKS.unitActions!({ state: s, unit: sect, viewer: 'B' }).length, 0);
+    // 别人的修士：一个按钮都不给
+    assert.equal(CULTIVATION_HOOKS.unitActions!({ state: s, unit: qi, viewer: 'B' }).length, 0);
   });
 
   // ── 静心阁（2026-11-08）────────────────────────
@@ -5361,13 +5352,13 @@ export function run() {
     assert.ok(s.unitTypes['cultivation-steward'].builds?.includes('cultivation-silent-pavilion'), '管事继承');
   });
 
-  test('静心阁：宗门没了就失效，站远了也忘不了', () => {
+  test('静心阁：站远了忘不了；宗门没了也照样有效', () => {
     const { s, silent } = forgetScene();
     const qi = place2(s, 'A', 'qi-cultivator', 3, 5); // 贴着静心阁
     setCultivationExp(qi, expForRank(1));
     teachSpell(qi, spellOf('palm-thunder')!);
 
-    assert.ok(pavilionIsActive(s, silent), '贴着宗门就是生效的');
+    assert.ok(pavilionIsActive(s, silent), '活着就有效（不再要求贴着宗门）');
     assert.ok(silentPavilionNextTo(s, qi), '站在旁边就找得到');
     assert.equal(forgetProblem(s, qi, spellOf('palm-thunder')!), null, '有位可忘');
 
@@ -5379,24 +5370,23 @@ export function run() {
     qi.x = 3;
     qi.y = 5;
 
-    // 宗门被拆：静心阁一起废掉
+    // 宗门没了：静心阁仍然有效（不再要求贴着宗门）
     const gone = {
       ...s,
       units: s.units.filter((u) => u.type !== 'cultivation-sect'),
     };
-    assert.equal(pavilionIsActive(gone, silent), false, '宗门没了，静心阁也废了');
-    assert.equal(silentPavilionNextTo(gone, qi), null);
+    assert.equal(pavilionIsActive(gone, silent), true, '宗门没了，静心阁照样有效');
+    assert.ok(silentPavilionNextTo(gone, qi), '照样能找到');
   });
 
   test('静心阁：忘掉法术腾出法术位，回藏经阁还能再学', () => {
-    const { s, sect } = forgetScene();
+    const { s } = forgetScene();
     const qi = place2(s, 'A', 'qi-cultivator', 6, 5); // 先站在藏经阁旁边
-    setCultivationExp(qi, expForRank(1)); // 2 期：1 个法术位
+    setCultivationExp(qi, expForRank(1)); // 2 期：法术位 3
 
+    // 书直接塞手里（新口径：不需要先研发），学会
+    addItem(s, qi, 'book:palm-thunder', { slot: 'book' });
     let cur = s;
-    const r1 = doAction(cur, sect.id, 'research:palm-thunder');
-    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
-    cur = r1.state;
     const r2 = doAction(cur, qi.id, 'learn:palm-thunder');
     assert.ok(r2.ok, r2.ok ? '' : r2.reason);
     cur = r2.state;
@@ -5448,16 +5438,15 @@ export function run() {
     assert.ok(!after.some((b) => b.id.includes('sword-sweep')), '流派技能不该出现在遗忘列表');
   });
 
-  test('法术：面板写出灵力、法术位与本方研发', () => {
-    const { s, sect } = spellScene();
+  test('法术：面板写出灵力、法术位与藏书', () => {
+    const { s } = spellScene();
     const qi = place2(s, 'A', 'qi-cultivator', 6, 5);
-    setCultivationExp(qi, expForRank(5)); // 6 期 → 3 个法术位
-    const r = doAction(s, sect.id, 'research:palm-thunder');
-    assert.ok(r.ok, r.ok ? '' : r.reason);
-    const lines = getCultivationPanelLines(r.state, r.state.units.find((u) => u.id === qi.id)!);
+    setCultivationExp(qi, expForRank(5)); // 6 期 → 法术位 7
+    const lines = getCultivationPanelLines(s, qi);
     assert.ok(lines.some((l) => l.includes('灵力') && l.includes('每回合')), '要有灵力行');
-    assert.ok(lines.some((l) => l.includes('法术位') && l.includes('3')), '法术位要按境界写');
-    assert.ok(lines.some((l) => l.includes('本方研发') && l.includes('藏经阁')), '要有本方研发额度行');
+    assert.ok(lines.some((l) => l.includes('法术位')), '要有法术位行');
+    assert.ok(!lines.some((l) => l.includes('本方研发')), '不再有阵营研发行');
+    assert.ok(lines.some((l) => l.includes('藏书')), '要有藏书行');
   });
 
   // ── 丹药 / 炼丹炉（2026-11-08）────────────────────────

@@ -132,7 +132,7 @@ import {
   ARTIFACT_FIRE,
 } from '../src/core/cultivation/units.ts';
 import { SECT_MASTER_MIN_RANK, sectRecruitStone } from '../src/core/cultivation/sect.ts';
-import { LIBRARY_SPELL_SLOTS, RESEARCH_BASE_SLOTS, RESEARCH_STONE_COST } from '../src/core/cultivation/spells.ts';
+import { CULTIVATOR_BOOK_CAP } from '../src/core/cultivation/spells.ts';
 import {
   QI_ABSORB,
   QI_BUILDING_SOURCE,
@@ -4129,34 +4129,27 @@ function cultivationRules(): string {
         <li><b>灵力</b>：每个修士自己一池子，不是国库的灵石。上限
           <b>${manaLimitForRank(0)} / ${manaLimitForRank(9)}</b> 点（0 期 / 9 期），
           每回合开始回 <b>${MANA_REGEN}</b> 点。数值全是整十，方便以后细调。</li>
-        <li><b>法术位</b>：<b>⌊境界 ÷ 2⌋</b>——这是<b>一个修士</b>能记住几门法术。
-          所以 <b>0～1 期一个法术位都没有</b>，新招的弟子要先修炼才谈得上"学法术"。
+        <li><b>法术位</b>：<b>境界等级 + 1</b>——这是<b>一个修士</b>能记住几门法术（0 期也有 1 个）。
           流派技能（剑气纵横、血祭）和境界技能（御空）<b>不占</b>法术位。</li>
-        <li><b>研发额度</b>：<b>${RESEARCH_BASE_SLOTS > 0 ? `${RESEARCH_BASE_SLOTS} + ` : ''}${LIBRARY_SPELL_SLOTS} × 生效中的藏经阁</b>——
-          这是<b>整个阵营</b>能掌握几门法术。它和法术位是两件事：
-          额度决定"本方知道几门"，法术位决定"某个修士记得住几门"。
-          所以一座藏经阁能让全宗门多认两门法术，但不会让某个筑基修士多背一门。</li>
+        <li><b>背包藏书</b>：每个修士的背包里能存 <b>${CULTIVATOR_BOOK_CAP}</b> 本法术书（固定，不随境界涨）。</li>
         <li><b>${SCRIPTURE_PAVILION.name}</b>（${SCRIPTURE_PAVILION.era} 代，${SCRIPTURE_PAVILION.cost} 金 +
           ${SCRIPTURE_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SCRIPTURE_PAVILION.maxHp} 血 /
-          ${SCRIPTURE_PAVILION.armor} 甲）：<b>只能建在自家宗门旁边</b>，每一座给本阵营
-          <b>+${LIBRARY_SPELL_SLOTS} 点研发额度</b>——所以<b>没有藏经阁就一门法术都研发不了</b>。
-          没有数量上限，宗门周围的空地就是上限。
-          <b>宗门一被拆，这座楼立刻失效</b>：额度没了，也读不了书。</li>
-        <li><b>研发</b>：选中自家的<b>宗门大殿</b>，在「研发」里花灵石把一门法术写进本方藏书目录
-          （每门 <b>${RESEARCH_STONE_COST}</b> 灵石，只收灵石）。额度满了、灵石不够都会灰着写原因。</li>
-        <li><b>遗弃</b>：研发过的法术在同一个面板的「遗弃」里可以划掉，<b>腾出研发额度</b>。
-          这一步<b>会弹确认框</b>（误点一次就少一门法术，代价太大）。
-          <b>已经学会的修士不受影响</b>——那属于遗忘，是静心阁的事。</li>
-        <li><b>怎么学</b>：把修士挪到生效中的藏经阁旁边，选中它，在「研修」里点
-          <b>研读「某某」</b>。本方没研发过、<b>境界不够</b>（有些法术有境界门槛）、
-          法术位满了、流派不符、没站在藏书楼旁边，
-          按钮会灰着并写清原因。</li>
+          ${SCRIPTURE_PAVILION.armor} 甲）：<b>哪都能建</b>（不再要求贴着宗门），藏书 <b>4</b> 本。
+          修士把书丢在它附近（四邻 1 格或重合）会自动收进它的背包；它满了就不收，书留在地上。
+          它也能「放下」书——放下时自动塞进<b>附近修士背包的空位</b>，没空位才掉地上。
+          被打烂时，书原地掉在地上。书被谁捡到都能用（不分敌我）。</li>
+        <li><b>研发</b>：选中修士，修士站在<b>宗门大殿附近</b>（四邻 1 格或重合）、境界 n 够得上那门法术的门槛时，
+          在「研发」里花<b>50 + 10n 灵石</b>研发出这本书（n = 该法术的门槛境界，见下表「门槛」列）。
+          书直接进这个修士的背包（放不下就掉在脚下）。<b>同一本书可以重复研发</b>——
+          不再有「本方研发过」或「研发额度」。</li>
+        <li><b>怎么学</b>：修士背包里带着某本书、或者站在藏经阁旁边（阁里有这本书）→ 在「研修」里点
+          <b>学习「某某」</b>。门槛：<b>境界够</b>（见下表「门槛」）、<b>法术位没满</b>（境界 + 1）、
+          流派（目前所有法术通用）。书<b>不消耗</b>。已经会了的不能再学。</li>
         <li><b>${SILENT_PAVILION.name}</b>（${SILENT_PAVILION.cost} 金 +
           ${SILENT_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SILENT_PAVILION.maxHp} 血 /
-          ${SILENT_PAVILION.armor} 甲）：藏经阁的<b>对称件</b>——同样 1×1、同样只能贴着自家宗门。
-          站在旁边的修士可以<b>忘掉</b>一门已学的法术，<b>腾出法术位</b>。
-          这一步会弹确认框；忘掉之后回藏经阁还能<b>重新学</b>（研发没丢），
-          所以"换一门法术"的代价是走两趟路，不是重练。</li>
+          ${SILENT_PAVILION.armor} 甲）：<b>哪都能建</b>。站在旁边的修士可以<b>忘掉</b>一门已学的法术，
+          <b>腾出法术位</b>。另外它还会把<b>丢在附近（四邻 1 格或重合）的书直接销毁</b>——
+          不想留的书可以丢它旁边。</li>
       </ul>
 
       <!--

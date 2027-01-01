@@ -295,8 +295,7 @@ export const GANG_WIND_BASE = 30;
 export const GANG_WIND_PER_RANK = 9;
 /** 学它要求的最低境界：4 期（2 期就拿到会把这门法术变成本代最强 AOE） */
 export const GANG_WIND_MIN_RANK = 4;
-/** 研发要多少灵石（比默认 60 贵：强度摆在这） */
-export const GANG_WIND_RESEARCH_COST = 90;
+/* 研发要多少灵石：按统一公式 `50 + 10 × minRank` 算（不再单独定价，2027-01-01 重置） */
 
 /** 这一发打多少（面板、按钮、结算共用同一份算式） */
 export function gangWindDamage(rank: number): number {

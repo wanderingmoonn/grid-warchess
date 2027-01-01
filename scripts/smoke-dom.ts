@@ -2005,11 +2005,10 @@ check('雾里点格子：地形和敌情都不该被点出来', () => {
 
 /**
  * 产兵建筑点开走的是 `renderCamp` 这条支路，**不会**走到单位详情卡。
- * 扩展给单位挂的操作（宗门大殿的「研发 / 遗弃」）以前只画在详情卡上，
- * 于是实战里点开宗门大殿只剩"招募弟子"，研发按钮根本不存在。
- * 这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
+ * 2027-01-01 重置后，研发按钮挂在**修士**身上（站在宗门附近时出现），
+ * 宗门大殿本身只剩「招募」。这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
  */
-check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」', () => {
+check('产兵建筑点开仍有招募；研发按钮在宗门旁修士的「动作」页', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 515);
   st.current = 'A';
@@ -2043,11 +2042,33 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
     unitTab: 'action',
   });
 
-  const html = host.innerHTML;
   const text = host.textContent ?? '';
   assert.ok(text.includes('招募') || text.includes('生产'), '产兵那一块还应该在');
-  assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
-  assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
+  // 宗门大殿不再有研发按钮
+  assert.ok(!host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门大殿不再列「研发」');
+  // 站在宗门旁边的修士有研发
+  const qi = st.unitTypes['qi-cultivator'];
+  const mage = {
+    id: 'qi1',
+    type: 'qi-cultivator',
+    owner: 'A' as const,
+    x: 4,
+    y: 6,
+    hp: qi.maxHp,
+    kills: 0,
+    moved: false,
+    acted: false,
+  };
+  st.units.push(mage);
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: mage,
+    selectedCityId: null,
+    selectedTile: null,
+    unitTab: 'action',
+  });
+  assert.ok(host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门旁修士的动作页要能点「研发」');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
   assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });

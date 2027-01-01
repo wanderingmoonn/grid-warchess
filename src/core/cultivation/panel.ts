@@ -7,9 +7,10 @@ import { drillDigestCap, drillStockCap, drillConvOf, getDrill, trueDamageTotalOf
 import { sectLegacyMul } from './sect.ts';
 import { MANA_REGEN, manaOf, maxManaOf } from './mana.ts';
 import { QI_MAX, previewExchange, qiAt } from './qi-field.ts';
-import { LIBRARY_SPELL_SLOTS, activeLibrariesOf, knownSpells, researchCapOf, researchedOf, spellSlotsOf } from './spells.ts';
+import { CULTIVATOR_BOOK_CAP, knownSpells, spellSlotsOf } from './spells.ts';
 import { attTimesModifier, realmAtkBase, realmArmorBase, realmRangeBase, realmVisionBase } from './stats.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL } from './abilities/spirit-aura.ts';
+import { itemsOf } from '../items.ts';
 
 // 原来在扩展里它是匿名的箭头函数，现在给它起个正式名字
 //
@@ -182,20 +183,12 @@ export function getCultivationPanelLines(state: GameState, unit: Unit, _viewer?:
 		lines.push(`脚下灵气：${Math.round(q)} / ${QI_MAX}（${tail}）`);
 	}
 	{
+		// 法术位 = 境界 + 1（0 期也有 1 个）；背包藏书槽固定 2 格
 		const slots = spellSlotsOf(unit);
 		const known = knownSpells(unit).length;
-		if (slots > 0 || known > 0) {
-			lines.push(`法术位：${known} / ${slots}`);
-		}
-		// 阵营的研发额度：只有开了藏经阁（或已研发过）才印，否则每张修士卡都多一行 0/0
-		const researchCap = researchCapOf(state, unit.owner);
-		const researched = researchedOf(state, unit.owner).length;
-		if (researchCap > 0 || researched > 0) {
-			const libs = activeLibrariesOf(state, unit.owner).length;
-			lines.push(
-				`本方研发：${researched} / ${researchCap}（藏经阁 ${libs} × ${LIBRARY_SPELL_SLOTS}）`,
-			);
-		}
+		lines.push(`法术位：${known} / ${slots}`);
+		const books = itemsOf(unit).filter((it) => it.slot === 'book').length;
+		lines.push(`藏书：${books} / ${CULTIVATOR_BOOK_CAP}`);
 	}
 
 	/*
