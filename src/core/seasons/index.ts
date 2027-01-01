@@ -261,13 +261,20 @@ export const SEASONS: Expansion = {
         // ── 固定伤害（雷暴 / 风暴）──
         // 两种都吃护甲（走 api.hurtPhysical：先减 ownArmorOf，再扣血）。
         // 雷暴另有 10% 概率闸门（thunderChance）：每个自己的回合掷一次。
+        //
+        // 2027-01-01 用户：每种伤害要传**自己的名字**当来源（`sourceName`），
+        // 别再一律写成「天气」——渡劫者那类"名字里含雷/电"的规则要靠它认。
+        // 雷暴是 `eff.combo === 'thunder'`（它一定带 thunderChance）；其余
+        // endDamage 只剩风暴（hits 10 × 5），名字按 combo 取。
         const ed = eff.endDamage;
         if (ed) {
           const hit = eff.thunderChance === undefined || thunderStrikes(state, u, eff.thunderChance);
           if (hit) {
+            const srcName =
+              eff.combo === 'thunder' ? '雷暴' : eff.combo === 'storm' ? '风暴' : '天气';
             let dealtTotal = 0;
             for (let i = 0; i < ed.hits; i++) {
-              dealtTotal += api.hurtPhysical(state, u, ed.amount, { sourceName: '天气' });
+              dealtTotal += api.hurtPhysical(state, u, ed.amount, { sourceName: srcName });
             }
             if (dealtTotal > 0) {
               hurtTotal[u.owner] = (hurtTotal[u.owner] ?? 0) + dealtTotal;
@@ -283,7 +290,7 @@ export const SEASONS: Expansion = {
                 // 不该顺着格号劈到空间站/月球上坐标相同的人
                 if (boardIdOf(v) !== boardIdOf(u)) continue;
                 if (Math.abs(v.x - u.x) + Math.abs(v.y - u.y) > r) continue;
-                api.hurtPhysical(state, v, extra, { sourceName: '天气' });
+                api.hurtPhysical(state, v, extra, { sourceName: srcName });
               }
             }
           }
@@ -298,8 +305,10 @@ export const SEASONS: Expansion = {
             p.gold -= fee;
             feeTotal[u.owner] = (feeTotal[u.owner] ?? 0) + fee;
           } else if (eff.upkeepHpRatio) {
+            // 潮湿维护费交不出 → 掉血。来源名写「维护费」（2027-01-01 用户），
+            // 让它和雷暴/风暴一样有能认出来的名字。
             const d = weatherUpkeepHpLoss(def.maxHp ?? 1);
-            api.hurt(state, u, d);
+            api.hurt(state, u, d, { sourceName: '维护费' });
             hurtTotal[u.owner] = (hurtTotal[u.owner] ?? 0) + d;
             hurtCount[u.owner] = (hurtCount[u.owner] ?? 0) + 1;
           }
