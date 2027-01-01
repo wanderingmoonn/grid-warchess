@@ -1550,12 +1550,44 @@ test('天气不串到空间站：地球上在打雷，站里的核心舱不掉�
   const hp0 = foe.core.hp;
 
   cur.current = 'A';
-  const r = applyAction(cur, { type: 'END_TURN' });
-  assert.ok(r.ok, r.ok ? '' : r.reason);
-  const core = r.state.units.find((u) => u.id === foe.core.id)!;
+  // 2027-01-01：天气伤害改在**阵营自己的回合开始**结算（onTurnStart），
+  // 不再在回合末扫全场。要让 A 的天气结算发生，得先把回合交给 A 再看他自己的
+  // 下一个回合开始：A 结束回合 → B 结束回合 → A 的回合开始。
+  // 注意：A 的 onTurnStart 发生前 `onRoundEnd` 已经把天气场走进下一轮
+  // （雷暴格温度会掉），所以这里用**B 阵营的兵**站在同一格雷暴上更稳：
+  // A 结束回合 → B 的回合开始，这一步天气还没步进。
+  const paxB = putOnBoard(cur, EARTH, 'B', 'militia', 2, 2);
+  const hpB0 = paxB.hp;
+  let stNow = cur;
+  const r1 = applyAction(stNow, { type: 'END_TURN' });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  stNow = r1.state;
+  const core = stNow.units.find((u) => u.id === foe.core.id)!;
   assert.equal(core.hp, hp0, '回合末的天灾不该打到站里来');
-  const paxAfter = r.state.units.find((u) => u.id === pax.id);
-  assert.ok(!paxAfter || paxAfter.hp < pax.hp, '地球上的兵照样吃这一记');
+  // 雷暴现在 10% 概率 + 吃护甲：被劈中时民兵 28 血会被 50 点物理伤害打死（护甲 0→50 伤害）。
+  // 逐轮重设雷暴格（模拟"这一格一直是雷暴"），直到它挨劈（阵亡或掉血）。
+  let hurt = stNow.units.find((u) => u.id === paxB.id)?.hp !== hpB0
+    || !stNow.units.some((u) => u.id === paxB.id);
+  for (let i = 0; i < 300 && !hurt; i += 1) {
+    // 把格子重新钉成雷暴（每轮回合流转会天然把温度带走，这里为了锁定场景手工重设）
+    const tt = stNow.tiles[idxOn(stNow, EARTH, 2, 2)]!;
+    tt.custom = { temp: 300, wet: 100 };
+    const a = applyAction(stNow, { type: 'END_TURN' });
+    if (!a.ok) break;
+    stNow = a.state;
+    const pb = stNow.units.find((u) => u.id === paxB.id);
+    hurt = !pb || pb.hp < hpB0;
+    if (!hurt) {
+      // 让 B 结束、回到 A，再 A 结束把回合交回 B
+      const b = applyAction(stNow, { type: 'END_TURN' });
+      if (!b.ok) break;
+      const c = applyAction(b.state, { type: 'END_TURN' });
+      if (!c.ok) break;
+      stNow = c.state;
+    }
+  }
+  assert.ok(hurt, '地球上的兵照样吃这一记');
+  void pax;
 });
 
 console.log('\n太空战争：功能舱段');

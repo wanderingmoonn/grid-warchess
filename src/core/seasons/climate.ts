@@ -248,8 +248,13 @@ export interface ClimateEffect {
    * 天然互斥。
    */
   combo?: 'fog' | 'thunder' | 'storm' | 'freeze' | 'ice';
-  /** 回合结束的固定伤害 */
+  /** 回合开始（自己回合 / 某阵营 turn 开始）结算的固定物理伤害（吃护甲） */
   endDamage?: { hits: number; amount: number; splash?: number; radius?: number };
+  /**
+   * 雷暴落雷概率（0~1）：这一格被雷暴覆盖时，**每个自己的回合**掷一次，
+   * 中了才结算 `endDamage`。没写 = 必中（风暴/旧数据）。
+   */
+  thunderChance?: number;
   /**
    * 每回合的**固定**维护费（金）。
    *

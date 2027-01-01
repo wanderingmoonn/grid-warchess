@@ -103,8 +103,10 @@ const HUMID_AT = 80;
 
 /** 浓雾把视野和射程压到多少（两者同一个数：看不清就打不准） */
 const FOG_CAP = 2;
-/** 浓雾只按得住视野不超过这个数的部队；更高的照常看 */
-const FOG_VISION_LINE = 4;
+/** 浓雾 / 雨天射程减少只按得住视野（射程）不超过这个数的部队；更高的照常看（2027-01-01 用户定为 4） */
+export const FOG_VISION_LINE = 4;
+/** 雷暴一次伤害的数值（吃护甲：走 hurtPhysical，不是真伤） */
+const THUNDER_DAMAGE = 50;
 
 function tierBonus(tiers: Array<{ below: number; bonus: number }>, v: number): number {
   for (const t of tiers) if (v < t.below) return t.bonus;
@@ -146,6 +148,9 @@ export function weatherEffect(d: WeatherDrivers): ClimateEffect {
   }
 
   /* ── 降水：射程 / 每格消耗 / 产出 ───────────────────── */
+  //
+  // 2027-01-01 用户：雨天的射程减少和浓雾走**同一道闸门**——射程 ≤4（`FOG_VISION_LINE`）
+  // 的部队才被减，超过 4 的不受影响（`modifyRange` 里判这道闸）。
   if (d.precip === 'light') {
     e.rangeAdd = -1;
     income += 0.15; // 阴雨养地
@@ -185,8 +190,9 @@ export function weatherEffect(d: WeatherDrivers): ClimateEffect {
     } else if (d.precip === 'heavy') {
       if (d.temp >= TUNING.hotAt) {
         // 暖水上的暴雨：雷暴
-        e.endDamage = { hits: 1, amount: 50, splash: 0.5, radius: 1 };
+        e.endDamage = { hits: 1, amount: THUNDER_DAMAGE, splash: 0.5, radius: 1 };
         e.combo = 'thunder';
+        e.thunderChance = TUNING.thunderChance;
       } else if (d.temp >= stormFloorOf(d.distToLand) && d.wind >= TUNING.stormWind) {
         // 风暴 = 雨大 + 风大 + 水暖 + 离岸够远，四个都满足才刮
         e.endDamage = { hits: 10, amount: 5 };
@@ -199,8 +205,9 @@ export function weatherEffect(d: WeatherDrivers): ClimateEffect {
     // 不再额外要求"空气在上升"——抬升已经通过饱和线决定了**哪里下大雨**，
     // 再加一道闸会让"徽标写着雷暴、却不掉血"（判类不看抬升，效果看），
     // 玩家只会觉得天气坏了。
-    e.endDamage = { hits: 1, amount: 50, splash: 0.5, radius: 1 };
+    e.endDamage = { hits: 1, amount: THUNDER_DAMAGE, splash: 0.5, radius: 1 };
     e.combo = 'thunder';
+    e.thunderChance = TUNING.thunderChance;
   }
 
   e.incomeBonus = Math.max(INCOME_MIN, Math.min(INCOME_MAX, income));
@@ -280,12 +287,17 @@ export function effectLines(e: ClimateEffect): string[] {
         `浓雾：视野和射程都压到 ${e.visionMax ?? FOG_CAP}（只对视野 ≤${e.fogVisionLine ?? FOG_VISION_LINE} 的部队）`,
       );
       break;
-    case 'thunder':
-      out.push(`雷暴：回合末受 ${e.endDamage?.amount ?? 0} 点伤害，周围 1 格再吃一半`);
+    case 'thunder': {
+      // 2027-01-01 用户：雷暴吃护甲 + 每格 10% 概率（不是必中、不是真伤）。
+      const pctHit = e.thunderChance !== undefined ? `${Math.round(e.thunderChance * 100)}% 概率被` : '';
+      out.push(
+        `雷暴：回合开始有 ${pctHit}劈中，受 ${e.endDamage?.amount ?? 0} 点伤害（吃护甲），周围 1 格再吃一半`,
+      );
       break;
+    }
     case 'storm':
       out.push(
-        `风暴：回合末受 ${e.endDamage?.hits ?? 0} 次 ${e.endDamage?.amount ?? 0} 点伤害（吃护甲）`,
+        `风暴：回合开始受 ${e.endDamage?.hits ?? 0} 次 ${e.endDamage?.amount ?? 0} 点伤害（吃护甲）`,
       );
       break;
     case 'freeze':
@@ -323,8 +335,8 @@ export function effectLines(e: ClimateEffect): string[] {
     const splash = d.splash ? `，溅射 ${d.radius ?? 1} 格 · 50%` : '';
     out.push(
       d.hits > 1
-        ? `回合末受 ${d.hits} 次 ${d.amount} 点物理伤害`
-        : `回合末受 ${d.amount} 点伤害${splash}`,
+        ? `回合开始受 ${d.hits} 次 ${d.amount} 点物理伤害`
+        : `回合开始受 ${d.amount} 点伤害${splash}`,
     );
   }
   if (e.upkeepGold) out.push(`每回合交 ${e.upkeepGold} 金维护费`);

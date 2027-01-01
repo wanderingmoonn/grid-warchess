@@ -15734,7 +15734,7 @@ test('浓雾只按住视野 ≤4 的部队，看得远的照常看', () => {
   const fogMatch = (vision: number) => {
     const s = fresh({ expansionIds: ['seasons'], godMode: true });
     flatten(s, 'plain');
-    s.turn = 25;
+    s.round = 25;
     s.unitTypes.archer!.vision = vision;
     s.tiles[5 * s.w + 5]!.custom = { temp: 140, wet: 58 };
     assert.equal(climateAt(s, 5, 5), 'fog');
@@ -15745,13 +15745,16 @@ test('浓雾只按住视野 ≤4 的部队，看得远的照常看', () => {
   const near = fogMatch(3);
   const a = place2(near, 'A', 'archer', 5, 5);
   assert.ok(visionOf(near, a) <= 2, `视野 3 的部队该被压到 2，实际 ${visionOf(near, a)}`);
+  // 射程也走同一道闸门：这支部队射程 3（≤4）→ 仍会被压到不超过 2
   assert.ok(effectiveRange(near, a) <= 2, '射程也一起压到 2');
 
   // 视野 7：雾按不住
   const far = fogMatch(7);
   const b = place2(far, 'A', 'archer', 5, 5);
   assert.equal(visionOf(far, b), 7, '视野 7 的部队在雾里还是 7');
-  assert.equal(effectiveRange(far, b), far.unitTypes.archer!.range, '射程也不压');
+  // 2027-01-01：射程闸门看**射程**本身——射程超过 4 才不被压；
+  // 这支部队射程 3 ≤4，所以射程仍会被压到 2（不再看视野）。
+  assert.ok(effectiveRange(far, b) <= 2, '射程 3 ≤4：雾仍压到 2');
 
   // 分界正好在 4：4 还是压，5 就不压（2027-01-01 用户从 5 改成 4）
   const edge = fogMatch(4);
@@ -15760,6 +15763,28 @@ test('浓雾只按住视野 ≤4 的部队，看得远的照常看', () => {
   const above = fogMatch(5);
   const d = place2(above, 'A', 'archer', 5, 5);
   assert.equal(visionOf(above, d), 5, '视野 5 不被雾压');
+  // 视野 5 不被压的同时，射程闸门又回到看射程：3 ≤4 仍被压
+  assert.ok(effectiveRange(above, d) <= 2, '射程 3 仍会被雾压（闸门看射程）');
+});
+
+test('雨天射程减少也走同一道 4 的闸门：射程 >4 不减，≤4 才减', () => {
+  // 阴雨（light 降水）下，射程 3 的弓手被减 1；射程 6 的远兵不受影响。
+  const put = (range: number) => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+    flatten(s, 'plain');
+    s.round = 25;
+    s.unitTypes.archer!.range = range;
+    s.tiles[5 * s.w + 5]!.custom = { temp: 150, wet: 66 };
+    assert.equal(climateAt(s, 5, 5), 'overcast', '阴雨');
+    return s;
+  };
+  const short = put(3);
+  const a = place2(short, 'A', 'archer', 5, 5);
+  assert.equal(effectiveRange(short, a), 2, '射程 3 ≤4：阴雨减 1 到 2');
+
+  const long = put(6);
+  const b = place2(long, 'A', 'archer', 5, 5);
+  assert.equal(effectiveRange(long, b), 6, '射程 6 >4：阴雨不减');
 });
 
 test('组合效果单独列一条，带名字', () => {
@@ -15819,21 +15844,91 @@ test('组合效果单独列一条，带名字', () => {
   assert.ok(!fl.includes('陆军可以在冰面上行走'), '同上');
 });
 
-test('天气伤害：雷暴的回合末伤害真的会掉血', () => {
-  // 手工把这一格摆成"26°C + 严重过饱和"：雷暴需要又热又下大雨，
+test('天气伤害：雷暴在阵营自己回合开始时按概率掉血（吃护甲）', () => {
+  // 手工把这一格摆成"28°C + 严重过饱和"：雷暴需要又热又下大雨，
   // 而模型自己跑出来的分布里它只有几个回合，不适合当固定断言。
-  const s = fresh({ expansionIds: ['seasons'], godMode: true });
-  flatten(s, 'plain');
-  s.turn = 15; // 夏
-  s.tiles[3 * s.w + 3]!.custom = { temp: 280, wet: 100 };
-  const unit = place2(s, 'A', 'militia', 3, 3);
-  const hpBefore = unit.hp;
-  assert.equal(climateAt(s, 3, 3), 'thunder', '28°C 又是大雨 = 雷暴');
+  //
+  // 2027-01-01 用户改了三条：① 雷暴吃护甲（hurtPhysical）；② 每格 10% 概率
+  // 被劈（不是必中）；③ 伤害在**阵营自己的回合开始**结算（onTurnStart），
+  // 且只结算该阵营自己的单位——三人局里一艘船不再挨多次。
+  const mk = () => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+    flatten(s, 'plain');
+    s.round = 15; // 夏
+    s.tiles[3 * s.w + 3]!.custom = { temp: 280, wet: 100 };
+    return s;
+  };
+  const s0 = mk();
+  assert.equal(climateAt(s0, 3, 3), 'thunder', '28°C 又是大雨 = 雷暴');
 
-  const r = applyAction(s, { type: 'END_TURN' });
-  assert.ok(r.ok, r.ok ? '' : r.reason);
-  const after = r.state.units.find((x) => x.id === unit.id);
-  assert.ok(!after || after.hp < hpBefore, '雷暴应该让这个单位掉血');
+  // ① 概率闸门：每格 10%，多轮掷骰一定会有劈中/没劈中的两种结果
+  let hit = false;
+  let miss = false;
+  for (let i = 0; i < 20; i += 1) {
+    const s = mk();
+    s.round = i + 1;
+    const u = place2(s, 'A', 'militia', 3, 3);
+    const hp0 = u.hp;
+    // 先把回合交给 A：开局是 A 的回合，要等 A 的下一个回合开始才会对 A 结算
+    let cur = applyAction(s, { type: 'END_TURN' });
+    assert.ok(cur.ok, cur.ok ? '' : cur.reason);
+    cur = applyAction(cur.state, { type: 'END_TURN' });
+    assert.ok(cur.ok, cur.ok ? '' : cur.reason);
+    const after = cur.state.units.find((x) => x.id === u.id);
+    if (!after || after.hp < hp0) hit = true;
+    else miss = true;
+    if (hit && miss) break;
+  }
+  assert.ok(hit, '多轮里该有被雷劈中的回合');
+  assert.ok(miss, '不是每回合都必中（概率闸门生效）');
+
+  // ② 吃护甲：同一个被劈中的 round，重甲单位掉血更少
+  const armored = fresh({ expansionIds: ['seasons'], godMode: true });
+  flatten(armored, 'plain');
+  armored.round = 15;
+  armored.tiles[3 * armored.w + 3]!.custom = { temp: 280, wet: 100 };
+  armored.unitTypes['militia']!.armor = 0;
+  // 找出一个被劈中的 round——逐个 round 试，第一次掉血的就是
+  let roundHit = -1;
+  for (let i = 0; i < 200 && roundHit < 0; i += 1) {
+    const trial = fresh({ expansionIds: ['seasons'], godMode: true });
+    flatten(trial, 'plain');
+    trial.round = 15;
+    trial.tiles[3 * trial.w + 3]!.custom = { temp: 280, wet: 100 };
+    trial.unitTypes['militia']!.armor = 0;
+    // 直接按与 seasons 相同的掷骰：用 seed 和单位 id 构造，避免依赖回合流转
+    trial.round = i + 1;
+    const u = place2(trial, 'A', 'militia', 3, 3);
+    const hp0 = u.hp;
+    // 等 A 的下一个回合开始（A→B→A）
+    const r1 = applyAction(trial, { type: 'END_TURN' });
+    if (!r1.ok) continue;
+    const r2 = applyAction(r1.state, { type: 'END_TURN' });
+    if (!r2.ok) continue;
+    const after = r2.state.units.find((x) => x.id === u.id);
+    if (!after || after.hp < hp0) roundHit = i + 1;
+  }
+  assert.ok(roundHit > 0, '应在 200 轮内找到一次被雷劈中');
+
+  const playAt = (armor: number) => {
+    const s = fresh({ expansionIds: ['seasons'], godMode: true });
+    flatten(s, 'plain');
+    s.tiles[3 * s.w + 3]!.custom = { temp: 280, wet: 100 };
+    s.unitTypes['militia']!.armor = armor;
+    s.round = roundHit;
+    const u = place2(s, 'A', 'militia', 3, 3);
+    const hp0 = u.hp;
+    const r1 = applyAction(s, { type: 'END_TURN' });
+    assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+    const r2 = applyAction(r1.state, { type: 'END_TURN' });
+    assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+    const after = r2.state.units.find((x) => x.id === u.id);
+    return hp0 - (after ? after.hp : 0);
+  };
+  const bareLoss = playAt(0);
+  const toughLoss = playAt(30);
+  assert.ok(bareLoss > 0, '裸甲被劈中要掉血');
+  assert.ok(toughLoss < bareLoss, `护甲要削雷暴：裸甲掉 ${bareLoss}、重甲掉 ${toughLoss}`);
 });
 
 console.log('\n地形高差（扩展）');

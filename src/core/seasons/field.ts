@@ -252,6 +252,11 @@ export interface ClimateTuning {
    * 恰恰让贵的交得更多，方向反了。
    */
   weatherUpkeep: number;
+  /**
+   * 雷暴落雷概率：一格在雷暴天气下**每个自己的回合**有这一比例被雷劈一次
+   * （2027-01-01 用户：原来 100% 必挨 → 太狠，改成 10%）。
+   */
+  thunderChance: number;
 }
 
 /**
@@ -392,6 +397,7 @@ export const TUNING: ClimateTuning = {
   converge: 700,
   convergeMax: 12,
   weatherUpkeep: 4,
+  thunderChance: 0.1,
 };
 
 /* -- 只读常量：不参与扫参 -------------------------------------------- */
