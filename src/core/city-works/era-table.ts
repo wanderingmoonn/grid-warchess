@@ -13,8 +13,7 @@
  * 所以它可以直接在 `modifyResourceCost` 里调，也可以在预览/AI 里当口径用。
  */
 
-import type { ResourceCost } from '../resources.ts';
-import { eraResourceOf } from './resources.ts';
+import { eraResourceOf, TITANIUM_ALLOY, OPTICAL_DEVICE } from './resources.ts';
 
 /** 截断阈值：折算后小于这个数就不要了（用户定的算法） */
 export const RECIPE_CUTOFF = 10;
@@ -59,17 +58,28 @@ export function recipeShares(era: number, baseCost: number): RecipeShares {
 }
 
 /**
- * 把配方折成一份 `ResourceCost`（给 `modifyResourceCost` 用）。
+ * 2027-01-01 14:45 / 15:02：**太空时代**（`space-age`）的单位/设施，把「当代主 / 次」换成
+ * **钛合金 / 光学器件**，再照原规则往前推（往前累加的照旧）。
  *
- * 返回**只含新增资源**的表；调用方负责和原 `costRes` 叠加（**不覆盖**）。
+ * 用法：先 `recipeShares(era, base)`，再按来源判包（`unitSourceIdOf`），属于太空时代就调这个换掉「这一代」的两项。
+ * 不依赖手写名单——来源 id 和界面上的「所属」是同一份数据。
  */
-export function recipeCost(era: number, baseCost: number): ResourceCost {
-  const { secondary, primaries } = recipeShares(era, baseCost);
-  const out: ResourceCost = {};
-  const e = Math.max(1, Math.min(8, Math.round(era)));
-  out[eraResourceOf(e).secondary.id] = secondary;
-  for (const p of primaries) {
-    out[p.resourceId] = (out[p.resourceId] ?? 0) + p.amount;
+export function applyPackOverride(shares: RecipeShares, era: number, baseCost: number, packId: string | null): RecipeShares {
+  if (packId !== 'space-age') return shares;
+  const e = Math.max(1, Math.round(era));
+  const base = Math.max(0, Math.round(baseCost));
+  if (base <= 0) return shares;
+  const primaries = shares.primaries.map((x) => (x.era === e
+    ? { era: e, resourceId: TITANIUM_ALLOY.id, share: x.share, amount: Math.round(0.4 * base) }
+    : x));
+  // 原本这一代没进「主资源」（折算 < 10 被截断）→ 也要把钛合金这一档加回来（它在最前）
+  if (!primaries.some((x) => x.era === e)) {
+    primaries.unshift({ era: e, resourceId: TITANIUM_ALLOY.id, share: 0.4, amount: Math.round(0.4 * base) });
   }
-  return out;
+  return { ...shares, primaries };
+}
+
+/** 太空时代：次要资源换成光学器件（份额照旧 = shares.secondary） */
+export function spaceSecondaryId(): string {
+  return OPTICAL_DEVICE.id;
 }

@@ -36,6 +36,22 @@ export interface ResourceDef {
    * 只要「拥有它的扩展」开着就注册。
    */
   requiresPack?: string;
+  /**
+   * 联动开关（2027-01-01 15:06，太空时代）：**这组包里有任意一个开着，本资源就注册**。
+   * 例：石英砂 / 粗稀土——信息化或太空时代任一开着就算「这局有它」。
+   * 与 `requiresPack` 同时写时，两个条件都要满足。
+   */
+  requiresAny?: string[];
+}
+
+/** 一个资源在「这些包开着」的局里要不要注册（setup / rules / 战后开规则三处共用）。 */
+export function resourceLiveUnder(
+  r: Pick<ResourceDef, 'requiresPack' | 'requiresAny'>,
+  live: { has(id: string): boolean },
+): boolean {
+  if (r.requiresPack && !live.has(r.requiresPack)) return false;
+  if (r.requiresAny && r.requiresAny.length > 0 && !r.requiresAny.some((id) => live.has(id))) return false;
+  return true;
 }
 
 export const RESOURCES: ResourceDef[] = [

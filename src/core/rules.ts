@@ -211,7 +211,8 @@ import {
   payRes,
   registerResource,
   type ResourceCost,
-  incomeLabel
+  incomeLabel,
+  resourceLiveUnder,
 } from './resources.ts';
 import type {
   ActionResult,
@@ -11228,15 +11229,15 @@ function doToggleRule(s: GameState, ruleId: string, on: boolean, by?: PlayerId):
     const liveSubs = enabledSubRuleIds(plan.ids);
     for (const id of livePacks) {
       for (const r of expansionById(id)?.resources ?? []) {
-        // E1 联动开关：资源写了 requiresPack 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
-        if (r.requiresPack && !livePacks.has(r.requiresPack)) continue;
+        // E1 联动开关：资源写了 requiresPack / requiresAny 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
+        if (!resourceLiveUnder(r, livePacks)) continue;
         registerResource(r);
       }
     }
     for (const e of EXPANSIONS) {
       for (const r of e.subRules ?? []) {
         if (liveSubs.has(r.id)) for (const res of r.resources ?? []) {
-          if (res.requiresPack && !livePacks.has(res.requiresPack)) continue;
+          if (!resourceLiveUnder(res, livePacks)) continue;
           registerResource(res);
         }
       }

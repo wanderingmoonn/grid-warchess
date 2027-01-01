@@ -131,6 +131,8 @@ import {
   settlementRazed,
 } from './settlement.ts';
 import { seatsOf } from '../types.ts';
+import { cityWorksExternalBonus } from '../city-works.ts';
+import { activeExpansions } from '../expansions.ts';
 import type { GameState, SkillDef, UnitTypeDef } from '../types.ts';
 import { ORBITAL_DROP_SKILL } from './orbital-drop.ts';
 import { returnActions, setReturnStation, RETURN_TO_ORBIT_SKILL } from './return-to-orbit.ts';
@@ -533,6 +535,17 @@ export const SPACE_AGE: Expansion = {
      *
      * 按**比例**而不是固定值：收入随城市和地形涨，固定值到后期就等于没有。
      */
+    /**
+     * 2027-01-01 15:02：钛采矿站顺便产粗钛（照无人矿队 / 海上钻井平台的先例）。
+     * 物料包开着才多给；月球建筑的金币收入走 `modifyIncome` 的 `lunarIncomeOf`，这里往单位产出补一份粗钛。
+     */
+    modifyYield: ({ state, unit, yields }) => {
+      if (unit.type !== 'moon_titanium') return yields;
+      if (!activeExpansions(state).some((e) => e.id === 'city-works')) return yields;
+      const out: typeof yields = { ...yields };
+      cityWorksExternalBonus(state.unitTypes[unit.type]!, yields.gold ?? 0, out);
+      return out;
+    },
     modifyIncome: ({ state, player, income }) => {
       /*
        * 两层，都是"加法叠乘"：

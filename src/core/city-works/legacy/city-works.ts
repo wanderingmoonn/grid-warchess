@@ -33,9 +33,10 @@ import type { GameState, PlayerId, Terrain, Unit, UnitTypeDef } from '../../type
 import type { ResourceCost } from '../../resources.ts';
 import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
-import { recipeShares } from '../era-table.ts';
+import { applyPackOverride, recipeShares, spaceSecondaryId } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
-import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL } from '../resources.ts';
+import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL, CRUDE_TITANIUM } from '../resources.ts';
+import { activeExpansions, unitSourceIdOf } from '../../expansions.ts';
 import {
   CRUCIBLE_DEF,
   CRUCIBLE_ID,
@@ -466,6 +467,10 @@ export function cityWorksExternalBonus(def: UnitTypeDef, gold: number, out: Reso
   } else if (def.id === 'nv_oil_platform') {
     const n = Math.max(0, Math.round(gold));
     if (n > 0) out[OIL.id] = (out[OIL.id] ?? 0) + n;
+  } else if (def.id === 'moon_titanium') {
+    // 2027-01-01 15:02：太空包的钛采矿站顺便产粗钛（照无人矿队 / 海上钻井平台的先例）
+    const n = Math.max(0, Math.round(gold));
+    if (n > 0) out[CRUDE_TITANIUM.id] = (out[CRUDE_TITANIUM.id] ?? 0) + n;
   }
 }
 
@@ -819,7 +824,9 @@ export const CITY_WORKS: Expansion = {
         powerNote = ` · 耗电 ${power}` + (powered === false ? '（电不够，本回合停工）' : '');
       }
       // 按**炉子类型**取能选的配方（不是按时代：下放一个时代后 era 和配方档对不上）
-      return smeltRecipesForUnit(def).map((r) => {
+      // 2027-01-01 15:02：带 requiresPack 的联动配方只在对应扩展包开着时显示（只拦按钮）
+      const livePacks = new Set(activeExpansions(state).map((e) => e.id));
+      return smeltRecipesForUnit(def).filter((r) => !r.requiresPack || livePacks.has(r.requiresPack)).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
         // detail = 原始配方（不乘速度）：`每次投料扣 2 矿石 + 1 木头 → 产 2 铜`
         let detail: string;
@@ -844,6 +851,7 @@ export const CITY_WORKS: Expansion = {
       const def = state.unitTypes[unit.type];
       const found = smeltRecipesForUnit(def).find((r) => r.id === rid);
       if (!found) return `没有这条配方：${rid}`;
+      if (found.requiresPack && !activeExpansions(state).some((e) => e.id === found.requiresPack)) return `这条配方要开着对应的扩展包：${found.requiresPack}`;
       setCrucibleRecipe(unit, rid);
       return null;
     },
@@ -863,11 +871,13 @@ function writeCostRecipes(state: GameState): void {
   for (const def of Object.values(state.unitTypes)) {
     // 坩埚炉走定制价（10 金 + 10 矿 + 10 木，用户 2026-12-31 20:43 定）——不走默认配比，否则会死锁
     if (def.id === CRUCIBLE_ID) continue;
+    // 2027-01-01 15:02：太空包（space-age）的单位/设施——当代主 / 次换成钛合金 / 光学器件，往前累加照旧
+    const srcPack = unitSourceIdOf(def.id);
     if (Object.keys(def.costRes ?? {}).some((id) => id.startsWith('cw-'))) continue;
-    const folded = recipeShares(def.era, def.cost);
+    const folded = applyPackOverride(recipeShares(def.era, def.cost), def.era, def.cost, srcPack);
     const extra: ResourceCost = { ...(def.costRes ?? {}) };
     if (folded.secondary > 0) {
-      const secId = eraResourceOf(def.era).secondary.id;
+      const secId = srcPack === 'space-age' ? spaceSecondaryId() : eraResourceOf(def.era).secondary.id;
       extra[secId] = (extra[secId] ?? 0) + folded.secondary;
     }
     for (const p of folded.primaries) {

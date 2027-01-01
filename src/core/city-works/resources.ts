@@ -35,6 +35,16 @@ const def = (
   ...(requiresPack ? { requiresPack } : {}),
 });
 
+/** 任一包开就启用（情报化 / 太空任一，2027-01-01 15:06 用户定） */
+const anyDef = (
+  id: string,
+  name: string,
+  short: string,
+  color: string,
+  summary: string,
+  requiresAny: string[],
+): ResourceDef => ({ id, name, short, color, summary, requiresAny });
+
 /* ── 8 个时代（2026-12-31 19:54 用户改过一版；名字仍可再改） ── */
 
 export const COPPER = def('cw-copper', '铜', '铜', '#b87333', '青铜时代的主要资源：铜矿炼出的铜，是所有铜器的底料。');
@@ -74,21 +84,35 @@ export const ERA_RESOURCES: readonly EraResources[] = [
   { primary: SUPERCONDUCTING_ALLOY, secondary: LITHIUM },
 ];
 
-/** 全部主/次资源（注册用） */
-export const ALL_ERA_RESOURCES: readonly ResourceDef[] = ERA_RESOURCES.flatMap((e) => [e.primary, e.secondary]);
-
 /* ── 中间产物（2026-12-31 19:54）：**不写进配方、不会被直接消耗**，只在线里流转（C 步用） ── */
 
 export const METAL_ORE = def('cw-metal-ore', '矿石', '矿', '#7d6b5a', '中间产物：从矿脉挖出的矿石，炼成各种金属。');
 export const CARBON_NANOTUBE = def('cw-carbon-nanotube', '碳纳米管', '碳管', '#3d4a57', '中间产物：碳和石油炼成的碳纳米管，用来做超导合金。', 'armor-era8');
-export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', 'pack-contemporary');
+export const RARE_EARTH_ORE = anyDef('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', ['pack-contemporary', 'space-age']);
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
 export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：矿石炼出的钨，进一步做成钨钢。', 'armor-era7');
 export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨钢', '#6e7b86', '中间产物：钨和钢炼成的硬钢，用来拼模块化构件（2027-01-01 起不再是装甲时代主资源）。', 'armor-era7');
 export const CARBON_FIBER = def('cw-carbon-fiber', '碳纤维', '碳纤', '#4a5560', '中间产物：碳和稀土做成的碳纤维，用来拼模块化构件。', 'armor-era7');
 export const BAUXITE = def('cw-bauxite', '铝土矿', '铝土', '#b0836a', '中间产物：铝土离心得到的铝土矿，电解成铝。');
-export const QUARTZ_SAND = def('cw-quartz-sand', '石英砂', '石砂', '#d8cfa8', '中间产物：矿石分选得到的石英砂，炼成硅。', 'pack-contemporary');
+export const QUARTZ_SAND = anyDef('cw-quartz-sand', '石英砂', '石砂', '#d8cfa8', '中间产物：矿石分选得到的石英砂，炼成硅。', ['pack-contemporary', 'space-age']);
+
+/* ── 太空时代（2027-01-01 15:02 / 15:06）：主材料钛合金、次材料光学器件 ── */
+
+export const TITANIUM_ALLOY = def('cw-titanium-alloy', '钛合金', '钛合', '#8fb6c9', '太空时代的主要资源：钛和钢炼成的合金，太空时代的单位与设施都吃它。', 'space-age');
+export const OPTICAL_DEVICE = def('cw-optical-device', '光学器件', '光', '#7ec8a0', '太空时代的次要资源：石英砂、石油和铜制成的光学器件。', 'space-age');
+/** 中间产物：粗钛（粗钛提取）→ 钛（冶炼钛）→ 钛合金 */
+export const CRUDE_TITANIUM = def('cw-crude-titanium', '粗钛', '粗钛', '#9aa8b4', '中间产物：矿石和石油提得出的粗钛，冶炼成钛；钛采矿站也直接产它。', 'space-age');
+export const TITANIUM = def('cw-titanium', '钛', '钛', '#b9c6d2', '中间产物：粗钛炼成的钛，再和钢炼成钛合金。', 'space-age');
+
+/** 太空时代的两个资源（主 / 次，挂在 ERA_RESOURCES 之外——靠「太空包开了」启用） */
+export const SPACE_ERA_RESOURCES: readonly ResourceDef[] = [TITANIUM_ALLOY, OPTICAL_DEVICE];
+
+/** 全部主/次资源（注册用）——含太空时代那两个 */
+export const ALL_ERA_RESOURCES: readonly ResourceDef[] = [
+  ...ERA_RESOURCES.flatMap((e) => [e.primary, e.secondary]),
+  ...SPACE_ERA_RESOURCES,
+];
 
 /** 中间产物清单（不进配方、不注册成消耗资源——等 C 步生产线接上） */
 export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
@@ -103,6 +127,8 @@ export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
   URANIUM_ORE,
   BAUXITE,
   QUARTZ_SAND,
+  CRUDE_TITANIUM,
+  TITANIUM,
 ];
 
 /** 某个时代（1..8，越界取边缘）的主资源 / 次资源 */

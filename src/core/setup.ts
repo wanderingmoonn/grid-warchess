@@ -56,7 +56,7 @@ import { PLAYER_ORDER } from './types.ts';
 import { engineForAi } from './ai-meta.ts';
 import type { City, ExtraSeat, GameState, GodAbilities, MatchConfig, PlayerId, Seat, SeatController, SeatCount, SeatState, Tile, Unit, UnitTypeDef } from './types.ts';
 import type { SpawnDef } from './mapgen.ts';
-import { registerResource } from './resources.ts';
+import { registerResource, resourceLiveUnder } from './resources.ts';
 import { nextRandomValue } from './rng.ts';
 
 /**
@@ -337,8 +337,8 @@ export function createMatch(
   for (const id of config.expansionIds) {
     if (!liveExpansions.has(id)) continue;
     for (const r of expansionById(id)?.resources ?? []) {
-      // E1 联动开关：资源写了 requiresPack 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
-      if (r.requiresPack && !liveExpansions.has(r.requiresPack)) continue;
+      // E1 联动开关：资源写了 requiresPack / requiresAny 的，要开着那个包才注册（照 UnitTypeDef.requiresPack）
+      if (!resourceLiveUnder(r, liveExpansions)) continue;
       registerResource(r);
     }
   }
@@ -346,7 +346,7 @@ export function createMatch(
   for (const e of EXPANSIONS) {
     for (const r of e.subRules ?? []) {
       if (liveSubRules.has(r.id)) for (const res of r.resources ?? []) {
-        if (res.requiresPack && !liveExpansions.has(res.requiresPack)) continue;
+        if (!resourceLiveUnder(res, liveExpansions)) continue;
         registerResource(res);
       }
     }

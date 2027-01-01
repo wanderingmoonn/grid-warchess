@@ -30,8 +30,8 @@
 import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
-import { addRes, resOf } from '../resources.ts';
-import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, SUPERCONDUCTING_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
+import { GOLD, RESOURCES, addRes, resOf } from '../resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, CRUDE_TITANIUM, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, OPTICAL_DEVICE, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, SUPERCONDUCTING_ALLOY, TITANIUM, TITANIUM_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -660,6 +660,11 @@ export interface CrucibleRecipe {
   eat: { resource: string; n: number }[];
   /** 一次投料的产出；空数组 = 不产出 */
   make: { resource: string; n: number }[];
+  /**
+   * 联动配方（2027-01-01 15:02 用户定）：**要开着这个扩展包，这条配方才出现在按钮上**。
+   * 只拦按钮（`unitActions` 过滤 + `onUnitAction` 拒选），不拦结算。
+   */
+  requiresPack?: string;
 }
 
 /**
@@ -907,6 +912,81 @@ export const RECIPE_PLASTIC: CrucibleRecipe = {
   make: [{ resource: PLASTIC.id, n: 5 }],
 };
 
+/* ── 太空时代配方（2027-01-01 15:02 用户定；按包拦按钮：requiresPack: 'space-age'） ── */
+
+/** 粗钛提取（化工）：10 矿石 + 3 石油 = 5 粗钛 + 1 粗稀土（粗稀土本局没注册就产 0） */
+export const RECIPE_CRUDE_TITANIUM: CrucibleRecipe = {
+  id: 'crude-titanium',
+  name: '粗钛提取',
+  requiresPack: 'space-age',
+  eat: [
+    { resource: METAL_ORE.id, n: 10 },
+    { resource: OIL.id, n: 3 },
+  ],
+  make: [
+    { resource: CRUDE_TITANIUM.id, n: 5 },
+    { resource: RARE_EARTH_ORE.id, n: 1 },
+  ],
+};
+
+/** 冶炼钛（冶炼）：5 粗钛 = 4 钛 + 1 粗稀土（粗稀土本局没注册就产 0） */
+export const RECIPE_TITANIUM: CrucibleRecipe = {
+  id: 'titanium',
+  name: '冶炼钛',
+  requiresPack: 'space-age',
+  eat: [{ resource: CRUDE_TITANIUM.id, n: 5 }],
+  make: [
+    { resource: TITANIUM.id, n: 4 },
+    { resource: RARE_EARTH_ORE.id, n: 1 },
+  ],
+};
+
+/** 钛合金（冶炼）：3 钛 + 1 钢 = 5 钛合金 */
+export const RECIPE_TITANIUM_ALLOY: CrucibleRecipe = {
+  id: 'titanium-alloy',
+  name: '钛合金',
+  requiresPack: 'space-age',
+  eat: [
+    { resource: TITANIUM.id, n: 3 },
+    { resource: STEEL.id, n: 1 },
+  ],
+  make: [{ resource: TITANIUM_ALLOY.id, n: 5 }],
+};
+
+/** 矿石煅烧（冶炼，不挂门）：20 矿石 + 1 碳 = 20 石英砂（石英砂：信息化或太空任一开就启用） */
+export const RECIPE_QUARTZ_BURN: CrucibleRecipe = {
+  id: 'quartz-burn',
+  name: '矿石煅烧',
+  eat: [
+    { resource: METAL_ORE.id, n: 20 },
+    { resource: CARBON.id, n: 1 },
+  ],
+  make: [{ resource: QUARTZ_SAND.id, n: 20 }],
+};
+
+/** 光学器件（化工）：10 石英砂 + 1 石油 + 5 铜 = 5 光学器件 */
+export const RECIPE_OPTICAL_DEVICE: CrucibleRecipe = {
+  id: 'optical-device',
+  name: '光学器件',
+  requiresPack: 'space-age',
+  eat: [
+    { resource: QUARTZ_SAND.id, n: 10 },
+    { resource: OIL.id, n: 1 },
+    { resource: COPPER.id, n: 5 },
+  ],
+  make: [{ resource: OPTICAL_DEVICE.id, n: 5 }],
+};
+
+/** 太空时代「冶炼」三条（电弧炉及以后的冶炼设施都带）：冶炼钛 / 钛合金 / 矿石煅烧 */
+export const SPACE_SMELT_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_TITANIUM,
+  RECIPE_TITANIUM_ALLOY,
+  RECIPE_QUARTZ_BURN,
+];
+
+/** 太空时代「化工」两条（化工厂及以后的化工设施都带）：粗钛提取 / 光学器件 */
+export const SPACE_CHEM_RECIPES: readonly CrucibleRecipe[] = [RECIPE_CRUDE_TITANIUM, RECIPE_OPTICAL_DEVICE];
+
 /**
  * 电弧炉的配方（用户 23:37 定）：**冶炼钢 + 电弧铜 / 电弧铁 / 电弧铅 = 4 条**。
  * 电弧炉燃料**只能用碳**（电弧配方都吃碳；冶炼钢也是铁 + 碳）。
@@ -916,6 +996,7 @@ export const ARC_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_COPPER,
   RECIPE_ARC_IRON,
   RECIPE_ARC_LEAD,
+  ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
 
@@ -930,8 +1011,10 @@ export const CHEMICAL_PLANT_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_PLASTIC,
   RECIPE_ALUMINUM,
   RECIPE_ALUMINUM_ALLOY,
+  ...SPACE_CHEM_RECIPES,
   RECIPE_STOP,
 ];
+
 
 /* ── 时代 6（信息化）配方（2027-01-01 用户定） ── */
 
@@ -992,6 +1075,7 @@ export const SEMICONDUCTOR_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_IRON,
   RECIPE_ARC_LEAD,
   RECIPE_SILICON,
+  ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
 
@@ -1088,6 +1172,7 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ION_STEEL,
   RECIPE_TUNGSTEN,
   RECIPE_TUNGSTEN_STEEL,
+  ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
 
@@ -1283,13 +1368,16 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
     if (smeltPowerOf(def) > 0 && (u.custom?.['cw:powered'] as boolean | undefined) !== true) continue;
     const recipe = crucibleRecipeOf(u, def);
     if (recipe.eat.length === 0 && recipe.make.length === 0) continue; // 停止生产
+    // 2027-01-01 15:06：本局没注册的资源（没开对应扩展包）当它不存在——吃它就当不够、产它就产 0
+    const exists = (id: string): boolean => id === GOLD || id === 'food' || id === 'material' || RESOURCES.some((r) => r.id === id);
     // 一次投料乘 n 次：看原料够不够
     const need = recipe.eat.map((e) => ({ id: e.resource, n: e.n * n }));
-    if (need.some((e) => resOf(p, e.id) < e.n)) continue; // 原料不足 → 不产、不扣
+    if (need.some((e) => !exists(e.id) || resOf(p, e.id) < e.n)) continue; // 原料不足 → 不产、不扣
     for (const e of need) addRes(p, e.id, -e.n);
     // 每回合产出 = 配方产出 × 投料次数 n × (1 + m%)，向上取整
     const bonusPct = smeltBonusOf(def);
     for (const m of recipe.make) {
+      if (!exists(m.resource)) continue; // 资源本局不存在 → 产 0
       const amt = smeltTurnOutput(m.n, n, bonusPct);
       if (amt <= 0) continue;
       addRes(p, m.resource, amt);

@@ -14387,7 +14387,13 @@ test('E1 联动开关：联动资源带 requiresPack 门（没开那个包就不
   const gate = (id: string): string | undefined => RESOURCES.find((r) => r.id === id)?.requiresPack;
   assert.equal(gate('cw-silicon'), 'pack-contemporary', '硅 要开信息化包');
   assert.equal(gate('cw-rare-earth'), 'pack-contemporary', '稀土 要开信息化包');
-  assert.equal(gate('cw-rare-earth-ore'), 'pack-contemporary', '粗稀土 要开信息化包');
+  // 2027-01-01 15:06：粗稀土 / 石英砂改成「信息化或太空任一开就启用」（requiresAny）
+  const anyGate = (id: string): string[] | undefined => RESOURCES.find((r) => r.id === id)?.requiresAny;
+  assert.deepEqual(anyGate('cw-rare-earth-ore'), ['pack-contemporary', 'space-age'], '粗稀土：信息化或太空任一开就启用');
+  assert.deepEqual(anyGate('cw-quartz-sand'), ['pack-contemporary', 'space-age'], '石英砂：信息化或太空任一开就启用');
+  assert.equal(gate('cw-titanium-alloy'), 'space-age', '钛合金 要开太空包');
+  assert.equal(gate('cw-optical-device'), 'space-age', '光学器件 要开太空包');
+  assert.equal(gate('cw-crude-titanium'), 'space-age', '粗钛 要开太空包');
   assert.equal(gate('cw-tungsten-steel'), 'armor-era7', '钨钢 要开装甲包');
   assert.equal(gate('cw-uranium'), 'armor-era7', '铀 要开装甲包');
   assert.equal(gate('cw-superconducting-alloy'), 'armor-era8', '超导合金 要开聚变包');
@@ -30783,6 +30789,79 @@ test('2026-12-27 平衡与公式校准：maxHpOf 统一先加固定再乘百分�
     assert.ok(ass.abilities?.includes('armor-pierce'));
     assert.ok(ass.abilities?.includes('first-strike'));
   }
+});
+
+
+test('太空时代联动：配方按包拦按钮、配方时代5起往后继承、太空单位主/次换成钛合金/光学器件', () => {
+  /*
+   * 2027-01-01 15:02 / 15:06 用户定：
+   *   · 5 条新配方挂在已有设施上（不新建炉子），带 requiresPack: space-age，**只拦按钮**；
+   *   · 时代 5 起往后继承：电弧炉 / 半导体炉 / 真空熔炼炉 / 超导炉带 4 条冶炼，化工厂及以后的化工带光学器件；
+   *   · 太空包的单位当代主/次换成钛合金 / 光学器件，往前累加照旧。
+   */
+  // 半导体炉挂 requiresPack 信息化；开太空 + 信息化一起看「往后继承」
+  const space = fresh({ expansionIds: ['city-works', 'space-age', 'pack-contemporary'] });
+  const noSpace = fresh({ expansionIds: ['city-works'] });
+  // 不挂太空包 → 按钮里没有这几条（只拦按钮）
+  const arcNo = noSpace.unitTypes['arc-furnace'];
+  const dummy = { id: 'u1', type: 'arc-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noSpace.units.push(dummy);
+  const cwNo = activeExpansions(noSpace).find((e) => e.id === 'city-works');
+  const actsNo = cwNo?.hooks.unitActions?.({ state: noSpace, unit: dummy }) ?? [];
+  assert.ok(!actsNo.some((a) => a.label === '粗钛提取'), '没有太空包 → 粗钛提取不在按钮上');
+  // 开了太空包 → 按钮里有
+  const u2 = { id: 'u2', type: 'arc-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(u2);
+  const cwS = activeExpansions(space).find((e) => e.id === 'city-works');
+  const actsS = cwS?.hooks.unitActions?.({ state: space, unit: u2 }) ?? [];
+  assert.ok(actsS.some((a) => a.label === '冶炼钛'), '开了太空包 → 冶炼钛在按钮上（冶炼）');
+  assert.ok(actsS.some((a) => a.label === '矿石煅烧'), '矿石煅烧不挂门，一直有');
+  // 化工：粗钛提取 / 光学器件（化工厂）
+  const chemU = { id: 'u2c', type: 'chemical-plant', owner: 'A', x: 8, y: 8, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(chemU);
+  const actsC = cwS?.hooks.unitActions?.({ state: space, unit: chemU }) ?? [];
+  assert.ok(actsC.some((a) => a.label === '粗钛提取'), '开了太空包 → 粗钛提取在化工按钮上');
+  assert.ok(actsC.some((a) => a.label === '光学器件'), '开了太空包 → 光学器件在化工按钮上');
+  // 金属设施继承：半导体炉也有「冶炼钛」
+  const semi = { id: 'u3', type: 'semiconductor-furnace', owner: 'A', x: 7, y: 7, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  space.units.push(semi);
+  const semiActs = cwS?.hooks.unitActions?.({ state: space, unit: semi }) ?? [];
+  assert.ok(semiActs.some((a) => a.label === '钛合金'), '半导体炉继承太空冶炼配方');
+  // 太空单位配方换成钛合金 / 光学器件
+  const rocket = space.unitTypes['rocket_silo']!;
+  assert.ok((rocket.costRes?.['cw-titanium-alloy'] ?? 0) > 0, '太空单位吃钛合金（当代主材料）');
+  assert.ok((rocket.costRes?.['cw-optical-device'] ?? 0) > 0, '太空单位吃光学器件（当代次材料）');
+  assert.deepEqual(Object.keys(rocket.costRes ?? {}).filter((k) => k === 'cw-aluminum-alloy'), [], '不再吃原主材料轻质框架');
+  // 非太空单位不受影响（城郭自己的设施：轻质框架还在——不传太空包时算）
+  const plainArc = noSpace.unitTypes['arc-furnace'];
+  if (plainArc) assert.equal(plainArc.costRes?.['cw-titanium-alloy'] ?? 0, 0, '非太空单位不吃钛合金');
+  void arcNo;
+});
+
+test('太空时代联动：本局不存在的资源，配方生产它时产 0（粗稀土副产物自动消失）', () => {
+  /*
+   * 2027-01-01 15:06：只开太空包时粗稀土不注册 → 粗钛提取 / 冶炼钛的「+1 粗稀土」自动产 0。
+   */
+  const s = arena(fresh({ expansionIds: ['city-works', 'space-age', 'pack-contemporary'], startEra: 5, godMode: true }));
+  // 用化学厂当一台化工设施，只证明「粗钛提取能产粗钛」
+  const plant = place2(s, 'A', 'chemical-plant', 5, 5);
+  // 只开太空 + 城郭时粗稀土没注册；这里开着信息化，按「存在」逻辑它会产——为了测「不存在就产 0」，
+  // 临时把粗稀土从本局流通表里摘掉（模拟没注册）
+  const rareOre = RESOURCES.find((r) => r.id === 'cw-rare-earth-ore');
+  const idx = RESOURCES.indexOf(rareOre);
+  if (idx >= 0) RESOURCES.splice(idx, 1);
+  const players = s.players.A;
+  players.res = { ...(players.res ?? {}) };
+  const add = (id: string, n: number) => { players.res![id] = (players.res![id] ?? 0) + n; };
+  add('cw-metal-ore', 1000); add('cw-oil', 1000);
+  plant.custom = { ...(plant.custom ?? {}), 'cw:recipe': 'crude-titanium' };
+  // 顺便确认按钮上能看到粗钛提取（开了太空包）
+  const cwExp = activeExpansions(s).find((e) => e.id === 'city-works');
+  assert.ok(cwExp?.hooks.unitActions!({ state: s, unit: plant }).some((a) => a.id === 'cw-recipe:crude-titanium'), '设施上应能看到粗钛提取这条配方');
+  settleCrucibles(s, 'A');
+  if (idx >= 0) RESOURCES.splice(idx, 0, rareOre);
+  assert.ok((players.res!['cw-crude-titanium'] ?? 0) > 0, '粗钛提取产粗钛（哪怕没开信息化）');
+  assert.equal(players.res!['cw-rare-earth-ore'] ?? 0, 0, '资源本局不存在 → 粗稀土副产物产 0');
 });
 
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
