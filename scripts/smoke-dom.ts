@@ -10215,6 +10215,11 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
   // class 选择器只能精确匹配，所以这里用正则找 `weather-badge w-xxx`
   assert.ok(/weather-badge w-[a-zA-Z]+/.test(side), '徽标要带气候 class，才能按天气上色');
+  // 2027-01-01 用户：天气块下面要有「下一轮预报」四条（天气/温度/湿度/风）
+  assert.ok(side.includes('weather-forecast'), '天气块里要有预报行');
+  const fcEl = d.querySelector('.weather-forecast');
+  assert.ok(fcEl, '预报区存在');
+  assert.ok(fcEl!.children.length >= 4, `预报要有 4 行（天气/温度/湿度/风），实际 ${fcEl!.children.length}`);
 });
 
 check('没开「季节与气候」时，界面一点天气都不出现', () => {

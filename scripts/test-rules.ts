@@ -129,9 +129,9 @@ import { CORE_ABILITIES } from '../src/core/abilities.ts';
 import { auraTargets } from '../src/core/ability-hooks.ts';
 import { CLIMATE_NAME, coastClassOf, seasonOf, type Climate } from '../src/core/seasons/climate.ts';
 import { WEATHER_UPKEEP_HP_CAP, weatherUpkeepHpLoss } from '../src/core/seasons/index.ts';
-import { effectLines, weatherEffect } from '../src/core/seasons/effect.ts';
+import { effectLines, weatherEffect, driversAt } from '../src/core/seasons/effect.ts';
 import type { WeatherDrivers } from '../src/core/seasons/effect.ts';
-import { windArrowCells } from '../src/core/seasons/view.ts';
+import { windArrowCells, forecastNextRound } from '../src/core/seasons/view.ts';
 import {
   classifyClimate,
   climateAt,
@@ -15929,6 +15929,32 @@ test('天气伤害：雷暴在阵营自己回合开始时按概率掉血（吃�
   const toughLoss = playAt(30);
   assert.ok(bareLoss > 0, '裸甲被劈中要掉血');
   assert.ok(toughLoss < bareLoss, `护甲要削雷暴：裸甲掉 ${bareLoss}、重甲掉 ${toughLoss}`);
+});
+
+test('天气预报：预报下一轮与真实下一轮一致，且不改动真实 state', () => {
+  /*
+   * 2027-01-01 用户：玩家需要「天气预报」——否则很多地方不敢走。
+   * 天气场是确定性的，所以预报 = 把当前 state 浅拷一份、round+1、
+   * 跑一次 stepClimateField 看那一格。这条守两条规则：
+   *   ① 预演不污染真实 state（棋盘格子的 custom 不能被动到）；
+   *   ② 预演出来的下一轮，和真的走完一轮后的那一格对得上。
+   */
+  const s = fresh({ expansionIds: ['seasons'], godMode: true });
+  flatten(s, 'plain');
+  s.tiles[5 * s.w + 5]!.custom = { temp: 80, wet: 30 };
+  const before = JSON.stringify(s.tiles[5 * s.w + 5]!.custom);
+  const fc = forecastNextRound(s, 5, 5);
+  assert.ok(fc, '能算出这一格的预报');
+  assert.equal(JSON.stringify(s.tiles[5 * s.w + 5]!.custom), before, '预演不能改真实 state');
+  // 真的走一轮（A 结束 → B 结束）：天气场正好步进一步
+  const r1 = applyAction(s, { type: 'END_TURN' });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  const r2 = applyAction(r1.state, { type: 'END_TURN' });
+  assert.ok(r2.ok, r2.ok ? '' : r2.reason);
+  const actual = driversAt(r2.state, 5, 5);
+  assert.equal(fc!.next.temp, actual.temp, '预报温度要和真的下一轮一致');
+  assert.equal(fc!.next.rh, Math.min(100, Math.round(actual.rh)), '预报湿度要和真的下一轮一致');
+  assert.equal(fc!.next.climate, climateAt(r2.state, 5, 5), '预报天气要和真的下一轮一致');
 });
 
 console.log('\n地形高差（扩展）');

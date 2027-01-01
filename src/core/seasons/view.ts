@@ -18,7 +18,7 @@
  * 扩展是代码不是用户输入，所以这里拼 HTML 不需要转义——但**只有这些常量**
  * 能进来，别把玩家可改的名字往模板里塞。
  */
-import { earthW, earthH } from '../query.ts';
+import { earthW, earthH, earthTiles } from '../query.ts';
 import type { GameState } from '../types.ts';
 import { CLIMATE_NAME, SEASON_NAME, SEASON_TURNS, seasonOf, type Climate } from './climate.ts';
 import {
@@ -26,6 +26,7 @@ import {
   formatTemp,
   isGaleAt,
   precipLabel,
+  stepClimateField,
   windAt,
   windLevelOf,
 } from './field.ts';
@@ -77,11 +78,69 @@ function windArrow(w: { x: number; y: number }): string {
 }
 
 /**
- * 天气说明块：徽标 + **气象读数** + 逐条效果。
+ * 天气预报（2027-01-01 用户定）：**预报下一轮**这一格会变成什么天气。
+ *
+ * 天气场是确定性的（温度、风、湿度按固定公式每轮推一步），所以"下一轮"
+ * 可以精确预演：把当前 `state` 浅拷一份、`round + 1`（因为 `onRoundEnd`
+ * 是在 `round` 刚 +1 的那一下调 `stepClimateField`，`seasonBaseOf` 等
+ * 都读新 round），再跑一次 `stepClimateField`，最后用 `climateAt` 读那一格。
+ *
+ * **不许写回真实 state**：tiles 与 custom 是浅拷贝 + 每格新对象（`setBoardTile`
+ * 只在数组被标成共享时才拷贝，所以这里直接把数组换成 `slice()` 的新数组，
+ * 写进去的格子也都是新对象）。只算一格的天气，不碰棋盘状态。
+ *
+ * 失败兜底：任何一步算不出（比如地球格越界）就返回 null，调用方不显示预报行。
+ */
+export interface WeatherForecast {
+  /** 这一格现在 */
+  now: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string };
+  /** 同格下一轮 */
+  next: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string };
+}
+
+function cellWeather(s: GameState, x: number, y: number): WeatherForecast['now'] {
+  const d = driversAt(s, x, y);
+  return {
+    climate: climateAt(s, x, y),
+    temp: d.temp,
+    rh: d.rh,
+    windLevel: windLevelOf(d.wind),
+    windDir: windArrow(windAt(s, x, y)),
+  };
+}
+
+export function forecastNextRound(s: GameState, x: number, y: number): WeatherForecast | null {
+  if (x < 0 || y < 0 || x >= earthW(s) || y >= earthH(s)) return null;
+  const now = cellWeather(s, x, y);
+  // 浅拷：只换 tiles（每格新对象）与 round，其余字段全指向原 state 的只读内容
+  const tiles = earthTiles(s).map((t) => ({ ...t, custom: t.custom ? { ...t.custom } : t.custom }));
+  const sim: GameState = { ...s, tiles, round: (s.round ?? 1) + 1 };
+  stepClimateField(sim);
+  const next = cellWeather(sim, x, y);
+  return { now, next };
+}
+
+/** 预报行的四条：天气图标变化 / 温度 / 湿度 / 风（风向+风级），每行 `旧 转 新` */
+export function forecastLines(f: WeatherForecast): string[] {
+  const { now: a, next: b } = f;
+  const same = (l: string, r: string) => (l === r ? l : `${l} 转 ${r}`);
+  return [
+    `${CLIMATE_ICON[a.climate]} ${CLIMATE_NAME[a.climate]} 转 ${CLIMATE_ICON[b.climate]} ${CLIMATE_NAME[b.climate]}`,
+    `${same(formatTemp(a.temp), formatTemp(b.temp))}`,
+    `${same(`湿度 ${a.rh}%`, `湿度 ${b.rh}%`)}`,
+    `${same(`风 ${a.windLevel} 级${a.windDir}`, `风 ${b.windLevel} 级${b.windDir}`)}`,
+  ];
+}
+
+/**
+ * 天气说明块：徽标 + **气象读数** + 逐条效果 + **下一轮预报**。
  *
  * 效果文字从效果表派生，不维护第二份；读数从场上现取。
  * 单列一行温度/湿度是有用的：没有它，玩家只能看到"浓雾"这个结论，
  * 看不到"14°C、湿度快满了"这个原因，也就没法理解为什么沿海先起雾。
+ *
+ * 预报（2027-01-01 用户）：在效果下面多四行 "旧 转 新"——
+ * 天气图标 / 温度 / 湿度 / 风（风向+风级），只预报下一轮。
  */
 export function weatherBlock(
   s: GameState,
@@ -106,12 +165,16 @@ export function weatherBlock(
   // 风力放在读数里：不然"大风"只是个名字，玩家不知道风有多大、
   // 也不知道往哪边吹——而这两件事正是它唯一的规则含义。
   const dir = windArrow(windAt(s, x, y));
+  const fc = forecastNextRound(s, x, y);
+  const fcHtml = fc
+    ? `<div class="weather-forecast">${forecastLines(fc).map((l) => `<div>${l}</div>`).join('')}</div>`
+    : '';
   return (
     `<div class="weather-box">${weatherBadge(c)}` +
     `<div class="weather-readout">${formatTemp(d.temp)} · 相对湿度 ${d.rh}%` +
     `${d.precip === 'none' ? '' : ` · ${precipLabel(d.precip)}`}` +
     ` · 风力 ${windLevelOf(d.wind)} 级${dir}</div>` +
-    `${body}</div>`
+    `${body}${fcHtml}</div>`
   );
 }
 
