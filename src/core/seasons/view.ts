@@ -93,9 +93,9 @@ function windArrow(w: { x: number; y: number }): string {
  */
 export interface WeatherForecast {
   /** 这一格现在 */
-  now: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string };
+  now: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string; precip: string };
   /** 同格下一轮 */
-  next: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string };
+  next: { climate: Climate; temp: number; rh: number; windLevel: number; windDir: string; precip: string };
 }
 
 function cellWeather(s: GameState, x: number, y: number): WeatherForecast['now'] {
@@ -106,6 +106,7 @@ function cellWeather(s: GameState, x: number, y: number): WeatherForecast['now']
     rh: d.rh,
     windLevel: windLevelOf(d.wind),
     windDir: windArrow(windAt(s, x, y)),
+    precip: d.precip === 'none' ? '' : precipLabel(d.precip),
   };
 }
 
@@ -133,14 +134,50 @@ export function forecastLines(f: WeatherForecast): string[] {
 }
 
 /**
- * 天气说明块：徽标 + **气象读数** + 逐条效果 + **下一轮预报**。
+ * 预报行的表格版（2027-01-01 用户）：「旧值」一列、「转」一列、「新值」一列，
+ * 上下对齐；**数值没变时不写两遍**——只写一个值、箭头留空。
+ *
+ * 返回 4 行，每行 `{ before, arrow, after }`：
+ *   · 天气：`☀ 温和 | | ☀ 温和`（没变就只写一组）
+ *   · 温度：`15.1°C | → | 17.1°C`
+ *   · 湿度：`湿度 45% | → | 湿度 47%`
+ *   · 风：`风 5 级 → | → | 风 3 级 →`
+ */
+export interface ForecastRow {
+  before: string;
+  arrow: string;
+  after: string;
+}
+
+/** 天气那一条：给徽标用（图标+名字 两个节点），不受「旧值 / 转 / 新值」三列约束 */
+export function forecastWeatherCells(f: WeatherForecast): { before: string; next: string | null } {
+  const wIcon = (c: Climate) => `${CLIMATE_ICON[c]} ${CLIMATE_NAME[c]}`;
+  const b = wIcon(f.now.climate);
+  const n = wIcon(f.next.climate);
+  return { before: b, next: b === n ? null : n };
+}
+
+export function forecastRows(f: WeatherForecast): ForecastRow[] {
+  const { now: a, next: b } = f;
+  const row = (before: string, after: string) =>
+    before === after ? { before, arrow: '', after: '' } : { before, arrow: '→', after };
+  return [
+    row(formatTemp(a.temp), formatTemp(b.temp)),
+    row(`湿度 ${a.rh}%`, `湿度 ${b.rh}%`),
+    row(`风 ${a.windLevel} 级${a.windDir}`, `风 ${b.windLevel} 级${b.windDir}`),
+  ];
+}
+
+/**
+ * 天气说明块：**带预报的徽标** + 读数 + 逐条效果 + 三行对齐的预报。
  *
  * 效果文字从效果表派生，不维护第二份；读数从场上现取。
  * 单列一行温度/湿度是有用的：没有它，玩家只能看到"浓雾"这个结论，
  * 看不到"14°C、湿度快满了"这个原因，也就没法理解为什么沿海先起雾。
  *
- * 预报（2027-01-01 用户）：在效果下面多四行 "旧 转 新"——
- * 天气图标 / 温度 / 湿度 / 风（风向+风级），只预报下一轮。
+ * 预报（2027-01-01 用户二改）：**不再单列一行天气**——
+ *   · 最上面的徽标直接是「旧图标 旧名字 → 新图标 新名字」，没变就只写一个徽标；
+ *   · 下面三行（温度 / 湿度 / 风）是两列对齐的「旧值 → 新值」，没变只写旧值、箭头留空。
  */
 export function weatherBlock(
   s: GameState,
@@ -166,15 +203,27 @@ export function weatherBlock(
   // 也不知道往哪边吹——而这两件事正是它唯一的规则含义。
   const dir = windArrow(windAt(s, x, y));
   const fc = forecastNextRound(s, x, y);
-  const fcHtml = fc
-    ? `<div class="weather-forecast">${forecastLines(fc).map((l) => `<div>${l}</div>`).join('')}</div>`
+  // 最上面：旧徽标 → 新徽标（天气没变就只写当前徽标；没预报时也只能写当前徽标）
+  const wCells = fc ? forecastWeatherCells(fc) : null;
+  const badgeHtml =
+    wCells && wCells.next
+      ? `<span class="weather-badge-pair">${weatherBadge(fc!.now.climate)}<span class="weather-arrow">→</span>${weatherBadge(fc!.next.climate)}</span>`
+      : weatherBadge(c);
+  // 下面三行：两列对齐的「旧值 → 新值」，没变只写旧值
+  const rowsHtml = fc
+    ? `<div class="weather-forecast">${forecastRows(fc)
+        .map(
+          (r) =>
+            `<div class="weather-fc-row"><span class="wfc-before">${r.before}</span><span class="wfc-arrow">${r.arrow}</span><span class="wfc-after">${r.after}</span></div>`,
+        )
+        .join('')}</div>`
     : '';
   return (
-    `<div class="weather-box">${weatherBadge(c)}` +
+    `<div class="weather-box">${badgeHtml}` +
     `<div class="weather-readout">${formatTemp(d.temp)} · 相对湿度 ${d.rh}%` +
     `${d.precip === 'none' ? '' : ` · ${precipLabel(d.precip)}`}` +
     ` · 风力 ${windLevelOf(d.wind)} 级${dir}</div>` +
-    `${body}${fcHtml}</div>`
+    `${body}${rowsHtml}</div>`
   );
 }
 

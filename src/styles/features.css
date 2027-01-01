@@ -1643,16 +1643,40 @@
   color: var(--text-3);
 }
 
-/* 天气预报（2027-01-01）：在效果行下面，四条「旧 转 新」——
-   天气图标 / 温度 / 湿度 / 风。用虚线隔开，像读数一样是解释性小字 */
+/* 天气预报（2027-01-01 二改）：最上面徽标变成「旧 → 新」；下面三行（温度/湿度/风）
+   是两列对齐的「旧值 → 新值」。用网格让箭头对齐成一条竖线，没变的那行箭头留空 */
+.weather-badge-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.weather-arrow {
+  font-size: var(--fs-sm);
+  color: var(--text-3, var(--text-2));
+}
 .weather-forecast {
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px dashed var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  justify-items: start;
+  column-gap: 10px;
   font-size: var(--fs-xs);
   color: var(--text-3, var(--text-2));
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
+}
+.weather-fc-row {
+  display: contents;
+}
+.weather-fc-row .wfc-before,
+.weather-fc-row .wfc-arrow,
+.weather-fc-row .wfc-after {
+  white-space: nowrap;
+}
+.weather-fc-row .wfc-arrow {
+  text-align: center;
 }
 
 .weather-badge.w-mild {

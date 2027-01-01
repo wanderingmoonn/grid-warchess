@@ -10215,11 +10215,36 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
   // class 选择器只能精确匹配，所以这里用正则找 `weather-badge w-xxx`
   assert.ok(/weather-badge w-[a-zA-Z]+/.test(side), '徽标要带气候 class，才能按天气上色');
-  // 2027-01-01 用户：天气块下面要有「下一轮预报」四条（天气/温度/湿度/风）
-  assert.ok(side.includes('weather-forecast'), '天气块里要有预报行');
+  // 2027-01-01 用户二改：天气块最上面的徽标是「旧 → 新」（天气没变时只剩一个徽标），
+  // 下面三行是温度/湿度/风两列对齐的「旧值 → 新值」
+  assert.ok(side.includes('weather-badge'), '要有天气徽标');
+  assert.ok(side.includes('weather-badge-pair') || /weather-badge w-[a-zA-Z]+"[^>]*>/.test(side), '徽标要么是旧→新一对，要么是单徽标（天气没变）');
   const fcEl = d.querySelector('.weather-forecast');
-  assert.ok(fcEl, '预报区存在');
-  assert.ok(fcEl!.children.length >= 4, `预报要有 4 行（天气/温度/湿度/风），实际 ${fcEl!.children.length}`);
+  assert.ok(fcEl, '预报区（温度/湿度/风三行）存在');
+  assert.equal(fcEl!.children.length, 3, `预报区要有 3 行（温度/湿度/风），实际 ${fcEl!.children.length}`);
+  for (const c of Array.from(fcEl!.children)) {
+    assert.equal(c.querySelectorAll('.wfc-before, .wfc-arrow, .wfc-after').length, 3, '每行三段：旧值 / 箭头 / 新值');
+  }
+});
+
+check('天气预报：天气变了时徽标变成旧→新一对', () => {
+  // 2027-01-01 用户：最上面的徽标直接是「旧图标 名字 → 新图标 名字」。
+  // 造一格下一轮天气会变的格：15°C 快饱和 → 下一步温度继续升高会走出浓雾/或进入别的档；
+  // 直接用 forecastWeatherCells 有值的情况来验：扫几个温度找一个「变」的格子。
+  const base = weatherScene(15);
+  let found: string | null = null;
+  for (let t = 60; t <= 300 && !found; t += 5) {
+    const st = weatherScene(15).st;
+    st.tiles[2 * st.w + 2]!.custom = { temp: t, wet: 60 };
+    const w = bootWith(st);
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${base.me.id}"]`)!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    const html = d.querySelector('.side')!.innerHTML;
+    if (html.includes('weather-badge-pair')) found = html;
+  }
+  assert.ok(found, '应能找到一个「下一轮天气会变」的格子并显示旧→新徽标');
 });
 
 check('没开「季节与气候」时，界面一点天气都不出现', () => {
