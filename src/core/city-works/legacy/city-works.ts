@@ -33,9 +33,9 @@ import type { GameState, PlayerId, Terrain, Unit, UnitTypeDef } from '../../type
 import type { ResourceCost } from '../../resources.ts';
 import { resourceName } from '../../resources.ts';
 import { seatsOf } from '../../types.ts';
-import { applyPackOverride, fantasySecondaryId, recipeShares, spaceSecondaryId } from '../era-table.ts';
+import { applyPackOverride, cultivationSecondaryId, fantasySecondaryId, recipeShares, spaceSecondaryId } from '../era-table.ts';
 import { eraResourceOf } from '../resources.ts';
-import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL, CRUDE_TITANIUM } from '../resources.ts';
+import { ALL_ERA_RESOURCES, INTERMEDIATE_RESOURCES, WOOD, METAL_ORE, OIL, CRUDE_TITANIUM, DARK_IRON, SPIRIT_HERB } from '../resources.ts';
 import { activeExpansions, unitSourceIdOf } from '../../expansions.ts';
 import {
   CRUCIBLE_DEF,
@@ -472,6 +472,14 @@ export function cityWorksExternalBonus(def: UnitTypeDef, gold: number, out: Reso
     // 15:29 起它的金币走 incomeByTerrain（有定居点才有），所以这里直接收 `gold` 原样折。
     const n = Math.max(0, Math.round(gold));
     if (n > 0) out[CRUDE_TITANIUM.id] = (out[CRUDE_TITANIUM.id] ?? 0) + n;
+  } else if (def.id === 'cultivation-spirit-field' || def.id === 'cultivation-spirit-mine') {
+    // 2027-01-01 16:28：修真灵田 → 灵草、灵矿 → 玄铁（照无人矿队 / 钛采矿站先例；**只加不减**，灵石照旧）。
+    // 它们的金币是 yieldByTerrain 给的（不挂 terrain-income 能力），这里按 `gold` 折一份联动资源。
+    const n = Math.max(0, Math.round(gold));
+    if (n > 0) {
+      const res = def.id === 'cultivation-spirit-field' ? SPIRIT_HERB.id : DARK_IRON.id;
+      out[res] = (out[res] ?? 0) + n;
+    }
   }
 }
 
@@ -884,6 +892,7 @@ function writeCostRecipes(state: GameState): void {
     if (folded.secondary > 0) {
       const secId = srcPack === 'space-age' ? spaceSecondaryId()
         : srcPack === 'fantasy' && def.era >= 3 ? fantasySecondaryId()
+        : srcPack === 'cultivation' && def.era >= 3 ? cultivationSecondaryId()
         : eraResourceOf(def.era).secondary.id;
       extra[secId] = (extra[secId] ?? 0) + folded.secondary;
     }

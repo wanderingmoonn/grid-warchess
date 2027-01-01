@@ -31,7 +31,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { GOLD, RESOURCES, addRes, resOf } from '../resources.ts';
-import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, CRUDE_TITANIUM, ELEMENT_CRYSTAL, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, OPTICAL_DEVICE, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, RUNE_STONE, SILICON, STEEL, SUPERCONDUCTING_ALLOY, TITANIUM, TITANIUM_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, CARBON_NANOTUBE, COAL, COPPER, CRUDE_TITANIUM, DARK_IRON, ELEMENT_CRYSTAL, IRON, LEAD, LITHIUM, METAL_ORE, MODULAR_PART, OIL, OPTICAL_DEVICE, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, RUNE_STONE, SILICON, SPIRIT_HERB, STEEL, SUPERCONDUCTING_ALLOY, TITANIUM, TITANIUM_ALLOY, TUNGSTEN, TUNGSTEN_STEEL, URANIUM, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -883,11 +883,59 @@ export const FANTASY_SMELT_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_RUNE_STONE,
 ];
 
+/* ── 修真配方（2027-01-01 16:28 用户定；按包拦按钮：requiresPack: 'cultivation'；era 3 高炉起往后继承） ── */
+
+/** 玄铁冶炼（冶炼）：10 铁 + 3 灵石 = 10 玄铁 */
+export const RECIPE_DARK_IRON_IRON: CrucibleRecipe = {
+  id: 'dark-iron-iron',
+  name: '玄铁（铁）',
+  requiresPack: 'cultivation',
+  eat: [
+    { resource: IRON.id, n: 10 },
+    { resource: 'spirit-stone', n: 3 },
+  ],
+  make: [{ resource: DARK_IRON.id, n: 10 }],
+};
+
+/** 玄铁精炼（冶炼）：10 钢 + 5 灵石 = 20 玄铁 */
+export const RECIPE_DARK_IRON_STEEL: CrucibleRecipe = {
+  id: 'dark-iron-steel',
+  name: '玄铁（钢）',
+  requiresPack: 'cultivation',
+  eat: [
+    { resource: STEEL.id, n: 10 },
+    { resource: 'spirit-stone', n: 5 },
+  ],
+  make: [{ resource: DARK_IRON.id, n: 20 }],
+};
+
+/** 灵草培育（化工）：10 木头 + 3 灵石 = 15 灵草 */
+export const RECIPE_SPIRIT_HERB: CrucibleRecipe = {
+  id: 'spirit-herb',
+  name: '灵草培育',
+  requiresPack: 'cultivation',
+  eat: [
+    { resource: WOOD.id, n: 10 },
+    { resource: 'spirit-stone', n: 3 },
+  ],
+  make: [{ resource: SPIRIT_HERB.id, n: 15 }],
+};
+
+/** 修真「冶炼」两条（高炉 era 3 起往后继承）：玄铁（铁）/ 玄铁（钢） */
+export const CULTIVATION_SMELT_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_DARK_IRON_IRON,
+  RECIPE_DARK_IRON_STEEL,
+];
+
+/** 修真「化工」一条（化工作坊 era 3 起往后继承）：灵草培育 */
+export const CULTIVATION_CHEM_RECIPES: readonly CrucibleRecipe[] = [RECIPE_SPIRIT_HERB];
+
 export const STEAM_RECIPES: readonly CrucibleRecipe[] = [
   ...GUNPOWDER_RECIPES.filter((r) => r.id !== RECIPE_STOP.id && !r.eat.some((e) => e.resource === WOOD.id)),
   RECIPE_STEEL,
   RECIPE_STEEL_COAL,
   ...FANTASY_SMELT_RECIPES,
+  ...CULTIVATION_SMELT_RECIPES,
   RECIPE_STOP,
 ];
 
@@ -900,7 +948,7 @@ export const RECIPE_RUBBER: CrucibleRecipe = {
 };
 
 /** 化工作坊能选的配方：橡胶制造 + 停止生产 */
-export const CHEMISTRY_RECIPES: readonly CrucibleRecipe[] = [RECIPE_RUBBER, RECIPE_STOP];
+export const CHEMISTRY_RECIPES: readonly CrucibleRecipe[] = [RECIPE_RUBBER, ...CULTIVATION_CHEM_RECIPES, RECIPE_STOP];
 
 /* ── 时代 5（机械化）配方（用户 23:10 / 23:37 定） ── */
 
@@ -1077,6 +1125,7 @@ export const ARC_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_IRON,
   RECIPE_ARC_LEAD,
   ...FANTASY_SMELT_RECIPES,
+  ...CULTIVATION_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
@@ -1157,6 +1206,7 @@ export const SEMICONDUCTOR_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_ARC_LEAD,
   RECIPE_SILICON,
   ...FANTASY_SMELT_RECIPES,
+  ...CULTIVATION_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];
@@ -1255,6 +1305,7 @@ export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_TUNGSTEN,
   RECIPE_TUNGSTEN_STEEL,
   ...FANTASY_SMELT_RECIPES,
+  ...CULTIVATION_SMELT_RECIPES,
   ...SPACE_SMELT_RECIPES,
   RECIPE_STOP,
 ];

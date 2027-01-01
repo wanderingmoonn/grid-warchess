@@ -13,7 +13,7 @@
  * 所以它可以直接在 `modifyResourceCost` 里调，也可以在预览/AI 里当口径用。
  */
 
-import { eraResourceOf, TITANIUM_ALLOY, OPTICAL_DEVICE, ELEMENT_CRYSTAL, RUNE_STONE } from './resources.ts';
+import { eraResourceOf, TITANIUM_ALLOY, OPTICAL_DEVICE, ELEMENT_CRYSTAL, RUNE_STONE, DARK_IRON, SPIRIT_HERB } from './resources.ts';
 
 /** 截断阈值：折算后小于这个数就不要了（用户定的算法） */
 export const RECIPE_CUTOFF = 10;
@@ -69,6 +69,10 @@ export function applyPackOverride(shares: RecipeShares, era: number, baseCost: n
     // 2027-01-01 16:03：奇想 era 3 起换（era 1/2 的奇想兵仍吃老表）
     return applyFantasyOverride(shares, era, baseCost);
   }
+  if (packId === 'cultivation') {
+    // 2027-01-01 16:28：修真 era 3 起换（era 1/2 的修真兵仍吃老表）
+    return applyCultivationOverride(shares, era, baseCost);
+  }
   if (packId !== 'space-age') return shares;
   const e = Math.max(1, Math.round(era));
   const base = Math.max(0, Math.round(baseCost));
@@ -109,4 +113,27 @@ export function applyFantasyOverride(shares: RecipeShares, era: number, baseCost
 /** 奇想：次要资源换成符文石 */
 export function fantasySecondaryId(): string {
   return RUNE_STONE.id;
+}
+
+/**
+ * 修真（`cultivation`）：**era 3 起**的修真单位，把「当代主 / 次」换成玄铁 / 灵草，往前累加照旧。
+ * era 1/2 的修真兵不换。
+ */
+export function applyCultivationOverride(shares: RecipeShares, era: number, baseCost: number): RecipeShares {
+  const e = Math.max(1, Math.round(era));
+  if (e < 3) return shares;
+  const base = Math.max(0, Math.round(baseCost));
+  if (base <= 0) return shares;
+  const primaries = shares.primaries.map((x) => (x.era === e
+    ? { era: e, resourceId: DARK_IRON.id, share: x.share, amount: Math.round(0.6 * base) }
+    : x));
+  if (!primaries.some((x) => x.era === e)) {
+    primaries.unshift({ era: e, resourceId: DARK_IRON.id, share: 0.6, amount: Math.round(0.6 * base) });
+  }
+  return { ...shares, primaries };
+}
+
+/** 修真：次要资源换成灵草 */
+export function cultivationSecondaryId(): string {
+  return SPIRIT_HERB.id;
 }

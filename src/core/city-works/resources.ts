@@ -119,11 +119,20 @@ export const RUNE_STONE = def('cw-rune-stone', '符文石', '符', '#c98f3f', '�
 /** 奇想的两个资源（主 / 次，挂在 ERA_RESOURCES 之外——靠「奇想包开了」启用） */
 export const FANTASY_ERA_RESOURCES: readonly ResourceDef[] = [ELEMENT_CRYSTAL, RUNE_STONE];
 
+/* ── 修真（2027-01-01 16:28）：主材料玄铁、次材料灵草（era 3 起换） ── */
+
+export const DARK_IRON = def('cw-dark-iron', '玄铁', '玄铁', '#4a4f63', '修真联动的主资源：铁或钢掺灵石炼成的玄铁，修真时代 3 起的单位都吃它。', 'cultivation');
+export const SPIRIT_HERB = def('cw-spirit-herb', '灵草', '灵草', '#5fa97a', '修真联动的次要资源：木头掺灵石种出的灵草。', 'cultivation');
+
+/** 修真的两个资源（主 / 次，挂在 ERA_RESOURCES 之外——靠「修真包开了」启用） */
+export const CULTIVATION_ERA_RESOURCES: readonly ResourceDef[] = [DARK_IRON, SPIRIT_HERB];
+
 /** 全部主/次资源（注册用）——含太空时代那两个 */
 export const ALL_ERA_RESOURCES: readonly ResourceDef[] = [
   ...ERA_RESOURCES.flatMap((e) => [e.primary, e.secondary]),
   ...SPACE_ERA_RESOURCES,
   ...FANTASY_ERA_RESOURCES,
+  ...CULTIVATION_ERA_RESOURCES,
 ];
 
 /** 中间产物清单（不进配方、不注册成消耗资源——等 C 步生产线接上） */

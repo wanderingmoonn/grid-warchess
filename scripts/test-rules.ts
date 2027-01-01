@@ -30891,5 +30891,41 @@ test('奇想联动：元素水晶/符文石 era3 起换当代主次、六条配�
   assert.ok(actsYes.some((a) => a.label === '自然元素锻造'), '开了奇想 → 高炉能选自然元素锻造');
   assert.ok(actsYes.some((a) => a.label === '符文石锻造'), '开了奇想 → 高炉能选符文石锻造');
 });
+
+test('修真联动：玄铁/灵草 era3 起换当代主次、三条配方按包拦按钮、灵田/灵矿产额外资源且灵石不减', () => {
+  /*
+   * 2027-01-01 16:28 用户定：主=玄铁、次=灵草、era3 起换；三条配方（玄铁×2 冶炼、灵草×1 化工）挂现有设施；
+   * 灵田 → 灵草、灵矿 → 玄铁（照无人矿队 / 钛采矿站先例，只加不减，灵石照旧）。
+   */
+  const s = fresh({ expansionIds: ['city-works', 'cultivation'] });
+  // era3 修真兵换成玄铁 + 灵草；era2 不换
+  const blood = s.unitTypes['blood-cultivator']!;
+  assert.ok((blood.costRes?.['cw-dark-iron'] ?? 0) > 0, '修真 era3 兵吃玄铁（主）');
+  assert.ok((blood.costRes?.['cw-spirit-herb'] ?? 0) > 0, '修真 era3 兵吃灵草（次）');
+  const sword = s.unitTypes['sword-cultivator']!;
+  assert.ok((sword.costRes?.['cw-dark-iron'] ?? 0) === 0, '修真 era2 兵不换');
+  // 按钮：没开修真看不到；开了能看到
+  const noC = fresh({ expansionIds: ['city-works'] });
+  const dNo = { id: 'u1', type: 'high-furnace', owner: 'A', x: 5, y: 5, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  noC.units.push(dNo);
+  const cwNo = activeExpansions(noC).find((e) => e.id === 'city-works');
+  const aNo = cwNo?.hooks.unitActions?.({ state: noC, unit: dNo }) ?? [];
+  assert.ok(!aNo.some((a) => a.label === '玄铁（铁）'), '没开修真 → 玄铁配方不在按钮上');
+  const dYes = { id: 'u2', type: 'high-furnace', owner: 'A', x: 6, y: 6, hp: 100, moved: false, attacked: false, actions: 1, level: 1, exp: 0, kills: 0 };
+  s.units.push(dYes);
+  const cwS = activeExpansions(s).find((e) => e.id === 'city-works');
+  const aYes = cwS?.hooks.unitActions?.({ state: s, unit: dYes }) ?? [];
+  assert.ok(aYes.some((a) => a.label === '玄铁（铁）') && aYes.some((a) => a.label === '玄铁（钢）'), '开了修真 → 高炉能选两条玄铁配方');
+  // 灵田/灵矿：开城郭 → 多出灵草/玄铁，灵石一份不少
+  const withCW = fresh({ expansionIds: ['city-works', 'cultivation'] });
+  const only = fresh({ expansionIds: ['cultivation'] });
+  const fieldSpot = { x: 4, y: 4 };
+  const f1 = place2(withCW, 'A', 'cultivation-spirit-field', fieldSpot.x, fieldSpot.y);
+  const f0 = place2(only, 'A', 'cultivation-spirit-field', fieldSpot.x, fieldSpot.y);
+  withCW.tiles[fieldSpot.y * withCW.w + fieldSpot.x]!.terrain = 'plain';
+  only.tiles[fieldSpot.y * only.w + fieldSpot.x]!.terrain = 'plain';
+  assert.equal(unitYield(withCW, f1)['spirit-stone'] ?? 0, unitYield(only, f0)['spirit-stone'] ?? 0, '灵田的灵石不因城郭而减少');
+  assert.ok((unitYield(withCW, f1)['cw-spirit-herb'] ?? 0) > 0, '开城郭 → 灵田多给灵草');
+});
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
