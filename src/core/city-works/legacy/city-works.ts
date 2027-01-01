@@ -20,6 +20,7 @@
  */
 
 import { terrainNavigable } from '../../terrain-defs.ts';
+import { energyBreakdown } from '../../armor.ts';
 import { isNaval } from '../../naval.ts';
 import { campaignEconomyGold, riverEconomy } from '../../campaign-economy.ts';
 import { earthW, earthTiles } from '../../query.ts';
@@ -60,6 +61,10 @@ import {
   smeltSpeedOf,
   smeltBonusOf,
   smeltTurnOutput,
+  VACUUM_FURNACE_DEF,
+  ASSEMBLY_PLANT_DEF,
+  smeltPowerOf,
+  isPowerPlant,
 } from '../production.ts';
 
 /**
@@ -323,6 +328,26 @@ function taxableOutputOf(s: GameState, p: PlayerId): number {
   return total;
 }
 
+/**
+ * 本方正在吃电的城郭设施一共要多少电（装甲电源余量之外的「其他吃电户」）。
+ *
+ * 只有时代 7 起的设施（`city-works:smeltPower`）算；停产（没选配方 = stop）的不算。
+ * `skipUnitId`：算某座设施自己还剩多少电时，把它自己这一份扣掉后正是「别人占的电」。
+ */
+function cwPowerDrawOf(s: GameState, owner: PlayerId, skipUnitId?: string): number {
+  let total = 0;
+  for (const v of s.units) {
+    if (v.owner !== owner || v.hp <= 0 || v.id === skipUnitId) continue;
+    const d = s.unitTypes[v.type];
+    const draw = smeltPowerOf(d);
+    if (draw <= 0) continue;
+    const rid = (v.custom?.['cw:recipe'] as string | undefined) ?? 'stop';
+    if (rid === 'stop') continue;
+    total += draw;
+  }
+  return total;
+}
+
 /** 这名玩家此刻的时代（取自家城的最高一代；没有城就按开局时代） */
 function playerEraOf(s: GameState, p: PlayerId): number {
   let era = 0;
@@ -452,7 +477,7 @@ export const CITY_WORKS: Expansion = {
   resources: [...ALL_ERA_RESOURCES, ...INTERMEDIATE_RESOURCES],
   // 冶炼设备的两条能力（2026-12-31 20:55 / 21:08 改：名字里带数值「速度 5」「产能 0」）
   abilities: CITY_WORKS_ABILITIES,
-  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF, CUPOLA_DEF, HIGH_FURNACE_DEF, CHEMISTRY_WORKSHOP_DEF, ARC_FURNACE_DEF, CHEMICAL_PLANT_DEF, OIL_DRILL_DEF, SEMICONDUCTOR_FURNACE_DEF, ELECTRONIC_PLANT_DEF],
+  units: [...NEW_BUILDINGS, ...NEW_ECONOMY_UNITS, CRUCIBLE_DEF, BLAST_FURNACE_DEF, COAL_MINE_DEF, CUPOLA_DEF, HIGH_FURNACE_DEF, CHEMISTRY_WORKSHOP_DEF, ARC_FURNACE_DEF, CHEMICAL_PLANT_DEF, OIL_DRILL_DEF, SEMICONDUCTOR_FURNACE_DEF, ELECTRONIC_PLANT_DEF, VACUUM_FURNACE_DEF, ASSEMBLY_PLANT_DEF],
   hooks: {
     /*
      * ── 造价（2026-12-31 A 步重置 / B 步改：配料表落进 costRes）──
@@ -565,13 +590,24 @@ export const CITY_WORKS: Expansion = {
       return out;
     },
 
-    // ── 税官的数量上限：等于当前时代 ──
+    // ── 生产上限 / 电力 ──
     //
     // 走 `produceBlocked` 而不是在别处拦：这个钩子规则层、面板、AI 三处都认，
     // 面板上直接就是"造不了 + 一句理由"，不会出现"按钮亮着点下去被拒"。
     produceBlocked: ({ state, source, target }) => {
+      const srcOwner = source.kind === 'city' ? source.city.owner : source.camp.owner;
+      // 时代 7 耗电的冶炼设施：本方电站的余电不够它每回合耗的电，就不给造
+      // （装了电也不够就一直不产——干脆在出厂这一步拦住）。
+      // 余电口径 = 装甲那套 `energyBreakdown`（电站 + 模块供电 − 装甲与模块耗电）。
+      if (srcOwner && smeltPowerOf(target) > 0 && isPowerPlant(state.unitTypes['armor_coal'])) {
+        const left = energyBreakdown(state, srcOwner).headroom - cwPowerDrawOf(state, srcOwner);
+        const draw = smeltPowerOf(target);
+        if (left < draw) {
+          return `电不够：${target.name} 每回合要 ${draw} 点电，本方余电只有 ${Math.max(0, left)}`;
+        }
+      }
       if (target.id !== TAX_UNIT) return null;
-      const owner = source.kind === 'city' ? source.city.owner : source.camp.owner;
+      const owner = srcOwner;
       if (!owner) return null;
   if (!owner) return null;
       const era = playerEraOf(state, owner);
@@ -591,6 +627,15 @@ export const CITY_WORKS: Expansion = {
         if (!def) continue;
         const builds = new Set([...(def.builds ?? []), ...extra]);
         def.builds = Array.from(builds);
+      }
+      // 1b) 装甲时代的工程机组：建筑 era 是 6（下放一代），它是 era 7 本来盖得起来；
+      //     但它的 `builds` 白名单里没写这两台——把「本局有 armor-era7」的工程机组补上
+      if (Object.keys(state.unitTypes).some((id) => id.startsWith('vacuum-furnace'))) {
+        const eng = state.unitTypes['armor_engineer'];
+        if (eng) {
+          const builds = new Set([...(eng.builds ?? []), VACUUM_FURNACE_DEF.id, ASSEMBLY_PLANT_DEF.id]);
+          eng.builds = Array.from(builds);
+        }
       }
 
       // 2) 建筑数值：更耐打、更会挣、更不还手；防御塔退成"看得远、守得住"
@@ -714,11 +759,17 @@ export const CITY_WORKS: Expansion = {
       const cur = crucibleRecipeOf(unit, def);
       // 先算当前配方的实际产出（放分组标题那一行，换行显示）
       const curNow = smeltNowText(cur, n, m);
+      // 时代 7 起的设施耗电：分组标题里带上耗电；电不够时末尾标一句
+      const power = smeltPowerOf(def);
+      let powerNote = '';
+      if (power > 0) {
+        const left = energyBreakdown(state, unit.owner).headroom - cwPowerDrawOf(state, unit.owner, unit.id);
+        powerNote = ` · 耗电 ${power}` + (left < power ? `（电不够，停工；电站余 ${Math.max(0, left)}）` : '');
+      }
       // 按**炉子类型**取能选的配方（不是按时代：下放一个时代后 era 和配方档对不上）
       return smeltRecipesForUnit(def).map((r) => {
         const stopped = r.eat.length === 0 && r.make.length === 0;
-        // detail = 原始配方（不乘速度）：`每回合扣 2 矿石 + 1 木头 → 产 2 铜`
-        // （它其实是一次投料；写「每回合」会和上面的速度口径打架，改成「每次」）
+        // detail = 原始配方（不乘速度）：`每次投料扣 2 矿石 + 1 木头 → 产 2 铜`
         let detail: string;
         if (stopped) {
           detail = '什么都不消耗、什么都不产出';
@@ -730,7 +781,7 @@ export const CITY_WORKS: Expansion = {
         return {
           id: `cw-recipe:${r.id}`,
           label: r.name,
-          group: `冶炼配方（速度 ${n} · 产能 +${m}%）\n当前配方：${curNow}`,
+          group: `生产配方（速度 ${n} · 产能 +${m}%${powerNote}）\n当前配方：${curNow}`,
           detail: cur.id === r.id ? `[当前] ${detail}` : detail,
         };
       });

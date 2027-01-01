@@ -157,6 +157,7 @@ import {
   type WeaponProfile,
 } from './armor.ts';
 import { itemTableFor, itemModsOf, itemDefIn, itemActiveAbilityIdsOf } from './items.ts';
+import { setPowerHeadroomFn } from './city-works/production.ts';
 import { pickUpItemDrops, pickUpUnitForm, pickUpUnitFormById, useItemAction, dropItemAction, releaseItemAction, dropItemsOnDeath, parseItemActionId, isItemDrop, pickUpLootItem, raidLootOn } from './item-actions.ts';
 import { isPermitItem, lootForEra } from './roguelike/items.ts';
 import { canHold, holdCapacityOf, holdOf } from './carry.ts';
@@ -12218,6 +12219,32 @@ function doEndTurn(s: GameState): ActionResult {
   // 战报那句「回合开始，获得 X 金（含矿区…）」删掉（右上角已经有），
   // 但**收入结算本身照旧**——以前连 settleIncome 一起删了，经济规则不生效、9 条收入测试红。
   settleIncome(s, nextPlayer);
+  /* 城郭与物料 · 时代 7 起的冶炼设施吃电：把「装甲电源余量」的算法交给城郭文件夹
+   * （production.ts 不反向 import armor.ts），再在收入结算后、扩展钩子（扣料生产）前
+   * 按每座设施自己的耗电从余电里先扣掉，并记下本回合还剩多少电给 `settleCrucibles` 判断停工。
+   * 不写 s —— 由 `s.cwPowerLeft` 这个临时字段带过去，下一回合重新算。 */
+  /*
+   * 设施吃电的顺序：和 `settleCrucibles` 遍历 `s.units` 的顺序一致（这里先预演一遍扣电，
+   * 记下「本回合还剩多少电」；`settleCrucibles` 用同一个数判断哪座停工）。
+   */
+  s.cwPowerUsed = { ...(s.cwPowerUsed ?? {}), [nextPlayer]: 0 };
+  {
+    let left = energyReport(s, nextPlayer).headroom;
+    for (const u of s.units) {
+      if (u.owner !== nextPlayer || u.hp <= 0) continue;
+      const def = s.unitTypes[u.type];
+      if (!def) continue;
+      const draw = Number(def.traits?.['city-works:smeltPower'] ?? 0);
+      if (!(draw > 0)) continue;
+      // 停产（没选配方 = stop）的设施不吃电
+      const rid = (u.custom?.['cw:recipe'] as string | undefined) ?? 'stop';
+      if (rid === 'stop') continue;
+      if (left < draw) continue;
+      left -= draw;
+      s.cwPowerUsed[nextPlayer] = (s.cwPowerUsed[nextPlayer] ?? 0) + draw;
+    }
+  }
+  setPowerHeadroomFn((st, pl) => energyReport(st, pl).headroom);
   /* 收入刚结算完的口子（2026-12-24 R4/D1「半衰期」）：夹在收入之后、城市回血与
    * onTurnStart 之前，让「结算完收入再对资源动手」的规则（半衰期=减半）能挂上。 */
   for (const e of activeExpansions(s)) {

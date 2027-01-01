@@ -4,8 +4,9 @@
  * 已落地的时代（一个时代一段）：
  *   1 青铜（坩埚炉）/ 2 铁器（土高炉 + 煤矿场）/ 3 火器（化铁炉，era 2 下放）/
  *   4 蒸汽（高炉 era 3 + 化工作坊 era 3）/ 5 机械化（电弧炉 + 化工厂 + 石油钻井，era 4）/
- *   6 信息化（半导体炉 + 电子化工厂，era 5 下放，要开信息化包 pack-contemporary）。
- *   7 装甲（armor-era7）/ 8 聚变（armor-era8）还没做。
+ *   6 信息化（半导体炉 + 电子化工厂，era 5 下放，要开信息化包 pack-contemporary）/
+ *   7 装甲（真空熔炼炉 + 化工装配厂，era 6 下放，要开装甲时代包 armor-era7，**吃电**）。
+ *   8 聚变还没做。
  *
  * 口径：
  *   · **配方是「原始配方」**（每 1 次投料产什么），**不乘速度**。
@@ -17,8 +18,11 @@
  *   · **时代 1 坩埚炉、时代 2 土高炉造价走定制价**（防死锁）；**时代 3 起走默认配比**。
  *   · **高炉及以上**（蒸汽起）的冶炼炉：**用木头作燃料的配方全去掉**（只能煤/碳）；
  *     **电弧炉（时代 5）起燃料只能用碳**。
- *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 电子化工厂，机制同样，处理橡胶/塑料/轻质框架/稀土这类配方）。
+ *   · 另有一条旁支：**化工**（化工作坊 / 化工厂 / 电子化工厂 / 化工装配厂，机制同样，处理橡胶/塑料/轻质框架/稀土/模块化构件这类配方）。
  *   · 时代 6 起设施挂 `requiresPack`（没开对应扩展包不出现）；资源侧的开关在 `resources.ts`（E1）。
+ *   · 时代 7 起设施**耗电**：算在装甲时代那套电力里——余电 = 电站供电 − 装甲耗电 − 本回合已开工设施的电
+ *     （`powerHeadroomFor`，由 rules 注入装甲的 `energyBreakdown` 口径）；电不够就停工（不产也不扣）。
+ *     电不够就不产（也不扣料）。时代 7 的冶炼炉不继承前代配方（装甲时代有电站，直接吃电）。
  *   · 采矿：`quarrier` 采矿工 / `minecrew` 矿队 / `materials` 采矿公司 **只产矿石（cw-metal-ore）、不产金**。
  */
 
@@ -26,7 +30,7 @@ import type { AbilityDef } from '../abilities.ts';
 import type { UnitTypeDef } from '../types.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { addRes, resOf } from '../resources.ts';
-import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, COAL, COPPER, IRON, LEAD, METAL_ORE, OIL, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, WOOD } from './resources.ts';
+import { ALUMINUM, ALUMINUM_ALLOY, BAUXITE, CARBON, CARBON_FIBER, COAL, COPPER, IRON, LEAD, METAL_ORE, MODULAR_PART, OIL, PLASTIC, QUARTZ_SAND, RARE_EARTH, RARE_EARTH_ORE, RUBBER, SILICON, STEEL, TUNGSTEN, TUNGSTEN_STEEL, WOOD } from './resources.ts';
 
 /** 坩埚炉（时代 1 的冶炼设施） */
 export const CRUCIBLE_ID = 'crucible';
@@ -46,6 +50,10 @@ export const OIL_DRILL_ID = 'oil-drill';
 export const SEMICONDUCTOR_FURNACE_ID = 'semiconductor-furnace';
 /** 时代 6 化工设施：电子化工厂（下放 era 5，要开信息化包） */
 export const ELECTRONIC_PLANT_ID = 'electronic-plant';
+/** 时代 7 冶炼设施：真空熔炼炉（era 6 下放、要开装甲时代包、吃电） */
+export const VACUUM_FURNACE_ID = 'vacuum-furnace';
+/** 时代 7 化工设施：化工装配厂（era 6 下放、要开装甲时代包） */
+export const ASSEMBLY_PLANT_ID = 'assembly-plant';
 /** 采矿场（旧采石场改） */
 export const MINING_SITE_ID = 'quarry';
 
@@ -96,6 +104,48 @@ export function smeltSpeedOf(def: UnitTypeDef | undefined): number {
 export function smeltBonusOf(def: UnitTypeDef | undefined): number {
   const m = Number(def?.traits?.[SMELT_BONUS_TRAIT]);
   return Number.isFinite(m) ? m : 0;
+}
+
+/** 设备每回合的耗电（traits 沙盒；只有时代 7 起的设施才写） */
+export const SMELT_POWER_TRAIT = 'city-works:smeltPower';
+
+/** 读设备的耗电（traits 沙盒）；没写 = 0（不耗电） */
+export function smeltPowerOf(def: UnitTypeDef | undefined): number {
+  const n = Number(def?.traits?.[SMELT_POWER_TRAIT]);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** 这座建筑是不是电站（装甲时代的 `armorPower` 字段：给出多少点电额度） */
+export function isPowerPlant(def: UnitTypeDef | undefined): boolean {
+  return (def?.armorPower ?? 0) > 0;
+}
+
+/**
+ * 某方**眼下这个回合**还剩多少电可用：装甲电源余量 − 本回合设施已占用的电。
+ *
+ * 装甲那本账（`energyReport`/`energyBreakdown`）算的是「电站供电 − 装甲与模块耗电」。
+ * 规则层交接回合时（收入结算前）会按设施自己的耗电先扣一遍，把「已占用」记在
+ * `s.cwPowerUsed[席位]`，并把**不含设施占用**的余量算法注进来（`setPowerHeadroomFn`）。
+ * `production.ts` 不反向 import `armor.ts`，所以算法靠注入。
+ */
+let powerHeadroomFn: ((s: GameState, player: PlayerId) => number) | null = null;
+
+/** 规则层注入「装甲电源余量」（只含电站与装甲，不含设施占用）的算法 */
+export function setPowerHeadroomFn(fn: (s: GameState, player: PlayerId) => number): void {
+  powerHeadroomFn = fn;
+}
+
+/** 装甲电源余量（电站 − 装甲，**不含**设施占用的那部分） */
+export function powerBaseHeadroomFor(s: GameState, player: PlayerId): number {
+  if (powerHeadroomFn) return powerHeadroomFn(s, player);
+  return s.units
+    .filter((u) => u.owner === player && u.hp > 0)
+    .reduce((n, u) => n + (s.unitTypes[u.type]?.armorPower ?? 0), 0);
+}
+
+/** 某方此刻可用于设施判定的电力余量（设施占用的那部分已扣掉） */
+export function powerHeadroomFor(s: GameState, player: PlayerId): number {
+  return powerBaseHeadroomFor(s, player) - (s.cwPowerUsed?.[player] ?? 0);
 }
 
 /** 青铜冶炼：速度（每回合投料次数） */
@@ -360,6 +410,68 @@ export const ELECTRONIC_PLANT_DEF: UnitTypeDef = {
   },
 };
 
+/**
+ * 真空熔炼炉（时代 7 冶炼设施，用户 2027-01-01 定）：**装甲时代的炉子不继承前代配方**，
+ * 直接吃**电**来炼——每回合要耗电（`SMELT_POWER_TRAIT`）。
+ * 下放一个时代：era 6（信息化就能造），但**必须开装甲时代包**（requiresPack: armor-era7）才出现。
+ * 速度 22、产能 60%（半导体炉 19 / 55%）。
+ */
+export const VACUUM_FURNACE_SPEED = 22;
+export const VACUUM_FURNACE_BONUS = 60;
+/** 真空熔炼炉每回合耗电（装甲时代电力系统的额度） */
+export const VACUUM_FURNACE_POWER = 30;
+
+export const VACUUM_FURNACE_DEF: UnitTypeDef = {
+  id: VACUUM_FURNACE_ID,
+  name: '真空熔炼炉',
+  short: '炉',
+  era: 6,
+  category: 'building',
+  cost: 110,
+  move: 0,
+  atk: 0,
+  armor: 10,
+  maxHp: 84,
+  range: 0,
+  vision: 3,
+  requiresPack: 'armor-era7',
+  abilities: [smeltSpeedAbilityId(VACUUM_FURNACE_SPEED), smeltBonusAbilityId(VACUUM_FURNACE_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: VACUUM_FURNACE_SPEED,
+    [SMELT_BONUS_TRAIT]: VACUUM_FURNACE_BONUS,
+    [SMELT_POWER_TRAIT]: VACUUM_FURNACE_POWER,
+  },
+};
+
+/**
+ * 化工装配厂（时代 7 化工设施，用户 2027-01-01 定）：做装甲时代的化工与装配配方
+ * （碳纤维固化 / 烧制石油焦 / 复合冶炼等 + 模块化构件）。
+ * 下放 era 6、requiresPack 装甲时代包；速度 18、产能 52%（电子化工厂 15 / 48%）。
+ */
+export const ASSEMBLY_PLANT_SPEED = 18;
+export const ASSEMBLY_PLANT_BONUS = 52;
+
+export const ASSEMBLY_PLANT_DEF: UnitTypeDef = {
+  id: ASSEMBLY_PLANT_ID,
+  name: '化工装配厂',
+  short: '装',
+  era: 6,
+  category: 'building',
+  cost: 105,
+  move: 0,
+  atk: 0,
+  armor: 9,
+  maxHp: 68,
+  range: 0,
+  vision: 3,
+  requiresPack: 'armor-era7',
+  abilities: [smeltSpeedAbilityId(ASSEMBLY_PLANT_SPEED), smeltBonusAbilityId(ASSEMBLY_PLANT_BONUS)],
+  traits: {
+    [SMELT_SPEED_TRAIT]: ASSEMBLY_PLANT_SPEED,
+    [SMELT_BONUS_TRAIT]: ASSEMBLY_PLANT_BONUS,
+  },
+};
+
 /** 石油钻井（时代 5，下放一个时代：era 4）：专职产石油。 */
 export const OIL_DRILL_DEF: UnitTypeDef = {
   id: OIL_DRILL_ID,
@@ -396,7 +508,7 @@ export const COAL_MINE_DEF: UnitTypeDef = {
   yield: { [COAL.id]: 8 },
 };
 
-/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 */
+/** 本包注册的能力清单：青铜 5/0 + 铁器 8/20 + 火器 11/35 + 蒸汽 14/45 + 化工 10/30 + 电弧 16/50 + 化工厂 12/40 + 半导体炉 19/55 + 电子化工厂 15/48 + 真空熔炼炉 22/60 + 化工装配厂 18/52 */
 export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltSpeedAbility(CRUCIBLE_SPEED),
   smeltBonusAbility(CRUCIBLE_BONUS),
@@ -416,6 +528,10 @@ export const CITY_WORKS_ABILITIES: AbilityDef[] = [
   smeltBonusAbility(SEMICONDUCTOR_FURNACE_BONUS),
   smeltSpeedAbility(ELECTRONIC_PLANT_SPEED),
   smeltBonusAbility(ELECTRONIC_PLANT_BONUS),
+  smeltSpeedAbility(VACUUM_FURNACE_SPEED),
+  smeltBonusAbility(VACUUM_FURNACE_BONUS),
+  smeltSpeedAbility(ASSEMBLY_PLANT_SPEED),
+  smeltBonusAbility(ASSEMBLY_PLANT_BONUS),
 ];
 
 /** 一次投料要的原料（可多种）与产出 */
@@ -772,6 +888,99 @@ export const ELECTRONIC_PLANT_RECIPES: readonly CrucibleRecipe[] = [
   RECIPE_STOP,
 ];
 
+/* ── 时代 7（装甲时代）配方（2027-01-01 用户定） ── */
+
+/** 复合冶炼（真空熔炼炉）：50 矿石 = 30 铜 + 30 铁 + 30 铅（一炉同时出三种） */
+export const RECIPE_COMPOSITE_SMELT: CrucibleRecipe = {
+  id: 'composite-smelt',
+  name: '复合冶炼',
+  eat: [{ resource: METAL_ORE.id, n: 50 }],
+  make: [
+    { resource: COPPER.id, n: 30 },
+    { resource: IRON.id, n: 30 },
+    { resource: LEAD.id, n: 30 },
+  ],
+};
+
+/** 电离炼钢（真空熔炼炉）：15 铁 + 3 碳 = 30 钢 */
+export const RECIPE_ION_STEEL: CrucibleRecipe = {
+  id: 'ion-steel',
+  name: '电离炼钢',
+  eat: [
+    { resource: IRON.id, n: 15 },
+    { resource: CARBON.id, n: 3 },
+  ],
+  make: [{ resource: STEEL.id, n: 30 }],
+};
+
+/** 钨冶炼（真空熔炼炉）：10 矿石 = 5 钨 */
+export const RECIPE_TUNGSTEN: CrucibleRecipe = {
+  id: 'tungsten',
+  name: '钨冶炼',
+  eat: [{ resource: METAL_ORE.id, n: 10 }],
+  make: [{ resource: TUNGSTEN.id, n: 5 }],
+};
+
+/** 钨钢冶炼（真空熔炼炉）：6 钨 + 4 钢 = 10 钨钢 */
+export const RECIPE_TUNGSTEN_STEEL: CrucibleRecipe = {
+  id: 'tungsten-steel',
+  name: '钨钢冶炼',
+  eat: [
+    { resource: TUNGSTEN.id, n: 6 },
+    { resource: STEEL.id, n: 4 },
+  ],
+  make: [{ resource: TUNGSTEN_STEEL.id, n: 10 }],
+};
+
+/** 碳纤维固化（化工装配厂）：20 碳 + 1 稀土 = 15 碳纤维 */
+export const RECIPE_CARBON_FIBER: CrucibleRecipe = {
+  id: 'carbon-fiber',
+  name: '碳纤维固化',
+  eat: [
+    { resource: CARBON.id, n: 20 },
+    { resource: RARE_EARTH.id, n: 1 },
+  ],
+  make: [{ resource: CARBON_FIBER.id, n: 15 }],
+};
+
+/** 烧制石油焦（化工装配厂）：10 石油 = 20 碳 */
+export const RECIPE_PETROLEUM_COKE: CrucibleRecipe = {
+  id: 'petroleum-coke',
+  name: '烧制石油焦',
+  eat: [{ resource: OIL.id, n: 10 }],
+  make: [{ resource: CARBON.id, n: 20 }],
+};
+
+/** 组装模块化构件（化工装配厂）：10 轻质框架 + 10 碳纤维 + 10 钨钢 + 3 铅 = 50 模块化构件 */
+export const RECIPE_MODULAR_PART: CrucibleRecipe = {
+  id: 'modular-part',
+  name: '组装模块化构件',
+  eat: [
+    { resource: ALUMINUM_ALLOY.id, n: 10 },
+    { resource: CARBON_FIBER.id, n: 10 },
+    { resource: TUNGSTEN_STEEL.id, n: 10 },
+    { resource: LEAD.id, n: 3 },
+  ],
+  make: [{ resource: MODULAR_PART.id, n: 50 }],
+};
+
+/** 真空熔炼炉的配方：4 条冶炼（复合冶炼 / 电离炼钢 / 钨冶炼 / 钨钢冶炼）+ 停止生产。**不继承前代配方**。 */
+export const VACUUM_FURNACE_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_COMPOSITE_SMELT,
+  RECIPE_ION_STEEL,
+  RECIPE_TUNGSTEN,
+  RECIPE_TUNGSTEN_STEEL,
+  RECIPE_STOP,
+];
+
+/** 化工装配厂的配方：3 条化工（碳纤维固化 / 烧制石油焦 / 组装模块化构件）+ 停止生产。 */
+export const ASSEMBLY_PLANT_RECIPES: readonly CrucibleRecipe[] = [
+  RECIPE_CARBON_FIBER,
+  RECIPE_PETROLEUM_COKE,
+  RECIPE_MODULAR_PART,
+  RECIPE_STOP,
+];
+
 /** 按时代取能选的配方（时代 1=青铜 / 2=铁器 / 3=火器 / 4=蒸汽 / 5=机械化 / 6=信息化 …） */
 export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> = {
   1: BRONZE_RECIPES,
@@ -781,6 +990,7 @@ export const SUITABLE_RECIPES_BY_ERA: Record<number, readonly CrucibleRecipe[]> 
   // 时代 5 的炉子是电弧炉（4 条电弧配方）
   5: ARC_FURNACE_RECIPES,
   6: SEMICONDUCTOR_FURNACE_RECIPES,
+  7: VACUUM_FURNACE_RECIPES,
 };
 
 /** 按时代取这座炉能选的配方 */
@@ -793,10 +1003,13 @@ export function smeltRecipesForEra(era: number): readonly CrucibleRecipe[] {
  *
  * 化铁炉 / 高炉 / 电弧炉都是「下放一个时代造」的（era 比配方那一档早 1）——不能按
  * `def.era` 找配方表。这里按 id 认：坩埚炉=青铜、土高炉=铁器、化铁炉=火器、
- * 高炉=蒸汽、电弧炉=机械化、化工作坊=化工、化工厂=化工+。
+ * 高炉=蒸汽、电弧炉=机械化、化工作坊=化工、化工厂=化工+、半导体炉=信息化、
+ * 电子化工厂=信息化化工、真空熔炼炉=装甲冶炼、化工装配厂=装甲化工。
  */
 export function smeltRecipesForUnit(def: UnitTypeDef | undefined): readonly CrucibleRecipe[] {
   if (!def) return BRONZE_RECIPES;
+  if (def.id === VACUUM_FURNACE_ID) return VACUUM_FURNACE_RECIPES;
+  if (def.id === ASSEMBLY_PLANT_ID) return ASSEMBLY_PLANT_RECIPES;
   if (def.id === SEMICONDUCTOR_FURNACE_ID) return SEMICONDUCTOR_FURNACE_RECIPES;
   if (def.id === ELECTRONIC_PLANT_ID) return ELECTRONIC_PLANT_RECIPES;
   if (def.id === ARC_FURNACE_ID) return ARC_FURNACE_RECIPES;
@@ -834,23 +1047,41 @@ export function smeltTurnOutput(perCraft: number, n: number, bonusPct: number): 
 }
 
 /**
- * 每回合的扣料结算：对某位玩家的每个冶炼设施（坩埚炉 / 土高炉），按所选配方的
+ * 每回合的扣料结算：对某位玩家的每个冶炼设施（坩埚炉 / 土高炉 / … / 真空熔炼炉），按所选配方的
  * **原始配方**投 `速度 n` 次：每次扣 `eat` 的全部原料、产 `make` 的全部产物；
  * 产出再乘 ⌈n × (1+m%)⌉。**原料不足就不产**（也不扣）。
  *
+ * 时代 7 起的设施**耗电**（`SMELT_POWER_TRAIT`）：每回合先看电够不够——电站发出来的电
+ * 先被装甲素体/模块吃掉，剩下的才轮到设施；设施按顺序各扣自己的电，扣到哪座不够，
+ * 那座本回合就停工（不产、不扣料），也不占电。剩余的电由调用方（rules）在 `onIncomeSettled`
+ * 之前先扣掉（见 `settleCruciblePower`），这里记着的 `s` 也会被减。
+ *
  * 挂在 `onIncomeSettled`（收入结算之后、回合开始之前）。
- * 返回这一回合产了多少铜（给战报/测试看）。
  */
 export function settleCrucibles(s: GameState, player: PlayerId): number {
   const p = s.players[player];
   if (!p) return 0;
   let total = 0;
+  /*
+   * 设施吃电的额度 = 装甲电源余量（电站 − 装甲），**不含**规则层交接时预扣的
+   * `cwPowerUsed`（那是同一批设施先记的账，这里会逐座重新算一遍并累加 `used`）。
+   * 所以直接问注入的原始余量；没注入时退化为数电站。
+   */
+  let power = powerBaseHeadroomFor(s, player);
+  let used = 0;
   for (const u of s.units) {
     if (u.owner !== player || u.hp <= 0) continue;
     const def = s.unitTypes[u.type];
     if (!isSmelter(def)) continue;
     const n = smeltSpeedOf(def);
     if (n <= 0) continue;
+    // 时代 7 起设施吃电：电不够就停工，也不占电
+    const draw = smeltPowerOf(def);
+    if (draw > 0) {
+      if (power < draw) continue;
+      power -= draw;
+      used += draw;
+    }
     const recipe = crucibleRecipeOf(u, def);
     if (recipe.eat.length === 0 && recipe.make.length === 0) continue; // 停止生产
     // 一次投料乘 n 次：看原料够不够
@@ -866,5 +1097,7 @@ export function settleCrucibles(s: GameState, player: PlayerId): number {
       if (m.resource === COPPER.id) total += amt;
     }
   }
+  // 本回合设施实际占用的电同步回去（界面/面板按它看余电）
+  s.cwPowerUsed = { ...(s.cwPowerUsed ?? {}), [player]: used };
   return total;
 }

@@ -3,7 +3,7 @@
  *
  * 三类资源：
  *   1. **每代主/次资源**（8 代 × 2 = 16 个）：写进配方，会被直接消耗（`Expansion.resources` 注册）；
- *   2. **中间产物**（不直接消耗，只在线里流转）：矿石、铝、钨、石油……C 步（生产线）用；
+ *   2. **中间产物**（不直接消耗，只在线里流转）：矿石、铝、钨、钨钢、碳纤维、石英砂、铀矿……C 步（生产线）用；
  *   3. **联动资源**（钛合金 / 玄铁 / 元素水晶）：细节未定，**先只在文档里，不实现**（§四）。
  *
  * 资源 id 用 `cw-` 前缀，避免和核心（食物/建材）或别的扩展（灵石）撞。
@@ -56,7 +56,7 @@ export const PLASTIC = def('cw-plastic', '塑料', '塑', '#7a6b9e', '机械化�
 export const SILICON = def('cw-silicon', '硅', '硅', '#7c8a99', '信息化时代的主要资源：芯片的底料。', 'pack-contemporary');
 export const RARE_EARTH = def('cw-rare-earth', '稀土', '稀', '#8c6f3f', '信息化时代的次要资源：磁材与荧光粉用的稀土。', 'pack-contemporary');
 
-export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨', '#6e7b86', '装甲时代的主要资源：钨合金炼成的硬钢。', 'armor-era7');
+export const MODULAR_PART = def('cw-modular-part', '模块化构件', '构', '#8b9bb0', '装甲时代的主要资源：轻质框架、碳纤维、钨钢和铅拼成的标准模块（2027-01-01 用户定，原「钨钢」改为主材料）。', 'armor-era7');
 export const URANIUM = def('cw-uranium', '铀', '铀', '#8bd17c', '装甲时代的次要资源：核能用的铀。', 'armor-era7');
 
 export const SUPERCONDUCTING_ALLOY = def('cw-superconducting-alloy', '超导合金', '超', '#7fd0e8', '聚变时代的主要资源：超导材料做的合金。', 'armor-era8');
@@ -70,7 +70,7 @@ export const ERA_RESOURCES: readonly EraResources[] = [
   { primary: STEEL, secondary: RUBBER },
   { primary: ALUMINUM_ALLOY, secondary: PLASTIC },
   { primary: SILICON, secondary: RARE_EARTH },
-  { primary: TUNGSTEN_STEEL, secondary: URANIUM },
+  { primary: MODULAR_PART, secondary: URANIUM },
   { primary: SUPERCONDUCTING_ALLOY, secondary: LITHIUM },
 ];
 
@@ -83,7 +83,9 @@ export const METAL_ORE = def('cw-metal-ore', '矿石', '矿', '#7d6b5a', '中间
 export const RARE_EARTH_ORE = def('cw-rare-earth-ore', '粗稀土', '粗稀', '#9c8358', '中间产物：含稀土的矿石（粗稀土），进一步提炼成稀土。', 'pack-contemporary');
 export const OIL = def('cw-oil', '石油', '油', '#14181c', '中间产物：原油，可炼成燃料与塑料。');
 export const ALUMINUM = def('cw-aluminum', '铝', '铝', '#c6cdd4', '中间产物：从矿石里炼出的铝，进一步做成铝合金。');
-export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：钨矿炼出的钨，进一步做成钨钢。', 'armor-era7');
+export const TUNGSTEN = def('cw-tungsten', '钨', '钨', '#5f6b75', '中间产物：矿石炼出的钨，进一步做成钨钢。', 'armor-era7');
+export const TUNGSTEN_STEEL = def('cw-tungsten-steel', '钨钢', '钨钢', '#6e7b86', '中间产物：钨和钢炼成的硬钢，用来拼模块化构件（2027-01-01 起不再是装甲时代主资源）。', 'armor-era7');
+export const CARBON_FIBER = def('cw-carbon-fiber', '碳纤维', '碳纤', '#4a5560', '中间产物：碳和稀土做成的碳纤维，用来拼模块化构件。', 'armor-era7');
 export const BAUXITE = def('cw-bauxite', '铝土矿', '铝土', '#b0836a', '中间产物：铝土离心得到的铝土矿，电解成铝。');
 export const QUARTZ_SAND = def('cw-quartz-sand', '石英砂', '石砂', '#d8cfa8', '中间产物：矿石分选得到的石英砂，炼成硅。', 'pack-contemporary');
 
@@ -94,6 +96,8 @@ export const INTERMEDIATE_RESOURCES: readonly ResourceDef[] = [
   OIL,
   ALUMINUM,
   TUNGSTEN,
+  TUNGSTEN_STEEL,
+  CARBON_FIBER,
   URANIUM_ORE,
   BAUXITE,
   QUARTZ_SAND,

@@ -14326,6 +14326,94 @@ test('信息化时代生产线：半导体炉炼硅、电子化工厂出石英�
   assert.ok((p.res['cw-rare-earth'] ?? 0) > 0, '稀土精炼应该出稀土');
 });
 
+test('电力约束：装甲电站的电先保装甲，余电够的炉子先开工、不够的停工', () => {
+  /*
+   * 规则：时代 7 的设施吃装甲电站的电。一座燃煤电站 120 电；
+   * 九台装甲素体（各 14 电）吃光 120 电 → 余 0，不够一座真空熔炼炉（30 电）→ 两台都停工、不扣料；
+   * 拆到只剩三台（42 电）→ 余 78，两台都开工。断言只看「停工/开工」，不钉厂房数值。
+   */
+  let s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
+  place2(s, 'A', 'armor_coal', 9, 9);
+  const f1 = place2(s, 'A', 'vacuum-furnace', 5, 5);
+  const f2 = place2(s, 'A', 'vacuum-furnace', 6, 5);
+  f1.custom = { ...(f1.custom ?? {}), 'cw:recipe': 'tungsten' };
+  f2.custom = { ...(f2.custom ?? {}), 'cw:recipe': 'tungsten' };
+  s.players.A.res = { ...(s.players.A.res ?? {}), 'cw-metal-ore': 99999, 'cw-tungsten': 0 };
+  for (const [x, y] of [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 6], [7, 7], [8, 8], [2, 9]] as const) place2(s, 'A', 'armor_hawk', x, y);
+
+  // A 结束 → B 交回 → 轮到 A 并给 A 结算（结算前先扣电站的电）
+  s = applyAction(s, { type: 'END_TURN' }).state;
+  if (s.current !== 'A') s = applyAction(s, { type: 'END_TURN' }).state;
+  assert.equal(s.current, 'A', '应该又轮到 A');
+  assert.equal(s.players.A.res['cw-tungsten'] ?? 0, 0, '余电不够 → 两台炉子都停工（不产）');
+  assert.equal(s.players.A.res['cw-metal-ore'] ?? 0, 99999, '停工也不扣料');
+
+  // 剩下三台素体（42 电）→ 余 78 → 两台炉子各 30 都开得起
+  let drop = 6;
+  s.units = s.units.filter((u) => {
+    if (drop > 0 && u.type === 'armor_hawk') {
+      drop -= 1;
+      return false;
+    }
+    return true;
+  });
+  s = applyAction(s, { type: 'END_TURN' }).state;
+  if (s.current !== 'A') s = applyAction(s, { type: 'END_TURN' }).state;
+  assert.equal(s.current, 'A');
+  assert.ok((s.players.A.res['cw-tungsten'] ?? 0) > 0, '余电够了，炉子应开工（出钨）');
+  assert.ok((s.players.A.res['cw-metal-ore'] ?? 0) < 99999, '开工要扣料');
+});
+
+test('装甲时代生产线：真空熔炼炉吃电炼钨/钢、化工装配厂出模块化构件，且要开装甲包', () => {
+  /*
+   * 2027-01-01 时代 7：
+   *   · 真空熔炼炉（era 6 下放、requiresPack armor-era7、**耗电**）：复合冶炼 / 电离炼钢 / 钨冶炼 / 钨钢冶炼；
+   *     不继承前代配方（没有炼铜/冶炼钢这些老配方）；
+   *   · 化工装配厂（era 6、requiresPack armor-era7）：碳纤维固化 / 烧制石油焦 / 组装模块化构件；
+   *   · 模块化构件 = 装甲时代主资源（原来主资源位置的钨钢变成中间产物）。
+   */
+  // 没开装甲包：两台设施不出现
+  const bare = fresh({ expansionIds: ['city-works', 'pack-contemporary'] });
+  assert.equal(bare.unitTypes['vacuum-furnace'], undefined, '没开装甲包不该有真空熔炼炉');
+  assert.equal(bare.unitTypes['assembly-plant'], undefined, '没开装甲包不该有化工装配厂');
+
+  const s = arena(fresh({ expansionIds: ['city-works', 'pack-contemporary', 'armor-era7'], godMode: true }));
+  const p = s.players.A;
+  const vf = s.unitTypes['vacuum-furnace']!;
+  const ap = s.unitTypes['assembly-plant']!;
+  assert.ok(vf && ap, '开了装甲包应该有两台设施');
+  assert.ok(vf.era < 7, '真空熔炼炉下放一个时代');
+
+  const cw = activeExpansions(s).find((e) => e.id === 'city-works');
+  const acts = cw!.hooks.unitActions({ state: s, unit: { id: 'vf', type: 'vacuum-furnace', owner: 'A', x: 5, y: 5, hp: 84, custom: {} } as never, viewer: 'A' }) ?? [];
+  assert.ok(acts.some((a) => a.label.includes('钨冶炼')), '真空熔炼炉能钨冶炼');
+  assert.ok(!acts.some((a) => a.label.includes('冶炼钢')), '真空熔炼炉不继承前代配方');
+  assert.ok(acts.some((a) => (a.group ?? '').includes('耗电')), '耗电设施的配方分组写着耗电');
+
+  // 给一座电站（120 电）+ 两台设施：钨冶炼能出钨
+  place2(s, 'A', 'armor_coal', 9, 9);
+  p.res = { ...(p.res ?? {}), 'cw-metal-ore': 9999, 'cw-tungsten': 0, 'cw-carbon': 9999, 'cw-iron': 9999, 'cw-steel': 0 };
+  const fu = place2(s, 'A', 'vacuum-furnace', 5, 5);
+  fu.custom = { ...(fu.custom ?? {}), 'cw:recipe': 'tungsten' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-tungsten'] ?? 0) > 0, '钨冶炼应该出钨');
+
+  // 化工装配厂：组装模块化构件能出模块化构件
+  p.res = { ...(p.res ?? {}), 'cw-aluminum-alloy': 9999, 'cw-carbon-fiber': 9999, 'cw-tungsten-steel': 9999, 'cw-lead': 9999, 'cw-modular-part': 0 };
+  const au = place2(s, 'A', 'assembly-plant', 6, 5);
+  au.custom = { ...(au.custom ?? {}), 'cw:recipe': 'modular-part' };
+  settleCrucibles(s, 'A');
+  assert.ok((p.res['cw-modular-part'] ?? 0) > 0, '组装模块化构件应该出模块化构件');
+
+  // 没电：拆掉电站后，真空熔炼炉本回合停产（不产也不扣料）
+  s.units = s.units.filter((u) => u.type !== 'armor_coal');
+  const before = p.res['cw-metal-ore'] ?? 0;
+  const beforeW = p.res['cw-tungsten'] ?? 0;
+  settleCrucibles(s, 'A');
+  assert.equal(p.res['cw-metal-ore'], before, '没电不该扣料');
+  assert.equal(p.res['cw-tungsten'], beforeW, '没电不该产出');
+});
+
 test('建材产线：伐木工之后每一代都有人接，产出逐代往上走', () => {
   const s = fresh({ expansionIds: ['city-works'] });
 

@@ -3820,6 +3820,12 @@ export interface GameState {
    * 旧存档没有这个字段，读出来是 undefined，按 0 处理。
    */
   incomeTally?: Partial<Record<PlayerId, number>>;
+  /**
+   * 「城郭与物料」时代 7 起的设施本回合已占用的电（按席位记，回合交接时重算）。
+   * 设施吃的是装甲时代那套电力：余电 = 电站 − 装甲 − 设施；旧回合残留的值会在交接时被覆盖。
+   * 旧存档没有这个字段，读出 undefined = 0。
+   */
+  cwPowerUsed?: Partial<Record<PlayerId, number>>;
   /** 本局曾失守城池的席位列表（给困难模式「城池不失」判据用） */
   cityLostSeats?: PlayerId[];
   /** 本局曾升级过城市时代的席位列表（给困难模式「不升时代」判据用） */
