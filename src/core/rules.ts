@@ -9542,6 +9542,9 @@ function doAttack(
 
   const shotsBefore = attacker.attacksLeft;
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
+  if (sctx.result.moveBack && attacker.hp > 0) {
+    attacker.moved = false;
+  }
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
   if (dmg > 0 && statusGrantsHidden(defender)) {
