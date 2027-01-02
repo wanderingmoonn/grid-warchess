@@ -9287,10 +9287,28 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
    * 别让碾压把人碾死之后那些判定又去查一个已经不在场上的单位；停在被反应射击打死的
    * 情况本来就早退，不会被碾压补刀。
    *
-   * 路径是 `movePath`（含起点和终点，从近到远）；同一格叠着多个也逐个碾。
+   * **按脚印算**（2027-01-02）：`movePath` 里每一格是**锚点**走过的位置；N×N 单位
+   * （巨型海鳗 3×3）身体覆盖的 n² 格都要碾——所以要把每个锚点展开成它覆盖的
+   * n² 格、去重，得到「这次真正扫过的格子集合」，再逐格判断。1×1 单位展开后
+   * 就是它自己，行为不变。同一格叠着多个单位也逐个碾。
    * 被碾者走统一的 `killUnit`：击杀记账归碾压者、战报公开、亡语/掉落照常。
    */
+  const foot = footprintOf(s, unit);
+  const swept = new Set<number>();
+  const sweptCells: Array<{ x: number; y: number }> = [];
   for (const cell of movePath) {
+    for (let dy = 0; dy < foot; dy++) {
+      for (let dx = 0; dx < foot; dx++) {
+        const sx = cell.x + dx;
+        const sy = cell.y + dy;
+        const key = sy * boardOf(s, boardIdOf(unit)).w + sx;
+        if (swept.has(key)) continue;
+        swept.add(key);
+        sweptCells.push({ x: sx, y: sy });
+      }
+    }
+  }
+  for (const cell of sweptCells) {
     const here = unitsAtOn(s, boardIdOf(unit), cell.x, cell.y).filter(
       (u) => u.id !== unit.id && u.hp > 0 && canCrush(s, unit, u),
     );
@@ -9298,11 +9316,14 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
       killUnit(s, victim, unit, `${unitDisplayName(s, unit)} 碾过 ${unitDisplayName(s, victim)}`);
     }
   }
-  /* 城市同门槛：路径踩到城格就碾成废墟（和攻城打空一样走 `destroyCity`，驻军被逐出） */
-  for (const cell of movePath) {
+  /* 城市同门槛：脚印压到城格就碾成废墟（同一座城只碾一次；驻军被逐出） */
+  const crushedCities = new Set<string>();
+  for (const cell of sweptCells) {
     const tile = tileAtOn(s, boardIdOf(unit), cell.x, cell.y);
     const city = tile?.cityId ? cityById(s, tile.cityId) : null;
-    if (city && canCrushCity(s, unit, city)) {
+    if (!city || crushedCities.has(city.id)) continue;
+    if (canCrushCity(s, unit, city)) {
+      crushedCities.add(city.id);
       pushLog(s, unit.owner, `${unitDisplayName(s, unit)} 碾过 ${cityName(city)}`, true);
       destroyCity(s, city, unit.owner, unit);
     }

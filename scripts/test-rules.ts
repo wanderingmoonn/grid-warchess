@@ -31337,5 +31337,23 @@ test('碾压：半血以下的敌军寻路当空气，路径踩过才碾死；�
   assert.equal(reachableTiles(s2, tank2).has(idx(s2, 7, 5)), false, '也穿不过去');
 });
 
+test('碾压：N×N 大单位按脚印碾——整个身体扫过的格子都算', () => {
+  const s = arena(fresh({ expansionIds: FANTASY }));
+  flattenTerrain(s);
+  const giant = place2(s, 'A', 'stone-giant', 5, 5);
+  giant.custom = { ...(giant.custom ?? {}), footprint: 3 };
+  // 巨人 3×3 起始覆盖 (5..7,5..7)。弱血民兵放在右侧第 8 列——锚点挪到 (6,5) 后
+  // 身体覆盖 (6..8,5..7)，第 8 列不在锚点上，只有按脚印展开才会扫到。
+  const bodyRight = place2(s, 'B', 'militia', 8, 6);
+  bodyRight.hp = 40;
+  const far = place2(s, 'B', 'militia', 11, 6);
+  far.hp = 40;
+
+  const r = applyAction(s, { type: 'MOVE', unitId: giant.id, x: 6, y: 5 });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(!r.state.units.some((u) => u.id === bodyRight.id), '身体扫到的半血敌人被碾死（不在锚点格上也算）');
+  assert.ok(r.state.units.some((u) => u.id === far.id), '脚印之外的敌人没事');
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
