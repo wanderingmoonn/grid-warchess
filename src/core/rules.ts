@@ -4998,7 +4998,8 @@ function wrapMod(v: number, size: number): number {
  * 这个单位能**碾压**它吗（2027-01-02「碾压」能力）。
  *
  * 三个条件，缺一不可：
- *   1. 我有「碾压」能力（`crush` 钩子，兵种天赋 / 后天 / 临时 / 状态授予都算）；
+ *   1. 我有「碾压」能力（`crush` 钩子，兵种天赋 / 后天 / 临时 / 状态授予都算）且**我自己**
+ *      在地面层（`unitLayer(s, attacker) === 'ground'`）——水下的海鳗、空中的单位碾压失效；
  *   2. 它是**敌方地面层**的单位（空中、水下层不算；同队不算）；
  *   3. 它的**当前血量**不到**我的最大血量**的一半（`hp * 2 < 我的 maxHp`）——
  *      注意比的是"我的"，不是它自己的。
@@ -5010,6 +5011,8 @@ function wrapMod(v: number, size: number): number {
  */
 export function canCrush(s: GameState, attacker: Unit, victim: Unit): boolean {
   if (!hasFlagOn(s, attacker, 'crush')) return false;
+  // 碾压只在陆地层生效：潜进水下的巨型海鳗（3×3、水陆两栖）不算陆地单位
+  if (unitLayer(s, attacker) !== 'ground') return false;
   if (victim.id === attacker.id) return false;
   if (sameTeam(s, victim.owner, attacker.owner)) return false;
   if (unitLayer(s, victim) !== 'ground') return false;
@@ -5026,6 +5029,7 @@ export function canCrush(s: GameState, attacker: Unit, victim: Unit): boolean {
  */
 export function canCrushCity(s: GameState, attacker: Unit, city: City): boolean {
   if (!hasFlagOn(s, attacker, 'crush')) return false;
+  if (unitLayer(s, attacker) !== 'ground') return false;
   if (!isActiveCity(city)) return false;
   if (sameTeam(s, city.owner, attacker.owner)) return false;
   if (boardIdOf(city) !== boardIdOf(attacker)) return false;

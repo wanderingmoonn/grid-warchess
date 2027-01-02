@@ -1934,7 +1934,7 @@ const BEASTS: Expansion = {
       maxHp: 70,
       range: 1,
       vision: 3,
-      abilities: ['regenerate', 'woodland', 'siege-master'],
+      abilities: ['regenerate', 'woodland', 'siege-master', 'crush'],
       traits: {
         'fantasy-core:weak': { fire: 1.5 }
       },
@@ -1987,7 +1987,7 @@ const BEASTS: Expansion = {
       maxHp: 68,
       range: 1,
       vision: 3,
-      abilities: ['regenerate', 'stone-skin'],
+      abilities: ['regenerate', 'stone-skin', 'crush'],
       traits: {
         'fantasy-core:weak': { fire: 2 }
       },
@@ -2060,7 +2060,7 @@ const BEASTS: Expansion = {
       range: 1,
       vision: 3,
       burst: 2,
-      abilities: ['siege-master'],
+      abilities: ['siege-master', 'crush'],
     },
     // ── 5 级：飞行的攻坚 & 移动山岳 ───────────────────────────────────────
     {
@@ -2094,6 +2094,7 @@ const BEASTS: Expansion = {
       maxHp: 520,
       range: 1,
       vision: 3,
+      abilities: ['crush'],
       traits: {
         'fantasy-core:magicRes': 4
       },
@@ -2848,7 +2849,7 @@ const HERO_UNITS: UnitTypeDef[] = [
     maxHp: 115,
     range: 1,
     vision: 4,
-    abilities: ['regenerate-plus', 'siege-master'],
+    abilities: ['regenerate-plus', 'siege-master', 'crush'],
     traits: {
       'fantasy-core:weak': { fire: 2 }
     },

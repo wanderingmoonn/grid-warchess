@@ -563,7 +563,7 @@ const MEDIEVAL: UnitTypeDef[] = [
     maxHp: 72,
     range: 1,
     vision: 3,
-    abilities: ['era-trample'],
+    abilities: ['era-trample', 'crush'],
   },
 ];
 
