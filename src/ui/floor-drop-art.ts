@@ -1,22 +1,20 @@
 /**
- * 地上物品（落地物品）的「美术框架」（2026-12-29 用户定的规则，具体美术不负责）。
+ * 地上物品（落地物品）的美术框架与渲染入口。
  *
  * 用户原话：「格子里面落地3个以内物品的时候就把这几个物品的小美术图片散布在格子里面，
  * 大于3个就画成一个'垃圾堆'上面放前3个物品图标。然后做一个兜底用的占位符美术图标」。
  *
- * ── 怎么分工 ────────────────────────────────────────────────────
+ * ── 绘制优先级 ────────────────────────────────────────────────────
  *
- *   · **这里只做「怎么摆」**：一格有几件 → 排在哪几个位置（相对格子的偏移）；4 件以上走「垃圾堆」
- *     底板并在上面放前 3 个图标。**不画任何具体物品的图**。
- *   · **美术**（以后画）：给某件物品注册一张小图（`registerFloorDropIcon(id, url)`），
- *     或给一种掉落注册一个绘制函数（`registerFloorDropArt(fromType, { paint })`，兼容老接口）。
- *     都没注册时，用**占位符图标**（小布袋）画。
- *   · 斜俯视棋盘（`ui/angled-board.ts`）与平面棋盘（`ui/board-fallback.ts`）都走同一套：
- *     摆位由 `floorDropLayout(count)` 给，单件小图 URL 由 `floorDropIconUrl(fromType)` 给，
- *     整格绘制一次调 `paintFloorDrops`。
+ *   1. 专属 `registerFloorDropArt(fromType, { paint })` 覆盖；
+ *   2. 外部注册图片 URL（`registerFloorDropIcon(id, url)`），加载完成直接 `drawImage`；
+ *   3. 内置矢量物品小图库（`floor-drop-icons.ts`：覆盖全部 10 件收容物、核心/远征装备、丹药藏书与装甲模块）；
+ *   4. 兜底占位符小布袋（`paintFloorDropPlaceholder`，用于未知/旧版兵种阵亡标记或外链图加载中）。
  *
  * 纯前端、不依赖 canvas 才能 import（jsdom 下也能测）；真正画图才需要 CanvasRenderingContext2D。
  */
+import { paintBuiltInFloorDropIcon } from './floor-drop-icons.ts';
+export { hasBuiltInFloorDropArt, paintBuiltInFloorDropIcon } from './floor-drop-icons.ts';
 
 /** 一格里的掉落物：从 `LootDrop.fromType` 来。形如 `item:<id>` 的是具体物品；老写法（兵种 id / `key`）兼容。 */
 export interface FloorDropEntry {
@@ -78,7 +76,7 @@ export function floorDropLayout(count: number): FloorDropLayout {
       mode: 'spread',
       total,
       shown: total,
-      slots: spread.map((p, index) => ({ ...p, size: total === 1 ? 0.36 : total === 2 ? 0.3 : 0.27, lift: 0, index })),
+      slots: spread.map((p, index) => ({ ...p, size: total === 1 ? 0.44 : total === 2 ? 0.35 : 0.31, lift: 0, index })),
     };
   }
   // 垃圾堆：只放前 3 个图标，靠上一点（看起来像堆在垃圾堆上）
@@ -91,7 +89,7 @@ export function floorDropLayout(count: number): FloorDropLayout {
     mode: 'pile',
     total,
     shown: FLOOR_DROP_PILE_ICONS,
-    slots: pile.map((p, index) => ({ ...p, size: 0.26, lift: 0.05, index })),
+    slots: pile.map((p, index) => ({ ...p, size: 0.3, lift: 0.05, index })),
   };
 }
 
@@ -236,30 +234,40 @@ export function paintFloorDropPlaceholder(ctx: CanvasRenderingContext2D, x: numb
 }
 
 /**
- * 画「垃圾堆」底板（>3 件时用）：一坨灰褐色土堆 + 一点杂物碎块。
+ * 画「垃圾堆」底板（>3 件时用）：带投影与战利品碎箱/帆布/金属反光的杂物堆，托住上方前 3 个图标。
  * `(x, y)` = 格子中心（和图标位置同一套坐标）；`size` = 格子边长（像素）。
  */
 export function paintFloorDropPile(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
-  const w = size * 0.72;
-  const h = size * 0.4;
+  const w = size * 0.78;
+  const h = size * 0.44;
   ctx.save();
+  // 贴地暗影
   ctx.beginPath();
-  ctx.ellipse(x, y + size * 0.13, w / 2, h / 2, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#7b6a52';
+  ctx.ellipse(x, y + size * 0.17, w * 0.54, h * 0.52, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.fill();
-  ctx.strokeStyle = '#44382a';
+  // 主杂物土丘/麻布底堆
+  ctx.beginPath();
+  ctx.ellipse(x, y + size * 0.12, w / 2, h / 2, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#7c6a51';
+  ctx.fill();
+  ctx.strokeStyle = '#3d3123';
   ctx.lineWidth = Math.max(0.9, size * 0.035);
   ctx.stroke();
-  // 堆里的碎块（几个小角，暗示「堆着杂物」）
-  ctx.fillStyle = '#9a8767';
+  // 受光麻布褶与散落木箱/金属碎件
+  ctx.fillStyle = '#a48f6e';
   ctx.beginPath();
-  ctx.ellipse(x - w * 0.22, y + size * 0.07, w * 0.1, h * 0.2, 0.5, 0, Math.PI * 2);
+  ctx.ellipse(x - w * 0.16, y + size * 0.07, w * 0.18, h * 0.24, -0.2, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#8b5e34';
+  ctx.fillRect(x + w * 0.08, y + size * 0.04, w * 0.17, h * 0.34);
+  ctx.fillStyle = '#cbd5e1';
   ctx.beginPath();
-  ctx.ellipse(x + w * 0.2, y + size * 0.11, w * 0.12, h * 0.18, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(x - w * 0.24, y + size * 0.13, w * 0.08, h * 0.13, 0.5, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = '#d4a24c';
   ctx.beginPath();
-  ctx.ellipse(x + w * 0.04, y + size * 0.16, w * 0.09, h * 0.16, 0.1, 0, Math.PI * 2);
+  ctx.ellipse(x + w * 0.02, y + size * 0.16, w * 0.09, h * 0.14, 0.1, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -306,11 +314,13 @@ export function paintFloorDrops(
     const item = items[slot.index]!;
     const ix = x + slot.dx * cell;
     const iy = y + (slot.dy - slot.lift) * cell;
-    const size = Math.max(6, slot.size * cell);
+    const size = Math.max(8, slot.size * cell);
     const url = floorDropIconUrl(item.fromType);
     const img = url ? (imageProvider ? imageProvider.get(url) : defaultImage(url, win)) : null;
     if (img) {
       ctx.drawImage(img, ix - size / 2, iy - size / 2, size, size);
+    } else if (!url && paintBuiltInFloorDropIcon(ctx, item.fromType, ix, iy, size)) {
+      // 已用内置矢量美术绘制具体物品
     } else {
       paintFloorDropPlaceholder(ctx, ix, iy, size);
     }

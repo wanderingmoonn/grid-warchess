@@ -203,6 +203,8 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
         </nav>
 
         <div class="title-links">
+          <button data-title="borrow-loan" title="双队协作肉鸽：互借大将、继承招牌特性与高数值成长">借兵还将</button>
+          <span class="title-sep" aria-hidden="true">·</span>
           ${rogue2On ? `<button data-title="rogue2" title="if 线：房间图 / 事件 / 商店">肉鸽 2.0</button>
           <span class="title-sep" aria-hidden="true">·</span>` : ''}
           <button data-title="online">联机对战</button>
@@ -359,6 +361,10 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
       case 'rogue':
         close();
         opts.onRogue?.();
+        break;
+      case 'borrow-loan':
+        close();
+        void import('../borrow-loan/mount.ts').then((m) => m.openBorrowLoan());
         break;
       case 'rogue2':
         if (!isRogue2Enabled()) break;

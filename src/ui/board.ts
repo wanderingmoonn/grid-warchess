@@ -304,7 +304,10 @@ function ensureExpansionArtForState(
     'gel-lump' in state.unitTypes ||
     'reaper' in state.unitTypes ||
     'reality-anchor' in state.unitTypes ||
-    'bouncy-ball' in state.unitTypes;
+    'bouncy-ball' in state.unitTypes ||
+    'death-gate-door' in state.unitTypes ||
+    'death-gate-spawn' in state.unitTypes ||
+    'black-figure' in state.unitTypes;
 
   const schedule = (key: string, loader: () => Promise<void>) => {
     if (loadedExpansionArt.has(key)) return;
