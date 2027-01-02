@@ -7597,7 +7597,6 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
         delete u.buildNeed;
         delete (u as unknown as { buildRate?: number }).buildRate;
         finishBuild(s, u);
-        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
       continue;
     }
@@ -7606,7 +7605,6 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
     if (u.buildLeft <= 0) {
       delete u.buildLeft;
       finishBuild(s, u);
-      pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
     }
   }
 }
@@ -7632,7 +7630,6 @@ function applyBuildAuras(s: GameState, p: PlayerId): void {
         delete u.buildDone;
         delete u.buildNeed;
         finishBuild(s, u);
-        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
     }
   }
@@ -10321,11 +10318,6 @@ export function buildSiteError(
  *
  * 选址里"临水""是不是全是陆地"这类条件说的都是整块地，不是锚点那一格。
  */
-/** 这一格的坐标写法，日志里到处用 */
-function cellName(x: number, y: number): string {
-  return `${String.fromCharCode(65 + x)}${y + 1}`;
-}
-
 function levelProductionBan(s: GameState, owner: PlayerId, target: UnitTypeDef): string | undefined {
   if (s.config.level?.banUnits?.includes(target.id)) return `这一关禁用「${target.name}」`;
   if (isChallengeUnitBanned(s, owner, target.id)) return `困难模式挑战禁用「${target.name}」`;
@@ -10467,13 +10459,7 @@ function doBuild(
     builder.acted = false;
   }
 
-  pushLog(
-    s,
-    s.current,
-    unfinished
-      ? `${builderDef.name} 在 ${cellName(x, y)} 开始修建 ${def.name}（已投 ${done}/${need}，此后每回合 +${power}）`
-      : `${builderDef.name} 在 ${cellName(x, y)} 修建了 ${def.name}`,
-  );
+  // 建造/开始修建不写战报（2027-01-02 用户：产兵、建造建筑、升级时代都不写战报）。
   return { ok: true, state: s };
 }
 
@@ -10600,7 +10586,7 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
 }
 
 /** 手动付费或进化联动都只记录一次升城。 */
-function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = false): void {
+function applyCityUpgrade(s: GameState, city: City, to: EraDef, _fromEvolution = false): void {
   Object.assign(city, cityDefenseAfterUpgrade(city, to));
   if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
     (s.upgradedSeats ??= []).push(city.owner);
@@ -10610,11 +10596,7 @@ function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = 
     fireWorldEvent(s, 'era', city.owner);
   }
 
-  pushLog(
-    s,
-    s.current,
-    `城市 ${cityName(city)} ${fromEvolution ? '随守军进化免费升至' : '升级到'}「${to.name}」（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
-  );
+  // 升级时代不写战报（2027-01-02 用户）。
 }
 
 /**
@@ -11053,7 +11035,6 @@ function doRecruit(
     e.hooks.onProduced?.({ state: s, source: priceSource, extra });
   }
 
-  pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
   // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热该兵种倍率 +1.5）。
   // 只在真的扣完钱、放出兵之后记——被拒的动作不该让价格涨。
   if (isPlayerSeatInChallenge(s, s.current)) noteChallengeProductionMade(s, s.current, def.id);

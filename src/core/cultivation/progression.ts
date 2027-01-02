@@ -1,7 +1,7 @@
 // 境界、经验、寿元、生命
 
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
-import { ANOMALY_ABILITY_ID, SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
+import { SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // --- 升级事件监听机制 ---
 type RankUpListener = (u: Unit, s: GameState, oldRank?: number) => void;
@@ -394,14 +394,8 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
  *
  * 所以凡是要产生突破的地方都必须经过这个函数——别再各自抄一遍。
  */
-function fireRankUp(u: Unit, s: GameState, newRank: number, oldRank?: number): void {
-  const hasAnomaly = (u.extraAbilities ?? []).some((id) => id === ANOMALY_ABILITY_ID || id === 'anomaly');
-  s.log.push({
-    turn: s.turn,
-    player: u.owner,
-    text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
-    ...(hasAnomaly ? { open: true } : {}),
-  });
+function fireRankUp(u: Unit, s: GameState, _newRank: number, oldRank?: number): void {
+  // 境界突破不写战报（2027-01-02 用户：修真的境界升级、领悟能力/技能不用写战报）。
   for (const fn of rankUpListeners) {
     fn(u, s, oldRank);
   }

@@ -3607,7 +3607,7 @@ function renderLog(input: PanelInput): string {
       ? '<div class="log-empty">还没有己方战报。你做的事和场上的战损会记在这里。</div>'
       : '<div class="log-empty">还没有战报。走第一步吧。</div>';
   }
-  const recent = entries.slice(-14).reverse();
+  const recent = entries.slice(-50).reverse();
   return `<div class="log">${recent
     .map((e) => {
       const side = String(e.player ?? '').toLowerCase();

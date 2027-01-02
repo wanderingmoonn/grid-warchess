@@ -36,17 +36,11 @@ export const CULTIVATOR_SKILL_UNLOCKS: Array<{ rank: number; skill: SkillDef }> 
 ];
 
 /** 检查并领悟所有达标的新技能 */
-function checkSkillUnlocks(u: Unit, s: GameState): void {
+function checkSkillUnlocks(u: Unit, _s: GameState): void {
   for (const { rank, skill } of CULTIVATOR_SKILL_UNLOCKS) {
     if (getRank(u) >= rank) {
-      if (learnSkill(u, skill)) {
-        s.log.push({
-          turn: s.turn,
-          player: u.owner,
-          text: `${s.unitTypes[u.type]?.name ?? u.type} 领悟了「${skill.name}」`,
-          open: true,
-        });
-      }
+      // 领悟技能不写战报（2027-01-02 用户）。
+      learnSkill(u, skill);
     }
   }
 }

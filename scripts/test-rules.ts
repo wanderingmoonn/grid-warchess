@@ -6671,14 +6671,13 @@ test('战报分公私：己方条目私有，战损条目双方都读得到', ()
   s.current = 'A';
   s.players.A.gold = 900;
 
-  // 1) 产兵是私报：造了什么，对面没有任何理由知道（等于免费视野）
+  // 1) 2027-01-02：产兵不写战报（用户：产兵、建造建筑、升级时代都不用写战报）
   const city = citiesOf(s, 'A')[0];
   assert.ok(city);
   const r = applyAction(s, { type: 'RECRUIT', cityId: city!.id, unitType: 'militia' });
   assert.ok(r.ok, r.ok ? '' : r.reason);
-  const recruitLog = r.state.log.filter((e) => e.text.includes('产出'));
-  assert.ok(recruitLog.length > 0, '产兵应该写一条战报');
-  assert.equal(recruitLog.at(-1)!.open, undefined, '产兵不该是公开战报');
+  assert.ok(!r.state.log.some((e) => /产出|复活了/.test(e.text) && e.player === 'A'),
+    '产兵不该再写战报');
 
   // 2) 战损是公开的：一个兵倒下，棋盘上看得见，瞒着只会让人以为界面算错了
   const cur = r.state;
@@ -24158,7 +24157,8 @@ test('无双双兵跨时代升城保留损伤与加成，读档后另一人跟�
   assert.equal(second.state.players.A.gold, 0);
   assert.deepEqual(second.state.cities[0], city);
   assert.deepEqual(second.state.upgradedSeats, ['A']);
-  assert.equal(second.state.log.filter((l) => l.text.includes('随守军进化')).length, 1);
+  // 2027-01-02：升级时代不再写战报（第一次的「随守军进化免费升至」也不再记了）。
+  assert.equal(second.state.log.filter((l) => l.text.includes('随守军进化')).length, 0);
 });
 
 test('无双提前付费升到火器后，远处的弓手升长弓手不会让城市倒退或回血', () => {

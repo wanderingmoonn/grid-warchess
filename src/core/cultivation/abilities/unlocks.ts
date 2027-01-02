@@ -51,16 +51,11 @@ export const CULTIVATOR_ABILITY_UNLOCKS: Array<{ rank: number; abilityId: string
  * 注意：能力可能被 `cleanupAfterRankDrop` 移除（灵体重生跌破门槛），
  * 所以这里用 includes 判断而不是"学过就不动"的标记，以便重新挂上。
  */
-function checkAbilityUnlocks(u: Unit, s: GameState): void {
-  for (const { rank, abilityId, name } of CULTIVATOR_ABILITY_UNLOCKS) {
+function checkAbilityUnlocks(u: Unit, _s: GameState): void {
+  for (const { rank, abilityId } of CULTIVATOR_ABILITY_UNLOCKS) {
     if (getRank(u) < rank) continue;
     if (!grantAbility(u, abilityId)) continue;
-    s.log.push({
-      turn: s.turn,
-      player: u.owner,
-      text: `${s.unitTypes[u.type]?.name ?? u.type} 感悟「${name}」`,
-      open: true,
-    });
+    // 感悟能力不写战报（2027-01-02 用户）。
     /* 逆天者刚挂上 → 立刻贴「天人五衰」初值（层数 = 当前境界寿元）。
      * 放在这里而不是 defier 的 onRankUp 里：0→1 那次突破两个监听谁先跑取决于 import 顺序。 */
     if (abilityId === DEFIER_ABILITY_ID) onDefierGranted(u);
