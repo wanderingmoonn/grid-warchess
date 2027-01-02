@@ -1245,6 +1245,12 @@ function hurtUnit(
      * 例：普攻 = 兵种名、掌心雷 = 技能名、灼烧 = 状态名、献祭池 = 地形名。
      */
     sourceName?: string;
+    /**
+     * 这一下是**魔法伤害**（2027-01-02 加）：调用方按自己扩展的口径标
+     * （如邪龙王「陨卵」：暗属性魔法伤害）。核心不判谁该标——只把它记到
+     * 这次致死伤害的账上，给 `magicKills` 判据判"是不是用魔法打死的"。
+     */
+    magical?: boolean;
   } = {},
 ): { victim: Unit; amount: number; redirected: boolean } {
   const dmg = Math.max(0, Math.round(amount));
@@ -1334,6 +1340,16 @@ function hurtUnit(
     toHp -= absorb;
   }
   debitHealth(victim, toHp);
+  /* 这一下是魔法伤害的话，记在单位上（`magicHit`）：致死清场（killUnit）那一刻看它判
+   * 「是不是用魔法打死的」（`magicKills` 判据）。普通攻击的致死清场在 hurtUnit 之后马上调
+   * `killUnit`，技能走 `sweepDead`——两步之间没有别的伤害插进来，所以挂在单位上就够。
+   * 只有标了的才写；没标（普通物理）顺手把它清掉，免得旧标记影响下一次致死。 */
+  if (opts.magical === true && toHp > 0) {
+    (victim.custom ??= {})['magicHit'] = true;
+  } else if (toHp > 0) {
+    const c = victim.custom;
+    if (c && c['magicHit'] !== undefined) { const rest = { ...c }; delete rest['magicHit']; victim.custom = rest; }
+  }
 
   /*
    * 转移的战报必须写，而且默认公开。
@@ -1425,7 +1441,7 @@ export function hurtPhysical(
   s: GameState,
   target: Unit,
   amount: number,
-  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string; sourceName?: string } = {},
+  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string; sourceName?: string; magical?: boolean } = {},
 ): number {
   const raw = Math.max(0, Math.round(amount));
   if (raw <= 0) return 0;
@@ -1442,7 +1458,7 @@ export function hurtPhysical(
     pushLog(s, target.owner, `${unitDisplayName(s, target)} 扛住了这一下（护甲 ${effective}）`, false);
     return 0;
   }
-  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility, sourceName: opts.sourceName });
+  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility, sourceName: opts.sourceName, magical: opts.magical });
   return dealt;
 }
 
@@ -6342,6 +6358,27 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   for (const itemId of droppedItemIds) fireItemDropped(s, victim.x, victim.y, boardIdOf(victim), itemId);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
+  /* 「奇术打击」记账（2027-01-02，C-6「否决人类」用）：按被击杀兵种记谁杀的、击杀者算不算「魔法击杀」。
+   * 算：击杀者兵种魔攻 > 0（`magicAtkOfDef`，经 `unitStats` 口子问，不认识具体扩展的键）
+   * 或这一下带 `magical` 标记（技能自己写明是魔法伤害，见 hurtUnit → custom.magicHit）；
+   * 没有凶手（毒死/烧死）按不算算。 */
+  {
+    const victimType = baseUnitType(victim.type);
+    const lv = s.config.level;
+    const wanted = lv?.challenges?.some(
+      (c) => c.check?.kind === 'magicKills' && c.check.types.some((t) => baseUnitType(t) === victimType),
+    );
+    if (wanted) {
+      const ls0 = s.levelState; const mk = ls0?.historic ?? {};
+      const cur = mk.magicKills?.[victimType] ?? { bad: 0, total: 0 };
+      const magicAtk = killer ? magicAtkOfDef(utype(s, killer.type)) : 0;
+      /* 有魔攻的兵种杀的算魔法；**技能标了 `magical` 的伤害**（如邪龙王的陨卵）也算
+       * ——兵种本身没魔攻但技能写明是魔法伤害的，不该算"非魔攻击杀"（2027-01-02 用户报）。 */
+      const magicalHit = victim.custom?.['magicHit'] === true;
+      const next = { bad: cur.bad + (magicAtk > 0 || magicalHit ? 0 : 1), total: cur.total + 1 };
+      s.levelState = { ...(ls0 ?? { fired: [] }), historic: { ...mk, magicKills: { ...(mk.magicKills ?? {}), [victimType]: next } } };
+    }
+  }
   if (utype(s, victim.type).category !== 'building') {
     const losses = (s.lossTally ??= {});
     losses[victim.owner] = (losses[victim.owner] ?? 0) + 1;
@@ -6556,6 +6593,11 @@ function anyFoeCityGone(s: GameState, seat: PlayerId): boolean {
   return false;
 }
 
+/** `killTarget` 要清掉的兵种列表（`unitType` + `unitTypes` 去重；空 = 对方全灭）。 */
+function killTargetTypesOf(goal: { unitType?: string; unitTypes?: string[] }): string[] {
+  return [...new Set([...(goal.unitType ? [goal.unitType] : []), ...(goal.unitTypes ?? [])])];
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
@@ -6567,8 +6609,9 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurviveOn === 'takeCity') && anyFoeCityGone(s, goal.seat)) {
       return null;
     }
-    // 还没到点
-    if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;
+    // 还没到点（困难词条「守得更久」`extraSurviveRounds` 会把截止轮数往后推 N 轮）
+    const extra = activeChallengesOf(s).reduce((n, c) => n + (c.modifier?.extraSurviveRounds ?? 0), 0);
+    if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn + extra) return null;
     // 到点了。守方要是已经出局，那就轮不到它赢（这一手之前的 checkWinner 早该判完了）
     return isEliminated(s, goal.seat) ? null : goal.seat;
   }
@@ -6731,19 +6774,21 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    * "场上没有它"就恒为真，第一手直接判玩家赢——一条配置错误变成通关。
    * 宁可这条目标不成立，也不要白送一场胜利。
    */
-  if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  /* 要清掉的兵种：`unitTypes`（多兵种，全部清掉才算赢）和 `unitType` 并起来；都空 = 对方全灭 */
+  const killTypes = killTargetTypesOf(goal);
+  if (killTypes.length > 0 && killTypes.some((t) => !s.unitTypes[t])) return null;
   /* 对手 = 除了 seat 和它队友以外的席位 */
   const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
   const stillThere = foes.some((p) =>
     hasOwnedUnitMatching(
       s,
       p,
-      (type) => !goal.unitType || baseUnitType(type) === goal.unitType,
+      (type) => killTypes.length === 0 || killTypes.includes(baseUnitType(type)),
       { includeTimeGap: true, includeAirwing: true },
     ),
   );
   if (stillThere) return null;
-  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+  if (killTypes.length === 0 && s.levelState?.musouRoster && s.cities.some((city) =>
     foes.includes(city.owner ?? '') && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
   return goal.seat;
 }
@@ -6808,9 +6853,14 @@ function checkWinner(s: GameState): PlayerId | null {
    */
   const hadCity = (p: PlayerId): boolean =>
     s.cities.some((c) => (c.originOwner ?? c.formerOwner) === p);
-  const stillStands = (p: PlayerId): boolean =>
-    hasOwnedUnitMatching(s, p, () => true, { includeTimeGap: true, includeAirwing: true }) &&
-    (!hadCity(p) || citiesOf(s, p).some(isActiveCity));
+  /* 关卡可点名「有城就算站得住」的席位（2027-01-02 C-8）：兵打光但城还在 → 不算出局 */
+  const keepsStandingWithCity = new Set(s.config.level?.seats?.keepStandingWithCity ?? []);
+  const stillStands = (p: PlayerId): boolean => {
+    if (hasOwnedUnitMatching(s, p, () => true, { includeTimeGap: true, includeAirwing: true })) {
+      return !hadCity(p) || citiesOf(s, p).some(isActiveCity);
+    }
+    return keepsStandingWithCity.has(p) && citiesOf(s, p).some(isActiveCity);
+  };
 
   /*
    * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。
@@ -8677,6 +8727,40 @@ function recordTerrainPeaks(s: GameState): void {
   }
 }
 
+/**
+ * 记下「某些兵种的历史最高在场数」（2027-01-02，C-6「种群控制」`unitMax` 判据用）。
+ *
+ * 只在勾了带 `unitMax` 判据的挑战时记（别的局一行都不跑）；数的是场上活着的单位（`hp > 0`），
+ * 按原始兵种（`baseUnitType`，关卡/肉鸽变体后缀先剥掉）。
+ */
+function recordUnitPeaks(s: GameState): void {
+  const checks = (s.config.levelChallenges ?? []).length > 0
+    ? (s.config.level?.challenges ?? []).filter((c) => c.check?.kind === 'unitMax')
+    : [];
+  if (checks.length === 0) return;
+  const want = new Set<string>();
+  for (const c of checks) {
+    const k = c.check as { kind: 'unitMax'; types: string[] };
+    if (s.config.levelChallenges!.includes(c.id)) for (const t of k.types ?? []) want.add(baseUnitType(t));
+  }
+  if (want.size === 0) return;
+  const counts: Record<string, number> = {};
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    const t = baseUnitType(u.type);
+    if (want.has(t)) counts[t] = (counts[t] ?? 0) + 1;
+  }
+  const ls = s.levelState ?? (s.levelState = { fired: [] });
+  const prev = ls.historic?.unitPeak ?? {};
+  const next = { ...prev };
+  for (const [t, n] of Object.entries(counts)) {
+    if (n > (next[t] ?? 0)) next[t] = n;
+  }
+  if (Object.keys(next).length > 0 && JSON.stringify(next) !== JSON.stringify(prev)) {
+    s.levelState = { ...ls, historic: { ...ls.historic, unitPeak: next } };
+  }
+}
+
 function applyActionRaw(
   s: GameState,
   action: Action,
@@ -8920,6 +9004,7 @@ function applyActionRaw(
       e.hooks.afterAction?.({ state: result.state, previous: s, action, api: abilityApi });
     }
     recordTerrainPeaks(result.state);
+    recordUnitPeaks(result.state);
   }
 
   if (trace) actionTraces.delete(next);
@@ -9542,6 +9627,9 @@ function doAttack(
 
   const shotsBefore = attacker.attacksLeft;
   finishStrike(s, attacker, wpn ?? undefined, wpnId);
+  if (sctx.result.moveBack && attacker.hp > 0) {
+    attacker.moved = false;
+  }
 
   // 挨了实伤一样暴露：刀落在身上，隐身衣挡不住
   if (dmg > 0 && statusGrantsHidden(defender)) {
@@ -9793,6 +9881,15 @@ function doSiege(
   attacker.attacksLeft ??= Math.max(1, attacksPerTurn(s, attacker));
   const atName = unitDisplayName(s, attacker);
   const dmg = debitCityWall(s, city, strikeDamage(s, attacker, city, weapon, distance), attacker, 'siege');
+
+  /*
+   * 一次真实的攻城结算完了（2027-01-02 加）：通知扩展一声。
+   * 给「打了就成长」这类能力用（不灭孽蜥·无限适应：砸城不破防也要攻翻倍）。
+   * 只在真实结算里调；`damageToCity`（预览/试算）不调，不会污染预览。
+   */
+  for (const e of activeExpansions(s)) {
+    e.hooks.onSiegeStrike?.({ state: s, attacker, city, damage: dmg, api: abilityApi });
+  }
 
   /*
    * 溅射：炮火砸在城墙上，附近挨得近的敌兵一样吃一份。
@@ -11394,6 +11491,19 @@ function doDisband(s: GameState, unitId: string): ActionResult {
    * `bridge.unitId` 找那一格。
    */
   if (isBridgeDef(utype(s, u.type))) removeUnitBridge(s, u);
+  /*
+   * 解散 = 阵亡（2027-01-02 用户定）：原来解散快死的兵可以躲过关卡「不损精兵」这类
+   * `maxLosses` 判据。现在解散一个非建筑单位，也照 `killUnit` 同一口径记一笔阵亡
+   * （`lossTally` 总数 + `lossByType` 按兵种）。建筑拆了不算（建筑本来就不计阵亡）。
+   */
+  if (utype(s, u.type).category !== 'building') {
+    const losses = (s.lossTally ??= {});
+    losses[u.owner] = (losses[u.owner] ?? 0) + 1;
+    const byType = (s.lossByType ??= {});
+    const side = (byType[u.owner] ??= {});
+    const base = baseUnitType(u.type);
+    side[base] = (side[base] ?? 0) + 1;
+  }
   s.units = s.units.filter((x) => x.id !== unitId);
   return { ok: true, state: s };
 }

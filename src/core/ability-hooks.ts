@@ -249,6 +249,13 @@ export interface AbilityApi {
       sourceAbility?: string;
       /** 这一下伤害的**来源名字**；渡劫者按它判「名字里含雷/电」 */
       sourceName?: string;
+      /**
+       * 这一下是**魔法伤害**（2027-01-02 加）：技能的伤害按扩展自己的说法（如邪龙王「陨卵」：
+       * 暗属性魔法伤害）打出去时，调用方标 `magical: true`。
+       * 核心不判断谁该标——它只把这次伤害的"是魔法的"记到致死那一下的账上
+       * （`killUnit` 的 `magicKills` 判据据此把"用魔法打死的"算对）。
+       */
+      magical?: boolean;
     },
   ): void;
   /**
@@ -283,6 +290,8 @@ export interface AbilityApi {
       sourceAbility?: string;
       /** 这一下伤害的**来源名字** */
       sourceName?: string;
+      /** 这一下是魔法伤害（同 `hurt` 的 `magical`） */
+      magical?: boolean;
     },
   ): number;
   /**
@@ -827,6 +836,8 @@ export interface StrikeCtx {
     pushed: boolean;
     /** 拖拽实际走完的格数，不包括落水后退回的那一步。 */
     pulled?: number;
+    /** 开火后保留/恢复本回合移动权（如自行火炮「打完即撤」） */
+    moveBack?: boolean;
   };
 }
 

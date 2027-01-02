@@ -4418,29 +4418,114 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
     // 绘制、轮廓与点击多边形共用偏移后的锚点。
     const x = cx - (offset ? 9 * pScale : 0);
     const groundY = cy + (offset ? 12 * pScale : 0);
-    const badge = () => {
-      if (!submerged) return;
+    const unitBadge = latest?.ui?.unitBadges?.get(unit.id);
+    const paintGroundAura = () => {
+      if (!unitBadge || trackHit === 'only') return;
       ctx.save();
-      ctx.translate(x - 9 * pScale, groundY);
+      ctx.translate(x, groundY + 1.5 * pScale);
       ctx.scale(pScale, pScale);
-      ctx.fillStyle = selected ? '#036b80' : '#084660';
-      ctx.beginPath();
-      ctx.arc(0, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = target ? '#ff927b' : '#91e8ed';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('潜', 0, 0);
+      if (unitBadge.tone === 'loan' || unitBadge.tone === 'both') {
+        const ringColor = unitBadge.originOwner === 'A' ? '#e55c50' : '#4da3ff';
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4.5, 2.5]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 14.5, 6.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (unitBadge.tone === 'both') {
+          ctx.strokeStyle = 'rgba(245, 196, 82, 0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 11.5, 4.7, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (unitBadge.tone === 'hybrid') {
+        ctx.strokeStyle = 'rgba(182, 120, 245, 0.85)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 13.8, 5.8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(245, 200, 92, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 15.8, 6.8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (unitBadge.tone === 'boss') {
+        ctx.strokeStyle = 'rgba(224, 68, 52, 0.85)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 16, 6.8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(246, 201, 90, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 13, 5.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
-      if (trackHit) {
-        const left = x - 16 * pScale, right = x - 2 * pScale;
-        const top = groundY - 7 * pScale, bottom = groundY + 7 * pScale;
-        faces.push({ cell: { x: unit.x, y: unit.y }, unitId: unit.id,
-          points: [[left, top], [right, top], [right, bottom], [left, bottom]] });
+    };
+    const badge = () => {
+      if (submerged) {
+        ctx.save();
+        ctx.translate(x - 9 * pScale, groundY);
+        ctx.scale(pScale, pScale);
+        ctx.fillStyle = selected ? '#036b80' : '#084660';
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = target ? '#ff927b' : '#91e8ed';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('潜', 0, 0);
+        ctx.restore();
+        if (trackHit) {
+          const left = x - 16 * pScale, right = x - 2 * pScale;
+          const top = groundY - 7 * pScale, bottom = groundY + 7 * pScale;
+          faces.push({ cell: { x: unit.x, y: unit.y }, unitId: unit.id,
+            points: [[left, top], [right, top], [right, bottom], [left, bottom]] });
+        }
+      }
+      if (unitBadge && trackHit !== 'only') {
+        const label = unitBadge.tag;
+        ctx.save();
+        ctx.translate(x, groundY - 31 * pScale);
+        ctx.scale(pScale, pScale);
+        ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+        const tw = Math.max(14, ctx.measureText(label).width);
+        const pw = tw + 8;
+        const ph = 13.5;
+        const bg =
+          unitBadge.tone === 'loan'
+            ? (unitBadge.originOwner === 'A' ? 'rgba(138, 38, 32, 0.92)' : 'rgba(24, 72, 118, 0.92)')
+            : unitBadge.tone === 'both'
+              ? 'rgba(66, 30, 96, 0.94)'
+              : unitBadge.tone === 'boss'
+                ? 'rgba(92, 18, 18, 0.94)'
+                : 'rgba(52, 28, 86, 0.92)';
+        const border =
+          unitBadge.tone === 'loan'
+            ? '#ffd97d'
+            : unitBadge.tone === 'both' || unitBadge.tone === 'boss'
+              ? '#f5c452'
+              : '#d5a8ff';
+        const fg = unitBadge.tone === 'loan' ? '#ffffff' : '#fff3cc';
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 6.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 0.3);
+        ctx.restore();
       }
     };
     const isMine = me !== undefined && unit.owner === me;
@@ -4552,8 +4637,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
               }
             }
           }
+          paintGroundAura();
           if (stamp) stamp(ctx, box);
           else paintAngledUnit(ctx, opts);
+          badge();
         }
       } else {
         const spawnPose = !trackHit && uiMotionAllowed(canvas) ? heroFx.unitSpawnPose(unit.id, performance.now()) : undefined;
@@ -4565,10 +4652,12 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
           ctx.translate(x, groundY + spawnPose.offsetY * pScale);
           ctx.scale(spawnPose.scaleX, spawnPose.scaleY);
           ctx.translate(-x, -groundY);
+          paintGroundAura();
           hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
           badge();
           ctx.restore();
         } else {
+          paintGroundAura();
           hitPoly = paintColoredUnit(ctx, opts, mono ? MONO_MODE : unit.type === 'wax-effigy' ? WAX_MODE : undefined);
           badge();
         }

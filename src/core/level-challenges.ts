@@ -20,6 +20,7 @@ import { terrainNameOf } from './terrain-defs.ts';
 import { boardOf, EARTH } from './board.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
 import { eraDef } from './config.ts';
+import { baseUnitType } from './unit-variant.ts';
 
 /** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
 export interface LevelChallengeModifier {
@@ -33,6 +34,11 @@ export interface LevelChallengeModifier {
   enemyGoldBonus?: number;
   /** 玩家开局金币比例（百分比，如 50 表示开局金币减半） */
   playerGoldPct?: number;
+  /**
+   * 玩家开局金币**固定为这个数**（2027-01-02 加；C-7「囊中羞涩」用：开局金币减少到 200）。
+   * 和 `playerGoldPct` 同时写时取更少的那个（% 折扣先算，再和这个数取小）。
+   */
+  playerGoldFlat?: number;
   /** 禁止玩家升级城市时代 */
   forbidUpgrade?: boolean;
   /** 强制开启战争迷雾（覆盖关卡原本的 fog: false） */
@@ -67,6 +73,21 @@ export interface LevelChallengeModifier {
     x: number;
     y: number;
     /** 单兵 AI（和 `deploy` 里那两个字段同义） */
+    aiProfile?: string;
+    aiAutonomy?: number;
+  }>;
+  /**
+   * 开局在地图上**额外给玩家摆几个兵**（2027-01-02 加；C-7「巨型海鳗」的困难词条
+   * 「迷失之人」用：开局在海鳗附近放一些**玩家自己阵营**的兵——它们会被记忆修改改阵营、
+   * 被恐惧光环吓跑，变成骚扰玩家的人）。
+   *
+   * 语义和 `extraEnemyUnits` 对称：走 `deploy` 同款落位判定，站不住跳过并写战报；
+   * 归**玩家席位**（`isPlayerSeatInChallenge` 的那一席）。
+   */
+  extraPlayerUnits?: Array<{
+    type: string;
+    x: number;
+    y: number;
     aiProfile?: string;
     aiAutonomy?: number;
   }>;
@@ -160,6 +181,12 @@ export interface LevelChallengeModifier {
    * 由 `singleGoalWinner` 的 survive 分支读。
    */
   forbidSurviveOn?: 'takeCity';
+  /**
+   * 困难词条「守得更久」：`survive` 胜利条件要**多守 N 轮**才能赢（2027-01-02 加；C-8「不灭孽蜥」用）。
+   * `singleGoalWinner` 的 survive 分支读：判定用 `untilTurn + extraSurviveRounds`。
+   * 多个词条同时写时累加。
+   */
+  extraSurviveRounds?: number;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -240,6 +267,21 @@ export type LevelChallengeCheck =
    * 对局中显示当前格数；一旦超过就算失败（不必等到结算），赢了才算拿到星。
    */
   | { kind: 'terrainMax'; terrain: string; max: number }
+  /**
+   * 指定敌方兵种（`types`）的每一次死亡，击杀者都必须有魔法攻击力
+   * （2027-01-02 加，C-6「否决人类」的困难星「奇术打击」用；只针对**卵**，否决人类本体不判）。
+   *
+   * 记账由规则层 `killUnit` 写进 `state.levelState.historic.magicKills[types]`（按被击杀兵种）：
+   * `bad` 记「非魔法击杀」数，`total` 记总击杀数；关卡 `winner` 定了才算通过（有 bad 即刻失星）。
+   * 「魔法击杀」= 击杀者兵种魔攻 > 0，**或**这一下带 `magical` 标记（技能写明是魔法伤害，如陨卵）。
+   */
+  | { kind: 'magicKills'; types: string[] }
+  /**
+   * 这些兵种（`types`）在场数量**全程不超过 `max`**（2027-01-02 加，C-6「种群控制」用：
+   * 否决人类不超过 5 个）。规则层每手动作结算完记 `state.levelState.historic.unitPeak[types]`
+   * 的**历史最高**；超过一次即失星（不必等通关），通关时没超过才算通过。
+   */
+  | { kind: 'unitMax'; types: string[]; max: number }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -468,11 +510,13 @@ export function challengeEnemyBuffs(state: GameState): {
 /** 汇总当前激活挑战对玩家方的限制修饰 */
 export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
   goldPct: number;
+  goldFlat?: number;
   forbidUpgrade: boolean;
   forceFog: boolean;
   banUnits: string[];
 } {
   let goldPct = 100;
+  let goldFlat: number | undefined;
   let forbidUpgrade = false;
   let forceFog = false;
   const banned = new Set<string>();
@@ -480,11 +524,14 @@ export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
     const m = c.modifier;
     if (!m) continue;
     if (m.playerGoldPct !== undefined) goldPct = Math.min(goldPct, m.playerGoldPct);
+    if (typeof m.playerGoldFlat === 'number' && Number.isFinite(m.playerGoldFlat)) {
+      goldFlat = goldFlat === undefined ? Math.max(0, Math.round(m.playerGoldFlat)) : Math.min(goldFlat, Math.max(0, Math.round(m.playerGoldFlat)));
+    }
     if (m.forbidUpgrade) forbidUpgrade = true;
     if (m.forceFog) forceFog = true;
     for (const id of m.banUnits ?? []) banned.add(id);
   }
-  return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
+  return { goldPct, ...(goldFlat !== undefined ? { goldFlat } : {}), forbidUpgrade, forceFog, banUnits: [...banned] };
 }
 
 /** 简报和建局用相同的折扣与取整规则，0 金开局也要如实显示。 */
@@ -720,6 +767,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.enemyArmorBonus) tags.push(`敌甲 +${m.enemyArmorBonus}`);
   if (m.enemyGoldBonus) tags.push(`敌金 +${m.enemyGoldBonus}`);
   if (m.playerGoldPct !== undefined && m.playerGoldPct < 100) tags.push(`开局金 ${m.playerGoldPct}%`);
+  if (typeof m.playerGoldFlat === 'number') tags.push(`开局金 ${Math.round(m.playerGoldFlat)}`);
   if (m.forbidUpgrade) tags.push('禁升时代');
   if (m.forceFog) tags.push('强制迷雾');
   if (m.banUnits?.length) tags.push(`禁造 ${m.banUnits.length} 兵种`);
@@ -729,7 +777,9 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.loseOnCityLost) tags.push('丢城即败');
   if (m.forbidSurvive) tags.push('不能靠守赢');
   if (m.forbidSurviveOn === 'takeCity') tags.push('占城后只认占城');
+  if (typeof m.extraSurviveRounds === 'number' && m.extraSurviveRounds > 0) tags.push(`多守 ${m.extraSurviveRounds} 轮`);
   if (m.terrainBoost?.length) tags.push('路更难走');
+  if (m.extraPlayerUnits?.length) tags.push('开局多友军');
   return tags;
 }
 
@@ -869,6 +919,41 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
         id: c.id, title: c.title, desc: c.desc, status,
         progressText: `${name} ${count}/${check.max} 格（最高 ${peak}）`,
         meter: { label: `${name}格数`, value: count, goal: check.max, met: ok },
+      };
+    }
+
+    if (check.kind === 'magicKills') {
+      /* 「奇术打击」（2027-01-02）：这些兵种每次死亡，击杀者都要有魔攻或带 `magical` 标记——出现一次非魔攻击杀就失星 */
+      const rec = state.levelState?.historic?.magicKills ?? {};
+      let bad = 0;
+      let total = 0;
+      for (const t of check.types) {
+        const r = rec[t];
+        if (r) { bad += r.bad; total += r.total; }
+      }
+      const ok = bad === 0 && total > 0;
+      const status: ChallengeEvalStatus = bad > 0 || lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: bad > 0 ? `无魔攻击杀 ${bad} 只` : `魔攻击杀 ${total} 只`,
+        meter: { label: '魔攻击杀', value: total - bad, goal: total, met: bad === 0 && total > 0 },
+      };
+    }
+
+    if (check.kind === 'unitMax') {
+      /* 「种群控制」：这些兵种在场数全程不超过 max（看历史峰值；超了立刻失星） */
+      const peaks = state.levelState?.historic?.unitPeak ?? {};
+      let peak = 0;
+      for (const t of check.types) {
+        const base = baseUnitType(t);
+        peak = Math.max(peak, peaks[t] ?? 0, peaks[base] ?? 0);
+      }
+      const ok = peak <= check.max;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `最高 ${peak}/${check.max} 只`,
+        meter: { label: '最高数量', value: peak, goal: check.max, met: ok },
       };
     }
 
@@ -1075,6 +1160,7 @@ export function validateLevelChallenges(
         ...(typeof m.enemyArmorBonus === 'number' && Number.isFinite(m.enemyArmorBonus) ? { enemyArmorBonus: m.enemyArmorBonus } : {}),
         ...(typeof m.enemyGoldBonus === 'number' && Number.isFinite(m.enemyGoldBonus) ? { enemyGoldBonus: m.enemyGoldBonus } : {}),
         ...(typeof m.playerGoldPct === 'number' && Number.isFinite(m.playerGoldPct) ? { playerGoldPct: m.playerGoldPct } : {}),
+        ...(typeof m.playerGoldFlat === 'number' && Number.isFinite(m.playerGoldFlat) ? { playerGoldFlat: Math.max(0, Math.round(m.playerGoldFlat)) } : {}),
         ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
         ...(m.forceFog === true ? { forceFog: true } : {}),
         ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),
@@ -1087,6 +1173,9 @@ export function validateLevelChallenges(
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
         ...(m.forbidSurviveOn === 'takeCity' ? { forbidSurviveOn: 'takeCity' as const } : {}),
+        ...(typeof m.extraSurviveRounds === 'number' && Number.isFinite(m.extraSurviveRounds) && m.extraSurviveRounds > 0
+          ? { extraSurviveRounds: Math.max(1, Math.round(m.extraSurviveRounds)) }
+          : {}),
         ...(Array.isArray(m.terrainBoost)
           ? {
               terrainBoost: (m.terrainBoost as unknown[])
@@ -1136,6 +1225,25 @@ export function validateLevelChallenges(
                   ...(typeof r.vision === 'number' && Number.isFinite(r.vision) ? { vision: Math.round(r.vision) } : {}),
                 }))
                 .filter((r) => r.range !== undefined || r.vision !== undefined),
+            }
+          : {}),
+        ...(Array.isArray(m.extraPlayerUnits)
+          ? {
+              extraPlayerUnits: (m.extraPlayerUnits as unknown[])
+                .filter((r): r is {
+                  type: string; x: number; y: number; aiProfile?: string; aiAutonomy?: number;
+                } => {
+                  const o = r as { type?: unknown; x?: unknown; y?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0
+                    && typeof o.x === 'number' && typeof o.y === 'number';
+                })
+                .map((r) => ({
+                  type: r.type,
+                  x: Math.round(r.x),
+                  y: Math.round(r.y),
+                  ...(typeof r.aiProfile === 'string' && r.aiProfile ? { aiProfile: r.aiProfile } : {}),
+                  ...(typeof r.aiAutonomy === 'number' ? { aiAutonomy: r.aiAutonomy } : {}),
+                })),
             }
           : {}),
         ...(Array.isArray(m.extraEnemyUnits)

@@ -165,6 +165,15 @@ export function renderBoardFallback(board: HTMLElement, view: PlayerView, ui: Bo
       ready.setAttribute('aria-label', action === 'move' ? '仍可移动' : action === 'attack' ? '仍可攻击' : '行动已用完');
       node.append(ready);
     }
+    const uBadge = ui.unitBadges?.get(unit.id);
+    if (uBadge) {
+      const pill = doc.createElement('span');
+      pill.className = `unit-board-badge tone-${uBadge.tone}`;
+      pill.dataset.badgeTone = uBadge.tone;
+      if (uBadge.originOwner) pill.dataset.originOwner = uBadge.originOwner;
+      pill.textContent = uBadge.tag;
+      node.append(pill);
+    }
     units.append(node);
   }
   layers.units.replaceChildren(units);

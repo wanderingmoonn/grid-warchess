@@ -317,3 +317,24 @@ npm run test:ui         # jsdom 跑真入口，227 项
 - 普通单位卡直接展示行动状态，操作教学集中在「操作」折叠区；仅进入攻击预览模式时提示选目标。无目标的原因合入禁用按钮，避免按钮下再重复一段说明。
 - 设置删除与控件名称重复的解释；保留界面切换不影响进度、迷雾会改变双方规则、看全图不改变 AI 视野等重要区别。
 - 开局只在当前模式需要时显示补充提示；缩短 AI、棋盘、选卡和地图说明。数据记录与上传的区别、费用、行动限制及禁用原因继续保留。
+
+---
+
+## 七、多模式战斗 UI 复用规范（2027-01-02）
+
+> 教训：新模式如果另写一套 `.xxx-battle-shell`、自定深色背景、裸包 `renderPanel` 或写死 `threat: []`，
+> 会立刻出现三个问题——配色与主游戏割裂、选中单位看不到红色可攻击范围格、右侧栏排版和按钮事件集体错乱。
+
+任何新模式只要进入方格战棋战斗，**一律复用主战斗界面壳与公共模块**（标准范例：`src/roguelike/battle-screen.ts`、`src/borrow-loan/battle-screen.ts`）：
+
+1. **统一 DOM 骨架**：
+   - `.app > .battle-header (.topbar + .battle-status) + .main (.board-wrap + .side-drawer > .side)`；
+   - `.board-wrap` 内保留 `.force-flag`、`.combat-preview`、`.action-feedback`、`.angle-hud`、`.board-scroll > .board` 与 `.zoom-bar`（含 `boardAngleControlsHtml()`）。
+2. **统一主题 token 与样式隔离**：
+   - 战斗屏底色、面板底色、描边与文字只读 `var(--bg)`、`var(--panel)`、`var(--panel-2)`、`var(--line)`、`var(--text)` 等 `src/styles/tokens.css` 变量，不硬编码模式私色；
+   - 模式外围页（选阵、营火、商店、结算）的按钮/排版规则必须限定在非战斗容器类下，禁止用 `#mode-root button` 之类宽泛选择器覆盖战斗界面控件。
+3. **统一战术高亮（蓝格移动 + 红格攻击范围 + 红框目标）**：
+   - 必须接入 `src/ui/board-tactics.ts` 的 `createBoardTactics()` 计算 `threat` 传给 `BoardUi.threat`，不可写死 `threat: []`。
+4. **统一侧栏面板与交互事件**：
+   - 侧栏内容直接交由 `renderPanel(sideEl, ...)` 与 `battleStatusShell()` / `updateBattleStatus()` 渲染，并接通所有标准 `data-act` 回调（含 `unit-tab`、`end-turn`、`undo`、`surrender`、`force-move`、`force-attack`、`combat-aim`、`hero-skill`、`unit-action`、`focus-ready`、`drawer-toggle`、`settings`、`zoom-*`、`board-angle*`）与 `.card-fold` 折叠记忆；
+   - 模式专属信息（如队伍快选小徽章、借兵战功追踪卡）仅作为跟随主题 token 的紧凑卡片插入 `.side` 顶部/末尾，每次渲染前清理旧节点防重复。

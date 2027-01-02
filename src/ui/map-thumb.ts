@@ -1,11 +1,11 @@
 /**
  * 固定地图的缩略图。
  *
- * 用**内联 SVG 一格一个 rect**，不用 canvas：
+ * 用**内联 SVG，同色相邻格合并成一个 rect**（2027-01-02 起；原来一格一个 rect），不用 canvas：
  *   · canvas 要等 DOM 插进去之后再跑一遍绘制代码，开局面板每次重绘都得再补一次；
  *   · SVG 是纯字符串，跟着面板一起出现、一起消失，没有"第二遍绘制"这回事。
- * 代价是节点多（16×16 一张 256 个 rect）。实测五张图一起铺在一个弹窗里
- * 也就一千多个 rect，和一张棋盘差不多量级——比"缩略图糊成一团"划算。
+ * 代价是节点多（16×16 一张最多 256 个 rect；合并后一般降到几十个）。五张图一起铺在一个弹窗里
+ * 也就几百个 rect——比"缩略图糊成一团"划算。
  */
 
 import type { FixedMap, MapPoint } from '../core/fixed-maps.ts';
@@ -52,15 +52,31 @@ export function mapThumbSvg(
   citySize = 2,
   extra?: Partial<Record<'C' | 'D', MapPoint[]>>,
 ): string {
+  /*
+   * 同一行里相邻的**同色格合并成一个横向 rect**（2027-01-02）。
+   *
+   * 原来是「一格一个 rect」：一张 22×14 的关 ≈ 300 个节点，选关页几十关就是
+   * 两万多个 DOM 节点——每次重绘（切页签、点一关）都要重新解析一遍，
+   * DOM 冒烟测试里反复切页签时堆内存被打满（V8 默认 4G 直接 OOM）。
+   * 合并不改变画面（同色相邻块拼起来和分开画一模一样），节点数降到 1/4 左右。
+   */
   const cells: string[] = [];
   for (let y = 0; y < map.h; y += 1) {
     const row = map.rows[y] ?? '';
+    let runFill = '';
+    let runStart = 0;
+    const flush = (end: number) => {
+      if (!runFill) return;
+      cells.push(`<rect x="${runStart}" y="${y}" width="${end - runStart}" height="1" fill="${runFill}"/>`);
+      runFill = '';
+    };
     for (let x = 0; x < map.w; x += 1) {
       const ch = row[x] ?? '.';
       const fill = COLOR[ch];
-      if (!fill) continue; // 不认识的字符画成透明，让问题一眼看出来
-      cells.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${fill}"/>`);
+      if (!fill) { flush(x); continue; } // 不认识的字符画成透明，让问题一眼看出来
+      if (fill !== runFill) { flush(x); runFill = fill; runStart = x; }
     }
+    flush(map.w);
   }
   // 城：地图数据只存左上角，这里按边长画一个实心方块盖在地形上
   for (const [list, color] of [

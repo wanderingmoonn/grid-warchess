@@ -1,7 +1,7 @@
 // 收容扩展的关卡机制测试（2026-12-17）：waxBelow 目标 + aiControl 事件动作
 // @ts-nocheck
 import { test, assert, fresh, place2, stats } from '../support.ts';
-import { refreshMemory, applyAction } from '../../../src/core/rules.ts';
+import { refreshMemory, applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { levelById, validateLevel } from '../../../src/core/level.ts';
 import { isAiSide } from '../../../src/core/ai-meta.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
@@ -388,6 +388,291 @@ test('cityEraCount：通关时至少 N 座时代 >= M 的我方城市才算达�
   assert.equal(st(), 'pass', '2 座时代 6 的城 → 通过');
   s.cities[1].ruined = true;
   assert.equal(st(), 'fail', '其中一座变废墟 → 不算');
+});
+
+test('C-6「否决人类」：章节结构（C-5a→C-6、C-5b 断头）+ 关卡校验 + 目标清空否决人类 + 三星', () => {
+  const lv = levelById('level:containment-06-chicken');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const ch = CHAPTERS.find((c) => c.id === 'containment');
+  const node5a = ch.nodes.find((n) => n.id === 'containment-5a');
+  const node5b = ch.nodes.find((n) => n.id === 'containment-5b');
+  const node6 = ch.nodes.find((n) => n.id === 'containment-6');
+  assert.ok(node6 && node6.levelId === 'level:containment-06-chicken' && node6.num === 'C-6', 'C-6 挂了否决人类');
+  assert.ok(node5a?.next?.includes('containment-6'), 'C-5a 之后去 C-6');
+  assert.deepEqual(node5b?.next ?? [], [], 'C-5b 是断头支线（next 空）');
+  assert.ok(node6.requires?.includes('containment-5a') && !(node6.requires ?? []).includes('containment-5b'), '只有通 C-5a 才能进 C-6');
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三颗星');
+  for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
+  assert.equal(lv.name, '否决人类', '关名 = 否决人类');
+  assert.ok(chals.some((c) => c.check?.kind === 'magicKills' && c.check.types.includes('chicken-egg') && !c.check.types.includes('chicken-human')), '一颗星：奇术打击（只判卵必须魔攻击杀）');
+  assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 5), '一颗星：种群控制（否决人类不超过 5 个）');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：不损精兵');
+  assert.equal(chals.some((c) => c.check?.kind === 'maxRounds'), false, '没有「廿轮清场」（种群控制本身就逼早战）');
+  const req = lv.expansions?.require ?? [];
+  for (const id of ['fantasy', 'pack-contemporary', 'era-arms', 'air']) assert.ok(req.includes(id), `必开 ${id}`);
+  const kg = lv.goals.find((g) => g.kind === 'killTarget' && g.seat === 'A');
+  assert.ok(kg && kg.unitType === 'chicken-human', '胜利条件 = 清空否决人类');
+  assert.ok(kg.unitTypes?.includes('chicken-human') && kg.unitTypes?.includes('chicken-egg'), '胜利条件也含卵（只杀鸡人会提前赢）');
+});
+
+test('C-6：开局两只鸡人（认领 @chicken-human 席）、玩家有城 + 时代 4 经济单位（农业公司）', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const chickens = s.units.filter((u) => u.type === 'chicken-human');
+  assert.equal(chickens.length, 2, '开局两只鸡人');
+  for (const c of chickens) assert.equal(c.owner, '@chicken-human', '鸡人归自己的收容物席位');
+  assert.ok(s.cities.some((c) => c.owner === 'A'), '玩家有城');
+  const econ = s.units.filter((u) => u.owner === 'A' && s.unitTypes[u.type]?.category === 'economy' && s.unitTypes[u.type]?.era === 4);
+  assert.ok(econ.length > 0, '玩家开局有时代 4 的经济单位（农业公司）');
+  assert.ok(s.config.expansionIds.includes('fantasy') && s.config.expansionIds.includes('era-arms'), '四包都开了');
+});
+
+test('magicKills：卵被无魔攻的兵打死失星、被有魔攻的打死不算；鸡人本体不算（只判卵）', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const mk = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c06-magic'] }, 12345);
+  const st = (s) => evaluateChallenges(s, 'A').find((e) => e.id === 'c06-magic')?.status;
+  /* 摆一枚卵（鸡人产卵没到回合：直接放一个同席位卵） */
+  const putEgg = (s) => {
+    const chicken = s.units.find((u) => u.type === 'chicken-human');
+    const e = { ...chicken, id: 'egg-test', type: 'chicken-egg', x: chicken.x - 1, y: chicken.y, hp: s.unitTypes['chicken-egg'].maxHp };
+    delete e.items;
+    s.units.push(e);
+    return e;
+  };
+  /* 无魔攻的坦克打死卵 → 记坏 → 失星 */
+  const bad = mk();
+  const egg1 = putEgg(bad);
+  const tank = bad.units.find((u) => u.type === 'tank');
+  tank.x = egg1.x - 1; tank.y = egg1.y; bad.current = 'A';
+  refreshMemory(bad);
+  let r = applyAction(bad, { type: 'ATTACK', unitId: tank.id, targetId: egg1.id });
+  assert.ok(r.ok, '坦克打得着卵');
+  /* 一下打不死（坦克对卵 22）：把卵血调低补刀，模拟再一次 */
+  const t2 = r.state.units.find((u) => u.id === tank.id);
+  t2.attacksLeft = 9; t2.moved = false; t2.acted = false;
+  r.state.units.find((u) => u.id === egg1.id).hp = 5;
+  refreshMemory(r.state);
+  r = applyAction(r.state, { type: 'ATTACK', unitId: tank.id, targetId: egg1.id });
+  assert.ok(r.ok && !r.state.units.some((u) => u.id === egg1.id), '坦克把卵打死了');
+  assert.equal(st(r.state), 'fail', '无魔攻击杀卵 → 已失星');
+  /* 有魔攻的法师打死卵 → 不记坏；通关时 → 通过 */
+  const good = mk();
+  const egg2 = putEgg(good);
+  const g0 = good.units.find((u) => u.type === 'tank');
+  const mage = structuredClone(g0);
+  mage.type = 'mage'; mage.id = 'mm1'; mage.x = egg2.x - 1; mage.y = egg2.y; mage.attacksLeft = 9; mage.moved = false; mage.acted = false;
+  good.units.push(mage); egg2.hp = 5; good.current = 'A';
+  refreshMemory(good);
+  const rg = applyAction(good, { type: 'ATTACK', unitId: 'mm1', targetId: egg2.id });
+  assert.ok(rg.ok && !rg.state.units.some((u) => u.id === egg2.id), '法师把卵打死了');
+  const rec = rg.state.levelState?.historic?.magicKills?.['chicken-egg'];
+  assert.ok(rec && rec.bad === 0 && rec.total >= 1, '魔攻击杀卵不记坏账');
+  assert.equal(st(rg.state), 'pending', '没通关 → 还没定星');
+  rg.state.winner = 'A';
+  assert.equal(st(rg.state), 'pass', '通关且卵全是魔攻击杀 → 通过');
+});
+
+test('unitMax：否决人类在场数超过上限一次就失星（看历史峰值，缩回去也没用）', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const mk = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c06-pop'] }, 12345);
+  const st = (s) => evaluateChallenges(s, 'A').find((e) => e.id === 'c06-pop')?.status;
+  const s = mk();
+  assert.equal(st(s), 'pending', '开局 2 只没超 → 还没定星');
+  /* 真走一手：把鸡人在 A 回合结束时多塞 4 只（2+4=6 > 5），触发峰值记录 */
+  const chicken = s.units.find((u) => u.type === 'chicken-human');
+  for (let i = 0; i < 4; i += 1) s.units.push({ ...chicken, id: 'ck' + i, x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-human'].maxHp });
+  refreshMemory(s);
+  let next = applyAction(s, { type: 'END_TURN' });
+  assert.ok(next.ok, '结束回合成功');
+  /* 现在 11 只 > 10 → 失星（即使之后杀掉） */
+  assert.ok((next.state.units.filter((u) => u.type === 'chicken-human').length) > 5, '场上否决人类超过 5 只');
+  assert.equal(st(next.state), 'fail', '超过 5 只 → 已失星');
+  /* 把多出来的删掉再结束一手：峰值为历史，仍失星 */
+  next.state.units = next.state.units.filter((u) => u.type !== 'chicken-human' || u.id === chicken.id || u.id === 'ck1');
+  refreshMemory(next.state);
+  const r2 = applyAction(next.state, { type: 'END_TURN' });
+  assert.equal(st(r2.state), 'fail', '缩回去也补不回来');
+});
+
+test('解散也算阵亡：解散一个非建筑单位，lossTally +1（「不损精兵」不能靠解散逃课）；拆建筑不算', () => {
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  const m = place2(s, 'A', 'militia', 3, 3);
+  place2(s, 'B', 'militia', 10, 10);
+  abilityApi.spawn(s, 'A', 'bunker', 6, 6);
+  const b = s.units.find((u) => u.type === 'bunker');
+  refreshMemory(s);
+  s.current = 'A';
+  const before = s.lossTally?.A ?? 0;
+  let r = applyAction(s, { type: 'DISBAND', unitId: m.id });
+  assert.ok(r.ok, '解散民兵成功');
+  assert.equal(r.state.lossTally?.A ?? 0, before + 1, '解散民兵记一笔阵亡');
+  assert.equal(r.state.lossByType?.A?.militia ?? 0, 1, '按兵种也记一笔');
+  const beforeB = r.state.lossTally?.A ?? 0;
+  r = applyAction(r.state, { type: 'DISBAND', unitId: b.id });
+  assert.ok(r.ok, '拆碉堡成功');
+  assert.equal(r.state.lossTally?.A ?? 0, beforeB, '建筑拆了不算阵亡');
+});
+
+test('magicKills：兵种没魔攻、但技能写明是魔法伤害（邪龙王「陨卵」）击杀卵 → 算魔攻击杀', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c06-magic'] }, 12345);
+  const st = (x) => evaluateChallenges(x, 'A').find((e) => e.id === 'c06-magic')?.status;
+  /* 摆一个邪龙王（无魔攻，靠技能）和一枚卵（同席位），卵残血，让陨卵砸死 */
+  const dragon = place2(s, 'A', 'evil-dragon-king', 12, 2);
+  dragon.skillCd = {};
+  const egg = { ...s.units.find((u) => u.type === 'chicken-human'), id: 'egg1', type: 'chicken-egg', x: 14, y: 2, hp: 1 };
+  s.units.push(egg);
+  refreshMemory(s);
+  s.current = 'A';
+  const r = applyAction(s, { type: 'HERO_SKILL', unitId: dragon.id, skillId: 'dragon-egg', targetX: 13, targetY: 2 });
+  assert.ok(r.ok, '陨卵放得出来');
+  assert.ok(!r.state.units.some((u) => u.id === 'egg1'), '陨卵把卵砸死了');
+  const rec = r.state.levelState?.historic?.magicKills?.['chicken-egg'];
+  assert.ok(rec && rec.total >= 1 && rec.bad === 0, '技能写明魔法伤害 → 不算非魔攻击杀');
+});
+
+test('killTarget 多兵种：否决人类杀光但还有卵 → 不判赢；卵也清光才算赢', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  /* 把两只鸡人移走，只留一枚卵（同席位）：不该判赢 */
+  const chicken = s.units.find((u) => u.type === 'chicken-human');
+  s.units = s.units.filter((u) => u.type !== 'chicken-human');
+  s.units.push({ ...chicken, id: 'egg1', type: 'chicken-egg', x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-egg'].maxHp });
+  refreshMemory(s);
+  s.current = 'A';
+  let r = applyAction(s, { type: 'END_TURN' });
+  assert.equal(r.state.winner ?? null, null, '只剩卵：不算赢（卵会孵鸡人）');
+  /* 卵也没了 → 赢 */
+  r.state.units = r.state.units.filter((u) => u.type !== 'chicken-egg');
+  refreshMemory(r.state);
+  r.state.current = 'A';
+  r = applyAction(r.state, { type: 'END_TURN' });
+  assert.equal(r.state.winner, 'A', '鸡人和卵都没了 → 赢');
+});
+
+test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定锚归玩家 + 把「密钥运载器」送到目标区才算赢；锚 90 压不住记忆修改、升到 120 才压得住', () => {
+  const lv = levelById('level:containment-07-eel');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const eel = s.units.find((u) => u.type === 'giant-eel');
+  assert.ok(eel, '开局有一只巨型海鳗');
+  assert.equal(eel.owner, '@giant-eel', '海鳗认领自己的收容物席位');
+  assert.ok(s.tiles.every((t) => !(t.x >= eel.x && t.x < eel.x + 3 && t.y >= eel.y && t.y < eel.y + 3) || t.terrain === 'water' || t.terrain === 'deep'), '海鳗 3×3 整个泡在水里');
+  assert.equal(s.cities.some((c) => c.owner === 'B'), false, '蓝方没有城');
+  assert.equal(s.units.some((u) => u.owner === 'B'), false, '不勾「迷失之人」就没有蓝方军队');
+  const poor = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c07-poor'] }, 12345);
+  assert.equal(poor.players.A.gold, 200, '囊中羞涩：开局金币固定 200');
+  /* 勾「迷失之人」→ 开局刷蓝方军队（B 席，无城）；不勾就没有 */
+  const sent = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c07-sentries'] }, 12345);
+  const sentBs = sent.units.filter((u) => u.owner === 'B');
+  assert.ok(sentBs.length >= 4 && sentBs.some((u) => u.type === 'tank'), '迷失之人：开局在海鳗旁刷出蓝方军队');
+  assert.equal(sent.units.some((u) => u.owner === 'A' && u.type === 'militia'), false, '迷失之人不再放我方民兵');
+  const anchor = s.units.find((u) => u.type === 'reality-anchor');
+  assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
+  assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxRounds'), '有「快速护送」这颗星');
+  assert.ok(lv.challenges?.some((c) => typeof c.modifier?.playerGoldFlat === 'number'), '有「囊中羞涩」这条困难词条（开局金 200）');
+  assert.ok(lv.challenges?.some((c) => c.id === 'c07-sentries'), '有「迷失之人」这条困难词条');
+  assert.ok(lv.events?.some((e) => e.id === 'c07-blue-sentries' && JSON.stringify(e.when).includes('c07-sentries')), '迷失之人：勾了才刷蓝方军队');
+  assert.equal(lv.challenges?.some((c) => c.check?.kind === 'maxLosses'), false, '「精兵少损」已换成「囊中羞涩」');
+  assert.equal(lv.challenges?.some((c) => c.check?.kind === 'clearWithModifier' && c.modifier?.enemyHpPct), false, '没有「精锐敌军」');
+  assert.equal(lv.expansions?.require?.includes('air'), false, '空军包不开');
+  assert.ok(lv.expansions?.forbid?.includes('air'), '空军包禁掉');
+  /* 胜利目标 = 护送：运载器（关卡专属兵种）到目标区才算赢；运载器丢了自己不算赢 */
+  const goal = lv.goals.find((g) => g.kind === 'escort');
+  assert.ok(goal && goal.unitType === 'c07-carrier' && goal.label === '密钥运载器', '目标是把密钥运载器送到目标区');
+  const carrier = s.units.find((u) => u.type === 'c07-carrier');
+  assert.ok(carrier && carrier.owner === 'A', '开局运载器在城里、归玩家');
+  assert.equal(s.unitTypes['c07-carrier']?.artId, 'armoredcar', '运载器借用车形美术（装甲车）');
+  assert.ok((s.unitTypes['c07-carrier']?.artScale ?? 1) > 1, '运载器放大，免得和装甲车混');
+  const mk2 = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const s2 = mk2();
+  const c2 = s2.units.find((u) => u.type === 'c07-carrier')!;
+  c2.x = 18; c2.y = 0;
+  assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', '运载器到了目标区就赢');
+  const s3 = mk2();
+  s3.units = s3.units.filter((u) => u.type !== 'c07-carrier');
+  refreshMemory(s3);
+  assert.notEqual(applyAction(s3, { type: 'END_TURN' }).state.winner, 'A', '没有运载器（它没了）不算赢');
+  /* 把**运载器**送到海鳗脚边（离 3×3 外缘 1 格），锚放运载器旁边（1 格）——即「带着锚护送过去」：
+   * 锚只有 90 时压不住记忆修改（运载器会被改了阵营），升到 120 才护得住 */
+  const run = (upgrade: boolean) => {
+    let st = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+    const a = st.units.find((u) => u.type === 'reality-anchor');
+    const e = st.units.find((u) => u.type === 'giant-eel');
+    const tank = st.units.find((u) => u.type === 'c07-carrier');
+    /* 运载器站海鳗西边（离 3×3 外缘 1 格）；锚放运载器旁边（1 格）——即「带着锚」护送 */
+    tank.x = 17; tank.y = 5;
+    a.x = 17; a.y = 6;
+    refreshMemory(st);
+    st.current = 'A';
+    if (upgrade) {
+      st.players.A.gold = 99999;
+      for (let k = 0; k < 6; k += 1) {
+        const r = applyAction(st, { type: 'UNIT_ACTION', unitId: a.id, actionId: 'anchor:upgrade' });
+        assert.ok(r.ok, '锚升一级');
+        st = r.state;
+      }
+      assert.equal(st.units.find((u) => u.id === a.id)?.custom?.['reality-anchor:depth'], 120, '六次升级后深度到 120');
+    }
+    for (let k = 0; k < 6; k += 1) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    return st.units.find((u) => u.id === tank.id)?.owner;
+  };
+  const o1 = run(false);
+  const o2 = run(true);
+  assert.ok(o1 !== 'A', `锚只有 90：记忆修改 117 压不住，运载器被改了阵营（实际 ${o1}）`);
+  assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，运载器还是 A 的');
+});
+
+test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席位 + 守到第 30 轮才算赢 + 必开空军与时代军备 + 三颗星不是零损失', () => {
+  const lv = levelById('level:containment-08-lizard');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  assert.equal(s.cities.some((c) => c.owner === 'A'), true, '红方（玩家）有城');
+  assert.equal(s.cities.some((c) => c.owner === 'B'), true, '蓝方（电脑）有城');
+  assert.ok(s.units.some((u) => u.owner === 'B' && s.unitTypes[u.type]?.category === 'combat'), '蓝方开局有兵');
+  const liz = s.units.find((u) => u.type === 'immortal-lizard');
+  assert.ok(liz, '开局场上有一只不灭孽蜥');
+  assert.equal(liz.owner, '@immortal-lizard', '孽蜥认领自己的收容物席位（不分敌我）');
+  /* 胜负：不到 30 轮不判赢；推到第 30 轮 → 红方赢 */
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner ?? null, null, '第 1 轮不判赢');
+  const late = { ...s, round: 30, turn: s.turn };
+  assert.equal(applyAction(late, { type: 'END_TURN' }).state.winner, 'A', '守到第 30 轮 → 红方赢');
+  /* 三颗星：不能有零损失这类判据；「流毒无穷」看孽蜥被击杀次数；「久守不怠」多守 10 轮 */
+  const checks = (lv.challenges ?? []).map((c) => c.check?.kind ?? 'modifier');
+  assert.equal(checks.includes('maxLosses'), false, '三颗星里没有零损失/少损');
+  assert.equal(checks.includes('noCityLost'), false, '三颗星里没有「城池不失」这类全城不失判据');
+  assert.ok(lv.challenges?.some((c) => c.id === 'c08-poison' && c.check?.kind === 'avoidEvent'), '有「流毒无穷」这条困难词条（事件计数）');
+  const hold = lv.challenges?.find((c) => c.id === 'c08-hold');
+  assert.ok(hold?.modifier?.extraSurviveRounds && hold.modifier.extraSurviveRounds > 0, '「久守不怠」：多守 N 轮才赢');
+  const holdMatch = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c08-hold'] }, 12345);
+  const holdLate = { ...holdMatch, round: 30, turn: holdMatch.turn };
+  assert.equal(applyAction(holdLate, { type: 'END_TURN' }).state.winner ?? null, null, '勾了「久守不怠」：第 30 轮还不算赢');
+  const holdEnd = { ...holdMatch, round: 30 + (hold!.modifier!.extraSurviveRounds ?? 0), turn: holdMatch.turn };
+  assert.equal(applyAction(holdEnd, { type: 'END_TURN' }).state.winner, 'A', '勾了「久守不怠」：守到多的轮数 → 红方赢');
+  /* 必开空军 + 时代军备（用户 2027-01-02：多兵种对策孽蜥）；玩家开局多给时代 6 经济单位 */
+  assert.ok(lv.expansions?.require?.includes('air') && lv.expansions?.require?.includes('era-arms'), '关卡必开空军与时代军备');
+  assert.ok(s.unitTypes.af_jet && s.unitTypes.ct_tank, '开局兵种表里有空军与时代军备的兵种');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'ct_logistics').length >= 2, '玩家开局多给时代 6 经济单位（物流中心）');
+  /* 红方兵被打光只剩城 → 不算败（城还在就能守到第 30 轮）——用户 2027-01-02 */
+  const onlyCity = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  onlyCity.cities = onlyCity.cities.filter((c) => c.owner !== 'B');
+  onlyCity.units = onlyCity.units.filter((u) => u.owner !== 'A' && u.owner !== 'B');
+  assert.equal(applyAction(onlyCity, { type: 'END_TURN' }).state.winner ?? null, null, '蓝方出局 + 红方兵光剩城：不判孽蜥赢');
 });
 
 run();

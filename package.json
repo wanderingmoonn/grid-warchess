@@ -1,7 +1,7 @@
 {
   "name": "warchess",
   "private": true,
-  "version": "0.9.288",
+  "version": "0.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -24,7 +24,7 @@
     "probe:save": "node --experimental-strip-types scripts/probe-save.ts",
     "probe:level": "node --experimental-strip-types scripts/probe-level.ts",
     "probe:level-editor": "node --experimental-strip-types scripts/probe-level-editor.ts",
-    "test:rules": "node --experimental-strip-types scripts/test-rules.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts && node --experimental-strip-types scripts/tests/stowed-units.test.ts && node --experimental-strip-types scripts/tests/musou-perf-and-stonefall.test.ts && node --experimental-strip-types scripts/tests/main-ch6.test.ts",
+    "test:rules": "node --experimental-strip-types scripts/test-rules.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts && node --experimental-strip-types scripts/tests/stowed-units.test.ts && node --experimental-strip-types scripts/tests/musou-perf-and-stonefall.test.ts && node --experimental-strip-types scripts/tests/main-ch6.test.ts && node --experimental-strip-types scripts/tests/era-arms-abilities.test.ts",
     "test:css": "node --experimental-strip-types scripts/check-css.ts",
     "lint:boards": "node --experimental-strip-types scripts/lint-boards.ts",
     "test:boot": "node --experimental-strip-types scripts/smoke-boot.ts",
@@ -39,7 +39,7 @@
     "test:space": "node --experimental-strip-types scripts/tests/packs/space.test.ts",
     "test:replay": "node --experimental-strip-types scripts/test-replay-file.ts",
     "test:net": "node --experimental-strip-types scripts/test-net-weights.ts",
-    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts && node --experimental-strip-types scripts/tests/imperial-cloud.test.ts && node --experimental-strip-types scripts/tests/sfx.test.ts && node --experimental-strip-types scripts/tests/juice-briefing.test.ts && node --experimental-strip-types scripts/tests/p1-parity.test.ts && node --experimental-strip-types scripts/tests/field-motion.test.ts && node --experimental-strip-types scripts/tests/channel-beta.test.ts && node --experimental-strip-types scripts/tests/beta-devtools.test.ts && node --experimental-strip-types scripts/tests/armor-e7-redesign.test.ts && node --experimental-strip-types scripts/tests/armor-e8-redesign.test.ts && node --experimental-strip-types scripts/tests/keybindings.test.ts && node --experimental-strip-types scripts/tests/collection.test.ts",
+    "test:ui": "node --experimental-strip-types scripts/smoke-dom.ts && node --experimental-strip-types scripts/tests/draggable.test.ts && node --experimental-strip-types scripts/tests/imperial-cloud.test.ts && node --experimental-strip-types scripts/tests/sfx.test.ts && node --experimental-strip-types scripts/tests/juice-briefing.test.ts && node --experimental-strip-types scripts/tests/p1-parity.test.ts && node --experimental-strip-types scripts/tests/field-motion.test.ts && node --experimental-strip-types scripts/tests/channel-beta.test.ts && node --experimental-strip-types scripts/tests/beta-devtools.test.ts && node --experimental-strip-types scripts/tests/armor-e7-redesign.test.ts && node --experimental-strip-types scripts/tests/armor-e8-redesign.test.ts && node --experimental-strip-types scripts/tests/keybindings.test.ts && node --experimental-strip-types scripts/tests/collection.test.ts && node --experimental-strip-types scripts/tests/containment-and-drops-art.test.ts && node --experimental-strip-types scripts/tests/borrow-loan.test.ts",
     "rogue:extract-probe": "node --experimental-strip-types scripts/probe-extract-balance.ts",
     "test:rogue": "node --experimental-strip-types scripts/rogue-smoke.ts && node --experimental-strip-types scripts/rogue-ui-smoke.ts && node --experimental-strip-types scripts/tests/rogue-extract.test.ts",
     "rogue:balance": "node --experimental-strip-types scripts/rogue-balance.ts",

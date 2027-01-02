@@ -48,6 +48,7 @@ import { cellAtPoint, coordsFromEvent, fitBoardBox, paintCombatCues, refreshAngl
 import { isRecordingKeybinding, matchesShortcut } from '../ui/keybindings.ts';
 import { computePerspectiveMetrics } from '../ui/angled-camera.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
+import { createBoardTactics } from '../ui/board-tactics.ts';
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
 import { openSettingsDialog } from '../ui/settings.ts';
 import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
@@ -106,6 +107,7 @@ interface BattleHandlers {
 
 export function mountBattle(host: HTMLElement, init: BattleInit, handlers: BattleHandlers): () => void {
   let state: GameState = buildBattle(init);
+  const boardTactics = createBoardTactics();
   /** 选中**自己的**单位（决定可达格/可攻击目标，能下指令） */
   let selectedId: string | null = null;
   /**
@@ -528,6 +530,19 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     view ??= playerView(state, 'A');
     const hatch = hatchChoices();
     const placingEgg = !!hatch?.cells.length;
+    const curSelected = selected();
+    const viewSelected = curSelected ? view.state.units.find((u) => u.id === curSelected.id) : undefined;
+    const showsThreat =
+      !!curSelected &&
+      curSelected.owner === state.current &&
+      state.current === 'A' &&
+      !busy &&
+      !finished &&
+      !curSelected.acted &&
+      !pendingSkill &&
+      !placingEgg;
+    const tactics = boardTactics(view.state, reach.length || showsThreat ? viewSelected : undefined, EARTH);
+    const threat = showsThreat ? tactics?.threat() ?? [] : [];
     const ui: BoardUi = {
       ...effects,
       me: 'A',
@@ -539,7 +554,7 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
       aimTiles: placingEgg ? [] : skillAim,
       placingEgg,
       placeable: hatch?.cells ?? [],
-      threat: [],
+      threat,
     };
     const wanted = boardViews().find((v) => v.id === activeView);
     if (wanted?.cells) {

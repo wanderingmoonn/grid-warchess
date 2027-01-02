@@ -591,6 +591,33 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '太阳落山了',
     defeatLine: '城没了。',
   },
+  'level:containment-07-eel': {
+    levelId: 'level:containment-07-eel',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-7',
+    commander: 'O5-简报员',
+    quote: '把密钥运载器送到右上角的小岛。浅滩贴着巨型海鳗过——别让运载器离开现实稳定锚的光环。',
+    victoryLine: '送到了。海鳗还在海里，但没拦住我们。',
+    defeatLine: '运载器没送到。',
+  },
+  'level:containment-08-lizard': {
+    levelId: 'level:containment-08-lizard',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-8',
+    commander: 'O5-简报员',
+    quote: '红蓝两方夹着一只不灭孽蜥。蓝方就在它边上，会去打它；它每死一次就翻倍复活、被打得越多越耐打。别让它一直打下去——守到第 30 轮。',
+    victoryLine: '守住了。孽蜥还在，但它没把我们拖垮。',
+    defeatLine: '没守住。',
+  },
+  'level:containment-06-chicken': {
+    levelId: 'level:containment-06-chicken',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-6',
+    commander: 'O5-简报员',
+    quote: '两只否决人类在东北角扎了窝。它们会下卵，卵会孵出来，死了也会留下卵。',
+    victoryLine: '否决人类清干净了。',
+    defeatLine: '没压住，否决人类还在。',
+  },
 };
 
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {

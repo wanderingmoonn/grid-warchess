@@ -42,6 +42,11 @@ import type { AbilityDef } from './abilities.ts';
 // （那边有按 EHP 校准过的数值口径），这里只负责把它们并进同一个包。
 // 依赖方向是单向的：era-packs → contemporary-packs，反过来没有引用。
 import { CONTEMPORARY_WAR, MODERN_ABILITIES } from './contemporary-packs.ts';
+import {
+  ERA_ARMS_EXTRA_ABILITIES,
+  ERA_ARMS_STATUSES,
+  eraArmsModifyDamage,
+} from './era-arms-abilities.ts';
 import { ARMOR_STAGE, DAMAGE_STAGE, TURN_START, type HookCtx, type Staged } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import { addMark, markKindOf, marksAt, marksOf, removeMark } from './marks.ts';
@@ -55,119 +60,103 @@ import type { UnitTypeDef } from './types.ts';
 const ANTIQUITY: UnitTypeDef[] = [
   // ---- 战斗 ----
   {
-    // 希腊/罗马的投石兵：最便宜的远程，专门用来磨重甲方阵的耐心
+    // 希腊/罗马的投石兵：最便宜的远程散兵，散阵抗射对射不吃亏，近战脆弱
     id: 'anc_slinger',
     name: '投石兵',
     short: '石',
     era: 1,
     category: 'combat',
-    cost: 30,
+    cost: 32,
     move: 2,
     atk: 9,
     armor: 0,
-    maxHp: 18,
+    maxHp: 16,
     range: 3,
     vision: 3,
+    abilities: ['era-skirmish-ward'],
   },
   {
-    // 罗马轻步兵：射程只有 2，但比弓手便宜、比投石兵扛打
+    // 罗马轻步兵：投掷重标枪破盾裂甲，专克早期盾阵
     id: 'anc_javelineer',
     name: '标枪兵',
     short: '标',
     era: 1,
     category: 'combat',
-    cost: 32,
+    cost: 34,
     move: 2,
-    atk: 12,
+    atk: 11,
     armor: 1,
-    maxHp: 20,
+    maxHp: 18,
     range: 2,
     vision: 3,
+    abilities: ['era-sunder'],
   },
 
 
   {
-    // 蛮族战斧手：没有甲，只有一下狠的。用得起、死得快
+    // 蛮族战斧手：高爆发破盾近战，命中撕裂护甲，身板较脆
     id: 'anc_axeman',
     name: '战斧手',
     short: '斧',
     era: 1,
     category: 'combat',
-    cost: 34,
+    cost: 36,
     move: 2,
-    atk: 19,
+    atk: 17,
     armor: 1,
-    maxHp: 30,
+    maxHp: 27,
     range: 1,
     vision: 2,
+    abilities: ['era-sunder'],
   },
   {
-    /*
-     * 轻盾兵：现在是个**慢速正面肉盾**。
-     *
-     * 2026-11-22 平衡：移速 4 → 3、护甲 1 → 3。
-     * 原来 4 速配「潜行」，能在前排还没接触时绕到后排拆弓手，而且一旦挨打
-     * 就整队报销（护甲 1，等于没有）；那次改成慢半拍、但扛得住一轮齐射。
-     *
-     * 2026-11-28 平衡：护甲 3 → 4、血量 24 → 30、攻击 11 → 10、移速 3 → 2。
-     * 继续往"扛"这一侧压，速度砍到和民兵同档（2），"潜行摸后排"这条线基本
-     * 交还给猎兵/努比亚弓手；开头那句"跑得比步兵快"已经不成立，别再当快攻用。
-     *
-     * 按本文件顶部的口径记一笔：
-     *   每金耐久 EHP/cost：0.94 (30/32) → **1.19** (38/32)，逼近青铜带上沿 1.28；
-     *   输出：atk 11 → 10（−9%）；机动：3 → 2。
-     * 也就是"用近一成输出和两成机动，换来两成半耐久"。同价位的民兵（25 金、
-     * atk 13、EHP 32）依然比它能打，轻盾兵的价值全压在"甲 4 + 血 30 站得住"
-     * 和视野 4/潜行上——32 金买这个是不是划算，没跑过对打，不下结论。
-     *
-     * 另注意：era 1 的战斗单位会被开局白送（见文件头"硬约束"），所以它变硬
-     * 也会顺带抬高"开局随机送兵"那一侧的强度。
-     */
+    // 轻盾兵：正面举盾迎箭，盾墙＋散阵抗射双防御专精（同步回调裸面板护甲与血量）
     id: 'anc_skirmisher',
     name: '轻盾兵',
     short: '轻',
     era: 1,
     category: 'combat',
-    cost: 32,
+    cost: 36,
     move: 2,
-    atk: 10,
-    armor: 4,
-    maxHp: 35,
+    atk: 9,
+    armor: 3,
+    maxHp: 30,
     range: 1,
     vision: 4,
-
+    abilities: ['shield-wall', 'era-skirmish-ward'],
   },
   {
-    // 埃及/赫梯战车：青铜唯一的"高机动打击力量"，代价是脆
+    // 埃及/赫梯战车：青铜高机动突击主力，冲锋＋收割穿插侧翼
     id: 'anc_chariot',
     name: '战车',
     short: '车',
     era: 1,
     category: 'combat',
-    cost: 52,
+    cost: 56,
     move: 4,
-    atk: 16,
+    atk: 13,
     armor: 2,
-    maxHp: 30,
+    maxHp: 26,
     range: 1,
     vision: 3,
+    abilities: ['charge', 'kill-rush'],
   },
 
   {
-    // 攻城槌：唯一的用途是撞门，野战里几乎打不动人
+    // 攻城槌：木顶掩棚抗箭雨，专顶城墙与箭塔破城
     id: 'anc_ram',
     name: '攻城槌',
     short: '槌',
     era: 1,
     category: 'combat',
-    cost: 46,
+    cost: 50,
     move: 1,
     atk: 14,
     armor: 5,
-    maxHp: 55,
+    maxHp: 48,
     range: 1,
     vision: 1,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-skirmish-ward'],
   },
 
 
@@ -252,21 +241,20 @@ const ANTIQUITY: UnitTypeDef[] = [
     builds: [],
   },
   {
-    // 三层桨战船：青铜海权的象征，撞角为主。
-    // 实测每百金 49.5，是舢板（23.3）的两倍，攻击收到 14 压一压。
+    // 三层桨战船：青铜海权的象征，撞角冲撞破阵并击退敌舰
     id: 'anc_trireme',
     name: '三层桨战船',
     short: '桨',
     era: 1,
     category: 'combat',
-    cost: 64,
+    cost: 68,
     move: 3,
-    atk: 14,
+    atk: 12,
     armor: 3,
-    maxHp: 42,
+    maxHp: 38,
     range: 1,
     vision: 3,
-    abilities: ['naval-surface'],
+    abilities: ['naval-surface', 'era-ram-impact'],
   },
 
   /*
@@ -278,35 +266,36 @@ const ANTIQUITY: UnitTypeDef[] = [
    * 它是**第一代唯一的支援兵**，编制模板里那 15% 支援份额终于有东西可买。
    */
   {
-    // 2026-11-28 平衡：视野 4 → 5。射程 4 的弓手，视野 4 意味着"刚好打到
-    // 自己刚能看见的那一格"，多一格视野才换得来先手站位的信息。
+    // 努比亚弓手：潜行＋穿隙，擅长林丘伏击无视掩体狙杀
     id: 'anc_nubian',
     name: '努比亚弓手',
     short: '努',
     era: 1,
     category: 'combat',
-    cost: 38,
+    cost: 42,
     move: 3,
     atk: 9,
     armor: 0,
-    maxHp: 18,
+    maxHp: 16,
     range: 4,
     vision: 5,
-    abilities: ['stealth'],
+    abilities: ['stealth', 'elf-shot'],
   },
   {
+    // 青铜剑士：近战精锐，斩杀后连战鼓舞回血并重获机动
     id: 'anc_bronzesword',
     name: '青铜剑士',
     short: '剑',
     era: 1,
     category: 'combat',
-    cost: 45,
+    cost: 48,
     move: 2,
-    atk: 20,
+    atk: 18,
     armor: 2,
-    maxHp: 37,
+    maxHp: 33,
     range: 1,
     vision: 2,
+    abilities: ['era-momentum'],
   },
   {
     id: 'anc_standard',
@@ -332,27 +321,23 @@ const ANTIQUITY: UnitTypeDef[] = [
 
 const MEDIEVAL: UnitTypeDef[] = [
   {
-    // 重装军士：骑士下马之后的形态，比长枪兵贵、比骑士耐打
+    // 重装军士：盾墙＋阵列免疫溅射，正面最稳的重步锚点
     id: 'med_manatarms',
     name: '重装军士',
     short: '士',
     era: 2,
     category: 'combat',
-    cost: 78,
+    cost: 82,
     move: 2,
     atk: 16,
     armor: 6,
-    maxHp: 58,
+    maxHp: 52,
     range: 1,
     vision: 2,
-    abilities: ['shield-wall'],
+    abilities: ['shield-wall', 'aoe-immune'],
   },
   {
-    // 蒙古骑射手：打带跑。first-strike = 不挨反击，它就是靠这个活着的。
-    // 实测每百金只有 20.1——AI 不会"打了就跑"，先手在它手里换不成价值。
-    // 所以补偿的是纯数值（攻击 15→17、价格 120→110），而不是再加机制。
-    // 第三轮反过来了：AI 学会绕后之后，first-strike 配"永远站在安全位置"等于无风险输出，
-    // 采用率冲到 32.9%、成为铁器绝对主力（ratio 1.40）。攻击 17→13、价格 110→125 收回。
+    // 蒙古骑射手：先手＋游骑，拉开距离输出更疼、被贴脸显著受挫
     id: 'med_horsearcher',
     name: '骑射手',
     short: '射',
@@ -360,46 +345,47 @@ const MEDIEVAL: UnitTypeDef[] = [
     category: 'combat',
     cost: 125,
     move: 5,
-    atk: 13,
+    atk: 11,
     armor: 2,
-    maxHp: 30,
+    maxHp: 28,
     range: 3,
     vision: 5,
-    abilities: ['first-strike'],
+    abilities: ['first-strike', 'kite'],
   },
   {
-    // 瑞士长矛兵：铁器的"反骑兵"答案，正面极硬
+    // 瑞士长矛兵：铁器的"反骑兵"答案，盾墙＋反骑方阵专治高机动冲锋
     id: 'med_pikeman',
     name: '瑞士长矛兵',
     short: '矛',
     era: 2,
     category: 'combat',
-    cost: 74,
+    cost: 78,
     move: 2,
-    atk: 19,
+    atk: 16,
     armor: 4,
-    maxHp: 48,
+    maxHp: 44,
     range: 1,
     vision: 2,
-    abilities: ['shield-wall'],
+    abilities: ['shield-wall', 'era-anti-cav'],
   },
   {
-    // 双手剑士：放弃盾牌换攻击，专破长枪方阵的缝
+    // 双手剑士：放弃盾牌换破阵重斩，专撕盾墙与长枪方阵并施加裂甲
     id: 'med_doppelsoldner',
     name: '双手剑士',
     short: '剑',
     era: 2,
     category: 'combat',
-    cost: 88,
+    cost: 92,
     move: 2,
-    atk: 28,
+    atk: 24,
     armor: 3,
-    maxHp: 42,
+    maxHp: 38,
     range: 1,
     vision: 2,
+    abilities: ['era-cleave-break'],
   },
   {
-    // 配重投石机：铁器攻城的标准答案，射程 5 压过所有塔
+    // 配重投石机：铁器攻城主力，架设稳固后远程砸城威力倍增
     id: 'med_trebuchet',
     name: '投石机',
     short: '投',
@@ -407,45 +393,45 @@ const MEDIEVAL: UnitTypeDef[] = [
     category: 'combat',
     cost: 128,
     move: 1,
-    atk: 26,
+    atk: 23,
     armor: 2,
-    maxHp: 34,
+    maxHp: 30,
     range: 5,
     vision: 2,
     splash: 1,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-entrench'],
   },
   {
-    // 攻城塔：不靠打，靠"把兵送到城墙下"。血厚甲厚，慢得离谱
+    // 攻城塔：移动攻城掩体，免疫溅射并掩护相邻突击友军（+3 甲）
     id: 'med_siegetower',
     name: '攻城塔',
     short: '塔',
     era: 2,
     category: 'combat',
-    cost: 100,
+    cost: 108,
     move: 2,
     atk: 12,
-    armor: 7,
-    maxHp: 90,
+    armor: 6,
+    maxHp: 80,
     range: 1,
     vision: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-siege-cover'],
   },
   {
-    // 胡斯战车：把车连成车堡，是铁器少见的"移动工事"
+    // 胡斯战车：连车成堡，停稳后护甲与火力大涨并庇护相邻友军
     id: 'med_wagon',
     name: '战车堡',
     short: '堡',
     era: 2,
     category: 'combat',
-    cost: 130,
+    cost: 135,
     move: 2,
-    atk: 14,
-    armor: 8,
-    maxHp: 60,
+    atk: 13,
+    armor: 6,
+    maxHp: 54,
     range: 2,
     vision: 2,
-    abilities: ['shield-wall'],
+    abilities: ['shield-wall', 'era-wagon-fort'],
   },
   {
     // 主楼：城堡最后一道防线。石堡 2026-11-01 也升到射程 3 之后，
@@ -499,46 +485,40 @@ const MEDIEVAL: UnitTypeDef[] = [
     builds: [],
   },
   {
-    // 齿轮帆船：铁器唯一能运兵过河的船，运 3 个
+    // 齿轮帆船：高舷船楼抗远程箭雨，铁器运兵主力舰
     id: 'med_cog',
     name: '齿轮帆船',
     short: '帆',
     era: 2,
     category: 'combat',
-    cost: 98,
+    cost: 102,
     move: 4,
     atk: 16,
     armor: 4,
-    maxHp: 55,
+    maxHp: 50,
     range: 2,
     vision: 4,
-    abilities: ['carry-hold', 'naval-surface'],
+    abilities: ['carry-hold', 'naval-surface', 'era-skirmish-ward'],
     carry: { hold: { max: 3 } },
   },
   {
-    // 希腊重装步兵：方阵的核心。攻击不高，但 5 点护甲让民兵几乎打不动
+    // 希腊重装步兵：方阵核心，盾墙＋反骑方阵正面稳固
     id: 'anc_hoplite',
     name: '重装步兵',
     short: '重',
     era: 2,
     category: 'combat',
-    cost: 65,
+    cost: 68,
     move: 2,
-    atk: 16,
+    atk: 14,
     armor: 5,
-    maxHp: 50,
+    maxHp: 45,
     range: 1,
     vision: 2,
-    abilities: ['shield-wall'],
+    abilities: ['shield-wall', 'era-anti-cav'],
   },
   {
-    /*
-     * 希腊/罗马弩炮：射程压过所有弓手，靠破甲啃方阵。
-     *
-     * 2026-11-22 平衡：视野 2 → 5。
-     * 射程 4 而视野只有 2，等于"看得见的打不着、打得着的看不见"，永远要有人
-     * 替它探路；5 正好盖住射程再留一格，让它能独立选目标，而不是当一门瞎子炮。
-     */
+    // 希腊/罗马弩炮：架设稳固后远程破甲直穿重步方阵
     id: 'anc_ballista',
     name: '弩炮',
     short: '弩',
@@ -546,12 +526,12 @@ const MEDIEVAL: UnitTypeDef[] = [
     category: 'combat',
     cost: 100,
     move: 1,
-    atk: 30,
+    atk: 26,
     armor: 1,
-    maxHp: 27,
+    maxHp: 25,
     range: 4,
     vision: 5,
-    abilities: ['armor-pierce'],
+    abilities: ['armor-pierce', 'era-entrench'],
   },
   {
     // 罗马军团兵：站住就有光环，是"阵型"这个概念的第一次兑现
@@ -570,20 +550,20 @@ const MEDIEVAL: UnitTypeDef[] = [
     abilities: ['shield-wall', 'aura-command'],
   },
   {
-    // 印度/迦太基战象：一堵会走的墙。kamikaze 表示溃散时会踩自己人
+    // 印度/迦太基战象：重做为「战象践踏」——击退冲阵、威压周围敌军、半血惊怒反扑，不再自爆误伤己方
     id: 'anc_elephant',
     name: '战象',
     short: '象',
     era: 2,
     category: 'combat',
-    cost: 75,
+    cost: 88,
     move: 1,
-    atk: 30,
+    atk: 25,
     armor: 4,
-    maxHp: 78,
+    maxHp: 72,
     range: 1,
     vision: 3,
-    abilities: ['kamikaze'],
+    abilities: ['era-trample'],
   },
 ];
 
@@ -903,91 +883,88 @@ const MINE_UNITS_MODERN: UnitTypeDef[] = [
 
 const GUNPOWDER: UnitTypeDef[] = [
   {
-    // 线列步兵：排队枪毙的主角，站住齐射比散开强
+    // 线列步兵：排队枪毙的主角，并肩排枪齐射火力逐层叠加
     id: 'gp_lineinfantry',
     name: '线列步兵',
     short: '列',
     era: 3,
     category: 'combat',
-    cost: 150,
+    cost: 155,
     move: 2,
-    atk: 22,
+    atk: 19,
     armor: 3,
-    maxHp: 40,
+    maxHp: 36,
     range: 4,
     vision: 3,
-    abilities: ['armor-pierce', 'shield-wall'],
+    abilities: ['armor-pierce', 'shield-wall', 'era-volley-line'],
   },
   {
-    // 掷弹兵：先扔一轮手榴弹再冲锋，所以有溅射
+    // 掷弹兵：手榴弹清障破掩＋燃焰，专炸工事与被压制敌阵
     id: 'gp_grenadier',
     name: '掷弹兵',
     short: '弹',
     era: 3,
     category: 'combat',
-    cost: 165,
+    cost: 170,
     move: 2,
-    atk: 26,
+    atk: 22,
     armor: 4,
-    maxHp: 44,
+    maxHp: 40,
     range: 3,
     vision: 3,
     splash: 1,
+    abilities: ['era-bunker-buster', 'burn-hit'],
   },
   {
-    // 胸甲骑兵：火器时代最后的骑兵冲锋，甲厚、贵、怕枪
+    // 胸甲骑兵：重甲抗远射、冲锋破阵、斩杀连战鼓舞
     id: 'gp_cuirassier',
     name: '胸甲骑兵',
     short: '胸',
     era: 3,
     category: 'combat',
-    cost: 185,
+    cost: 195,
     move: 4,
-    atk: 30,
-    armor: 7,
-    maxHp: 50,
+    atk: 25,
+    armor: 6,
+    maxHp: 46,
     range: 1,
     vision: 3,
+    abilities: ['charge', 'era-momentum', 'era-skirmish-ward'],
   },
   {
-    // 龙骑兵：骑马机动、下马射击，是火力与速度的结合
+    // 龙骑兵：穿林高速机动、停稳下马架枪射击
     id: 'gp_dragoon',
     name: '法国龙骑兵',
     short: '龙',
     era: 3,
     category: 'combat',
-    cost: 155,
+    cost: 160,
     move: 4,
-    atk: 25,
+    atk: 22,
     armor: 3,
-    maxHp: 38,
+    maxHp: 34,
     range: 3,
     vision: 4,
+    abilities: ['era-entrench', 'forest-walk'],
   },
   {
-    // 猎兵：射程最远的散兵。
-    // 第一版给了 first-strike（不挨反击），实测直接失衡：140 金打出每百金 61.7 杀伤、
-    // 交换比 5.65，比同代火枪兵高 76%——"射程 5 + 不吃反击 + 潜行"等于无风险打靶。
-    // 现在只保留潜行，射程收到 4、攻击 28→24，回到"视野好、能阴人、但被贴上就死"的定位。
-    // 2026-11-09 补了第二刀：当时那次只砍了射程，没动潜行本身，所以"蹲林子无限白打"
-    // 还在——潜行现在改成**出手即现形**（见 abilities.ts 的 stealth）。猎兵因此变成
-    // "每回合偷一发、打完露一整个敌方回合"，4 格射程的含金量比之前低一档。
+    // 猎兵：潜行＋穿隙，擅长林丘伏击无视掩体点杀高价值目标
     id: 'gp_sharpshooter',
     name: '猎兵',
     short: '猎',
     era: 3,
     category: 'combat',
-    cost: 140,
+    cost: 145,
     move: 2,
-    atk: 19,
+    atk: 17,
     armor: 1,
     maxHp: 24,
     range: 4,
     vision: 6,
-    abilities: ['stealth'],
+    abilities: ['stealth', 'elf-shot'],
   },
   {
-    // 攻城加农炮：火器时代的攻城核心，两格溅射
+    // 攻城加农炮：破城＋破盾裂甲，两格溅射轰碎防线
     id: 'gp_siegecannon',
     name: '攻城加农炮',
     short: '加',
@@ -995,34 +972,33 @@ const GUNPOWDER: UnitTypeDef[] = [
     category: 'combat',
     cost: 160,
     move: 1,
-    atk: 33,
+    atk: 30,
     armor: 3,
-    maxHp: 36,
+    maxHp: 32,
     range: 5,
     vision: 2,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-sunder'],
   },
   {
-    // 康格里夫火箭：射程远、精度差、声光吓人。
-    // 名字必须带「康格里夫」——只叫"火箭"会和「火箭炮」（现代 mod_katyusha）、
-    // 「火箭兵」这类词撞在一起，表格和战报里根本分不清说的是哪一个。
+    // 康格里夫火箭：声光震慑的片状火力压制＋燃焰纵火
     id: 'gp_rocket',
     name: '康格里夫火箭',
     short: '箭',
     era: 3,
     category: 'combat',
-    cost: 150,
+    cost: 155,
     move: 2,
-    atk: 24,
+    atk: 20,
     armor: 1,
-    maxHp: 28,
+    maxHp: 25,
     range: 5,
     vision: 5,
     splash: 1,
+    abilities: ['era-suppress', 'burn-hit'],
   },
   {
-    // 长管炮：射程最远的直射火力，靠破甲啃棱堡
+    // 长管炮：射程最远的直射火力，架设稳固后破甲啃棱堡
     id: 'gp_culverin',
     name: '长管炮',
     short: '长',
@@ -1030,12 +1006,12 @@ const GUNPOWDER: UnitTypeDef[] = [
     category: 'combat',
     cost: 185,
     move: 1,
-    atk: 43,
+    atk: 38,
     armor: 3,
-    maxHp: 34,
+    maxHp: 30,
     range: 6,
     vision: 2,
-    abilities: ['armor-pierce', 'siege-master'],
+    abilities: ['armor-pierce', 'siege-master', 'era-entrench'],
   },
   {
     // 棱堡：星形要塞的角楼，射界没有死角
@@ -1147,20 +1123,20 @@ const GUNPOWDER: UnitTypeDef[] = [
     builds: [],
   },
   {
-    // 风帆战列舰：三层甲板、一百门炮，火器时代的海上霸主
+    // 风帆战列舰：三层甲板、百门火炮，停稳舷侧齐射威力与破甲极强
     id: 'gp_shipofline',
     name: '风帆战列舰',
     short: '战',
     era: 3,
     category: 'combat',
-    cost: 205,
+    cost: 215,
     move: 4,
-    atk: 34,
+    atk: 30,
     armor: 8,
-    maxHp: 80,
+    maxHp: 74,
     range: 4,
     vision: 4,
-    abilities: ['naval-surface'],
+    abilities: ['naval-surface', 'era-broadside'],
   },
 ];
 
@@ -1184,81 +1160,74 @@ const GUNPOWDER: UnitTypeDef[] = [
 
 const INDUSTRY: UnitTypeDef[] = [
   {
-    // 战壕迫击炮（斯托克斯式，1915）：堑壕战的产物，曲射、轻便、跟着步兵走。
-    // 这里原本是「骑兵」——蒸汽化时代还让骑兵当主力太违和（一战骑兵确实存在，
-    // 但只在战争初期和东线还有用，本作没法表达"被机枪压制"这件事）。
-    // 换成迫击炮之后，这一档正好补上蒸汽包缺失的"步兵伴随火力"：
-    // 射程比榴弹炮近、比手榴弹远，价格只有榴弹炮的七成。
+    // 战壕迫击炮：步兵伴随曲射火力，穿隙越障并大面积火力压制
     id: 'ind_trenchmortar',
     name: '战壕迫击炮',
     short: '壕',
     era: 4,
     category: 'combat',
-    cost: 200,
+    cost: 205,
     move: 2,
-    atk: 26,
+    atk: 22,
     armor: 3,
-    maxHp: 32,
+    maxHp: 28,
     range: 6,
     vision: 3,
     splash: 1,
+    abilities: ['era-suppress', 'elf-shot'],
   },
   {
-    // 堑壕突击队：穿越无人区的那批人，潜行是他们的生存技能。
-    // 第一版 210 金 / atk 34 / 射程 2，和步枪兵（200 金 / atk 36 / 射程 4）比全面更差，
-    // 实测每百金 8.6。现在改成"近战爆发"：射程 3、攻击 42、价格 195，
-    // 用射程换攻击——它不该是步枪兵的下位替代品。
+    // 堑壕突击队：潜行渗透、专杀被压制目标与工事，斩杀即收割脱战
     id: 'ind_trenchraider',
     name: '堑壕突击队',
     short: '突',
     era: 4,
     category: 'combat',
-    cost: 195,
+    cost: 205,
     move: 2,
-    atk: 42,
+    atk: 35,
     armor: 3,
-    maxHp: 40,
+    maxHp: 36,
     range: 4,
     vision: 4,
-    abilities: ['stealth'],
+    abilities: ['stealth', 'era-bunker-buster', 'kill-rush'],
   },
   {
-    // 火焰喷射器：射程只有 2，但在那一格里它就是神
+    // 火焰喷射器：清障破掩＋燃焰，专克工事、林丘掩体与被压制步兵
     id: 'ind_flamethrower',
     name: '火焰喷射器',
     short: '焰',
     era: 4,
     category: 'combat',
-    cost: 215,
+    cost: 220,
     move: 2,
-    atk: 42,
-    armor: 6,
-    maxHp: 40,
+    atk: 36,
+    armor: 5,
+    maxHp: 36,
     range: 3,
     vision: 3,
     splash: 1,
+    abilities: ['era-bunker-buster', 'burn-hit'],
   },
   {
-    // 毒气兵：无视护甲的成片杀伤，代价是短射程和脆。
-    // 实测每百金 18.3（步枪兵 35.9）：溅射要靠敌人扎堆，而 AI 的阵型是散开的。
-    // 攻击 32→36 补一点单体伤害，别让它只能在"对方自己站成一排"时才有用。
+    // 毒气兵：破甲Ⅱ＋毒雾弥散，令主目标与溅射活体敌军成片中毒（机械单位免疫）
     id: 'ind_gas',
     name: '毒气兵',
     short: '毒',
     era: 4,
     category: 'combat',
-    cost: 230,
+    cost: 235,
     move: 2,
-    atk: 36,
+    atk: 30,
     armor: 3,
-    maxHp: 36,
+    maxHp: 32,
     range: 4,
     vision: 3,
     splash: 2,
-    abilities: ['armor-pierce-2'],
+    abilities: ['armor-pierce-2', 'era-gas-cloud'],
   },
   {
-    // 榴弹炮：曲射，射程 6，专门拆堑壕体系
+    // 榴弹炮：曲射远程破城＋片状火力压制
     id: 'ind_howitzer',
     name: '榴弹炮',
     short: '榴',
@@ -1266,46 +1235,46 @@ const INDUSTRY: UnitTypeDef[] = [
     category: 'combat',
     cost: 225,
     move: 1,
-    atk: 38,
+    atk: 34,
     armor: 4,
-    maxHp: 42,
+    maxHp: 38,
     range: 7,
     vision: 3,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-suppress'],
   },
   {
-    // 列车炮：射程 7，全游戏最远。挪一次要半个回合
+    // 列车炮：架设稳固后超远程破城裂甲
     id: 'ind_railwaygun',
     name: '列车炮',
     short: '列',
     era: 4,
     category: 'combat',
-    cost: 265,
+    cost: 275,
     move: 1,
-    atk: 44,
+    atk: 39,
     armor: 6,
-    maxHp: 60,
+    maxHp: 54,
     range: 7,
     vision: 2,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-entrench', 'era-sunder'],
   },
   {
-    // 马克 I 型：第一次上战场的坦克，慢、笨、但步枪打不穿
+    // 马克 I 型：越壕伴随步兵推进，免疫溅射并掩护相邻友军（+3 甲），兼备清障破掩
     id: 'ind_landship',
     name: '马克 I 坦克',
     short: '坦',
     era: 4,
     category: 'combat',
-    cost: 330,
+    cost: 340,
     move: 2,
-    atk: 35,
-    armor: 10,
-    maxHp: 80,
+    atk: 31,
+    armor: 9,
+    maxHp: 74,
     range: 3,
     vision: 3,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-siege-cover', 'era-bunker-buster'],
   },
   {
     // 机枪碉堡：把 burst 装进建筑，谁靠近谁碎
@@ -1400,22 +1369,23 @@ const INDUSTRY: UnitTypeDef[] = [
 
 const MODERN: UnitTypeDef[] = [
   {
-    // 伞兵：视野最高的步兵，专门找火炮和后方城市
+    // 伞兵：轻装精锐，习得主动技能「空降突袭」越障奇袭敌后并落地即开火
     id: 'mod_paratrooper',
     name: '伞兵',
     short: '伞',
     era: 5,
     category: 'combat',
-    cost: 374,
+    cost: 395,
     move: 4,
-    atk: 48,
-    armor: 5,
-    maxHp: 56,
+    atk: 42,
+    armor: 4,
+    maxHp: 50,
     range: 4,
     vision: 6,
+    abilities: ['era-airborne'],
   },
   {
-    // 反坦克炮：破甲 + 先手，专治重装甲
+    // 反坦克炮：破甲＋先手＋架设射击，伏击阵地专治重装甲
     id: 'mod_atgun',
     name: '反坦克炮',
     short: '反',
@@ -1423,15 +1393,15 @@ const MODERN: UnitTypeDef[] = [
     category: 'combat',
     cost: 286,
     move: 1,
-    atk: 63,
+    atk: 56,
     armor: 4,
-    maxHp: 40,
+    maxHp: 36,
     range: 5,
     vision: 4,
-    abilities: ['armor-pierce', 'first-strike'],
+    abilities: ['armor-pierce', 'first-strike', 'era-entrench'],
   },
   {
-    // 重型坦克：装甲 14，正面几乎无解，代价是慢和贵
+    // 重型坦克：倾斜重甲免疫溅射且远距抗弹 −20%，正面推进核心
     id: 'mod_heavytank',
     name: '重型坦克',
     short: '重',
@@ -1439,33 +1409,29 @@ const MODERN: UnitTypeDef[] = [
     category: 'combat',
     cost: 638,
     move: 3,
-    atk: 75,
-    armor: 20,
-    maxHp: 115,
+    atk: 68,
+    armor: 18,
+    maxHp: 106,
     range: 4,
     vision: 4,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-heavy-plate'],
   },
   {
-    // 自行火炮：能自己跑的火炮，打一轮换一个地方。
-    // 实测交换比 2.35，是原版火炮（2.07）之上——射程 5 + 溅射 2 + 能移动太全能。
-    // 攻击 54→50 收一点，保留机动性这个卖点。
-    // 第三轮仍偏强（交换比 9.19、承伤只有 293）：病根和火箭炮一样是射程，
-    // 不是攻击——move 3 + 射程 5 让它永远够得着别人。射程收到 4，攻击 50→42。
+    // 自行火炮：高机动曲射炮兵，打完即撤获得 1 步转移撤离
     id: 'mod_spg',
     name: '自行火炮',
     short: '自',
     era: 5,
     category: 'combat',
-    cost: 374,
+    cost: 390,
     move: 3,
-    atk: 49,
+    atk: 44,
     armor: 9,
-    maxHp: 72,
+    maxHp: 64,
     range: 5,
     vision: 3,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-shoot-scoot'],
   },
   {
     // 高射炮保留两次射击，平射威力按每发分别折算。
@@ -1570,36 +1536,37 @@ const MODERN: UnitTypeDef[] = [
     builds: [],
   },
   {
-    // 驱逐舰：现代海军的通用平台
+    // 驱逐舰：现代海军通用护航平台，兼具声纳反潜与舰队防空
     id: 'mod_destroyer',
     name: '驱逐舰',
     short: '舰',
     era: 5,
     category: 'combat',
-    cost: 396,
+    cost: 410,
     move: 5,
-    atk: 60,
+    atk: 55,
     armor: 12,
-    maxHp: 115,
+    maxHp: 106,
     range: 7,
     vision: 7,
-    abilities: ['armor-pierce', 'naval-surface'],
+    abilities: ['armor-pierce', 'naval-surface', 'era-escort-screen'],
   },
   {
-    // 重型迫击炮：便宜、射程近、胜在能跟着步兵走
+    // 重型迫击炮：伴随步兵推进，穿隙曲射并压制敌军阵型
     id: 'mod_heavy_mortar',
     name: '重型迫击炮',
     short: '迫',
     era: 5,
     category: 'combat',
-    cost: 286,
+    cost: 295,
     move: 2,
-    atk: 44,
+    atk: 38,
     armor: 4,
-    maxHp: 35,
+    maxHp: 32,
     range: 5,
     vision: 3,
     splash: 1,
+    abilities: ['era-suppress', 'elf-shot'],
   },
 ];
 
@@ -1633,15 +1600,27 @@ export const ERA_ARMS: Expansion = {
   id: 'era-arms',
   draftGroup: 'era',
   scale: 'large',
-  // 第六代那 15 个专精兵挂在「信息化」上（兵种级 requiresPack），不开它就不进场
+  // 第六代那 14 个专精兵挂在「信息化」上（兵种级 requiresPack），不开它就不进场
   recommends: ['pack-contemporary'],
   name: '时代军备',
-  blurb: '为青铜至信息化各时代补齐特色主力、攻城器与布雷单位。',
+  blurb: '为六时代补齐写实战术兵种、阵型压制与空降合成体系。',
   summary:
-    '为 1 至 5 时代各新增一批专精兵种与攻城、布雷、扫雷体系（如战车、战象、线列步兵、列车炮、伞兵与重型坦克等）。' +
-    '同时启用「信息化」后，还会解锁第六时代 13 个高阶专精单位（主战坦克、反坦克导弹、特种部队、远程火箭炮、防空导弹营等）。',
-  hooks: {},
-  abilities: [LAY_MINES, CLEAR_MINES, LAY_AT_MINES, ARMOR_PIERCE_2, ANTI_AIR_2, FLAK_FIRE, ...MODERN_ABILITIES],
+    '为 1 至 5 时代各新增一整套具备写实战术特性的专精兵种与布雷体系（反骑方阵、破盾裂甲、战象践踏、排枪齐射、火力压制、清障破掩、打完即撤与伞兵「空降突袭」主动技能等）。' +
+    '同时启用「信息化」后，还会解锁第六时代 13 个高阶合成作战单位（步坦协同机械化步兵、反应装甲主战坦克、激光标定无人机/特种部队、精准制导炮群与区域防空伞）。',
+  hooks: {
+    modifyDamage: eraArmsModifyDamage,
+  },
+  statuses: ERA_ARMS_STATUSES,
+  abilities: [
+    LAY_MINES,
+    CLEAR_MINES,
+    LAY_AT_MINES,
+    ARMOR_PIERCE_2,
+    ANTI_AIR_2,
+    FLAK_FIRE,
+    ...MODERN_ABILITIES,
+    ...ERA_ARMS_EXTRA_ABILITIES,
+  ],
   // 两个雷种各来自不同时代：反装甲雷是机械化那一档的布雷车撒的
   marks: [LAND_MINE_KIND, AT_MINE_KIND],
   units: [

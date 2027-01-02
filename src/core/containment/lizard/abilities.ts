@@ -33,6 +33,8 @@ export const LIZARD_ABILITIES: AbilityDef[] = [
        *     同一回合能连续翻——这是设计：打不动就越来越能打动）。
        *   · 护甲取 `api.effectiveStats(state, target).armor`（和战斗结算同源，含地形/光环/
        *     扩展改甲）；拿不到（城市、异常）就当 0，退化成老口径「不破防才翻倍」。
+       *   · 砸城（doSiege）不跑 onStrike，改走 `onSiegeStrike`（2027-01-02）：打掉的血 ≤ 城甲
+       *     同样攻翻倍（`hooks.ts`），口径与打兵一致。
        *   · `damage` 是 `hurtUnit` 之后的**净伤害**（已扣护甲），所以"打掉的血"就是它。
        * 第 7 条：单次没杀死单位 → **下回合**攻击次数 +1（记账，下一回合开始转正，
        *   见 `onOwnAttackNoKill` / `flushNextTurnAttacks`）。

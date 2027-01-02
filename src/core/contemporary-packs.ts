@@ -310,166 +310,162 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
 export const CONTEMPORARY_WAR: UnitTypeDef[] = [
   // ---- 陆军：步兵与装甲 ----
   {
-    // 机械化步兵：坐在步兵战车里行军、下车作战的步兵班。
-    // 比底座摩托化步兵更硬更快，射程视野同步拉齐。
+    // 机械化步兵：步坦协同——与坦克/机械化友军并肩时攻甲双升，且林丘高速穿行
     id: 'cnt_mechinf',
     name: '机械化步兵',
     short: '机',
     era: 6,
     category: 'combat',
-    cost: 380,
+    cost: 390,
     move: 3,
-    atk: 68,
-    armor: 10,
-    maxHp: 84,
+    atk: 65,
+    armor: 9,
+    maxHp: 80,
     range: 6,
     vision: 7,
+    abilities: ['era-combined-arms'],
   },
   {
-    // 主战坦克：底座坦克的"上一档"——破甲（尾翼稳定脱壳穿甲弹）＋ 破城。
-    // 640 金是全包最贵的地面单位，换来的是"正面几乎无解"。
+    // 主战坦克：反应装甲免疫溅射并有效抵御破甲打击，正面重装王牌
     id: 'cnt_mbt',
     name: '主战坦克',
     short: '主',
     era: 6,
     category: 'combat',
-    cost: 640,
+    cost: 655,
     move: 3,
-    atk: 98,
-    armor: 22,
-    maxHp: 165,
+    atk: 94,
+    armor: 21,
+    maxHp: 158,
     range: 6,
     vision: 6,
-    abilities: ['armor-pierce', 'siege-master'],
+    abilities: ['armor-pierce', 'siege-master', 'era-reactive-armor'],
     bio: false,
   },
   {
-    // 反坦克导弹分队：三个人扛一具发射器，埋伏在半路等装甲。
-    // 先手（first-strike）＋ 破甲，射程 7 压过第六代坦克（6）。
+    // 反坦克导弹分队：先手伏击＋破甲＋精准制导，配合标定一发穿心
     id: 'cnt_atgm',
     name: '反坦克导弹',
     short: '反',
     era: 6,
     category: 'combat',
-    cost: 400,
+    cost: 410,
     move: 2,
-    atk: 86,
+    atk: 82,
     armor: 5,
-    maxHp: 58,
+    maxHp: 56,
     range: 7,
     vision: 6,
-    abilities: ['armor-pierce', 'first-strike'],
+    abilities: ['armor-pierce', 'first-strike', 'era-guided-strike'],
   },
   {
-    // 特种部队：小队渗透，靠潜行（森林/丘陵）摸到后排，视野 8 便于先手侦察。
+    // 特种部队：潜行渗透、激光标定引导后方精确打击，斩杀后收割脱战
     id: 'cnt_specops',
     name: '特种部队',
     short: '特',
     era: 6,
     category: 'combat',
-    cost: 460,
+    cost: 475,
     move: 4,
-    atk: 74,
+    atk: 70,
     armor: 8,
-    maxHp: 74,
+    maxHp: 70,
     range: 6,
     vision: 8,
-    abilities: ['stealth'],
+    abilities: ['stealth', 'era-laser-designate', 'kill-rush'],
   },
 
   // ---- 陆军：炮兵与防空 ----
   {
-    // 自行榴弹炮：155mm，射程 8、溅射 2。比底座榴弹炮更硬更疼，仍需友军前出报点。
+    // 自行榴弹炮：155mm 机动曲射火炮，打完即撤＋精准制导协同标定火力网
     id: 'cnt_sph',
     name: '自行榴弹炮',
     short: '榴',
     era: 6,
     category: 'combat',
-    cost: 500,
+    cost: 515,
     move: 2,
-    atk: 76,
+    atk: 72,
     armor: 10,
-    maxHp: 88,
+    maxHp: 84,
     range: 8,
     vision: 5,
     splash: 2,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-shoot-scoot', 'era-guided-strike'],
     bio: false,
   },
   {
-    // 远程火箭炮：300mm 多管，射程 8、一发覆盖三格（splash 3）。
-    // 攻击力压到 54：它清的是"挤在一起的一堆轻甲"，打单体远不如自行榴弹炮。
+    // 远程火箭炮：300mm 多管大范围覆盖，3 格溅射配合全范围火力压制
     id: 'cnt_mlrs',
     name: '远程火箭炮',
     short: '箭',
     era: 6,
     category: 'combat',
-    cost: 520,
+    cost: 535,
     move: 2,
-    atk: 54,
+    atk: 51,
     armor: 7,
-    maxHp: 76,
+    maxHp: 72,
     range: 8,
     vision: 5,
     splash: 3,
-    abilities: ['siege-master'],
+    abilities: ['siege-master', 'era-suppress'],
     bio: false,
   },
   {
-    // 防空导弹营：车载区域防空。射程 7 / 视野 7，能覆盖升级后的第六代空军。
+    // 防空导弹营：对空打击＋半径 2 区域防空伞（友方机动单位受空袭实际伤害 −20%）
     id: 'cnt_sam',
     name: '防空导弹营',
     short: '防',
     era: 6,
     category: 'combat',
-    cost: 440,
+    cost: 455,
     move: 2,
-    atk: 62,
+    atk: 59,
     armor: 7,
-    maxHp: 80,
+    maxHp: 76,
     range: 7,
     vision: 7,
-    abilities: ['anti-air'],
+    abilities: ['anti-air', 'era-sam-umbrella'],
     bio: false,
   },
 
   // ---- 空中 ----
   // （原时代军备武装直升机 `cnt_heli` 已移除，与空军扩展 `af_heli` 去重）
   {
-    // 察打无人机：高空长航时。视野 9 是它的主武器，
-    // 攻击 42 只够点掉落单的炮兵和工程队——让它能打，但打不疼。
+    // 察打无人机：高空长航时侦察反隐，激光标定为全军远程炮火与导弹引路
     id: 'cnt_uav',
     name: '察打无人机',
     short: '无',
     era: 6,
     category: 'combat',
-    cost: 300,
+    cost: 315,
     move: 4,
-    atk: 42,
+    atk: 39,
     armor: 3,
-    maxHp: 42,
+    maxHp: 40,
     range: 7,
     vision: 9,
     bio: false,
-    abilities: ['fly-over'],
+    abilities: ['fly-over', 'era-laser-designate'],
   },
 
   // ---- 海军 ----
   {
-    // 导弹驱逐舰：区域防空 + 反舰，射程 8 / 视野 9 压过 5 代驱逐舰（射程 7）。
+    // 导弹驱逐舰：反舰破甲＋舰队防空反潜护航＋精准制导协同
     id: 'cnt_destroyer',
     name: '导弹驱逐舰',
     short: '驱',
     era: 6,
     category: 'combat',
-    cost: 620,
+    cost: 635,
     move: 5,
-    atk: 88,
-    armor: 16,
-    maxHp: 165,
+    atk: 84,
+    armor: 15,
+    maxHp: 158,
     range: 8,
     vision: 9,
-    abilities: ['armor-pierce', 'naval-surface'],
+    abilities: ['armor-pierce', 'naval-surface', 'era-escort-screen', 'era-guided-strike'],
     bio: false,
   },
 

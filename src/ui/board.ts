@@ -12,6 +12,16 @@ import type { CombatCue } from './combat-feedback.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 import type { ObjectiveZone } from './level-zones.ts';
 
+/** 战场单位的轻量辨识角标（用于借兵还将的「借兵/杂交/首领」视觉辨识，纯展示层，不入存档） */
+export interface UnitBoardBadge {
+  /** 角标短字（如 `借` / `裂殖` / `借·裂殖` / `首领`） */
+  tag: string;
+  /** 视觉色调：借兵 / 杂交特性 / 双标 / 首领 */
+  tone: 'loan' | 'hybrid' | 'both' | 'boss';
+  /** 借兵原主阵营（用于在脚底绘出原主色虚线环，一眼认出谁借给谁） */
+  originOwner?: 'A' | 'B';
+}
+
 export interface BoardUi {
   /** 适应窗口时为 1，未提供的独立渲染沿用完整画布。 */
   boardZoom?: number;
@@ -22,6 +32,8 @@ export interface BoardUi {
   targets: string[];
   /** 可攻城的城市 id */
   siegeTargets: string[];
+  /** 战场单位角标与脚底光环（unitId -> 展示标签，未提供时完全不画） */
+  unitBadges?: ReadonlyMap<string, UnitBoardBadge>;
   /** 正在等待选方向的技能高亮格子 */
   aimTiles?: number[];
   /** 技能的波及范围格子 */
@@ -304,7 +316,10 @@ function ensureExpansionArtForState(
     'gel-lump' in state.unitTypes ||
     'reaper' in state.unitTypes ||
     'reality-anchor' in state.unitTypes ||
-    'bouncy-ball' in state.unitTypes;
+    'bouncy-ball' in state.unitTypes ||
+    'death-gate-door' in state.unitTypes ||
+    'death-gate-spawn' in state.unitTypes ||
+    'black-figure' in state.unitTypes;
 
   const schedule = (key: string, loader: () => Promise<void>) => {
     if (loadedExpansionArt.has(key)) return;

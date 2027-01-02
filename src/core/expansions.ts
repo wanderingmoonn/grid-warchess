@@ -695,6 +695,23 @@ export interface ExpansionHooks {
   }) => void;
 
   /**
+   * 有人**真的对一座城出手了**（`doSiege` 里城墙耐久已经结算完、一次真实的攻城）。
+   *
+   * 和 `onUnitDamaged` 同一路数的「通知」钩子：给「打了就成长」这类能力用——
+   * 2027-01-02 用户：不灭孽蜥的「无限适应」要**打什么不破防都翻倍**，包括砸城；
+   * 它原来只挂在 `onStrike`（打单位才跑），砸城走 `doSiege` 没这条钩子。
+   * `damage` 是这一下真实扣掉的城墙耐久（已减护甲）；`city.armor` 是城的护甲。
+   * 只在真实结算里调（预览/试算的 `damageToCity` 不调），不会污染预览。
+   */
+  onSiegeStrike?: (c: {
+    state: GameState;
+    attacker: Unit;
+    city: City;
+    damage: number;
+    api: AbilityApi;
+  }) => void;
+
+  /**
    * 这个单位现在**能不能下命令**。返回字符串 = 不能，字符串是给玩家的理由。
    *
    * 和技能的 readyCheck 不是一层：那个说的是技能自身的冷却/资源，

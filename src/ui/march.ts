@@ -289,11 +289,12 @@ const groups: Record<Travel, string[]> = {
     'cultivator-spirit',
     // 城郭与物料（现代卡车）
     'materials',
-    // 收容（四足/载具/弹跳/悬空飞行单位）
+    // 收容（四足/载具/弹跳/悬空飞行/暗影滑行单位）
     'immortal-lizard',
     'reality-anchor-cart',
     'bouncy-ball',
     'reaper',
+    'black-figure',
     // 黑暗动乱（悬空/飞行/诡异/帝系单位）
     'corpse-emperor',
     'mortal-immortal',
