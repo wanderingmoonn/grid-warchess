@@ -11446,6 +11446,19 @@ function doDisband(s: GameState, unitId: string): ActionResult {
    * `bridge.unitId` 找那一格。
    */
   if (isBridgeDef(utype(s, u.type))) removeUnitBridge(s, u);
+  /*
+   * 解散 = 阵亡（2027-01-02 用户定）：原来解散快死的兵可以躲过关卡「不损精兵」这类
+   * `maxLosses` 判据。现在解散一个非建筑单位，也照 `killUnit` 同一口径记一笔阵亡
+   * （`lossTally` 总数 + `lossByType` 按兵种）。建筑拆了不算（建筑本来就不计阵亡）。
+   */
+  if (utype(s, u.type).category !== 'building') {
+    const losses = (s.lossTally ??= {});
+    losses[u.owner] = (losses[u.owner] ?? 0) + 1;
+    const byType = (s.lossByType ??= {});
+    const side = (byType[u.owner] ??= {});
+    const base = baseUnitType(u.type);
+    side[base] = (side[base] ?? 0) + 1;
+  }
   s.units = s.units.filter((x) => x.id !== unitId);
   return { ok: true, state: s };
 }

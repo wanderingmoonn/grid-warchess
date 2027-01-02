@@ -1,7 +1,7 @@
 // 收容扩展的关卡机制测试（2026-12-17）：waxBelow 目标 + aiControl 事件动作
 // @ts-nocheck
 import { test, assert, fresh, place2, stats } from '../support.ts';
-import { refreshMemory, applyAction } from '../../../src/core/rules.ts';
+import { refreshMemory, applyAction, abilityApi } from '../../../src/core/rules.ts';
 import { levelById, validateLevel } from '../../../src/core/level.ts';
 import { isAiSide } from '../../../src/core/ai-meta.ts';
 import { CHAPTERS } from '../../../src/levels/chapters.ts';
@@ -409,7 +409,8 @@ test('C-6「否决人类」：章节结构（C-5a→C-6、C-5b 断头）+ 关卡
   assert.equal(lv.name, '否决人类', '关名 = 否决人类');
   assert.ok(chals.some((c) => c.check?.kind === 'magicKills' && c.check.types.includes('chicken-egg') && !c.check.types.includes('chicken-human')), '一颗星：奇术打击（只判卵必须魔攻击杀）');
   assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 10), '一颗星：种群控制（否决人类不超过 10 个）');
-  assert.ok(chals.some((c) => c.check?.kind === 'maxRounds'), '一颗星：廿轮清场');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：不损精兵');
+  assert.equal(chals.some((c) => c.check?.kind === 'maxRounds'), false, '没有「廿轮清场」（种群控制本身就逼早战）');
   const req = lv.expansions?.require ?? [];
   for (const id of ['fantasy', 'pack-contemporary', 'era-arms', 'air']) assert.ok(req.includes(id), `必开 ${id}`);
   assert.ok(lv.goals.some((g) => g.kind === 'killTarget' && g.seat === 'A' && g.unitType === 'chicken-human'), '胜利条件 = 清空否决人类');
@@ -492,6 +493,29 @@ test('unitMax：否决人类在场数超过上限一次就失星（看历史峰�
   refreshMemory(next.state);
   const r2 = applyAction(next.state, { type: 'END_TURN' });
   assert.equal(st(r2.state), 'fail', '缩回去也补不回来');
+});
+
+test('解散也算阵亡：解散一个非建筑单位，lossTally +1（「不损精兵」不能靠解散逃课）；拆建筑不算', () => {
+  const s = fresh({ expansionIds: ['containment'], holdWinner: true });
+  for (const t of s.tiles) if (t.terrain !== 'city' && t.terrain !== 'bridge') t.terrain = 'plain';
+  s.cities = [];
+  for (const t of s.tiles) t.cityId = null;
+  s.units = [];
+  const m = place2(s, 'A', 'militia', 3, 3);
+  place2(s, 'B', 'militia', 10, 10);
+  abilityApi.spawn(s, 'A', 'bunker', 6, 6);
+  const b = s.units.find((u) => u.type === 'bunker');
+  refreshMemory(s);
+  s.current = 'A';
+  const before = s.lossTally?.A ?? 0;
+  let r = applyAction(s, { type: 'DISBAND', unitId: m.id });
+  assert.ok(r.ok, '解散民兵成功');
+  assert.equal(r.state.lossTally?.A ?? 0, before + 1, '解散民兵记一笔阵亡');
+  assert.equal(r.state.lossByType?.A?.militia ?? 0, 1, '按兵种也记一笔');
+  const beforeB = r.state.lossTally?.A ?? 0;
+  r = applyAction(r.state, { type: 'DISBAND', unitId: b.id });
+  assert.ok(r.ok, '拆碉堡成功');
+  assert.equal(r.state.lossTally?.A ?? 0, beforeB, '建筑拆了不算阵亡');
 });
 
 run();

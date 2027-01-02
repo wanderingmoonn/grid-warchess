@@ -24,16 +24,17 @@
  *
  * ── 困难三星（2027-01-02 用户定；同日改）────────────────────────
  *   ① 奇术打击：**每只卵**死亡时，击杀者必须有魔法攻击力（`magicKills` 判据，只判 `chicken-egg`）；
- *   ② 种群控制：全场否决人类不超过 10 个（`unitMax`；原来那颗「不损精兵」能靠解散快死的兵逃课，换掉）；
- *   ③ 廿轮清场：第 20 轮内清空（`maxRounds`）。
+ *   ② 种群控制：全场否决人类不超过 10 个（`unitMax`）；
+ *   ③ 不损精兵：我方阵亡 ≤ 2（`maxLosses`；解散也记阵亡，不能靠解散逃课）。
+ *   （2027-01-02 14:50 用户：不要「廿轮清场」——种群控制本身就逼玩家早战；「不损精兵」留着、解散算阵亡）
  */
 import type { LevelDef } from '../core/level.ts';
 
-/** 廿轮清场的轮数上限 */
-export const C06_ROUNDS = 20;
-
 /** 种群控制：否决人类在场数量上限 */
 export const C06_POP_MAX = 10;
+
+/** 不损精兵：我方阵亡上限（解散也算阵亡） */
+export const C06_MAX_LOSSES = 2;
 
 /**
  * 18×14。`.` 平原 `f` 森林 `h` 丘陵 `~` 水 `s` 浅滩 `P` 台地 `v` 谷地 `w` 沼泽
@@ -138,10 +139,10 @@ export const containment06Chicken: LevelDef = {
       check: { kind: 'unitMax', types: ['chicken-human'], max: C06_POP_MAX },
     },
     {
-      id: 'c06-fast',
-      title: '廿轮清场',
-      desc: `在 ${C06_ROUNDS} 轮内清空全部否决人类`,
-      check: { kind: 'maxRounds', max: C06_ROUNDS },
+      id: 'c06-losses',
+      title: '不损精兵',
+      desc: `通关时我方阵亡单位不超过 ${C06_MAX_LOSSES} 个（解散也算）`,
+      check: { kind: 'maxLosses', max: C06_MAX_LOSSES },
     },
   ],
 };
