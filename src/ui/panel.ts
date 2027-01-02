@@ -3664,12 +3664,18 @@ function statusRow(u: Unit): string {
      * 2026-12-04 第 8 步。以前只有 `summary`：「圣旗 2 回合」+
      * "护甲、魔抗提升"——玩家不知道这次是 3 点还是 5 点，
      * 而圣旗的加值由技能参数决定，每次可能不一样。
+     *
+     * 2027-01-02：和单位卡的能力 chip / 属性格一样改成通用 hovertip 浮层。
+     * 原来只塞进原生 `title`：桌面端要等一秒才弹、样式跟着系统走、触屏根本看不到，
+     * 而左边能力词条早就悬停即出说明了，同一张卡两套体验。数据仍是 `detail/summary`
+     * 那一句（不含"还剩几回合"——那已经印在徽章上），浮层只负责把它搬去 body。
      */
     const data = u.statusData?.[key];
     const detail = def?.detail?.(val, data) ?? def?.summary ?? name;
-    chips.push(`<span class="status-chip st-${key}" title="${escapeHtml(detail)}">
+    const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(name)}</b></span><span class="tip-row">${escapeHtml(detail)}</span></span>`;
+    chips.push(`<span class="status-chip-tip-host" data-hover-tip><span class="status-chip st-${key}">
         <b>${escapeHtml(def?.label ? text : name)}</b>${def?.label ? '' : `<i>${val} 回合</i>`}
-      </span>`);
+      </span>${tip}</span>`);
   }
 
   if (chips.length === 0) return '';
@@ -3694,9 +3700,12 @@ function stealthRow(s: GameState, u: Unit, viewer: PlayerId): string {
     : s.fog === false
       ? '这一局没开迷雾，隐匿不生效'
       : '位置已经暴露：出过手，或者不在森林/丘陵上，或者对面已经贴到身边';
-  const chip = hidden
-    ? `<span class="status-chip st-stealth" title="${escapeHtml(title)}"><b>隐蔽中</b><i>对面看不见</i></span>`
-    : `<span class="status-chip st-exposed" title="${escapeHtml(title)}"><b>已现形</b><i>对面看得见</i></span>`;
+  const label = hidden ? '隐蔽中' : '已现形';
+  const stateWord = hidden ? '对面看不见' : '对面看得见';
+  /* 悬停说明也是通用 hovertip（和状态徽章同一套，2027-01-02）：含完整原因，
+   * 徽章上只印「隐蔽中 / 对面看不见」几个字。 */
+  const tip = `<span class="hover-tip" hidden><span class="tip-title"><b>${escapeHtml(label)}</b></span><span class="tip-row">${escapeHtml(title)}</span></span>`;
+  const chip = `<span class="status-chip-tip-host" data-hover-tip><span class="status-chip ${hidden ? 'st-stealth' : 'st-exposed'}"><b>${label}</b><i>${stateWord}</i></span>${tip}</span>`;
   return `<div class="status-row">${chip}</div>`;
 }
 

@@ -1198,6 +1198,14 @@ html[data-motion='reduced'] .board-wrap::after {
   margin: 6px 0 2px;
 }
 
+/* 状态徽章的 hovertip 宿主（2027-01-02）：和 `.unit-ab-tip-host` 同一个角色——
+   里面藏一份 `.hover-tip` 数据，悬停由 main.ts 的通用浮层搬去 body 显示。
+   `cursor: help` 告诉玩家"这枚徽章还有说明可看"，不点也能出。 */
+.status-chip-tip-host {
+  display: inline-flex;
+  cursor: help;
+}
+
 .status-chip {
   display: inline-flex;
   align-items: baseline;

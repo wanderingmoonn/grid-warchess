@@ -11255,6 +11255,16 @@ check('状态栏：中毒/灼烧/减速挂在兵身上时要看得见', () => {
     text.indexOf('中毒') < text.indexOf('灼烧'),
     `状态顺序该是中毒→灼烧，实际：${text}`,
   );
+  // 2027-01-02：状态徽章挂通用 hovertip 宿主（和单位卡能力 chip / 属性格同一套），
+  // 悬停即出完整说明；数据里带名字那句说明（不是只有徽章上的"还剩几回合"）。
+  const hosts = [...row!.querySelectorAll('[data-hover-tip]')];
+  assert.equal(hosts.length, 3, `每枚状态徽章都该有悬停宿主，实际 ${hosts.length}`);
+  const poisonTip = hosts.find((h) => h.querySelector('.st-poison'));
+  assert.ok(poisonTip, '中毒徽章要有悬停宿主');
+  const tipEl = poisonTip!.querySelector('.hover-tip');
+  assert.ok(tipEl, '悬停数据藏在 .hover-tip 里');
+  assert.ok((tipEl!.textContent ?? '').includes('中毒'), '悬停说明要带状态名');
+  assert.ok((tipEl!.textContent ?? '').length > 4, '悬停说明不能只有名字');
 });
 
 
