@@ -20,7 +20,7 @@ import { addItem } from '../../../src/core/items.ts';
 import { useItemAction } from '../../../src/core/item-actions.ts';
 import {
   heavenlyDecayOf, hasDefier, hasWanXie, burnHeavenlyDecay, HEAVENLY_DECAY_STATUS,
-  WAN_XIE_ABILITY_ID, DEFIER_ABILITY_ID, onDefierGranted,
+  WAN_XIE_ABILITY_ID, DEFIER_ABILITY_ID, onDefierGranted, grantWanXie,
 } from '../../../src/core/cultivation/abilities/defier.ts';
 import { getCultivationPanelLines } from '../../../src/core/cultivation/panel.ts';
 import { isImmuneToStatus as isImmune } from '../../../src/core/rules.ts';
@@ -132,34 +132,35 @@ export function run() {
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10);
     setCultivationRank(u, s, MAX_RANK);
-    assert.equal(isImmune(s, u, 'heavenly-decay'), true, 'tier3 普通负面被抵抗');
+    assert.equal(isImmune(s, u, 'heavenly-decay'), false, '天人五衰（中性寿元倒计时）不是负面，免疫判据不认');
     assert.equal(isImmune(s, u, 'poison'), true, 'tier1 负面被抵抗（测试有没有 poison 注册都算免疫判据）');
     assert.equal(isImmune(s, u, 'curse-deep'), true, 'tier2 普通负面被抵抗');
   });
 
-  test('万邪不侵：贴普通负面一律贴不上，增益照常', () => {
+  test('万邪不侵：贴普通负面一律贴不上，增益与中性（天人五衰）照常', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10);
     setCultivationRank(u, s, MAX_RANK);
     assert.equal(abilityApi.putStatus(s, u, 'poison', 3), false, '一级负面贴不上');
     assert.equal(abilityApi.putStatus(s, u, 'curse-deep', 3), false, '二级负面贴不上');
-    assert.equal(abilityApi.putStatus(s, u, 'heavenly-decay', 3), false, '三级负面贴不上');
+    assert.equal(abilityApi.putStatus(s, u, 'heavenly-decay', 3), true, '中性状态（天人五衰）不是负面，照常贴得上');
     assert.equal(u.status?.poison, undefined, '没写进去');
-    assert.equal(u.status?.['heavenly-decay'], undefined, '天人五衰也贴不上');
+    assert.equal(u.status?.['heavenly-decay'], 3, '天人五衰写进去了');
     assert.equal(abilityApi.putStatus(s, u, 'banner', 2), true, '增益（圣旗）照常贴得上');
     assert.equal(u.status?.banner, 2, '增益没被误挡');
   });
 
-  test('万邪不侵清除：获得时清掉身上所有负面（如天人五衰、中毒）', () => {
+  test('万邪不侵清除：获得时清掉所有普通负面，但不清中性状态（天人五衰）', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10); // 1 级 → 逆天者 + 天人五衰
+    // 直接挂上万邪不侵（`grantWanXie` 会顺手清负面）——验证它不会误清中性的天人五衰
     u.status = { ...(u.status ?? {}), 'heavenly-decay': 30, poison: 3, banner: 2 };
     refreshMemory(s);
-    setCultivationRank(u, s, MAX_RANK); // 渡劫
-    assert.equal(heavenlyDecayOf(u), 0, '天人五衰被清掉');
-    assert.equal(u.status?.poison, undefined, '中毒（一级负面）也被清掉');
+    grantWanXie(u);
+    assert.equal(heavenlyDecayOf(u), 30, '天人五衰是中性寿元倒计时，不被万邪不侵清掉');
+    assert.equal(u.status?.poison, undefined, '中毒（一级负面）被清掉');
     assert.equal(u.status?.banner, 2, '增益没被清掉');
   });
 

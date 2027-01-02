@@ -63,13 +63,21 @@ export const HEAVENLY_DECAY_STATUS = 'heavenly-decay';
 /** 从几级开始挂「逆天者」（含本级：1 级就挂上——它是**负面**能力，越早越好，正是给对手的劫杀理由） */
 export const DEFIER_MIN_RANK = 1;
 
-/** 天人五衰的状态定义（tier3 负面；层数 = 剩余回合；到 0 由 `isDoomed` 判死） */
+/**
+ * 天人五衰的状态定义（**中性**状态；层数 = 剩余回合；到 0 由 `isDoomed` 判死）
+ *
+ * 2027-01-02 用户定：从 `debuff`（tier3）改成 `neutral`。
+ * 原因：它是寿元倒计时，不是「负面状态」——改成中性后：
+ *   · 万邪不侵（清除/抵抗「所有普通负面」）不会把它清掉，寿元机制不被免疫吃掉；
+ *   · 净化类（只清 `polarity === 'debuff'`）也不清它；
+ *   · 「免疫负面」不挡它；它自己按回合 −1，层数到 0 由 `onExpire` 判寿尽。
+ */
 export const HEAVENLY_DECAY_STATUS_DEF: StatusDef = {
   id: HEAVENLY_DECAY_STATUS,
   name: '天人五衰',
-  summary: '寿元的倒计时：层数即剩余回合，每回合 −1，到 0 立刻寿尽。',
-  polarity: 'debuff',
-  tier: 3,
+  summary: '寿元的倒计时：层数即剩余回合，每回合 −1，到 0 立刻寿尽（中性状态，不算负面）。',
+  polarity: 'neutral',
+  tier: 1,
   from: 'cultivation',
   order: 650,
   label: (val) => `天人五衰 ${val} 层`,
