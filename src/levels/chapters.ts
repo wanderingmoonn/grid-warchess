@@ -447,10 +447,10 @@ const containment: Chapter = {
     { id: 'containment-5a', levelId: 'level:containment-05a-halving', num: 'C-5a', requires: ['containment-4'], next: ['containment-6'], at: { col: 4, row: 0 } },
     /*
      * C-5b 断头支线（2027-01-02 用户定：只有通 C-5a 才能进 C-6；C-5b 是挑战关，可打可不打）。
-     * `next: []` 必须写：不写会被自动接到下一个节点（C-6），打完 C-5b 就会冒出「下一关：奇术打击」。
+     * `next: []` 必须写：不写会被自动接到下一个节点（C-6），打完 C-5b 就会冒出「下一关：否决人类」。
      */
     { id: 'containment-5b', levelId: 'level:containment-05b-dawntime', num: 'C-5b', requires: ['containment-4'], next: [], at: { col: 4, row: 1 } },
-    /* C-6 奇术打击：否决人类关（`level:containment-06-chicken`）。只有打完 C-5a 才能进；`requires` 写死 `containment-5a`。 */
+    /* C-6「否决人类」（`level:containment-06-chicken`）。只有打完 C-5a 才能进；`requires` 写死 `containment-5a`。 */
     { id: 'containment-6', levelId: 'level:containment-06-chicken', num: 'C-6', requires: ['containment-5a'], at: { col: 5, row: 0 } },
   ],
 };

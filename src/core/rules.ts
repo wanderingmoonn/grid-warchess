@@ -6358,9 +6358,10 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   for (const itemId of droppedItemIds) fireItemDropped(s, victim.x, victim.y, boardIdOf(victim), itemId);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
-  /* 「奇术打击」记账（2027-01-02，C-6 用）：按被击杀兵种记谁杀的、击杀者有没有魔攻。
-   * 魔攻取兵种表那一格（`magicAtkOfDef`，经 `unitStats` 口子问，不认识具体扩展的键）；
-   * 没有凶手（毒死/烧死）按没有魔攻算。 */
+  /* 「奇术打击」记账（2027-01-02，C-6「否决人类」用）：按被击杀兵种记谁杀的、击杀者算不算「魔法击杀」。
+   * 算：击杀者兵种魔攻 > 0（`magicAtkOfDef`，经 `unitStats` 口子问，不认识具体扩展的键）
+   * 或这一下带 `magical` 标记（技能自己写明是魔法伤害，见 hurtUnit → custom.magicHit）；
+   * 没有凶手（毒死/烧死）按不算算。 */
   {
     const victimType = baseUnitType(victim.type);
     const lv = s.config.level;

@@ -243,15 +243,16 @@ export type LevelChallengeCheck =
   | { kind: 'terrainMax'; terrain: string; max: number }
   /**
    * 指定敌方兵种（`types`）的每一次死亡，击杀者都必须有魔法攻击力
-   * （2027-01-02 加，C-6「奇术打击」用；当日改：只针对**卵**，否决人类本体不判）。
+   * （2027-01-02 加，C-6「否决人类」的困难星「奇术打击」用；只针对**卵**，否决人类本体不判）。
    *
-   * 记账由规则层 `killUnit` 写进 `state.levelState.history.magicKills[types]`（按被击杀兵种）：
-   * `bad` 记无魔攻击杀数，`total` 记总击杀数；关卡 `winner` 定了才算通过（有 bad 即刻失星）。
+   * 记账由规则层 `killUnit` 写进 `state.levelState.historic.magicKills[types]`（按被击杀兵种）：
+   * `bad` 记「非魔法击杀」数，`total` 记总击杀数；关卡 `winner` 定了才算通过（有 bad 即刻失星）。
+   * 「魔法击杀」= 击杀者兵种魔攻 > 0，**或**这一下带 `magical` 标记（技能写明是魔法伤害，如陨卵）。
    */
   | { kind: 'magicKills'; types: string[] }
   /**
    * 这些兵种（`types`）在场数量**全程不超过 `max`**（2027-01-02 加，C-6「种群控制」用：
-   * 否决人类不超过 10 个）。规则层每手动作结算完记 `state.levelState.historic.unitPeak[types]`
+   * 否决人类不超过 5 个）。规则层每手动作结算完记 `state.levelState.historic.unitPeak[types]`
    * 的**历史最高**；超过一次即失星（不必等通关），通关时没超过才算通过。
    */
   | { kind: 'unitMax'; types: string[]; max: number }
@@ -888,7 +889,7 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
     }
 
     if (check.kind === 'magicKills') {
-      /* 「奇术打击」（2027-01-02）：这些兵种每次死亡，击杀者都要有魔攻——出现一次无魔攻击杀就失星 */
+      /* 「奇术打击」（2027-01-02）：这些兵种每次死亡，击杀者都要有魔攻或带 `magical` 标记——出现一次非魔攻击杀就失星 */
       const rec = state.levelState?.historic?.magicKills ?? {};
       let bad = 0;
       let total = 0;

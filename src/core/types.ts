@@ -3614,7 +3614,7 @@ export interface GameState {
        */
       terrainPeak?: Record<string, number>;
       /**
-       * 按被击杀兵种记的「击杀者有没有魔攻」（2027-01-02，C-6「奇术打击」`magicKills` 判据用）。
+       * 按被击杀兵种记的「击杀者有没有魔攻」（2027-01-02，C-6「否决人类」的 `magicKills` 判据用）。
        * 规则层 `killUnit` 每次击杀时写：`bad` = 击杀者没有魔攻（魔攻 ≤ 0）的次数；`total` = 总击杀数。
        * 放在局面里：AI 试走跑同一套 `killUnit`，放模块外面会被演练改乱。
        */
