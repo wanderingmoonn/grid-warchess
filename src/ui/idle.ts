@@ -89,7 +89,7 @@ export function chimney(c: CanvasRenderingContext2D, idle: IdlePose) {
 type Brush = (c: CanvasRenderingContext2D, selected: boolean, target: boolean, pose?: IdlePose) => void;
 type Box = { l: number; t: number; r: number; b: number };
 export function stampPadding(box: Box): number {
-  return Math.max(14, (box.b - box.t) * 0.59);
+  return Math.max(16, (box.b - box.t) * 0.68);
 }
 
 export type UnitStamp = (ctx: CanvasRenderingContext2D, dest: Box) => void;
