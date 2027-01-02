@@ -31,8 +31,10 @@ export interface BorrowBattleBundle {
   lentUids: Set<string>;
   /** 借兵映射：uid -> { from, to } */
   loanInfoByUid: Map<string, { from: TeamId; to: TeamId }>;
-  /** 敌方首领单位 ID（仅终局战） */
+  /** 敌方首领单位 ID（首个首领，兼容既有接口） */
   bossUnitId: string | null;
+  /** 敌方首领/护法单位 ID 列表 */
+  bossUnitIds: string[];
 }
 
 export interface BattleTracker {
@@ -42,13 +44,35 @@ export interface BattleTracker {
   metrics: Map<string, UnitBattleMetrics>;
 }
 
+export interface SerializedBattleTracker {
+  unitIdToUid: Array<[string, string]>;
+  hittersByEnemy: Array<[string, string[]]>;
+  metrics: Array<[string, UnitBattleMetrics]>;
+}
+
+export function serializeBattleTracker(tracker: BattleTracker): SerializedBattleTracker {
+  return {
+    unitIdToUid: [...tracker.unitIdToUid.entries()],
+    hittersByEnemy: [...tracker.hittersByEnemy.entries()].map(([k, v]) => [k, [...v]]),
+    metrics: [...tracker.metrics.entries()],
+  };
+}
+
+export function deserializeBattleTracker(raw: SerializedBattleTracker): BattleTracker {
+  return {
+    unitIdToUid: new Map(raw.unitIdToUid),
+    hittersByEnemy: new Map(raw.hittersByEnemy.map(([k, v]) => [k, new Set(v)])),
+    metrics: new Map(raw.metrics),
+  };
+}
+
 /** 从变体 typeId `rg:<base>@bl_<uid>` 中提取 uid（重生蛋孵化后新单位 ID 会变，靠此无缝续接追踪） */
 export function uidFromVariantType(typeId: string): string | null {
   const m = /@bl_([AB]\d+)$/.exec(typeId);
   return m ? m[1]! : null;
 }
 
-/** 四张手工战术地图（12×10 ~ 14×11，视野全亮、短兵相接、地形各有策略点） */
+/** 六张手工战术地图（12×10 ~ 14×11，视野全亮、短兵相接、地形各有策略点） */
 function stageMapRows(style: StageDef['mapStyle']): string[] {
   switch (style) {
     case 'pass':
@@ -77,6 +101,19 @@ function stageMapRows(style: StageDef['mapStyle']): string[] {
         '.f........f.',
         '............',
       ];
+    case 'canyon':
+      return [
+        '.^..h...h..^.',
+        '..ff.....ff..',
+        '.f...hhh...f.',
+        '....f...f....',
+        '.^.........^.',
+        '..f..h.h..f..',
+        '.............',
+        '.f..h...h..f.',
+        '.............',
+        '..f.......f..',
+      ];
     case 'bastion':
       return [
         '.^..h..h..^.',
@@ -90,19 +127,33 @@ function stageMapRows(style: StageDef['mapStyle']): string[] {
         '.f........f.',
         '............',
       ];
+    case 'citadel':
+      return [
+        '.^..hh..hh..^.',
+        '..f..h..h..f..',
+        '....f....f....',
+        '..h........h..',
+        '~~~==~~~~==~~~',
+        '..f...hh...f..',
+        '..............',
+        '...h......h...',
+        '.f....hh....f.',
+        '..............',
+        '..f........f..',
+      ];
     case 'throne':
       return [
-        '.^...hh...^.',
-        '..h..hh..h..',
-        '.f........f.',
-        '...h....h...',
-        '..f..~~..f..',
-        '...==..==...',
-        '............',
-        '..f..hh..f..',
-        '............',
-        '.f........f.',
-        '............',
+        '.^...hhhh...^.',
+        '..h..h..h..h..',
+        '.f..........f.',
+        '...h..hh..h...',
+        '..f..~~~~..f..',
+        '...==....==...',
+        '..............',
+        '..f...hh...f..',
+        '..............',
+        '.f..........f.',
+        '..............',
       ];
   }
 }
@@ -125,7 +176,7 @@ interface EnemySpec {
   statScale?: { atkMul: number; hpMul: number; armorPlus?: number; armorCap?: number };
 }
 
-/** 按关卡阶段与我方成长动态编组敌军 */
+/** 按 6 战关卡阶段与我方成长动态编组敌军 */
 function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
   const power = alliedPowerScore(run);
   const totalAllies = run.squads.A.length + run.squads.B.length;
@@ -138,37 +189,83 @@ function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
   }
 
   if (stage.kind === 'exchange') {
-    // 第二战：易帅共战，特意配足软硬目标方便借兵拿到击杀与助攻
+    // 第二战：易帅共战，特意配足软硬目标方便首次借兵拿到击杀与助攻
     const base: string[] = ['swordsman', 'crossbow', 'knight', 'archer', 'slime', 'musketeer'];
     if (power > 500) base.push('berserker');
     if (power > 680) base.push('elf-archer');
     return base.map((typeId) => ({ typeId }));
   }
 
-  if (stage.kind === 'elite') {
-    // 第三战：黑曜要塞精英，检验首轮还将出的杂交战力（强度介于第 2 战与首领之间）
-    const base: string[] = ['paladin', 'elf-archer', 'treant', 'berserker', 'musketeer', 'royal-guard'];
-    if (power > 620) base.push('vampire');
-    if (power > 820) base.push('griffin-rider');
+  if (stage.kind === 'vanguard') {
+    // 第三战：峡谷伏兵，引入时代军备与奇想机动伏兵，检验首批杂交战力
+    const base: string[] = ['med_horsearcher', 'anc_legionary', 'berserker', 'elf-archer', 'knight', 'musketeer'];
+    if (power > 620) base.push('spider-rider');
+    if (power > 780) base.push('gp_dragoon');
     return base.map((typeId) => ({ typeId }));
   }
 
-  // 终局战：铁幕督军首领（控制护甲封顶 9，既肉又有压迫感且不会把非破甲兵卡成 1 伤）
+  if (stage.kind === 'elite') {
+    // 第四战：黑曜要塞，含中段小首领「黑曜铁卫·统领」
+    const specs: EnemySpec[] = [
+      {
+        typeId: 'royal-guard',
+        isBoss: true,
+        bossName: '黑曜铁卫·统领',
+        statScale: { atkMul: 0.95, hpMul: 1.28, armorPlus: 1, armorCap: 8 },
+      },
+      { typeId: 'paladin' },
+      { typeId: 'elf-archer' },
+      { typeId: 'treant' },
+      { typeId: 'berserker' },
+      { typeId: 'gp_sharpshooter' },
+    ];
+    if (power > 740) specs.push({ typeId: 'vampire' });
+    if (power > 920) specs.push({ typeId: 'griffin-rider' });
+    return specs;
+  }
+
+  if (stage.kind === 'siege') {
+    // 第五战：断崖铁幕，决战前的现代化+神话混编精锐防线
+    const specs: EnemySpec[] = [
+      {
+        typeId: 'anc_elephant',
+        isBoss: true,
+        bossName: '破阵战象·前锋',
+        statScale: { atkMul: 0.95, hpMul: 1.22, armorCap: 8 },
+      },
+      { typeId: 'commando' },
+      { typeId: 'ind_flamethrower' },
+      { typeId: 'vampire' },
+      { typeId: 'griffin-rider' },
+      { typeId: 'paladin' },
+      { typeId: 'rifleman' },
+    ];
+    if (power > 940) specs.push({ typeId: 'hydra' });
+    if (power > 1140) specs.push({ typeId: 'artillery' });
+    return specs;
+  }
+
+  // 第六战（终局战）：双王王座 —— 「铁幕督军·首领」+「王座护法」（护甲封顶避免非破甲兵卡 1 伤）
   const specs: EnemySpec[] = [
     {
       typeId: 'tank',
       isBoss: true,
       bossName: '铁幕督军·首领',
-      statScale: { atkMul: 0.85, hpMul: 1.22, armorCap: 9 },
+      statScale: { atkMul: 0.85, hpMul: 1.24, armorCap: 8 },
+    },
+    {
+      typeId: 'hydra',
+      isBoss: true,
+      bossName: '王座护法·多头蛇',
+      statScale: { atkMul: 0.85, hpMul: 1.12, armorCap: 6 },
     },
     { typeId: 'paladin' },
     { typeId: 'elf-archer' },
-    { typeId: 'treant' },
-    { typeId: 'berserker' },
-    { typeId: 'musketeer' },
+    { typeId: 'vampire' },
+    { typeId: 'griffin-rider' },
   ];
-  if (power > 850) specs.push({ typeId: 'vampire' });
-  if (power > 1020) specs.push({ typeId: 'griffin-rider' });
+  if (power > 1150) specs.push({ typeId: 'commando' });
+  if (power > 1350) specs.push({ typeId: 'royal-cavalry' });
   return specs;
 }
 
@@ -405,8 +502,9 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
   assignSeatVariants('A', seatUnits.A, cellsA);
   assignSeatVariants('B', seatUnits.B, cellsB);
 
-  // 终局首领变体强化
+  // 首领与护法变体强化
   let bossUnitId: string | null = null;
+  const bossUnitIds: string[] = [];
   enemies.forEach((spec, idx) => {
     if (!spec.isBoss || !spec.statScale) return;
     const cell = cellsC[idx];
@@ -415,7 +513,7 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
     if (!u) return;
     const d = state.unitTypes[u.type];
     if (!d) return;
-    const bossTypeId = `rg:${u.type}@bl_boss`;
+    const bossTypeId = `rg:${u.type}@bl_boss_${idx}`;
     const bossArmor =
       spec.statScale.armorCap !== undefined
         ? Math.min(d.armor + (spec.statScale.armorPlus ?? 0), spec.statScale.armorCap)
@@ -431,7 +529,8 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
     };
     u.type = bossTypeId;
     u.hp = state.unitTypes[bossTypeId]!.maxHp;
-    bossUnitId = u.id;
+    if (!bossUnitId) bossUnitId = u.id;
+    bossUnitIds.push(u.id);
   });
 
   state.log.push({
@@ -440,7 +539,7 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
     text: `借兵还将 · ${stage.title}：${stage.subtitle}`,
   });
 
-  return { state, unitIdToUid, lentUids, loanInfoByUid, bossUnitId };
+  return { state, unitIdToUid, lentUids, loanInfoByUid, bossUnitId, bossUnitIds };
 }
 
 /** 创建战功追踪器 */

@@ -40,7 +40,7 @@ import {
   refreshAngledBoardMotion,
   renderActiveBoard,
 } from '../ui/board.ts';
-import type { BoardUi } from '../ui/board.ts';
+import type { BoardUi, UnitBoardBadge } from '../ui/board.ts';
 import { boardAngleControlsHtml, createBoardRotation } from '../ui/board-rotation.ts';
 import { createBoardTactics, readyUnits } from '../ui/board-tactics.ts';
 import { resetMatchBgm, syncBgmForState } from '../ui/bgm.ts';
@@ -74,12 +74,16 @@ import {
   battleOutcome,
   buildBorrowBattle,
   createBattleTracker,
+  deserializeBattleTracker,
   finalizeBattleReport,
   recordBattleStep,
   uidFromVariantType,
 } from './battle.ts';
-import { findUnitByUid, hasRelic, unitDisplayName } from './engine.ts';
-import type { BorrowBattleReport, BorrowRun, TeamId } from './types.ts';
+import type { BattleTracker } from './battle.ts';
+import { VETERAN_TITLES, findUnitByUid, hasRelic, unitDisplayName } from './engine.ts';
+import type { BorrowOnlineBattleState, BorrowOnlineRoom } from './online.ts';
+import { STAT_LABELS, TRAIT_CATALOG } from './roster.ts';
+import type { BorrowBattleReport, BorrowRun, LoanUnit, StatKey, TeamId } from './types.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 const AI_SPEEDS = [
@@ -90,9 +94,21 @@ const AI_SPEEDS = [
 const ZOOM_STEPS = [1, 1.35, 1.8, 2.4] as const;
 const UNDO_LIMIT = 30;
 
+export interface BorrowOnlineBattleBridge {
+  mySeat: TeamId;
+  roomCode: string;
+  initialRoom: BorrowOnlineRoom;
+  submitAction: (action: Action) => Promise<BorrowOnlineRoom>;
+  submitUndo: () => Promise<BorrowOnlineRoom>;
+  submitSurrender: () => Promise<BorrowOnlineRoom>;
+  onCopyInvite: () => void;
+  subscribe: (listener: (room: BorrowOnlineRoom) => void) => () => void;
+}
+
 export interface BorrowBattleHandlers {
   onDone: (report: BorrowBattleReport) => void;
   onExit: () => void;
+  online?: BorrowOnlineBattleBridge;
 }
 
 function escapeHtml(text: string): string {
@@ -104,11 +120,44 @@ export function mountBorrowBattle(
   run: BorrowRun,
   handlers: BorrowBattleHandlers,
 ): () => void {
+  const online = handlers.online;
   const stage = run.stages[run.stageIdx]!;
-  const bundle = buildBorrowBattle(run);
-  const tracker = createBattleTracker(bundle, run);
+  let state: GameState;
+  let tracker: BattleTracker;
+  let bossUnitId: string | null = null;
+  let bossUnitIds: string[] = [];
+  let loanInfoByUid = new Map<string, { from: TeamId; to: TeamId }>();
+  let onlineCanUndo = false;
+  let partnerOnline = true;
+  let partnerName = '';
+  let lastOnlineEventSeq = -1;
+
+  const hydrateOnlineBattle = (room: BorrowOnlineRoom, b: BorrowOnlineBattleState): void => {
+    state = b.state;
+    tracker = deserializeBattleTracker(b.tracker);
+    bossUnitId = b.bossUnitId;
+    bossUnitIds = b.bossUnitIds ?? (b.bossUnitId ? [b.bossUnitId] : []);
+    loanInfoByUid = new Map(b.loanInfo);
+    if (online) {
+      onlineCanUndo = b.canUndo?.[online.mySeat] ?? false;
+      const peer = online.mySeat === 'A' ? room.seats.B : room.seats.A;
+      partnerOnline = peer.online;
+      partnerName = peer.name;
+    }
+  };
+
+  if (online && online.initialRoom.battle) {
+    hydrateOnlineBattle(online.initialRoom, online.initialRoom.battle);
+    lastOnlineEventSeq = online.initialRoom.battle.lastEvent?.seq ?? -1;
+  } else {
+    const bundle = buildBorrowBattle(run);
+    state = bundle.state;
+    tracker = createBattleTracker(bundle, run);
+    bossUnitId = bundle.bossUnitId;
+    bossUnitIds = bundle.bossUnitIds;
+    loanInfoByUid = bundle.loanInfoByUid;
+  }
   const boardTactics = createBoardTactics();
-  let state: GameState = bundle.state;
 
   let selectedId: string | null = null;
   let inspectedId: string | null = null;
@@ -150,12 +199,14 @@ export function mountBorrowBattle(
   host.classList.add('bl-battle-host');
 
   const isHumanSeat = (p: PlayerId): p is TeamId => {
+    if (online) return p === online.mySeat;
     if (p === 'A') return true;
     if (p === 'B') return run.controlMode !== 'coop-ai';
     return false;
   };
 
   const activeSeat = (): TeamId => {
+    if (online) return online.mySeat;
     if (state.current === 'B' && isHumanSeat('B')) return 'B';
     return 'A';
   };
@@ -225,8 +276,9 @@ export function mountBorrowBattle(
     <div class="topbar-badges" data-ref="badges"></div>
     <div class="topbar-spacer"></div>
     <div class="topbar-actions">
+      ${online ? `<button type="button" class="btn btn-sm" data-act="copy-invite" title="复制联机房邀请链接">房码 ${escapeHtml(online.roomCode)}</button>` : ''}
       <button class="btn btn-sm" data-act="pause" data-ref="pause" hidden>暂停 AI</button>
-      <button class="btn btn-sm" data-act="speed" data-ref="speed">速度 正常</button>
+      <button class="btn btn-sm" data-act="speed" data-ref="speed"${online ? ' hidden' : ''}>速度 正常</button>
       <button type="button" class="btn btn-sm btn-ghost-hud" data-act="settings" aria-label="设置" title="主题、视角、声音与规则书">${uiIcon('settings')}<span data-label>设置</span></button>
     </div>`;
   statusEl.innerHTML = battleStatusShell();
@@ -452,14 +504,25 @@ export function mountBorrowBattle(
     if (dot) dot.className = `side-dot ${state.current.toLowerCase()}`;
     const who = ref('who');
     if (who) {
-      who.textContent =
-        state.current === 'A'
-          ? '甲方回合'
-          : state.current === 'B'
-            ? run.controlMode === 'coop-ai'
-              ? '乙方 AI 行动中'
-              : '乙方回合'
-            : '敌军行动中';
+      if (online) {
+        if (state.current === online.mySeat) {
+          who.textContent = online.mySeat === 'A' ? '你的回合（甲方）' : '你的回合（乙方）';
+        } else if (state.current === 'A' || state.current === 'B') {
+          const peerLabel = partnerName || (state.current === 'A' ? '甲方' : '乙方');
+          who.textContent = `等待搭档（${peerLabel}）行动`;
+        } else {
+          who.textContent = '敌军行动中';
+        }
+      } else {
+        who.textContent =
+          state.current === 'A'
+            ? '甲方回合'
+            : state.current === 'B'
+              ? run.controlMode === 'coop-ai'
+                ? '乙方 AI 行动中'
+                : '乙方回合'
+              : '敌军行动中';
+      }
     }
     const goal = ref('goal');
     if (goal) {
@@ -468,23 +531,115 @@ export function mountBorrowBattle(
     }
     const badges = ref('badges');
     if (badges) {
-      const modeLabel =
-        run.controlMode === 'dual' ? '一人双控' : run.controlMode === 'hotseat' ? '双人同屏' : '人机搭档';
+      const modeLabel = online
+        ? `联机 · ${online.mySeat === 'A' ? '你是甲方' : '你是乙方'} · 搭档${partnerOnline ? '在线' : '离线'}`
+        : run.controlMode === 'dual'
+          ? '一人双控'
+          : run.controlMode === 'hotseat'
+            ? '双人同屏'
+            : '人机搭档';
       const sig = `${modeLabel}:${run.activeLoans.length}`;
       if (badges.dataset.sig !== sig) {
         badges.dataset.sig = sig;
         badges.innerHTML =
-          `<span class="topbar-badge">${modeLabel}</span>` +
+          `<span class="topbar-badge">${escapeHtml(modeLabel)}</span>` +
           (run.activeLoans.length > 0 ? `<span class="topbar-badge">借兵 ${run.activeLoans.length} 名</span>` : '');
       }
     }
     const pause = ref('pause');
     if (pause) {
-      pause.hidden = finished || (!busy && isHumanSeat(state.current));
+      pause.hidden = Boolean(online) || finished || (!busy && isHumanSeat(state.current));
       pause.textContent = paused ? '继续 AI' : '暂停 AI';
     }
     const speed = ref('speed');
     if (speed) speed.textContent = `速度 ${AI_SPEEDS[speedIdx]?.label ?? '正常'}`;
+  };
+
+  const loanUnitForEngineUnit = (u: Unit): LoanUnit | undefined => {
+    const uid = tracker.unitIdToUid.get(u.id) ?? uidFromVariantType(u.type);
+    return uid ? findUnitByUid(run, uid) : undefined;
+  };
+
+  const totalStatBonusOf = (u: LoanUnit): number =>
+    u.statBonus.atk + u.statBonus.armor + u.statBonus.hp + u.statBonus.move + u.statBonus.range;
+
+  const isHybridUnit = (u: LoanUnit): boolean => Boolean(u.borrowedTrait) || totalStatBonusOf(u) > 0;
+
+  /** 构建战场单位视觉辨识角标与脚底光环（借兵 / 杂交特性 / 双标 / 首领） */
+  const buildUnitBadges = (): Map<string, UnitBoardBadge> => {
+    const map = new Map<string, UnitBoardBadge>();
+    const bossSet = new Set(bossUnitIds);
+    if (bossUnitId) bossSet.add(bossUnitId);
+
+    for (const u of state.units) {
+      if (u.hp <= 0) continue;
+      if (u.owner === 'C') {
+        if (bossSet.has(u.id)) {
+          const dName = state.unitTypes[u.type]?.name ?? '';
+          map.set(u.id, { tag: dName.includes('护法') ? '护法' : '首领', tone: 'boss' });
+        }
+        continue;
+      }
+      const lu = loanUnitForEngineUnit(u);
+      if (!lu) continue;
+      const loan = loanInfoByUid.get(lu.uid);
+      const traitPrefix = lu.borrowedTrait ? TRAIT_CATALOG[lu.borrowedTrait].prefix : '';
+      const hasStat = totalStatBonusOf(lu) > 0;
+      if (loan) {
+        if (traitPrefix) {
+          map.set(u.id, { tag: `借·${traitPrefix}`, tone: 'both', originOwner: loan.from });
+        } else if (hasStat) {
+          map.set(u.id, { tag: '借·淬炼', tone: 'both', originOwner: loan.from });
+        } else {
+          map.set(u.id, { tag: '借', tone: 'loan', originOwner: loan.from });
+        }
+      } else if (traitPrefix) {
+        map.set(u.id, { tag: traitPrefix, tone: 'hybrid' });
+      } else if (hasStat) {
+        map.set(u.id, { tag: '淬炼', tone: 'hybrid' });
+      }
+    }
+    return map;
+  };
+
+  /** 侧栏「借兵与杂交档案」卡片：选中任意我方单位时直出特性师承、借壳数值来源与老兵履历 */
+  const unitLineageCardHtml = (u: Unit | null): string => {
+    if (!u || u.owner === 'C') return '';
+    const lu = loanUnitForEngineUnit(u);
+    if (!lu) return '';
+    const loan = loanInfoByUid.get(lu.uid);
+    const traitDef = lu.borrowedTrait ? TRAIT_CATALOG[lu.borrowedTrait] : null;
+    const bonusKeys: StatKey[] = ['atk', 'armor', 'hp', 'move', 'range'];
+    const statPills = bonusKeys
+      .filter((k) => lu.statBonus[k] > 0)
+      .map((k) => {
+        const src = lu.statSources?.[k];
+        return `<span class="bl-lineage-pill stat">+${lu.statBonus[k]} ${STAT_LABELS[k]}${src ? `<em>借自${escapeHtml(src)}</em>` : ''}</span>`;
+      })
+      .join('');
+    const ownerTag = lu.owner === 'A' ? '甲方原兵' : '乙方原兵';
+    const loanTag = loan
+      ? `<span class="bl-lineage-pill loan">借调至${loan.to === 'A' ? '甲方' : '乙方'}作战中</span>`
+      : `<span class="bl-lineage-pill origin">${ownerTag}</span>`;
+    const vetTag = `<span class="bl-lineage-pill vet">${VETERAN_TITLES[lu.level] ?? '老兵'} Lv.${lu.level}</span>`;
+    const historyLines = lu.history.slice(-3).map((h) => `<li>${escapeHtml(h)}</li>`).join('');
+    return `
+      <div class="bl-lineage-head">
+        <b>借兵与杂交档案</b>
+        <div class="bl-lineage-tags">${loanTag}${vetTag}</div>
+      </div>
+      ${
+        traitDef
+          ? `<div class="bl-lineage-trait">
+              <span class="bl-lineage-pill trait">借招 · ${escapeHtml(traitDef.name)}</span>
+              ${lu.borrowedTraitFrom ? `<small>师承 ${escapeHtml(lu.borrowedTraitFrom)}</small>` : ''}
+              <p>${escapeHtml(traitDef.desc)}</p>
+            </div>`
+          : `<div class="bl-lineage-empty">尚未习得借来特性（营火借出参战并建功即可领悟）</div>`
+      }
+      ${statPills ? `<div class="bl-lineage-stats">${statPills}</div>` : ''}
+      ${historyLines ? `<ul class="bl-lineage-hist">${historyLines}</ul>` : ''}
+    `;
   };
 
   const lentUnitIds = (): Set<string> => {
@@ -508,9 +663,12 @@ export function mountBorrowBattle(
       const done = isActiveOwner && u.moved && u.acted ? ' done' : isActiveOwner && (u.moved || u.acted) ? ' part' : '';
       const sel = u.id === curSelId ? ' sel' : '';
       const isLent = lent.has(u.id);
-      const title = `${d.name} · ${layerName(state, u)} · ${u.hp}/${maxHpOf(state, u)} · (${u.x},${u.y})${isLent ? ' · 【借兵】' : ''}`;
-      return `<button type="button" class="bl-armychip ${tone}${sel}${done}" data-pick-unit="${u.id}" title="${escapeHtml(title)}">
-        <b>${escapeHtml(d.short)}</b><span>${u.hp}</span>${isLent ? '<em class="bl-armychip-loan">借</em>' : ''}
+      const lu = u.owner !== 'C' ? loanUnitForEngineUnit(u) : undefined;
+      const hybrid = lu ? isHybridUnit(lu) : false;
+      const traitText = lu?.borrowedTrait ? ` · 借招:${TRAIT_CATALOG[lu.borrowedTrait].name}` : '';
+      const title = `${d.name} · ${layerName(state, u)} · ${u.hp}/${maxHpOf(state, u)} · (${u.x},${u.y})${isLent ? ' · 【借兵】' : ''}${traitText}`;
+      return `<button type="button" class="bl-armychip ${tone}${sel}${done}${hybrid ? ' is-hybrid' : ''}" data-pick-unit="${u.id}" title="${escapeHtml(title)}">
+        <b>${escapeHtml(d.short)}</b><span>${u.hp}</span>${isLent ? '<em class="bl-armychip-loan">借</em>' : ''}${hybrid ? '<i class="bl-armychip-hybrid" aria-hidden="true">✦</i>' : ''}
       </button>`;
     };
     const group = (owner: PlayerId, label: string, tone: 'team-a' | 'team-b' | 'foe'): string => {
@@ -601,6 +759,7 @@ export function mountBorrowBattle(
       placingEgg,
       placeable: hatch?.cells ?? [],
       threat,
+      unitBadges: buildUnitBadges(),
     };
 
     renderActiveBoard(
@@ -617,7 +776,7 @@ export function mountBorrowBattle(
     boardRotation.syncAngleControls();
     applyFit();
 
-    const canUndoNow = isHumanSeat(state.current) && !busy && !finished && undoStack.length > 0;
+    const canUndoNow = isHumanSeat(state.current) && !busy && !finished && (online ? onlineCanUndo : undoStack.length > 0);
     updateBattleStatus(statusEl, state, me, canUndoNow);
     updateTopbarChrome();
 
@@ -650,8 +809,10 @@ export function mountBorrowBattle(
         </div>`,
     });
 
-    // 侧栏顶部叠加：甲/乙/敌小徽章带 + 借兵战功追踪卡（严格沿用主题 token，每次先摘旧节点防重复）
-    for (const old of sideEl.querySelectorAll(':scope > .bl-army-bar, :scope > .bl-loan-card')) old.remove();
+    // 侧栏顶部叠加：甲/乙/敌小徽章带 + 借兵战功追踪卡 + 选中单位「借兵与杂交档案」（严格走主主题 token，每次先摘旧节点防重复）
+    for (const old of sideEl.querySelectorAll(':scope > .bl-army-bar, :scope > .bl-loan-card, :scope > .bl-unit-lineage')) {
+      old.remove();
+    }
     const detail = sideEl.querySelector<HTMLElement>('.card-detail');
     const hasSel = !!(shown || selectedTile);
     let anchor: HTMLElement | null = null;
@@ -675,6 +836,15 @@ export function mountBorrowBattle(
     if (hasSel && detail) {
       if (anchor) sideEl.insertBefore(detail, anchor.nextSibling);
       else sideEl.prepend(detail);
+      anchor = detail;
+    }
+    const lineageHtml = unitLineageCardHtml(shown);
+    if (lineageHtml) {
+      const lineage = document.createElement('div');
+      lineage.className = 'bl-unit-lineage';
+      lineage.innerHTML = lineageHtml;
+      if (anchor) sideEl.insertBefore(lineage, anchor.nextSibling);
+      else sideEl.prepend(lineage);
     }
     if (selChanged) sideEl.scrollTop = 0;
 
@@ -710,8 +880,64 @@ export function mountBorrowBattle(
     return true;
   };
 
+  const applyRemoteOnlineRoom = (room: BorrowOnlineRoom): void => {
+    if (disposed || !online) return;
+    if (!room.battle || !room.run || room.run.phase !== 'battle') {
+      finished = true;
+      return;
+    }
+    const prev = state;
+    const prevSeat = prev.current;
+    hydrateOnlineBattle(room, room.battle);
+    const ev = room.battle.lastEvent;
+    if (ev && ev.seq !== lastOnlineEventSeq) {
+      lastOnlineEventSeq = ev.seq;
+      if (ev.seat !== online.mySeat) {
+        const hpDrops = collectHpDrops(prev, state);
+        const impacts = unitImpacts(state, hpDrops, null);
+        render({ hpDrops, impacts });
+        refreshAngledBoardMotion(boardEl);
+        if (ev.summary) flash(ev.summary);
+        if (prevSeat !== online.mySeat && state.current === online.mySeat) {
+          playChime(chimeVolume);
+        }
+        return;
+      }
+    }
+    render();
+  };
+
+  const unsubscribeOnline = online ? online.subscribe(applyRemoteOnlineRoom) : null;
+
   const undo = (): void => {
-    if (busy || finished || !isHumanSeat(state.current) || undoStack.length === 0) return;
+    if (busy || finished || !isHumanSeat(state.current)) return;
+    if (online) {
+      if (!onlineCanUndo) return;
+      busy = true;
+      render();
+      void online
+        .submitUndo()
+        .then((room) => {
+          if (disposed) return;
+          if (room.battle) hydrateOnlineBattle(room, room.battle);
+          selectedId = null;
+          inspectedId = null;
+          pendingSkill = null;
+          skillAim = [];
+          forceMode = null;
+          setCombatPreview(null);
+          flash('已撤回一步');
+        })
+        .catch((err: unknown) => {
+          if (!disposed) flash(err instanceof Error ? err.message : '撤回失败');
+        })
+        .finally(() => {
+          busy = false;
+          if (!disposed && !finished) render();
+        });
+      return;
+    }
+    if (undoStack.length === 0) return;
     state = undoStack.pop()!;
     selectedId = null;
     inspectedId = null;
@@ -725,6 +951,64 @@ export function mountBorrowBattle(
 
   const commitAction = (action: Action, recordUndo: boolean): boolean => {
     if (finished || disposed) return false;
+    if (online) {
+      if (busy || state.current !== online.mySeat) return false;
+      const prev = state;
+      const localCheck = applyAction(prev, action);
+      if (!localCheck.ok) {
+        if (localCheck.reason) flash(localCheck.reason);
+        return false;
+      }
+      setCombatPreview(null);
+      busy = true;
+      const me = online.mySeat;
+      const beforeView = hasActionFeedback(action) ? playerView(prev, me) : null;
+      void online
+        .submitAction(action)
+        .then((room) => {
+          if (disposed) return;
+          if (room.battle) {
+            hydrateOnlineBattle(room, room.battle);
+            lastOnlineEventSeq = room.battle.lastEvent?.seq ?? lastOnlineEventSeq;
+            const movePath = actionMovePath(action, localCheck.movePath);
+            const hpDrops = collectHpDrops(prev, state);
+            const impacts = unitImpacts(state, hpDrops, isCombatAction(action) ? action.unitId : null);
+            if (action.type === 'ATTACK') playChime(chimeVolume * 0.7);
+            if (action.type === 'END_TURN') {
+              selectedId = null;
+              inspectedId = null;
+              pendingSkill = null;
+              skillAim = [];
+              forceMode = null;
+            }
+            render({ movePath, impacts, hpDrops });
+            if (beforeView) {
+              const afterView = playerView(state, me);
+              const note = actionFeedback(beforeView, afterView, action, localCheck.combatDefeats);
+              if (note) {
+                flash(note);
+                if (isCombatAction(action)) {
+                  const cues = combatResultCues(beforeView, afterView, action, localCheck.combatDefeats);
+                  if (cues.length > 0) paintCombatCues(boardEl, cues, 'result');
+                }
+              }
+            }
+            refreshAngledBoardMotion(boardEl);
+          } else {
+            finished = true;
+            playChime(chimeVolume);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!disposed) flash(err instanceof Error ? err.message : '操作同步失败');
+        })
+        .finally(() => {
+          busy = false;
+          if (!disposed && !finished) render();
+        });
+      return true;
+    }
+
     const prev = state;
     const res = applyAction(prev, action);
     if (!res.ok) {
@@ -1144,6 +1428,11 @@ export function mountBorrowBattle(
     }
 
     // 主面板标准 data-act 动作
+    if (actName === 'copy-invite' && online) {
+      online.onCopyInvite();
+      flash(`已复制房码 ${online.roomCode} 邀请链接`);
+      return;
+    }
     if (actName === 'settings') {
       openBattleSettings();
       return;
@@ -1192,6 +1481,18 @@ export function mountBorrowBattle(
     if (actName === 'surrender') {
       if (finished) return;
       if (window.confirm('确认放弃当前战斗并结束本局「借兵还将」吗？')) {
+        if (online) {
+          busy = true;
+          void online
+            .submitSurrender()
+            .catch((err: unknown) => {
+              if (!disposed) flash(err instanceof Error ? err.message : '认输请求失败');
+            })
+            .finally(() => {
+              busy = false;
+            });
+          return;
+        }
         finished = true;
         handlers.onDone(finalizeBattleReport(tracker, state, false));
       }
@@ -1303,6 +1604,7 @@ export function mountBorrowBattle(
 
   return () => {
     disposed = true;
+    unsubscribeOnline?.();
     settingsDialog?.close();
     clearActionFeedback();
     angleEvents.abort();

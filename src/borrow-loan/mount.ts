@@ -29,7 +29,7 @@ function keyGuard(e: KeyboardEvent): void {
   }
 }
 
-export function openBorrowLoan(): void {
+export function openBorrowLoan(initialRoomCode?: string): void {
   if (document.getElementById('borrow-loan-root')) return;
   const game = document.getElementById('app');
   if (game) game.style.display = 'none';
@@ -50,7 +50,14 @@ export function openBorrowLoan(): void {
   root.appendChild(stage);
   document.body.appendChild(root);
 
+  const urlCode = (() => {
+    if (initialRoomCode) return initialRoomCode.trim().toUpperCase();
+    const raw = new URLSearchParams(window.location.search).get('borrow')?.trim().toUpperCase() ?? '';
+    return /^[A-Z0-9]{4,12}$/.test(raw) ? raw : undefined;
+  })();
+
   bootBorrowLoan(stage, {
+    ...(urlCode ? { initialRoomCode: urlCode } : {}),
     onExit: () => {
       watcher.disconnect();
       window.removeEventListener('keydown', keyGuard, true);

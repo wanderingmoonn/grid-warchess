@@ -6,8 +6,12 @@
  *      连射史莱姆每回合 2 次攻击、高数值变体精确生效、助攻/击杀追踪准确。
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { JSDOM } from 'jsdom';
 import { applyAction, attacksPerTurn } from '../../src/core/rules.ts';
+// @ts-ignore 服务端 ESM 模块直接回归验证联机双人协战状态机
+import { borrowRoomRequest } from '../../server/borrow-rooms.mjs';
 import { validateLevel } from '../../src/core/level.ts';
 import { baseUnitType } from '../../src/core/unit-variant.ts';
 import {
@@ -44,16 +48,21 @@ import { mountBorrowBattle } from '../../src/borrow-loan/battle-screen.ts';
 let passed = 0;
 let failed = 0;
 
-function test(name: string, fn: () => void): void {
-  try {
-    fn();
-    console.log(`  ok   ${name}`);
-    passed += 1;
-  } catch (err) {
-    console.error(`  FAIL ${name}`);
-    console.error(err);
-    failed += 1;
-  }
+const asyncTests: Array<Promise<void>> = [];
+
+function test(name: string, fn: () => void | Promise<void>): void {
+  const runOne = async () => {
+    try {
+      await fn();
+      console.log(`  ok   ${name}`);
+      passed += 1;
+    } catch (err) {
+      console.error(`  FAIL ${name}`);
+      console.error(err);
+      failed += 1;
+    }
+  };
+  asyncTests.push(runOne());
 }
 
 console.log('\n借兵还将模式完整回归测试');
@@ -77,14 +86,14 @@ test('全部开局流派与三阶段肉鸽招募池兵种均存在于引擎表�
   }
 });
 
-test('营火借兵预演、高数值借壳、特性领悟抉择与 4 战完整肉鸽闭环', () => {
+test('营火借兵预演、高数值借壳、特性领悟抉择与 6 战完整肉鸽闭环', () => {
   const run = createBorrowRun({
     seed: 20270102,
     controlMode: 'dual',
     factionA: 'human-vanguard', // knight, crossbow, paladin
     factionB: 'fantasy-myths', // slime(50hp), elf-archer(5rng), assassin(26atk,4mv)
   });
-  assert.equal(run.stages.length, 4);
+  assert.equal(run.stages.length, 6);
   assert.equal(run.phase, 'battle');
 
   // 第 1 战胜利 -> 直接进营火（首战无借兵）
@@ -161,17 +170,21 @@ test('营火借兵预演、高数值借壳、特性领悟抉择与 4 战完整�
   assert.ok(finishSettlementToCamp(run));
   assert.equal(run.phase, 'camp');
 
-  // 第 3 战 -> 第 4 战终局首领 -> 胜利
-  departFromCamp(run);
-  settleBattle(run, { won: true, rounds: 7, enemiesLeft: 0, metrics: {} });
-  if (run.phase === 'settle') {
-    for (const s of run.pendingSettlements) {
-      if (s.decision === 'pending') resolveSettlementDecision(run, s.uid, 'keep-old');
+  // 第 3~5 战推进 -> 第 6 战双王终局首领 -> 胜利
+  for (let expectedStage = 2; expectedStage <= 4; expectedStage += 1) {
+    departFromCamp(run);
+    assert.equal(run.stageIdx, expectedStage);
+    settleBattle(run, { won: true, rounds: 7, enemiesLeft: 0, metrics: {} });
+    if (run.phase === 'settle') {
+      for (const s of run.pendingSettlements) {
+        if (s.decision === 'pending') resolveSettlementDecision(run, s.uid, 'keep-old');
+      }
+      finishSettlementToCamp(run);
     }
-    finishSettlementToCamp(run);
+    assert.equal(run.phase, 'camp');
   }
   departFromCamp(run);
-  assert.equal(run.stageIdx, 3);
+  assert.equal(run.stageIdx, 5);
   settleBattle(run, { won: true, rounds: 9, enemiesLeft: 0, metrics: {} });
   assert.equal(run.phase, 'victory');
 });
@@ -305,8 +318,9 @@ test('真实引擎战斗验证：裂殖骑士分身、余烬弩兵留蛋、连�
   assert.ok(report.metrics[slime.uid]!.damageDealt > 0);
 });
 
-test('全部 4 张关卡地图与配置均严格通过 validateLevel 校验', () => {
+test('全部 6 张关卡地图与配置均严格通过 validateLevel 校验', () => {
   const run = createBorrowRun({ seed: 4246 });
+  assert.equal(run.stages.length, 6);
   for (let i = 0; i < run.stages.length; i += 1) {
     run.stageIdx = i;
     const bundle = buildBorrowBattle(run);
@@ -317,7 +331,7 @@ test('全部 4 张关卡地图与配置均严格通过 validateLevel 校验', ()
   }
 });
 
-test('战斗屏复用主战斗 UI 壳，选中我方单位显示红格可攻击范围且右侧栏按钮可用', () => {
+test('战斗屏复用主战斗 UI 壳，显示红格威胁范围、借兵/杂交角标与侧栏档案且按钮可用', () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="borrow-loan-root"><div class="bl-stage"></div></div></body></html>', {
     url: 'http://localhost/',
   });
@@ -339,6 +353,14 @@ test('战斗屏复用主战斗 UI 壳，选中我方单位显示红格可攻击�
   });
   try {
     const run = createBorrowRun({ seed: 20270102, controlMode: 'dual' });
+    // 预设 1 名已杂交的借兵，验证战场角标与侧栏杂交档案
+    const hero = run.squads.A[0]!;
+    hero.borrowedTrait = 'split';
+    hero.borrowedTraitFrom = '史莱姆';
+    hero.statBonus.armor = 3;
+    hero.statSources = { armor: '树人' };
+    run.activeLoans = [{ from: 'A', to: 'B', uid: hero.uid }];
+
     const host = dom.window.document.querySelector<HTMLElement>('.bl-stage')!;
     const unmount = mountBorrowBattle(host, run, { onDone: () => {}, onExit: () => {} });
 
@@ -349,14 +371,19 @@ test('战斗屏复用主战斗 UI 壳，选中我方单位显示红格可攻击�
     assert.ok(host.querySelector('.app.bl-battle-app > .main > .side-drawer > .side'), '应复用 .side-drawer > .side');
     assert.equal(host.querySelector('.bl-battle-shell'), null, '不得残存另起炉灶的 .bl-battle-shell');
 
-    // 2) 点击甲方单位徽章后，棋盘应同时渲染蓝格可达 (.reach) 与红格可攻击范围 (.threat)
+    // 2) 借兵/杂交单位在棋盘上有专属角标
+    const bothBadge = host.querySelector('.board .unit-board-badge[data-badge-tone="both"]');
+    assert.ok(bothBadge, '借出且带杂交特性的单位应在棋盘上显示双标视觉角标');
+
+    // 3) 点击甲方单位徽章后，棋盘应同时渲染蓝格可达 (.reach) 与红格可攻击范围 (.threat)，侧栏显示杂交档案
     const firstTeamAChip = host.querySelector<HTMLButtonElement>('.bl-armychip.team-a');
     assert.ok(firstTeamAChip, '侧栏顶部应有甲方单位快选徽章');
     firstTeamAChip.click();
     assert.ok(host.querySelectorAll('.board .tile.reach').length > 0, '选中待命我方单位应显示蓝色可达格');
     assert.ok(host.querySelectorAll('.board .tile.threat').length > 0, '选中待命我方单位应显示红色可攻击范围格');
+    assert.ok(host.querySelector('.side .bl-unit-lineage'), '选中我方单位后侧栏应展示借兵与杂交档案卡');
 
-    // 3) 右侧栏标准 data-act="unit-tab" 与 data-act="end-turn" 应真实响应
+    // 4) 右侧栏标准 data-act="unit-tab" 与 data-act="end-turn" 应真实响应
     const actionTab = host.querySelector<HTMLButtonElement>('.side [data-act="unit-tab"][data-tab="action"]');
     assert.ok(actionTab, '选中单位后右侧栏应渲染 renderPanel 的单位页签');
     actionTab.click();
@@ -389,5 +416,66 @@ test('战斗屏复用主战斗 UI 壳，选中我方单位显示红格可攻击�
   }
 });
 
+test('联机双人协战房间：建房、加入、重连、回合权隔离与服务端自动结算敌军回合', async () => {
+  const cidA = 'test-client-alpha-001';
+  const cidB = 'test-client-beta-002';
+  const created = await borrowRoomRequest(null, 'create', {
+    clientId: cidA,
+    name: '甲队房主',
+    faction: 'human-vanguard',
+  });
+  const code = created.room.code as string;
+  assert.equal(created.seat, 'A');
+  assert.equal(created.room.status, 'lobby');
+  try {
+    // 乙方加入
+    const joined = await borrowRoomRequest(code, 'join', {
+      clientId: cidB,
+      name: '乙队搭档',
+      faction: 'fantasy-myths',
+    });
+    assert.equal(joined.seat, 'B');
+    assert.equal(joined.room.seats.B.joined, true);
+
+    // 断线重连仍归原席位
+    const reconn = await borrowRoomRequest(code, 'join', { clientId: cidA });
+    assert.equal(reconn.seat, 'A');
+    assert.equal(reconn.reconnected, true);
+
+    // 甲方开局进入第 1 / 6 战
+    const started = await borrowRoomRequest(code, 'lobby', { clientId: cidA, start: true });
+    assert.equal(started.room.status, 'playing');
+    assert.equal(started.room.run.stages.length, 6);
+    assert.equal(started.room.battle.state.current, 'A');
+
+    // 乙方在甲方回合出手应被服务端拒绝
+    await assert.rejects(
+      () => borrowRoomRequest(code, 'action', { clientId: cidB, action: { type: 'END_TURN' } }),
+      /甲方回合/,
+    );
+
+    // 甲方结束回合 -> 轮到乙方
+    const afterA = await borrowRoomRequest(code, 'action', { clientId: cidA, action: { type: 'END_TURN' } });
+    assert.equal(afterA.room.battle.state.current, 'B');
+
+    // 乙方结束回合 -> 服务端自动执行敌军 C 的 AI v3 回合后交回甲方
+    const afterB = await borrowRoomRequest(code, 'action', { clientId: cidB, action: { type: 'END_TURN' } });
+    assert.equal(afterB.room.battle.state.current, 'A');
+    assert.ok(afterB.room.battle.state.turn >= 4, '敌军 C 行动完后回合序号应推进至下一轮甲方');
+
+    // 快捷频道消息同步
+    const chatted = await borrowRoomRequest(code, 'chat', { clientId: cidB, text: '下回合把史莱姆借你' });
+    assert.equal(chatted.room.chat.length, 1);
+  } finally {
+    const file = path.join(process.env.WARCHESS_DATA || path.join(process.cwd(), 'data'), 'borrow-rooms', `${code}.json`);
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      // ignore
+    }
+  }
+});
+
+await Promise.all(asyncTests);
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);
 if (failed > 0) process.exit(1);

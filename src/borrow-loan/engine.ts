@@ -71,12 +71,12 @@ export function hasRelic(run: BorrowRun, id: RelicId): boolean {
   return run.relics.includes(id);
 }
 
-/** 老兵阶级称谓与永久加成（晋升所需累计经验：Lv.2=3, Lv.3=7, Lv.4=12） */
-export const VETERAN_TITLES = ['', '新兵', '老兵', '精锐', '传奇'] as const;
-export const VETERAN_EXP_THRESHOLDS = [0, 0, 3, 7, 12] as const;
+/** 老兵阶级称谓与永久加成（晋升所需累计经验：Lv.2=3, Lv.3=7, Lv.4=13, Lv.5=21） */
+export const VETERAN_TITLES = ['', '新兵', '老兵', '精锐', '传奇', '神话'] as const;
+export const VETERAN_EXP_THRESHOLDS = [0, 0, 3, 7, 13, 21] as const;
 
 export function veteranBonusForLevel(level: number): StatBonus {
-  const lv = Math.max(1, Math.min(4, level)) - 1;
+  const lv = Math.max(1, Math.min(5, level)) - 1;
   return {
     atk: lv * 2,
     armor: Math.floor(lv / 2) + (lv >= 3 ? 1 : 0),
@@ -572,6 +572,7 @@ function buildLoanSettlement(
         ? randInt(run, Math.ceil((chosen.min + chosen.max) / 2), chosen.max)
         : randInt(run, chosen.min, chosen.max);
     unit.statBonus[chosen.stat] += amount;
+    unit.statSources = { ...(unit.statSources ?? {}), [chosen.stat]: chosen.fromName };
     run.stats.totalStatPointsBorrowed += amount;
     statGains.push({
       stat: chosen.stat,
@@ -630,7 +631,7 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
       u.assists += assists;
       const gainedExp = kills * 2 + assists + 1 + extraExp;
       u.exp += gainedExp;
-      while (u.level < 4 && u.exp >= VETERAN_EXP_THRESHOLDS[u.level + 1]!) {
+      while (u.level < 5 && u.exp >= VETERAN_EXP_THRESHOLDS[u.level + 1]!) {
         u.level += 1;
         u.history.push(`晋升为「${VETERAN_TITLES[u.level]}」（永久攻/血/甲成长）`);
       }
@@ -645,8 +646,17 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
     }
   }
 
-  // 2) 结算金币奖励
-  const baseGold = stage.kind === 'skirmish' ? 120 : stage.kind === 'exchange' ? 150 : 185;
+  // 2) 结算金币奖励（适配 6 战节奏）
+  const baseGold =
+    stage.kind === 'skirmish'
+      ? 115
+      : stage.kind === 'exchange'
+        ? 135
+        : stage.kind === 'vanguard'
+          ? 155
+          : stage.kind === 'elite'
+            ? 175
+            : 195;
   const bonusGold = hasRelic(run, 'war-chest') ? 90 : 0;
   run.gold += baseGold + bonusGold;
   run.chronicle.push(`捷报：攻克「${stage.title}」（${report.rounds} 轮，获军费 +${baseGold + bonusGold}）`);
@@ -656,7 +666,7 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
     run.activeLoans = [];
     run.pendingSettlements = [];
     run.phase = 'victory';
-    run.chronicle.push('终局告捷：双人联军击溃铁幕督军，凯旋归营！');
+    run.chronicle.push('终局告捷：双人联军击溃双王铁幕军团，凯旋归营！');
     return;
   }
 
@@ -666,8 +676,8 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
   run.activeLoans = [];
   run.pendingSettlements = settlements;
 
-  // 5) 准备下一处营火的三选一招募与商店
-  const poolTier = Math.min(3, run.stageIdx + 1) as 1 | 2 | 3;
+  // 5) 准备下一处营火的三选一招募与商店（6 战对应 5 处营火：1→阶1、2~3→阶2、4~5→阶3）
+  const poolTier: 1 | 2 | 3 = run.stageIdx === 0 ? 1 : run.stageIdx <= 2 ? 2 : 3;
   run.drafts = {
     A: { picked: false, options: generateTeamDraft(run, 'A', poolTier) },
     B: { picked: false, options: generateTeamDraft(run, 'B', poolTier) },

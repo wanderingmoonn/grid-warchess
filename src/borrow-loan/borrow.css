@@ -1392,6 +1392,364 @@
   font-weight: 700;
 }
 
+/* 军团快选徽章上的杂交星标 */
+.bl-armychip-hybrid {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rar-4, #6a339c);
+  color: #fff6d6;
+  font-style: normal;
+  font-size: 8px;
+  line-height: 1;
+}
+
+/* 降级 DOM 棋盘上的借兵/杂交/首领角标 */
+.bl-battle-app .unit-board-badge {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
+  border: 1px solid #ffd97d;
+  background: rgba(34, 62, 98, 0.94);
+  color: #fff;
+}
+
+.bl-battle-app .unit-board-badge.tone-hybrid,
+.bl-battle-app .unit-board-badge.tone-both {
+  background: rgba(58, 28, 92, 0.94);
+  border-color: #e4b8ff;
+  color: #fff4d2;
+}
+
+.bl-battle-app .unit-board-badge.tone-boss {
+  background: rgba(112, 22, 22, 0.94);
+  border-color: #f5c452;
+  color: #ffe9a8;
+}
+
+/* 侧栏「借兵与杂交档案」卡片（全量走主主题 token，兼容 legacy/modern） */
+.bl-unit-lineage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--rar-4-bd, var(--line, #cec7b8));
+  border-radius: 10px;
+  background: var(--panel, #fdfcf9);
+  color: var(--text, #24211c);
+}
+
+.bl-lineage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bl-lineage-head b {
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-2, #554e44);
+  letter-spacing: 0.04em;
+}
+
+.bl-lineage-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.bl-lineage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 600;
+  border: 1px solid var(--line, #cec7b8);
+  background: var(--panel-2, #f4f1e8);
+  color: var(--text, #24211c);
+}
+
+.bl-lineage-pill.loan {
+  border-color: var(--a, #2f6ea8);
+  background: var(--a-soft, #dfeaf4);
+  color: var(--a, #2f6ea8);
+}
+
+.bl-lineage-pill.vet {
+  border-color: var(--rar-5-bd, #d79a39);
+  background: var(--rar-5-bg, #fcf2df);
+  color: var(--rar-5, #8a5108);
+}
+
+.bl-lineage-pill.trait {
+  border-color: var(--rar-4-bd, #ae86d6);
+  background: var(--rar-4-bg, #f2eafb);
+  color: var(--rar-4, #6a339c);
+}
+
+.bl-lineage-pill.stat {
+  border-color: var(--ok, #3f8a72);
+  background: var(--ok-bg, #eef2ea);
+  color: var(--ok-deep, #3f7a54);
+}
+
+.bl-lineage-pill.stat em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-3, #645d52);
+}
+
+.bl-lineage-trait {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bl-lineage-trait small {
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-3, #645d52);
+}
+
+.bl-lineage-trait p {
+  margin: 0;
+  font-size: var(--fs-sm, 12px);
+  color: var(--text-2, #554e44);
+  line-height: 1.45;
+}
+
+.bl-lineage-empty {
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-3, #645d52);
+}
+
+.bl-lineage-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bl-lineage-hist {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-3, #645d52);
+}
+
+/* ==========================================================================
+ * 联机双人协战页面组件（全部位于 .bl-page 非战斗容器内）
+ * ========================================================================== */
+.bl-online-entry-grid,
+.bl-online-seats-grid,
+.bl-lobby-faction-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.bl-online-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bl-card);
+  border: 1px solid var(--bl-line);
+}
+
+.bl-online-box h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.bl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--bl-soft);
+}
+
+.bl-field input,
+.bl-chat-input-row input {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--bl-line);
+  background: #fff;
+  color: var(--bl-ink);
+  font-size: 14px;
+}
+
+.bl-online-invite-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bl-invite-code {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bl-card-2);
+  border: 1px solid var(--bl-line);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.bl-online-seat {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bl-card);
+  border: 1px solid var(--bl-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bl-online-seat.is-me {
+  border-color: var(--bl-brand);
+  box-shadow: 0 0 0 2px rgba(24, 88, 72, 0.14);
+}
+
+.bl-online-seat-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bl-presence-dot {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bl-presence-dot.on {
+  background: #dff3e8;
+  color: #16653d;
+}
+
+.bl-presence-dot.off {
+  background: #eceae2;
+  color: #6b685f;
+}
+
+.bl-online-seat-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+}
+
+.bl-online-seat-body small {
+  color: var(--bl-soft);
+}
+
+.bl-chat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bl-chat-quick {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bl-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bl-card-2);
+  border: 1px solid var(--bl-line);
+}
+
+.bl-chat-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.bl-chat-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.bl-chat-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.bl-online-ready-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.bl-ready-badges {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bl-ready-chip {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--bl-card);
+  border: 1px solid var(--bl-line);
+  color: var(--bl-soft);
+}
+
+.bl-ready-chip.ok {
+  background: #e1f4e9;
+  border-color: #4f9e73;
+  color: #16653d;
+}
+
+.bl-wait-pill {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--bl-card);
+  border: 1px solid var(--bl-line);
+  color: var(--bl-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 @media (max-width: 960px) {
   .bl-rules-strip,
   .bl-setup-grid,
@@ -1399,7 +1757,10 @@
   .bl-borrow-grid,
   .bl-forecast-grid,
   .bl-summary-grid,
-  .bl-settle-grid {
+  .bl-settle-grid,
+  .bl-online-entry-grid,
+  .bl-online-seats-grid,
+  .bl-lobby-faction-grid {
     grid-template-columns: 1fr;
   }
 

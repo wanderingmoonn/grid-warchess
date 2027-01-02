@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { PRESENCE_TTL_MS } from '../src/net/presence.ts';
 import { archiveIdleRooms, purgeExpiredArchives, roomRequest } from './rooms.mjs';
+import { borrowRoomRequest, sweepBorrowRooms } from './borrow-rooms.mjs';
 import { sweepViewBases } from './room-delta.mjs';
 
 import {
@@ -162,6 +163,15 @@ export async function handle(req, res) {
       });
     }
 
+    const borrowLobby = pathname === '/api/borrow-rooms' ? 'create' : null;
+    const borrowRoom = pathname.match(/^\/api\/borrow-rooms\/([A-Z0-9]{4,12})\/(join|sync|lobby|action|undo|surrender|settle|camp|chat|restart)$/i);
+    if (borrowLobby || borrowRoom) {
+      if (req.method !== 'POST') return json(res, 405, { data: null, error: '只接受 POST' });
+      const body = await readBody(req);
+      const data = await borrowRoomRequest(borrowRoom?.[1]?.toUpperCase(), borrowLobby ?? borrowRoom[2], body);
+      return json(res, 200, { data });
+    }
+
     const lobby = pathname === '/api/rooms' ? 'create' : pathname === '/api/rooms/mine' ? 'mine' : null;
     const room = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/(info|snapshot|claim|action|auto|undo|chat|presence|archive|restore|disband|backup|recover)$/i);
     if (lobby || room) {
@@ -210,7 +220,7 @@ export function startSweeper() {
   const tick = (startup = false) => {
     try {
       const people = sweepPresence(PRESENCE_TTL_MS);
-      const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl);
+      const indices = sweepRooms(roomTtl) + sweepViewBases(roomTtl) + sweepBorrowRooms(roomTtl);
       if (indices || people) console.log(`[sweep] 释放房间缓存 ${indices} 项、过期在线状态 ${people} 条`);
       // 重启先留时间给客户端重连，旧缓存 TTL 不参与归档判定。
       const archived = startup ? 0 : archiveIdleRooms();

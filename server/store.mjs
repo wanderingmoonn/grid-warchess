@@ -29,6 +29,7 @@ const DATA = process.env.WARCHESS_DATA || path.join(process.cwd(), 'data');
 /** 表名 → 目录名。表名沿用云端那套，前端不用改 */
 const TABLES = {
   warchess_rooms: 'rooms',
+  warchess_borrow_rooms: 'borrow-rooms',
   warchess_archive: 'room-archive',
   warchess_chat: 'chat',
   warchess_presence: 'presence',
