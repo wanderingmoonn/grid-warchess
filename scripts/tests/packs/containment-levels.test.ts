@@ -636,6 +636,30 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，运载器还是 A 的');
 });
 
+test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席位 + 守到第 30 轮才算赢 + 三颗星不是零损失', () => {
+  const lv = levelById('level:containment-08-lizard');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  assert.equal(s.cities.some((c) => c.owner === 'A'), true, '红方（玩家）有城');
+  assert.equal(s.cities.some((c) => c.owner === 'B'), true, '蓝方（电脑）有城');
+  assert.ok(s.units.some((u) => u.owner === 'B' && s.unitTypes[u.type]?.category === 'combat'), '蓝方开局有兵');
+  const liz = s.units.find((u) => u.type === 'immortal-lizard');
+  assert.ok(liz, '开局场上有一只不灭孽蜥');
+  assert.equal(liz.owner, '@immortal-lizard', '孽蜥认领自己的收容物席位（不分敌我）');
+  /* 胜负：不到 30 轮不判赢；推到第 30 轮 → 红方赢 */
+  assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner ?? null, null, '第 1 轮不判赢');
+  const late = { ...s, round: 30, turn: s.turn };
+  assert.equal(applyAction(late, { type: 'END_TURN' }).state.winner, 'A', '守到第 30 轮 → 红方赢');
+  /* 三颗星：不能有零损失这类判据；「恶兽横行」勾了才多一只孽蜥 */
+  const checks = (lv.challenges ?? []).map((c) => c.check?.kind ?? 'modifier');
+  assert.equal(checks.includes('maxLosses'), false, '三颗星里没有零损失/少损');
+  assert.ok(lv.challenges?.some((c) => c.id === 'c08-beasts'), '有「恶兽横行」这条困难词条');
+  const beasts = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c08-beasts'] }, 12345);
+  assert.ok(beasts.units.filter((u) => u.type === 'immortal-lizard').length > s.units.filter((u) => u.type === 'immortal-lizard').length, '恶兽横行：勾了多一只孽蜥');
+});
+
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

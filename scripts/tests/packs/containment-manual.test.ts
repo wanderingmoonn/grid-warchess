@@ -255,6 +255,24 @@ export function run() {
     assert.ok(a.text.includes('巨型海鳗'), '通 C-7 名称显示出来');
   });
 
+  test('通 C-8 放出不灭孽蜥（无限适应 + 四条对策词条 + 补充规则）；没通 C-8 仍锁着', () => {
+    const lv8 = 'level:containment-08-lizard';
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    for (const a of ['lizard-adapt', 'lizard-counter-debuff', 'lizard-counter-displace', 'lizard-resist', 'lizard-counter-mind']) {
+      const g = terms[`ab-${a}`];
+      assert.ok(g && g.length > 0, `「${a}」有解锁条件`);
+      assert.equal(manualGateOpen(g, new Set([lv8])), true, `通 C-8 后「${a}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-8「${a}」仍锁着`);
+    }
+    const before = [...openManual(pageHtml, []).querySelectorAll('tr[data-unit="immortal-lizard"]')][0];
+    const opened = [...openManual(pageHtml, ['containment-8']).querySelectorAll('tr[data-unit="immortal-lizard"]')][0];
+    assert.ok(opened, '通 C-8 兵种表里有不灭孽蜥这一行');
+    const b = { black: before ? before.querySelectorAll('.m-black').length : -1, gate: before ? before.querySelectorAll('[data-gate="containment-8"]').length : -1 };
+    const a = { black: opened.querySelectorAll('.m-black').length, gate: opened.querySelectorAll('[data-gate="containment-8"]').length };
+    assert.ok(b.black > 0 && b.gate > 0, '没通 C-8：这一行有涂黑块、挂着 containment-8 锁');
+    assert.ok(a.black < b.black && a.gate === 0, '通 C-8 这一行的锁解开');
+  });
+
   test('通 C-5b 放出破晓之时的全部词条（子条目四条能力 + 补充规则）；没通 C-5b 一条都不显示', () => {
     const lv5b = 'level:containment-05b-dawntime';
     const dawn = CONTAINMENT.subRules?.find((r) => r.id === 'dawn-time');

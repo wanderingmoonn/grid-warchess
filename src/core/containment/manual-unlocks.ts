@@ -85,9 +85,13 @@ const GATE_LV5B: ManualGate = [LV5B];
 const GATE_LV6: ManualGate = [LV6];
 /* 第七关「巨型海鳗」（C-7，现实稳定锚 vs 巨型海鳗） */
 const LV7 = 'level:containment-07-eel';
+/* 第八关「不灭孽蜥」（C-8，断头支线） */
+const LV8 = 'level:containment-08-lizard';
 /** 第七关「巨型海鳗」通关后放出来的那部分：现实稳定锚（建筑 / 可移动锚 / 单兵锚三条能力） */
 const GATE_LV7: ManualGate = [LV7];
-/** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
+/** 第八关「不灭孽蜥」通关后放出来的那部分：不灭孽蜥（无限适应 + 四条对策） */
+const GATE_LV8: ManualGate = [LV8];
+/** 空数组 = 永远锁着（恐怖老人，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
 /** 雕像的数值列：第一关遇到的只有"被看见就不能动"和"打不死"，属性、粉末雨都不给看 */
@@ -122,6 +126,16 @@ const HIDDEN_UNIT_V7: Readonly<Record<string, ManualGate>> = {
   移: GATE_LV7,
   射: GATE_LV7,
   视: GATE_LV7,
+};
+const HIDDEN_UNIT_V8: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV8,
+  图标: GATE_LV8,
+  攻: GATE_LV8,
+  甲: GATE_LV8,
+  血: GATE_LV8,
+  移: GATE_LV8,
+  射: GATE_LV8,
+  视: GATE_LV8,
 };
 const HIDDEN_UNIT: Readonly<Record<string, ManualGate>> = {
   名称: GATE_NEVER,
@@ -161,9 +175,10 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
     射: GATE_LV2,
     视: GATE_LV2,
   },
-  // 恐怖老人 / 不灭孽蜥：整个兵种未知，名称/图标/数值/特性全黑（连"有这种收容物"都不提前说）
+  // 恐怖老人：整个兵种未知，名称/图标/数值/特性全黑（连"有这种收容物"都不提前说）
   [ELDER]: HIDDEN_UNIT,
-  [LIZARD]: HIDDEN_UNIT,
+  // 2027-01-02：C-8「不灭孽蜥」登场，通 C-8 放出（不用 HIDDEN_UNIT 整表）
+  [LIZARD]: HIDDEN_UNIT_V8,
   /* 2026-12-31 用户：「看到有别的未在关卡登场的收容物也被解锁出来了」——规则书兵种表/百科
    * 列表把没登场过的收容物兵种的名字和数值原样印出来（只有「特性」那一列按词条锁着）。
    * 还没写关卡的一律按「整个兵种未知」锁死（和恐怖老人 / 不灭孽蜥同一把尺子）；
@@ -202,14 +217,15 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-${WAX_WARD}`]: GATE_LV2,
   /* 2026-12-27：法棍在C-2 登场（破最后一只蜡像的锁血），通这关放出来 */
   [`ab-${BAGUETTE_ABILITY}`]: GATE_LV2,
-  // 恐怖老人 / 不灭孽蜥：关卡还没写
+  // 恐怖老人：关卡还没写
   [`ab-${ELDER_PHASE}`]: GATE_NEVER,
   [`ab-${ELDER_DECAY}`]: GATE_NEVER,
   [`ab-${ELDER_HUNT}`]: GATE_NEVER,
   [`ab-${ELDER_REVIVE}`]: GATE_NEVER,
   [`ab-${ELDER_RETURN}`]: GATE_NEVER,
   [`ab-${ELDER_AURA}`]: GATE_NEVER,
-  [`ab-${LIZARD_ADAPT}`]: GATE_NEVER,
+  /* 2027-01-02：C-8「不灭孽蜥」登场，通 C-8 放出「无限适应」 */
+  [`ab-${LIZARD_ADAPT}`]: GATE_LV8,
   /* 2026-12-30：螺旋路 / 献祭池（地形型收容物）以前**没进这张表**——规则书里它们的
    * 补充规则是锁着的（`manualNotes` 行尾 `<!-- unlock: -->`），但百科的词条页/地形卡
    * 能力芯片却把正文原样印出来了（用户 2026-12-30 报「游戏里能看到规则书还锁着的机制」）。
@@ -287,11 +303,11 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-infinite-swallow`]: GATE_NEVER,
   [`ab-infinite-refresh`]: GATE_NEVER,
   [`ab-infinite-exit-portal`]: GATE_NEVER,
-  // 不灭孽蜥的四条抗性（规则书里没单独印、但孽蜥整只锁着 → 跟着锁）
-  [`ab-lizard-counter-debuff`]: GATE_NEVER,
-  [`ab-lizard-counter-displace`]: GATE_NEVER,
-  [`ab-lizard-resist`]: GATE_NEVER,
-  [`ab-lizard-counter-mind`]: GATE_NEVER,
+  // 不灭孽蜥的四条抗性（规则书里没单独印、但孽蜥整只锁着 → 跟着锁）；C-8 通关后放出
+  [`ab-lizard-counter-debuff`]: GATE_LV8,
+  [`ab-lizard-counter-displace`]: GATE_LV8,
+  [`ab-lizard-resist`]: GATE_LV8,
+  [`ab-lizard-counter-mind`]: GATE_LV8,
   // 世界规则四只（子条目里的能力）：已经有关卡的按关卡解锁，没写的先锁着
   [`ab-halving-decay`]: GATE_LV5A, // 通 C-5a「半衰期」放出
   // 破晓之时：通 C-5b 放四条词条（2026-12-31 定稿）

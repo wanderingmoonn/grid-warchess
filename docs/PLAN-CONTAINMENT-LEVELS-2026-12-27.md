@@ -398,9 +398,31 @@
 - 待定：时间段/回合上限、胜利判定用哪一种（「蓝方全灭前」？「守若干轮」？「阻止蓝方 X 次攻击后」）、
   红方和蓝方谁先手、蓝方是「有城有兵」还是「只有兵」、给玩家什么阵容和时代。
 
-### 12.4 待拍板
+### 12.4 待拍板（2027-01-02 18:17 用户已拍板，见 §12.5）
 
 1. 胜利条件：把蓝方打掉到不能打孽蜥（灭兵 / 毁城 / 占领）？还是守 N 轮只要蓝方没把孽蜥喂强？
 2. 孽蜥开局摆在哪、和蓝方城的距离（决定它多久被喂强）。
 3. 红方开局阵容 / 蓝方开局阵容（要够打起来又别太快）。
 4. 困难三星方向（比如「孽蜥没被喂到第 N 级前就阻止蓝方」「蓝方城没塌」「红方无损」）。
+
+### 12.5 第一版定稿（2027-01-02 18:17 用户拍板后落地；`src/levels/containment-08-lizard.ts`）
+
+- **用户拍板**：胜利条件 = **守 30 轮**；困难三星**不要零损失这类**（「具体还没想好，先做一版看看效果」）。
+- **章节**：断头支线。`containment-7` 的 `next: ['containment-8']`；`containment-8`（`level:containment-08-lizard`，num C-8）`requires: ['containment-7']`、`next: []`、`at { col: 7, row: 0 }`。以后死境之门另开一条主线岔路。
+- **地图（22×14）**：红方城 (2,11)（2×2）；蓝方城 (15,2)（2×2）；两城之间 x=13~14 一条南北向的河（`~`），渡口在 (13..14, 7..8) 浅滩（`s`）；自然地形（森林 / 丘陵 / 台地 / 谷地 / 沼泽）。孽蜥开局 (10,6)（河西岸）。
+- **开局**：`startEra 5`、`firstSide A`；开 `containment + pack-contemporary`，禁 `halving / dawn-time / normal / death-end`。
+  - 红方（A 玩家）：城 + 坦克 (4,11)、重机枪组 (5,11)、突击队 (4,12)、装甲车 (5,12)。
+  - 蓝方（B 电脑）：城 + 坦克 (16,4)、坦克 (17,4)、步枪兵 (15,5)、步枪兵 (16,5)（都在河岸**东**侧；一开始放 (13,4)/(14,4) 等格子其实是河，会被部署跳过，已挪到岸东）。
+  - 不灭孽蜥：开局 `spawn` 事件放在 (10,6)，认领 `@immortal-lizard` 席位；**不分敌我**（红蓝都会被打）。
+- **目标**：`goals: [{ kind: 'survive', seat: 'A', untilTurn: 30, clock: 'round' }]`（`C08_SURVIVE_ROUNDS = 30`）；`onlyGoals: false`。负：红方城被拆 / 红方全灭。
+- **困难三星（第一版占位，等用户定）**：
+  - `c08-city` 城池不失：`noCityLost`（我方城池全程未失守）；
+  - `c08-elite` 精锐敌军：`enemyHpPct 25 / enemyAtkPct 15` + `clearWithModifier`；
+  - `c08-beasts` 恶兽横行：勾了在渡口东岸 (16,8) 再刷一只不灭孽蜥（事件 `c08-extra-lizards` 按 `challenge` 条件刷；无 check = clearWithModifier 语义）。
+- **解锁**：`manual-unlocks.ts` 加 `LV8 = 'level:containment-08-lizard'`、`GATE_LV8`、`HIDDEN_UNIT_V8`；孽蜥整表（名称/图标/数值）挂 C-8、`ab-lizard-adapt` + 四条对策词条挂 C-8；`index.ts` manualNotes 的「不灭孽蜥」两条标记从 `<!-- unlock: -->` 改成 `<!-- unlock: level:containment-08-lizard -->`；`public/manual-pack-containment.html` 已重生成。
+- **简报 / BGM**：`campaign-briefing.ts` 加 `level:containment-08-lizard` 简报；`bgm.ts` 的收容 BGM 列表加 C-8。
+- **探针发现（写给数值调整用）**：
+  - 蓝方兵（坦克 / 步枪兵）会真的去打孽蜥（v3 AI 会把靠近的孽蜥当目标）：孽蜥被打 1~2 轮就会护甲翻倍、射程/视野大涨，再被蓝方和孽蜥互相打，几十回合内就能长到「攻 40~80、攻次一二十、护甲上千」；
+  - 孽蜥**砸城打不动**：城护甲 12，孽蜥攻 10（攻城 ×1.5 也才 15）→ 打城 0 血；即使攻翻倍到 40 也还是 0（城护甲 12 + 攻城段折减）——所以目前孽蜥主要威胁是**打兵**（尤其对兵种抗性叠满后免疫）；
+  - 蓝方城被孽蜥或红方打掉时，孽蜥会赢（`@immortal-lizard` 胜）——这是目前这关的一个硬伤：红方「阻止蓝方」反而可能让孽蜥赢。
+- **验证**：`containment-levels.test.ts` 26 项全过（新增 C-8 一条）；`containment-manual.test.ts` 22 项全过（新增 C-8 解锁一条）；`test:rules` 2179 + 搜打撤 40 + 其它全过；`beta-devtools` 5 项全过；`tsc` 绿。

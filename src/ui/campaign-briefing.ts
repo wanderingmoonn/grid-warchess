@@ -600,6 +600,15 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '送到了。海鳗还在海里，但没拦住我们。',
     defeatLine: '运载器没送到。',
   },
+  'level:containment-08-lizard': {
+    levelId: 'level:containment-08-lizard',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-8',
+    commander: 'O5-简报员',
+    quote: '红蓝两方夹着一只不灭孽蜥。蓝方就在它边上，会去打它；它每死一次就翻倍复活、被打得越多越耐打。别让它一直打下去——守到第 30 轮。',
+    victoryLine: '守住了。孽蜥还在，但它没把我们拖垮。',
+    defeatLine: '没守住。',
+  },
   'level:containment-06-chicken': {
     levelId: 'level:containment-06-chicken',
     theme: 'containment',

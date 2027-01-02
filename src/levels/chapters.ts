@@ -453,7 +453,12 @@ const containment: Chapter = {
     /* C-6「否决人类」（`level:containment-06-chicken`）。只有打完 C-5a 才能进；`requires` 写死 `containment-5a`。 */
     { id: 'containment-6', levelId: 'level:containment-06-chicken', num: 'C-6', requires: ['containment-5a'], at: { col: 5, row: 0 } },
     /* C-7「巨型海鳗」（`level:containment-07-eel`，2027-01-02 第一版）：现实稳定锚 vs 巨型海鳗。接在 C-6 后面。 */
-    { id: 'containment-7', levelId: 'level:containment-07-eel', num: 'C-7', requires: ['containment-6'], at: { col: 6, row: 0 } },
+    { id: 'containment-7', levelId: 'level:containment-07-eel', num: 'C-7', requires: ['containment-6'], next: ['containment-8'], at: { col: 6, row: 0 } },
+    /*
+     * C-8「不灭孽蜥」（`level:containment-08-lizard`，2027-01-02 第一版）：断头支线（挑战关，可打可不打）。
+     * 接在 C-7 后面；`next: []` 必须写——以后死境之门会另开一条能接续的主线岔路。
+     */
+    { id: 'containment-8', levelId: 'level:containment-08-lizard', num: 'C-8', requires: ['containment-7'], next: [], at: { col: 7, row: 0 } },
   ],
 };
 
