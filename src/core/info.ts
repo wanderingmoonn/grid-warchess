@@ -10,7 +10,7 @@ import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } 
 import { CONFIG, UNIT_TYPES, buildCostOf, eraDef } from './config.ts';
 import { hasFlag, buildPowerSpecOf } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, nearSpecText } from './rules.ts';
+import { adjacentRequirementText, inUnitAttackRange, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
@@ -326,8 +326,9 @@ export function describeUnit(
  */
 export function unitPanelNoteLines(s: GameState, def: UnitTypeDef, owner?: PlayerId, unit?: Unit): string[] {
   const out = describeUnit(s, def, owner, unit);
+  const inAttackRange = (attacker: Unit, target: Unit) => inUnitAttackRange(s, attacker, target);
   for (const expansion of activeExpansions(s)) {
-    const lines = expansion.hooks.getUnitPanelLines?.({ state: s, unit: unit as Unit, viewer: owner });
+    const lines = expansion.hooks.getUnitPanelLines?.({ state: s, unit: unit as Unit, viewer: owner, inAttackRange });
     if (lines) out.push(...lines);
   }
   return out;

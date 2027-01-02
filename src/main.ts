@@ -261,6 +261,15 @@ import type { LoggedAction } from './core/report.ts';
 import { battleIntel, battleMoments, type BattleMoment } from './core/battle-moments.ts';
 import { loadRecordPref } from './storage/record-detail.ts';
 import {
+  noteExpeditionEvent,
+  noteMatchSettled,
+  noteMatchStart,
+  notePlayerAction,
+  syncCollectionFromProgress,
+  type AchievementDef,
+} from './storage/collection.ts';
+import { openCollectionModal, showAchievementBanners } from './ui/collection-modal.ts';
+import {
   newTimeline,
   noteAction,
   noteDeaths,
@@ -1087,6 +1096,7 @@ const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
 let pendingVolley: { view: PlayerView; motion: VolleyMotion } | undefined;
+let pendingSkillFx: { view: PlayerView; board: string; unitId: string; skillId: string; x?: number; y?: number } | undefined;
 
 const {
   reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -2456,6 +2466,9 @@ function render(): void {
     hpDrops,
     combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
     volley: pendingVolley?.view === view && pendingVolley.motion.board === activeBoardId ? pendingVolley.motion : undefined,
+    skillHint: pendingSkillFx?.view === view && pendingSkillFx.board === activeBoardId
+      ? { board: pendingSkillFx.board, unitId: pendingSkillFx.unitId, skillId: pendingSkillFx.skillId, x: pendingSkillFx.x, y: pendingSkillFx.y }
+      : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -2485,6 +2498,7 @@ function render(): void {
 
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -2738,6 +2752,20 @@ function render(): void {
     if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
+    if (replay === null && !watching()) {
+      const seat = me();
+      const myLosses = seat ? (state.lossTally?.[seat] ?? 0) : 0;
+      try {
+        announceAchievements(noteMatchSettled(
+          state,
+          seat,
+          myLosses,
+          readProgress(localStorage),
+          readRogueProgress(),
+          localStorage,
+        ));
+      } catch { /* 存储不可用时忽略 */ }
+    }
     /*
      * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
      * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
@@ -2957,6 +2985,13 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
+}
+
+function announceAchievements(unlocked: readonly AchievementDef[]): void {
+  if (!unlocked.length) return;
+  showAchievementBanners(unlocked, () => {
+    openCollectionModal({ host: document.body });
+  });
 }
 
 function recordChapterClear(): void {
@@ -4446,6 +4481,14 @@ function recordActionOutcome(
   const visible = ai?.before ?? step?.feedbackBefore;
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
+  if (step?.action.type === 'HERO_SKILL' && uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+    const view = viewNow();
+    const act = step.action;
+    const caster = before.units.find((u) => u.id === act.unitId) ?? state.units.find((u) => u.id === act.unitId);
+    const board = act.targetBoard ?? (caster ? boardIdOf(caster) : activeBoardId);
+    pendingSkillFx = { view, board, unitId: act.unitId, skillId: act.skillId, x: act.targetX, y: act.targetY };
+  }
   if (visible && step && (isCombatAction(step.action) || step.trace?.volleys?.length) &&
       uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
     const view = viewNow();
@@ -4746,6 +4789,20 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore: visualBefore, combatDefeats: result.combatDefeats, trace });
+  if (!replay && !watching()) {
+    try {
+      announceAchievements(notePlayerAction(
+        before,
+        state,
+        action,
+        actor,
+        me(),
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -8139,6 +8196,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       // 无法预览的旧存档仍可从原入口尝试继续。
     }
   }
+  // 首次进入首页前静默对账历史章节/远征进度到典藏系统，保证老玩家直接继承成就
+  try {
+    syncCollectionFromProgress(readProgress(localStorage), readRogueProgress(), localStorage, true);
+  } catch { /* 隐私模式忽略 */ }
   setBoardCanvasPaused(boardEl, true);
   closeTitle = openTitle(host, {
     onClose: () => {
@@ -8373,6 +8434,15 @@ function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoin
   resetZoom();
   clearSelection();
   resetRecorder(!lesson);
+  try {
+    announceAchievements(noteMatchStart(
+      state,
+      me(),
+      readProgress(localStorage),
+      readRogueProgress(),
+      localStorage,
+    ));
+  } catch { /* 存储不可用时忽略 */ }
   // 详细记录只影响本机复盘，战报意愿只从玩家在结算时的选择读取。
   if (!tutorial.lessonOfGuide(config.level?.guide)) {
     persistMatch();
@@ -9200,7 +9270,18 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
     cachedView = null;
   }
   announceRaidLoot(events);
-  if (events.length) playSfx('chest-open');
+  if (events.length) {
+    playSfx('chest-open');
+    try {
+      announceAchievements(noteExpeditionEvent(
+        'chest',
+        events.length,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
   if (spawned.length) {
     playSfx('alert-wave');
@@ -9302,6 +9383,17 @@ function finishRogueStage(): void {
   const ownCity = state.cities.find((c) => c.owner === 'A');
   if (ownCity) rogue.run.cityHp = Math.max(1, ownCity.hp);
   let saved = ending ? archiveRun(ending) : rogueSave();
+  if (ending !== 'wiped') {
+    try {
+      announceAchievements(noteExpeditionEvent(
+        ending === 'clear' ? 'clear' : 'extract',
+        1,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   syncRogueHud();
   openSettlePanel({
     gold: res.gold, detail: res, healPaid: heal.paid,

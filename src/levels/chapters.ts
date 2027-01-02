@@ -364,7 +364,29 @@ const main: Chapter = {
     },
     {
       id: 'main-22', levelId: 'level:main-ch5-ring', num: '5-4',
-      requires: ['main-21'], at: { col: 17, row: 0 },
+      requires: ['main-21'], next: ['main-23'], at: { col: 17, row: 0 },
+    },
+
+    // 第六章「信息化」：盲区 → 空降窗口 / 静默走廊二选一 → 海空铁幕 → 最后一间工厂。
+    {
+      id: 'main-23', levelId: 'level:main-ch6-blindspot', num: '6-1',
+      requires: ['main-22'], next: ['main-24', 'main-25'], at: { col: 18, row: 0 },
+    },
+    {
+      id: 'main-24', levelId: 'level:main-ch6-airlift', num: '6-2a',
+      requires: ['main-23'], next: ['main-26'], at: { col: 19, row: 0 },
+    },
+    {
+      id: 'main-25', levelId: 'level:main-ch6-jamming', num: '6-2b',
+      requires: ['main-23'], next: ['main-26'], at: { col: 19, row: 1 },
+    },
+    {
+      id: 'main-26', levelId: 'level:main-ch6-triad', num: '6-3',
+      requires: [], requiresAny: ['main-24', 'main-25'], next: ['main-27'], at: { col: 20, row: 0 },
+    },
+    {
+      id: 'main-27', levelId: 'level:main-ch6-factory', num: '6-4',
+      requires: ['main-26'], at: { col: 21, row: 0 },
     },
   ],
 };

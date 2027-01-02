@@ -1,21 +1,21 @@
 /** 只用该席位的可见局面重算下一步。手动和自动共用生产、神术菜单和献祭名单。 */
-import type { AiGoal, AiGoalStep } from '../ai-goal.ts';
+import type { AiGoal, AiGoalCtx, AiGoalStep } from '../ai-goal.ts';
 import { aiActionKey } from '../ai-meta.ts';
 import { boardIdOf, EARTH, xyOn } from '../board.ts';
 import { produceCooldownLeft } from '../produce.ts';
-import { distToUnit, sameTeam, tilesOfUnit, underConstruction, unitInView } from '../query.ts';
+import { canSeeTileOn, distance, distToUnit, sameTeam, tilesOfUnit, underConstruction, unitInView } from '../query.ts';
 import { canPay } from '../resources.ts';
-import type { Action, ProduceSource, Unit, UnitTypeDef } from '../types.ts';
+import type { Action, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../types.ts';
 import { ascensionSources, occupied, unitActions } from './actions.ts';
-import { patronBonuses, usePatron } from './tactics.ts';
+import { patronBonuses, supportPrayer, usePatron } from './tactics.ts';
 import {
   ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, DIVINE, GATE, GODS, PANTHEON,
-  SEND, SEND_CAP, SEND_RADIUS, SHRINE, SUMMON, TEMPLE, godType,
+  PRAYER, SEND, SEND_CAP, SEND_RADIUS, SHRINE, SUMMON, TEMPLE, TREASURY, TREASURY_LIMIT, godType,
 } from './data.ts';
-import { divine, faith, functioning, invocationProblem, near, ordinary, owns, returnedThisTurn } from './faith.ts';
+import { divine, faith, faithOf, functioning, invocationProblem, near, ordinary, owns, returnedThisTurn } from './faith.ts';
 
 const firstFaith = Math.min(...PANTHEON.map(p => p.faith));
-const buildings = new Set([TEMPLE, SHRINE, SEND, SUMMON, ASCEND]);
+const buildings = new Set([TEMPLE, SHRINE, SEND, SUMMON, ASCEND, TREASURY]);
 const patrons = new Set(GODS.map(d => d.id));
 
 const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
@@ -47,6 +47,7 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
 
   for (const god of ready) {
     if (owns(s, god, DIVINE)) usePatron(c, god, pool, limits, add);
+    else if (owns(s, god, PRAYER)) supportPrayer(c, god, limits, add);
   }
   // 先处理威胁。只送走可见敌神，绝不为腾位置送走己方登神者。
   const senders = ready.filter(u => owns(s, u, SEND));
@@ -176,7 +177,15 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
   if (threats.some(g => senders.some(a => near(s, a, g, SEND_RADIUS)))) {
     reserve(Math.min(SEND_CAP, ...threats.map(g => Math.ceil(g.hp))));
   }
-  if (!canCounter && (!free || limits.rebuilding || c.era < 2 || (c.urgent && !investment) ||
+  // 敌方显露高信仰来源（或敌神在场）且我方有富余金币时，顺手立金银台收贡税
+  const seenEnemyFaith = s.units
+    .filter(u => !sameTeam(s, me, u.owner) && u.hp > 0 && unitInView(s, me, u))
+    .reduce((sum, u) => sum + faithOf(s, u) + (divine(s, u) ? 8 : 0), 0);
+  const myTreasuries = mine.filter(u => owns(s, u, TREASURY)).length;
+  const wantTreasury = !canCounter && investment && !c.urgent && c.era >= 3 && available(TREASURY) &&
+    myTreasuries < TREASURY_LIMIT && seenEnemyFaith >= 6 &&
+    gold >= (s.unitTypes[TREASURY]?.cost ?? 140) + 180;
+  if (!canCounter && !wantTreasury && (!free || limits.rebuilding || c.era < 2 || (c.urgent && !investment) ||
       (!fighters.length && gold < 600))) return;
 
   // 已有台优先利用。前期以请神为主，进入能造登神台的时代且有合适的原兵时转向献祭。
@@ -203,11 +212,15 @@ const plan: NonNullable<AiGoalStep['plan']> = (c, pool, limits) => {
   let site: string;
   if (canCounter) site = SEND;
   else if (stalled) site = stalled.type;
-  else if (!has(target) && !available(target)) return;
-  else if (points < need) {
+  else if (!free && wantTreasury) site = TREASURY;
+  else if (!has(target) && !available(target)) {
+    if (wantTreasury) site = TREASURY;
+    else return;
+  } else if (free && points < need) {
     if (mine.some(u => underConstruction(u) && (owns(s, u, TEMPLE) || owns(s, u, SHRINE)))) return;
     site = need - points <= 2 && available(SHRINE) ? SHRINE : TEMPLE;
-  } else if (!has(target)) site = target;
+  } else if (free && !has(target)) site = target;
+  else if (wantTreasury) site = TREASURY;
   else return;
   if (!available(site)) return;
   const def = s.unitTypes[site]!;
@@ -264,3 +277,136 @@ export const gateGoal: AiGoal = {
   value: c => c.state.config.expansionIds?.includes(GATE) ? 1 : 0,
   steps: [{ id: 'gate-rites', done: () => false, plan }],
 };
+
+type PlanLimits = Parameters<NonNullable<AiGoalStep['plan']>>[2];
+export type V4GodsRules = PlanLimits['rules'] & {
+  attackableTargets(s: GameState, u: Unit): Unit[];
+  canUseType: PlanLimits['canUseType'];
+};
+
+/**
+ * 供 v4 测试 AI 复用的诸神之门神明技能与神坛决策入口：
+ * 与 v1/v3 共用同一套 `usePatron` / `supportPrayer` / 送神 / 登神逻辑，零作弊（严格走 `unitInView` / `canSeeTileOn`），
+ * 仅在开启 `gate-of-the-gods` 且场上有我方神明/牧师/送神台/登神台时激活，对其他对局零影响。
+ */
+export function pickV4GodsAction(
+  s: GameState,
+  me: PlayerId,
+  rejected: ReadonlySet<string>,
+  idle: ReadonlySet<string>,
+  rules: V4GodsRules,
+): Action | null {
+  if (!s.config.expansionIds?.includes(GATE)) return null;
+  const mine = s.units.filter(u => u.owner === me && u.hp > 0 && boardIdOf(u) === EARTH && functioning(u) && !idle.has(u.id));
+  const hasGodActor = mine.some(u => owns(s, u, DIVINE) || owns(s, u, PRAYER) || owns(s, u, SEND) || owns(s, u, ASCEND));
+  if (!hasGodActor) return null;
+
+  const foes = s.units.filter(u => !sameTeam(s, me, u.owner) && u.hp > 0 && boardIdOf(u) === EARTH &&
+    unitInView(s, me, u) && (s.unitTypes[u.type]?.atk ?? 0) > 0);
+  const myCities = s.cities.filter(city => city.owner === me && boardIdOf(city) === EARTH);
+  const inDanger = (x: number, y: number) => foes.some(f => {
+    const d = s.unitTypes[f.type]!;
+    return distance({ x, y }, f) <= d.move + d.range;
+  });
+  const ctx: AiGoalCtx = {
+    state: s,
+    me,
+    era: myCities.reduce((m, city) => Math.max(m, city.era ?? 1), 1),
+    cityCount: myCities.length,
+    count: pred => s.units.filter(u => u.owner === me && u.hp > 0 && pred(s.unitTypes[u.type]!)).length,
+    buildSpots: () => [],
+    inDanger,
+    dist: (a, b) => distance(a, b),
+    distToNearestCity: p => myCities.length ? Math.min(...myCities.map(city => distToUnit(s, p, city))) : 8,
+    urgent: myCities.some(city => foes.some(f => distToUnit(s, f, city) <= 4)),
+    threat: 0,
+    commit: null,
+    scarce: new Set<string>(),
+  };
+
+  const pool: Array<{ action: Action; score: number; fundedBuild?: boolean; safeVolley?: boolean }> = [];
+  const add = (action: Action, score: number) => {
+    if (!rejected.has(aiActionKey(action))) pool.push({ action, score });
+  };
+  const limits: PlanLimits = {
+    mayRecruit: false,
+    mayAttack: true,
+    rebuilding: false,
+    idle,
+    rejected,
+    rules,
+    canUseType: rules.canUseType,
+  };
+
+  // 为奥丁/普罗塞庇娜预填入合法普攻候选，使 usePatron 可对其无限真伤与溅射目标提权
+  for (const god of mine) {
+    if (!owns(s, god, DIVINE)) continue;
+    if (!god.acted) {
+      for (const foe of rules.attackableTargets(s, god)) {
+        if (!sameTeam(s, me, foe.owner) && unitInView(s, me, foe) && canSeeTileOn(s, me, EARTH, foe.x, foe.y)) {
+          add({ type: 'ATTACK', unitId: god.id, targetId: foe.id }, 120);
+        }
+      }
+    }
+    usePatron(ctx, god, pool, limits, add);
+  }
+  for (const priest of mine) {
+    if (owns(s, priest, PRAYER)) supportPrayer(ctx, priest, limits, add);
+  }
+
+  // 送神台驱逐可见敌神
+  const threats = s.units.filter(u => !sameTeam(s, me, u.owner) && u.hp > 0 && boardIdOf(u) === EARTH &&
+    divine(s, u) && unitInView(s, me, u) && !occupied(u));
+  for (const altar of mine) {
+    if (!owns(s, altar, SEND) || !threats.length) continue;
+    const menu = unitActions({ state: s, unit: altar, viewer: me }).filter(o => !o.disabled);
+    for (const enemy of threats) {
+      const actionId = 'gate:send:' + enemy.id;
+      if (menu.some(o => o.id === actionId)) {
+        add({ type: 'UNIT_ACTION', unitId: altar.id, actionId }, 650 + Math.min(200, enemy.hp / 4));
+      }
+    }
+  }
+
+  // 登神台就位原兵直接献祭登神
+  const points = faith(s, me);
+  if (!invocationProblem(s, me, 0) && points >= ASCEND_NEED) {
+    const fighters = mine.filter(u => {
+      const d = s.unitTypes[u.type]!;
+      return d.category === 'combat' && d.atk > 0 && ordinary(s, u) && !occupied(u) && !u.status?.grounded;
+    });
+    for (const altar of mine) {
+      if (!owns(s, altar, ASCEND) || altar.bornTurn === s.turn) continue;
+      for (const o of unitActions({ state: s, unit: altar, viewer: me }).filter(x => !x.disabled)) {
+        if (!o.id.startsWith(ASCEND_PREFIX)) continue;
+        const u = fighters.find(v => ASCEND_PREFIX + v.id === o.id);
+        if (!u) continue;
+        const sources = ascensionSources(s, altar, u)
+          .filter(v => !idle.has(v.unit.id))
+          .sort((a, b) => b.points - a.points || a.unit.hp - b.unit.hp);
+        const targetIds: string[] = [];
+        let left = points;
+        for (const v of sources) {
+          if (left - v.points < firstFaith || (targetIds.length && v.points < 1)) continue;
+          left -= v.points;
+          targetIds.push(v.unit.id);
+        }
+        if (targetIds.length) {
+          const d = s.unitTypes[u.type]!;
+          add({ type: 'UNIT_ACTION', unitId: altar.id, actionId: o.id, targetIds },
+            490 + Math.min(100, d.atk / 2 + d.range * 6 + (u.hp / d.maxHp) * 20));
+        }
+      }
+    }
+  }
+
+  // 只放行高价值的技能、仪式、神明走位与奥丁/普罗塞庇娜提权攻击（普通 120 分攻击交回 v4 常规流水线）
+  const actionable = pool.filter(item =>
+    item.action.type === 'HERO_SKILL' ||
+    item.action.type === 'UNIT_ACTION' ||
+    item.action.type === 'MOVE' ||
+    (item.action.type === 'ATTACK' && item.score >= 180));
+  if (!actionable.length) return null;
+  actionable.sort((a, b) => b.score - a.score);
+  return actionable[0]!.action;
+}

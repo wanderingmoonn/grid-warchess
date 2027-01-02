@@ -33,6 +33,7 @@ import {
 } from './keybindings.ts';
 import { openKeybindingsModal } from './keybindings-modal.ts';
 import { openMusicBox } from './music-box.ts';
+import { openCollectionModal } from './collection-modal.ts';
 import type { TerrainRelief } from './terrain-relief.ts';
 
 export interface SettingsOptions {
@@ -327,6 +328,7 @@ export function settingsHtml(o: SettingsOptions): string {
         <p data-diagnostic-result role="status" class="set-hint"></p>
         <div class="set-title">其它</div>
         <div class="set-actions">
+          <button class="btn btn-sm" data-act="open-collection">典藏与成就</button>
           <button class="btn btn-sm" data-act="manual">规则书</button>
           <button class="btn btn-sm" data-act="feedback">反馈问题</button>
         </div>
@@ -479,6 +481,8 @@ export function openSettingsDialog(
       syncBgmUi(next);
     } else if (act === 'open-jukebox') {
       openMusicBox();
+    } else if (act === 'open-collection') {
+      openCollectionModal({ host: doc.body });
     } else if (act === 'bgm-auto') {
       resumeAutoBgm();
       syncBgmUi(getBgmVolume());

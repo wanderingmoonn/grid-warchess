@@ -22,6 +22,7 @@ import {
   cityWorksMoves,
   containmentMoves,
   darkTurmoilMoves,
+  godsMoves,
 } from './combat-expansions-extra.ts';
 const jointMoves = [
   ...bronzeMoves,
@@ -38,6 +39,7 @@ const jointMoves = [
   ...cityWorksMoves,
   ...containmentMoves,
   ...darkTurmoilMoves,
+  ...godsMoves,
   ...armorE7Moves,
   ...armorE8Moves,
   ...armorWeaponMoves,
@@ -83,6 +85,12 @@ const fixedStructures = new Set([
   'black-cocoon',
   'funerary-urn',
   'imperial-stele',
+  'gate-statue',
+  'gate-temple',
+  'gate-invoke',
+  'gate-send',
+  'gate-treasury',
+  'gate-ascend',
 ]);
 
 type Projectile = Exclude<Missile, 'gas' | 'flame'>;
@@ -541,11 +549,23 @@ function createCombatPainter(g: CanvasRenderingContext2D) {
     end();
   }
 
-  // 仙侠修真灵光弹道（青木剑剑意 / 寒水镜冰霜灵束 / 赤炎珠炽火灵球 / 散灵台青玉灵光）
+  // 仙侠修真灵光 & 诸神之门专属神术弹道（剑气/神矛/烈焰/深渊/魂火/月镰/金轮）
   function qiPalette(unitId: string) {
     if (unitId === 'cultivation-artifact-wood') return { outer: '#62e0a8', inner: '#e6fff4', sword: true };
     if (unitId === 'cultivation-artifact-water') return { outer: '#6fd8ff', inner: '#eefcff', sword: false };
     if (unitId === 'cultivation-artifact-fire') return { outer: '#ff7a2e', inner: '#fff3c4', sword: false };
+    if (unitId === 'deity-odin') return { outer: '#ffd452', inner: '#fffbe0', sword: true };
+    if (unitId === 'deity-agni') return { outer: '#ff8a2e', inner: '#fff3c4', sword: true };
+    if (unitId === 'deity-nuada') return { outer: '#7ce8ff', inner: '#f2ffff', sword: true };
+    if (unitId === 'deity-proserpina') return { outer: '#eb4d78', inner: '#ffe6ee', sword: true };
+    if (unitId === 'deity-yomi') return { outer: '#a86eff', inner: '#f0e6ff', sword: true };
+    if (unitId === 'gate-celestial') return { outer: '#f2cf66', inner: '#fffbe6', sword: true };
+    if (unitId === 'deity-eris') return { outer: '#4ae0a6', inner: '#dcfff2', sword: false };
+    if (unitId === 'deity-forge') return { outer: '#ff9638', inner: '#fff0c2', sword: false };
+    if (unitId === 'deity-nephthys') return { outer: '#52e0c4', inner: '#fff4c8', sword: false };
+    if (unitId === 'deity-houtu') return { outer: '#78dc86', inner: '#f2ffe8', sword: false };
+    if (unitId === 'deity-anubis') return { outer: '#48f0b8', inner: '#e4fff6', sword: false };
+    if (unitId === 'deity-vishnu') return { outer: '#ffd95e', inner: '#e6f6ff', sword: false };
     return { outer: '#7de0be', inner: '#ebfff8', sword: false };
   }
 

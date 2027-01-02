@@ -8,7 +8,7 @@
  */
 
 import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
-export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'musou' | 'containment'
+export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'info' | 'musou' | 'containment'
   | 'dragon' | 'crown';
 
 export interface CampaignBriefing {
@@ -47,6 +47,15 @@ const PORTRAITS: Record<BriefingTheme, string> = {
     <path d="M8 21h4v8H8zm24 0h4v8h-4zM20 11h4v6h-4z" fill="#ebc57b"/>
     <path d="M34 28q0 5-10 5" fill="none" stroke="#f7d69a" stroke-width="1.7"/>
     <circle cx="23" cy="33" r="2.2" fill="#f7d69a"/>
+  </svg>`,
+  info: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#102230" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="22" cy="22" r="13" fill="none" stroke="#38bdf8" stroke-width="1.3" opacity=".45"/>
+    <circle cx="22" cy="22" r="7.5" fill="none" stroke="#7dd3fc" stroke-width="1.3" opacity=".7"/>
+    <path d="M22 22 L33 13 A14 14 0 0 1 35 24 Z" fill="#38bdf8" opacity=".32"/>
+    <path d="M22 9 V35 M9 22 H35" stroke="#38bdf8" stroke-width="1" opacity=".35"/>
+    <circle cx="22" cy="22" r="2.8" fill="#e0f2fe"/>
+    <circle cx="30" cy="16" r="2" fill="#f59e0b"/>
   </svg>`,
   musou: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#991b1b"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#291214" stroke="#f59e0b" stroke-width="2"/><path d="M22 9 L26 20 L35 22 L26 25 L22 35 L18 25 L9 22 L18 20 Z" fill="url(#cb-m)" stroke="#fde68a" stroke-width="1"/></svg>`,
   containment: `<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="#111318" stroke="#eab308" stroke-width="2"/><circle cx="22" cy="22" r="11" fill="none" stroke="#eab308" stroke-width="1.8" stroke-dasharray="10 5"/><circle cx="22" cy="22" r="4.2" fill="#ef4444"/><path d="M22 10 V16 M12 28 L17 25 M32 28 L27 25" stroke="#eab308" stroke-width="2" stroke-linecap="round"/></svg>`,
@@ -362,6 +371,58 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     defeatLine: '城门失守了。湖上又响了两声汽笛。',
   },
 
+  /* ── 第六章　最后一间工厂（信息化） ── */
+  'level:main-ch6-blindspot': {
+    levelId: 'level:main-ch6-blindspot',
+    theme: 'info',
+    code: '频段截获 · 6-1',
+    commander: '信号官',
+    quote: '过河之后全是加密频道。南北两座雷达站把整条山谷罩死了，防空营就蹲在雷达前面。',
+    tip: '电子战机半径 3 格可大幅削弱敌防空与护甲；隐身战机与特种部队可绕切防空盲区。',
+    victoryLine: '屏幕黑了。两道航线同时露出来：北边是峡谷空降走廊，南边是敌军的炮兵引导网。',
+    defeatLine: '防空导弹锁定了我们的编队。先用电子战机压制，或从雷达盲区切入。',
+  },
+  'level:main-ch6-airlift': {
+    levelId: 'level:main-ch6-airlift',
+    theme: 'info',
+    code: '空降简报 · 6-2a',
+    commander: '空勤队长',
+    quote: '峡谷没桥，北坡那条窄道挤满了反坦克伏兵。重型运输机一趟就能把特种和工程兵送到对面中继站。',
+    tip: '打掉 K3 变电箱会瞬间瘫痪峡谷东岸的防空火力；也可以借电子战机压制后直接强行空投。',
+    victoryLine: '中继站接通了。海面上的加密信标全部显形，海峡对面就是他们的补给基地。',
+    defeatLine: '运输机一旦中弹，舱内人员会一同损失。先清理或压制落点附近的防空营。',
+  },
+  'level:main-ch6-jamming': {
+    levelId: 'level:main-ch6-jamming',
+    theme: 'info',
+    code: '前指电报 · 6-2b',
+    commander: '信号官',
+    quote: '对面两座引导所一直在给炮兵和战机报点。要么顶住七轮攻势，要么直接推上去把两座引导所砸哑。',
+    tip: '每摧毁一座引导所可获 180 金并切断后续增援波次；两座全毁将立刻提前获胜。',
+    victoryLine: '电台里只剩白噪声。截获的最后一段坐标，指向海峡东岸的海空联防基地。',
+    defeatLine: '别让敌军贴近河岸城防，优先拦截空中威胁并借桥梁阻滞重甲。',
+  },
+  'level:main-ch6-triad': {
+    levelId: 'level:main-ch6-triad',
+    theme: 'info',
+    code: '联合作战 · 6-3',
+    commander: '联合参谋',
+    quote: '海峡中岛立着他们的海空协调所，两艘导弹驱逐舰正在海峡巡弋。把预警机推上去，海空陆一起破阵。',
+    tip: '预警机半径 3 格内友军攻击 +25%；打掉中岛协调所可获 260 金并在中岛空降特种先遣队。',
+    victoryLine: '东岸基地降旗了。穿过港后的山道，我们听见了最后一间工厂的机器轰鸣。',
+    defeatLine: '让预警机在安全距离为驱逐舰和攻击机提供增益，先夺制空权再推过长桥。',
+  },
+  'level:main-ch6-factory': {
+    levelId: 'level:main-ch6-factory',
+    theme: 'info',
+    code: '总厂终战 · 6-4',
+    commander: '信号官',
+    quote: '终于找到它了——「最后一间工厂」。正面硬拆主控核心，或者切断东西两座频率节点让它无损停机。',
+    tip: '频率节点存活时工厂会定时装配增援；每拔除一座节点不仅加 180 金，还会反冲核心 60 点耐久。',
+    victoryLine: '主控核心在火光中坍塌，机器停了。灰烬里只剩半截烧焦的磁带——第二声汽笛再也不会响了。',
+    defeatLine: '自动化产线淹没了南岸防线。尽早拔除两翼频率节点或集中空地火力直击核心。',
+  },
+
   /* ── 无双章节 ── */
   'level:musou-lone-scout': {
     levelId: 'level:musou-lone-scout',
@@ -544,6 +605,9 @@ export function briefingVictoryLine(briefing: CampaignBriefing, fired?: readonly
   }
   if (briefing.levelId === 'level:main-ch5-ring' && fired?.includes('silence')) {
     return '第二声汽笛没有响。车长推开舱盖。“我见过另一边。他们开动最后一间工厂的那天，也响过两声。”车里的报话机还在叫他的名字。';
+  }
+  if (briefing.levelId === 'level:main-ch6-factory' && fired?.includes('full-shutdown')) {
+    return '东西双频同步熄灭，总厂一盏盏暗了下来。主控台吐出最后一份完整档案：原来两声汽笛从来不是进攻号，而是有人在另一边按下的停机锁。';
   }
   return briefing.victoryLine;
 }

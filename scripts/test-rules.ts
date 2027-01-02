@@ -22,7 +22,7 @@ import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
-import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints } from '../src/core/gods/data.ts';
+import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, ODIN_TRUE_PERCENT, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints, godType } from '../src/core/gods/data.ts';
 import { faith, requiredFaith } from '../src/core/gods/faith.ts';
 import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
@@ -31,7 +31,7 @@ import { buildWorld } from '../src/core/v4/world.ts';
 import { engineForAi, viewerSeatOf, aiControllerOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
-import { describeUnit, unitStatLine } from '../src/core/info.ts';
+import { describeUnit, unitPanelNoteLines, unitStatLine } from '../src/core/info.ts';
 import {
   clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveSlot, suspendSaves,
 } from '../src/storage/save.ts';
@@ -359,6 +359,7 @@ import {
   crossesWater,
   effectiveRange,
   effectiveRangeAgainst,
+  extraProductionReady,
   eggSpots,
   fearPenalty,
   footprintOf,
@@ -3333,6 +3334,233 @@ test('诸神之门：献祭只取所选己方来源，按实际信仰落差一�
   assert.equal(god.atkBonus, gain.atk);
   assert.equal(movePower(after, god), movePower(s, knight) + gain.move);
   assert.equal(effectiveRange(after, god), effectiveRange(s, knight) + gain.range);
+});
+
+test('诸神之门：奥丁贯界之矛主命中百分比真伤无上限，溅射和反击不追加', () => {
+  const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.fog = false;
+  s.unitTypes['test-titan'] = {
+    id: 'test-titan', name: '高血试靶', short: '靶', category: 'combat', era: 4,
+    cost: 500, maxHp: 1200, move: 2, atk: 40, armor: 10, range: 1, vision: 4, abilities: [],
+  };
+  const odin = place2(s, 'A', godType('odin'), 4, 4);
+  const titan = place2(s, 'B', 'test-titan', 4, 6);
+  const adj = place2(s, 'B', 'test-titan', 5, 6);
+  const expectedTrue = Math.floor(1200 * ODIN_TRUE_PERCENT / 100);
+  assert.ok(expectedTrue > 240, '测试目标 35% 应超过旧 240 上限');
+  const hit = previewAttack(s, odin, titan);
+  const expectedBase = Math.max(1, s.unitTypes[odin.type]!.atk - 10);
+  assert.equal(hit.toDefender, expectedBase + expectedTrue, '主命中追加完整 35% 真伤无上限');
+  const res = applyAction(s, { type: 'ATTACK', unitId: odin.id, targetId: titan.id });
+  assert.ok(res.ok);
+  const afterMain = res.state.units.find(u => u.id === titan.id)!;
+  const afterAdj = res.state.units.find(u => u.id === adj.id)!;
+  assert.equal(titan.hp - afterMain.hp, expectedBase + expectedTrue);
+  assert.ok(adj.hp - afterAdj.hp < expectedTrue, '溅射不追加百分比真伤');
+});
+
+test('诸神之门 AI 适配：克苏鲁深渊低语不因已动友军卡死、支持先飞近再施法，且 v1/v3/v4 全引擎可用', () => {
+  const mk = () => {
+    const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+    flattenTerrain(s);
+    s.units = [];
+    s.cities = [];
+    s.fog = false;
+    s.turn = 4;
+    return s;
+  };
+  // 1. 十字内有 2 敌兵 + 1 已行动友军：v3 与 v4 都果断施放 gate-strife
+  const s1 = mk();
+  const cth = place2(s1, 'A', godType('cthulhu'), 2, 4);
+  cth.bornTurn = 1;
+  const spentAlly = place2(s1, 'A', 'militia', 5, 3);
+  spentAlly.moved = true;
+  spentAlly.acted = true;
+  place2(s1, 'B', 'tank', 5, 4);
+  place2(s1, 'B', 'tank', 6, 4);
+  const aV3 = aiNextActionV3(s1);
+  assert.ok(aV3 && aV3.type === 'HERO_SKILL' && aV3.skillId === 'gate-strife', `v3 克苏鲁应施放深渊低语，实际: ${JSON.stringify(aV3)}`);
+  resetV4();
+  const aV4 = aiNextActionV4(s1);
+  assert.ok(aV4 && aV4.type === 'HERO_SKILL' && aV4.skillId === 'gate-strife', `v4 克苏鲁应施放深渊低语，实际: ${JSON.stringify(aV4)}`);
+
+  // 2. 敌群位于 10 格开外（超 7 格射程但在 6 移动+7 射程内）：克苏鲁先飞近再放深渊低语
+  const s2 = mk();
+  const cthFar = place2(s2, 'A', godType('cthulhu'), 1, 5);
+  cthFar.bornTurn = 1;
+  place2(s2, 'B', 'tank', 11, 5);
+  place2(s2, 'B', 'tank', 11, 6);
+  const step1 = aiNextActionV3(s2);
+  assert.ok(step1 && step1.type === 'MOVE' && step1.unitId === cthFar.id && step1.x > cthFar.x, `射程外克苏鲁应先向右飞近，实际: ${JSON.stringify(step1)}`);
+  const r1 = applyAction(s2, step1);
+  assert.ok(r1.ok);
+  const step2 = aiNextActionV3(r1.state);
+  assert.ok(step2 && step2.type === 'HERO_SKILL' && step2.skillId === 'gate-strife', `靠近后克苏鲁应立刻放深渊低语，实际: ${JSON.stringify(step2)}`);
+});
+
+test('诸神之门 AI 适配：奥丁优先狙击高血 Boss、普罗塞庇娜收割高价建筑、烟镜安全撤离、后土破障、努阿达先到位', () => {
+  const mk = () => {
+    const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+    flattenTerrain(s);
+    s.units = [];
+    s.cities = [];
+    s.fog = false;
+    s.turn = 4;
+    return s;
+  };
+  // 1. 奥丁面对 1200 血试靶与 20 血民兵：优先打高血目标吃满无上限 35% 真伤
+  const s1 = mk();
+  s1.unitTypes['test-boss'] = {
+    id: 'test-boss', name: '高血巨兽', short: '巨', category: 'combat', era: 4,
+    cost: 600, maxHp: 1200, move: 2, atk: 30, armor: 10, range: 1, vision: 4, abilities: [],
+  };
+  const odin = place2(s1, 'A', godType('odin'), 2, 5);
+  odin.bornTurn = 1;
+  const militia = place2(s1, 'B', 'militia', 5, 5);
+  const boss = place2(s1, 'B', 'test-boss', 7, 5);
+  const aOdin = aiNextActionV3(s1);
+  assert.ok(aOdin && aOdin.type === 'ATTACK' && aOdin.unitId === odin.id && aOdin.targetId === boss.id,
+    `奥丁应优先打击高血巨兽，实际: ${JSON.stringify(aOdin)} (militia=${militia.id})`);
+
+  // 2. 普罗塞庇娜在有金币时主动收割范围内高价值神殿
+  const s2 = mk();
+  s2.players.A.gold = 300;
+  const pros = place2(s2, 'A', godType('proserpina'), 2, 5);
+  pros.bornTurn = 1;
+  place2(s2, 'B', TEMPLE, 8, 5);
+  const aPros = aiNextActionV3(s2);
+  assert.ok(aPros && aPros.type === 'HERO_SKILL' && aPros.skillId === 'gate-reap',
+    `普罗塞庇娜应主动收割敌方神殿，实际: ${JSON.stringify(aPros)}`);
+
+  // 3. 特斯卡特利波卡（烟镜，0 攻）身陷危险格时主动后撤保命
+  const s3 = mk();
+  const mirror = place2(s3, 'A', godType('mirror'), 6, 5);
+  mirror.bornTurn = 1;
+  const foe = place2(s3, 'B', 'tank', 8, 5);
+  const aMir = aiNextActionV3(s3);
+  assert.ok(aMir && aMir.type === 'MOVE' && aMir.unitId === mirror.id && Math.abs(aMir.x - foe.x) + Math.abs(aMir.y - foe.y) > 2,
+    `烟镜身陷险境应后撤远离敌军，实际: ${JSON.stringify(aMir)}`);
+
+  // 4. 后土发现我方陆军通往敌军的方向被高山堵路，主动施放「平地」开道
+  const s4 = mk();
+  const houtu = place2(s4, 'A', godType('houtu'), 2, 5);
+  houtu.bornTurn = 1;
+  const ally = place2(s4, 'A', 'tank', 4, 5);
+  ally.moved = true;
+  ally.acted = true;
+  place2(s4, 'B', 'tank', 8, 5);
+  s4.tiles[5 * s4.w + 5]!.terrain = 'mountain';
+  const aHoutu = aiNextActionV3(s4);
+  assert.ok(aHoutu && aHoutu.type === 'HERO_SKILL' && aHoutu.skillId === 'gate-shape-plain' && aHoutu.targetX === 5 && aHoutu.targetY === 5,
+    `后土应平掉 (5,5) 高山替友军开路，实际: ${JSON.stringify(aHoutu)}`);
+
+  // 5. 努阿达（银手）先飞到未开火的主力坦克 5 格内，再由主力享受 +1 额外攻击
+  const s5 = mk();
+  const nuada = place2(s5, 'A', godType('nuada'), 1, 5);
+  nuada.bornTurn = 1;
+  nuada.acted = true;
+  place2(s5, 'A', 'tank', 8, 5);
+  place2(s5, 'B', 'tank', 11, 5);
+  const aNuada = aiNextActionV3(s5);
+  assert.ok(aNuada && aNuada.type === 'MOVE' && aNuada.unitId === nuada.id && Math.abs(aNuada.x - 8) + Math.abs(aNuada.y - 5) <= 5,
+    `努阿达应抢先飞进主力 5 格光环内，实际: ${JSON.stringify(aNuada)}`);
+});
+
+test('诸神之门：奇美拉「三相之力」使攻击范围内己方生产单位生产效率翻倍（动态射程、不叠加、顺序无关、AI 覆罩）', () => {
+  const s = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE] }, 41);
+  for (const t of s.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  s.cities = [];
+  s.units = [];
+  s.current = 'A';
+  s.turn = 3;
+
+  // 1. 攻击范围（基础 5 格）内：经济单位（农民）与经济建筑（工厂）产出翻倍，同格（距离 0）同样生效
+  const farmerZero = place2(s, 'A', 'farmer', 5, 5); // 距离 0（奇美拉悬停于其上空）
+  const chimera = place2(s, 'A', godType('chimera'), 0, 0);
+  chimera.x = 5;
+  chimera.y = 5; // 飞行单位与地面农民同格
+  chimera.bornTurn = 1;
+  const farmerIn = place2(s, 'A', 'farmer', 10, 5);  // 距离 5（刚好在攻击范围内）
+  const farmerOut = place2(s, 'A', 'farmer', 11, 5); // 距离 6（超出攻击范围）
+  const factoryIn = place2(s, 'A', 'factory', 5, 9); // 距离 4（经济建筑，在攻击范围内）
+  const enemyFarmer = place2(s, 'B', 'farmer', 6, 5); // 距离 1，但属于敌方
+
+  const baseFarmer = s.unitTypes.farmer!.incomeByTerrain!.plain!;
+  const baseFactory = s.unitTypes.factory!.incomeByTerrain!.plain!;
+  assert.equal(unitIncome(s, farmerZero), baseFarmer * 2, '奇美拉正下方的己方农民应翻倍产出');
+  assert.equal(unitIncome(s, farmerIn), baseFarmer * 2, '距离 5 格（攻击范围边缘）的己方农民应翻倍产出');
+  assert.equal(unitIncome(s, farmerOut), baseFarmer, '距离 6 格（超出攻击范围）的己方农民不应翻倍');
+  assert.equal(unitIncome(s, factoryIn), baseFactory * 2, '攻击范围内的己方经济建筑（工厂）应翻倍产出');
+  assert.equal(unitIncome(s, enemyFarmer), baseFarmer, '敌方生产单位不应享受三相之力');
+  assert.equal(unitIncomeAt(s, farmerOut, 10, 5), baseFarmer * 2, '落格收入预览应反映奇美拉攻击范围翻倍');
+
+  // 面板说明应同步反映三相之力增益与当前增益数量
+  const chimeraNotes = unitPanelNoteLines(s, s.unitTypes[chimera.type]!, 'A', chimera);
+  assert.ok(chimeraNotes.some(l => l.includes('三相之力') && l.includes('3 个')),
+    `奇美拉面板应提示当前增益 3 个生产单位，实际: ${chimeraNotes.join(' | ')}`);
+  const farmerNotes = unitPanelNoteLines(s, s.unitTypes.farmer!, 'A', farmerIn);
+  assert.ok(farmerNotes.some(l => l.includes('三相之力加成')),
+    `受增益的农民面板应提示三相之力加成，实际: ${farmerNotes.join(' | ')}`);
+
+  // 2. 两只奇美拉重叠覆盖同一生产单位时不叠加（仍为 ×2）
+  place2(s, 'A', godType('chimera'), 8, 5);
+  assert.equal(unitIncome(s, farmerIn), baseFarmer * 2, '多只奇美拉覆盖不应叠加成 ×4');
+  s.units = s.units.filter(u => u.id === chimera.id || u.id === farmerOut.id);
+
+  // 3. 跟随实际攻击范围动态变化：当奇美拉射程因高机动性变为 6 时，距离 6 格的农民也享受翻倍
+  const sRange = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE, 'high-mobility'] }, 42);
+  for (const t of sRange.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sRange.cities = [];
+  sRange.units = [];
+  const chiWide = place2(sRange, 'A', godType('chimera'), 3, 5);
+  const farRange = effectiveRange(sRange, chiWide);
+  assert.ok(farRange > 5, `高机动性下奇美拉实际射程应大于 5，实际 ${farRange}`);
+  const farmerEdge = place2(sRange, 'A', 'farmer', 3 + farRange, 5);
+  const farmerBeyond = place2(sRange, 'A', 'farmer', 3 + farRange + 1, 5);
+  assert.equal(unitIncome(sRange, farmerEdge), baseFarmer * 2, '射程延伸后，新攻击范围边缘的己方农民应翻倍');
+  assert.equal(unitIncome(sRange, farmerBeyond), baseFarmer, '超出新攻击范围 1 格的农民不应翻倍');
+
+  // 4. 多资源 + 扩展勾选顺序无关（修真灵矿邻山额外灵石一并翻倍）
+  for (const order of [[GATE, 'cultivation'], ['cultivation', GATE]] as const) {
+    const sc = fresh({ size: 12, fogOfWar: false, expansionIds: [...order] }, 43);
+    for (const t of sc.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+    sc.cities = [];
+    sc.units = [];
+    sc.tiles[5 * sc.w + 7]!.terrain = 'mountain';
+    const mine = place2(sc, 'A', 'cultivation-spirit-mine', 6, 5);
+    const before = unitYield(sc, mine)['spirit-stone'] ?? 0;
+    assert.ok(before > 0, '灵矿应有基础灵石产出');
+    place2(sc, 'A', godType('chimera'), 3, 5); // 距离 3 ≤ 5
+    const after = unitYield(sc, mine)['spirit-stone'] ?? 0;
+    assert.equal(after, before * 2, `扩展顺序 ${order.join(',')} 下灵矿总灵石产出应精确翻倍 (${before} -> ${after})`);
+  }
+
+  // 5. 旧的“加开产线”额外产兵机制已移除
+  const sProd = fresh({ size: 12, fogOfWar: false, expansionIds: [GATE] }, 44);
+  for (const t of sProd.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sProd.units = [];
+  const camp = place2(sProd, 'A', TEMPLE, 5, 5);
+  place2(sProd, 'A', godType('chimera'), 5, 6);
+  assert.equal(extraProductionReady(sProd, { kind: 'camp', camp }), false, '奇美拉不应再提供旧版加开产线');
+
+  // 6. AI 适配：奇美拉主动飞往超出射程的己方高产生产单位集群（确保落点距其 ≤ 5 格）
+  const sAi = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE] }, 45);
+  for (const t of sAi.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sAi.cities = [];
+  sAi.units = [];
+  sAi.current = 'A';
+  sAi.turn = 4;
+  sAi.players.A.gold = 0;
+  const chiAi = place2(sAi, 'A', godType('chimera'), 1, 5);
+  chiAi.bornTurn = 1;
+  chiAi.acted = true;
+  place2(sAi, 'A', 'factory', 9, 5);
+  place2(sAi, 'A', 'factory', 9, 6);
+  const aChi = aiNextActionV3(sAi);
+  assert.ok(aChi && aChi.type === 'MOVE' && aChi.unitId === chiAi.id && Math.abs(aChi.x - 9) + Math.abs(aChi.y - 5) <= 5,
+    `奇美拉 AI 应飞近己方工厂群使其进入 5 格攻击范围，实际: ${JSON.stringify(aChi)}`);
 });
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {

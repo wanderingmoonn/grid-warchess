@@ -317,4 +317,86 @@ export function run(): void {
     );
     console.log('  ok   斜俯视棋盘：合并裁剪路径的外框 rect 只加一次（不再把整格挖空）');
   }
+
+  /*
+   * ── 动态待机棋子（如扇翼单位）不得按静止剪影挖空红蓝移动/攻击格（2027-01-02）──
+   *
+   * 用户报：「翅膀动起来了但是后面透明静态翅膀会遮挡红蓝移动攻击判定框」。
+   * 根因：overlay() 里只对 dynamic=true 的后排棋子跳过动态前排单位的静态 outline 裁剪，
+   * 对 dynamic=false 的地面红蓝高亮格却照常按静态姿态（伸展静态翅膀）挖 evenodd 洞；
+   * 翅膀扇动离开静止姿态后，红蓝格上留出透明静态翅膀形状的缺口。
+   *
+   * 修复：凡 unitSymbols.get(unitId)?.dynamic 为真的单位都在前景 overlays 按顺序自绘，
+   * 任何下层 overlay（含红蓝地格）都不再对其裁静态轮廓；静态建筑仍保留遮挡裁剪。
+   */
+  {
+    const noop = (): void => {};
+    const win = new JSDOM('<!doctype html><div></div>').window;
+    // 只有兵模静态 outline.path 加入 clipPath 时会传入仿射矩阵 `{ a, d, e, f }`；地形菱形面不传矩阵。
+    let spriteOutlineClips = 0;
+    class FakePath2D {
+      roundRect = noop; rect = noop; moveTo = noop; lineTo = noop; closePath = noop;
+      addPath = (_path?: unknown, matrix?: unknown) => {
+        if (matrix) spriteOutlineClips += 1;
+      };
+    }
+    const makeCtx = (owner: HTMLCanvasElement): CanvasRenderingContext2D =>
+      new Proxy({}, {
+        get: (_t, key) => {
+          if (key === 'canvas') return owner;
+          if (key === 'getTransform') return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+          if (key === 'measureText') return () => ({ width: 10 });
+          if (key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern') return () => ({ addColorStop: noop });
+          if (key === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255), width: w, height: h });
+          if (key === 'createImageData') return (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
+          return noop;
+        },
+        set: () => true,
+      }) as unknown as CanvasRenderingContext2D;
+    Object.assign(win, { CanvasRenderingContext2D: function () {}, Path2D: FakePath2D });
+    const mainCanvas = win.document.createElement('canvas');
+    Object.defineProperty(win.HTMLCanvasElement.prototype, 'getContext', {
+      value(this: HTMLCanvasElement) { return makeCtx(this); },
+      writable: true,
+    });
+    Object.defineProperty(mainCanvas, 'width', { value: 640, writable: true });
+    Object.defineProperty(mainCanvas, 'height', { value: 480, writable: true });
+    Object.defineProperty(mainCanvas, 'isConnected', { value: true });
+    (mainCanvas as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
+      () => ({ x: 0, y: 0, width: 640, height: 480, top: 0, left: 0, right: 640, bottom: 480, toJSON: () => ({}) }) as DOMRect;
+
+    const b = createAngledBoard(mainCanvas)!;
+    const s = createMatch({ ...DEFAULT_CONFIG, expansionIds: ['gate-of-the-gods'], size: 8 }, 9);
+    for (const t of s.tiles) { t.terrain = 'plain'; t.cityId = null; }
+    s.cities = [];
+    s.fog = false;
+    s.current = 'A';
+    s.units = [{
+      id: 'cth1', type: 'deity-eris', owner: 'A', x: 4, y: 4,
+      hp: s.unitTypes['deity-eris']!.maxHp, kills: 0, moved: false, acted: false,
+    }];
+    const allCells = Array.from({ length: s.w * s.h }, (_, i) => i);
+    const ui = {
+      selectedId: 'cth1',
+      reach: allCells,
+      targets: [] as string[],
+      threat: allCells,
+      siegeTargets: [] as string[],
+      selectedCityId: null,
+      placeable: [], tutorialTiles: [], marqueeTiles: [],
+      me: 'A',
+    } as unknown as Parameters<typeof b.draw>[1];
+    spriteOutlineClips = 0;
+    b.draw(playerView(s, 'A'), ui);
+    assert.equal(spriteOutlineClips, 0, `动态扇翼单位不应把静态 outline.path 加入红蓝格裁剪路径，实际 ${spriteOutlineClips} 次`);
+
+    // 切到减少动画（静态底图模式）后，棋子直接烘进静态底图，后方红蓝地格仍应按静态 outline.path 裁剪防遮盖
+    win.document.documentElement.dataset.motion = 'reduced';
+    spriteOutlineClips = 0;
+    b.draw(playerView(s, 'A'), ui);
+    assert.ok(spriteOutlineClips > 0, '静态底图模式下，棋子遮挡后方红蓝地格时仍应按静态 outline.path 执行裁剪');
+    b.setPaused(true);
+    win.close();
+    console.log('  ok   斜俯视棋盘：动态扇翼单位不再在红蓝移动/攻击格上留下透明静态翅膀挖洞，静态模式遮挡照常');
+  }
 }

@@ -160,6 +160,9 @@ const groups: Record<Travel, string[]> = {
     'blood-medic',
     'kindred',
     'descendant',
+    // 诸神之门扩展（gate-of-the-gods）地面步行单位
+    'gate-prayer',
+    'gate-celestial',
   ],
   ride: [
     'knight',
@@ -176,6 +179,8 @@ const groups: Record<Travel, string[]> = {
     'cursed-knight',
     'hellhound',
     'unicorn-knight',
+    // 诸神之门：奇美拉四足奔袭
+    'deity-forge',
   ],
   elephant: ['anc_elephant'],
   cart: [
@@ -239,6 +244,19 @@ const groups: Record<Travel, string[]> = {
     'angel',
     'evil-dragon-king',
     'magic-dragon',
+    // 诸神之门（gate-of-the-gods）浮空/羽翼神明平滑滑翔
+    'deity-agni',
+    'deity-odin',
+    'deity-medicine',
+    'deity-eris',
+    'deity-nephthys',
+    'deity-houtu',
+    'deity-anubis',
+    'deity-mirror',
+    'deity-proserpina',
+    'deity-yomi',
+    'deity-vishnu',
+    'deity-nuada',
     // 空军扩展（air）全 18 个航空单位（E4–E6）
     'af_balloon',
     'af_scout',
@@ -525,7 +543,8 @@ export function marchFrame(m: March, elapsed: number): MarchFrame {
     m.type === 'cultivation-artifact-stone' ||
     m.type === 'cultivation-artifact-water' ||
     m.type === 'cultivation-artifact-fire' ||
-    m.type === 'cultivator-spirit';
+    m.type === 'cultivator-spirit' ||
+    (m.type.startsWith('deity-') && m.type !== 'deity-forge');
 
   // 行军合成全身联动姿态：步兵/骑兵在迈步与驰骋时，上身起伏、左右重心转移、披风猎猎、颈部惯性同步驱动！
   const marchIdle: IdlePose | undefined = gliding

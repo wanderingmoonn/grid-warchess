@@ -285,6 +285,8 @@ export interface YieldCtx {
   unit: Unit;
   /** 已经算好的产出表（含金币、地形加成、临水加成） */
   yields: ResourceCost;
+  /** 纯几何攻击范围判定（同图、含射程与高差修正），供需要按攻击范围加成的产出光环使用。 */
+  inAttackRange?: (attacker: Unit, target: Unit) => boolean;
 }
 
 export interface IncomeCtx {
@@ -629,6 +631,8 @@ export interface ExpansionHooks {
   modifyResourceCost?: (c: ResourceCostCtx) => ResourceCost;
   /** 纯函数：修正单位每回合的产出（金币换成资源这类改写走这里） */
   modifyYield?: (c: YieldCtx) => ResourceCost;
+  /** 纯函数：在所有扩展的 `modifyYield` 完成后再套用的产出倍率（如奇美拉三相之力翻倍），避免受扩展勾选顺序影响。 */
+  modifyYieldPost?: (c: YieldCtx) => ResourceCost;
   /** 纯函数：修正回合收入 */
   modifyIncome?: (c: IncomeCtx) => number;
   /** 纯函数：修正视野半径 */
@@ -1221,7 +1225,12 @@ export interface ExpansionHooks {
    * （修真包的丹药数量就是——敌方卡片上印一行"携带 0 颗"比不印更误导）。
    * 老调用方不传也不会坏。
    */
-  getUnitPanelLines?: (c: { state: GameState; unit: Unit; viewer?: PlayerId }) => string[];
+  getUnitPanelLines?: (c: {
+    state: GameState;
+    unit: Unit;
+    viewer?: PlayerId;
+    inAttackRange?: (attacker: Unit, target: Unit) => boolean;
+  }) => string[];
 
   /**
    * ★ 单位详情卡的**属性网格**里，扩展想加的几个格子（2026-12-14）。

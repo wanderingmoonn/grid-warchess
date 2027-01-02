@@ -157,6 +157,30 @@ export function levelObjectivePoints(s: GameState, me: PlayerId) {
       target('command_tower');
       city('A', '守城');
       break;
+    case 'level:main-ch6-blindspot':
+      for (const u of level.deploy?.B ?? []) {
+        if (u.type === 'radar_post' && s.units.some(t => t.type === u.type && t.x === u.x && t.y === u.y))
+          mark('雷达站', u);
+      }
+      break;
+    case 'level:main-ch6-airlift':
+      target('power_box');
+      break;
+    case 'level:main-ch6-jamming':
+      city('A', '守城');
+      target('spotter_post');
+      break;
+    case 'level:main-ch6-triad':
+      for (const c of s.cities) {
+        if (c.owner === 'B' && !c.ruined) mark('攻城 ' + gridLabel(c.x, c.y), c);
+      }
+      target('coord_hq');
+      break;
+    case 'level:main-ch6-factory':
+      target('factory_core');
+      target('freq_node');
+      city('A', '守城');
+      break;
   }
   return points;
 }
@@ -237,6 +261,26 @@ function mechanizedProgress(s: GameState): string | undefined {
       return `${forts || '敌城已破'} · 配电房已拆 ${2 - remaining('switch_room')}/2`;
     }
     case 'level:main-ch5-ring': return `击毁督战车 或 拆塔 ${2 - remaining('command_tower')}/2`;
+    case 'level:main-ch6-blindspot': return `雷达站已毁 ${2 - remaining('radar_post')}/2 · Q3、Q12`;
+    case 'level:main-ch6-airlift': {
+      if (s.winner === 'A') return '中继站 · 双队空降会合';
+      const dock = s.config.level.goals?.find(g => g.kind === 'escort');
+      const arrived = new Set(s.units.filter(u => u.owner === 'A' && u.hp > 0 &&
+        boardIdOf(u) === EARTH && dock?.kind === 'escort' && inZone(dock.zone, u.x, u.y)).map(u => baseUnitType(u.type)));
+      const missing = arrived.has('cnt_specops') ? '等工程兵' : arrived.has('ct_sapper') ? '等特种部队' : '特种部队＋工程兵';
+      return 'P6–R8 · ' + missing;
+    }
+    case 'level:main-ch6-jamming': {
+      const goal = s.config.level.goals?.find(g => g.kind === 'survive');
+      const rounds = goal && goal.kind === 'survive' ? (goal.untilTurn - 1) / 2 : 7;
+      return `守城 ${Math.min(s.round ?? Math.ceil(s.turn / 2), rounds)}/${rounds} 轮 或 拆引导所 ${2 - remaining('spotter_post')}/2`;
+    }
+    case 'level:main-ch6-triad': {
+      const fort = s.cities.find(c => c.owner === 'B' && !c.ruined);
+      return `${fort ? gridLabel(fort.x, fort.y) + ' 基地 ' + fort.hp : '东岸基地已破'} · 协调所 ${remaining('coord_hq') ? '运作中' : '已毁'}`;
+    }
+    case 'level:main-ch6-factory':
+      return `主控核心 ${s.units.find(u => u.type === 'factory_core' && u.owner === 'B' && u.hp > 0)?.hp ?? 0} 或 频率节点已断 ${2 - remaining('freq_node')}/2`;
   }
 }
 
@@ -339,7 +383,8 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
     segments.push(`目标：${capture?.instruction ?? objective}`);
     if (capture) goalSummary = capture.summary;
     else if (s.config.level?.id.startsWith('level:fantasy-')) goalSummary = fantasyProgress(s);
-    else if (s.config.level?.id.startsWith('level:main-ch5-')) goalSummary = mechanizedProgress(s);
+    else if (s.config.level?.id.startsWith('level:main-ch5-') || s.config.level?.id.startsWith('level:main-ch6-'))
+      goalSummary = mechanizedProgress(s);
     else if (s.config.level?.id === 'level:main-ford' || s.config.level?.guide === 'crossing') goalSummary = '全歼敌军 · 保住弓手';
   } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {

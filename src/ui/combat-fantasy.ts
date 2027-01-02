@@ -254,8 +254,8 @@ export function wingStroke(
 }
 
 /**
- * 侧面 3/4 视角三段关节变形：将任意翼骨/翼膜/飞羽顶点按离肩距离施加真实扫掠弧线、
- * 肘腕滞后折曲、翼尖鞭甩与下拍迎风鼓张。静态图鉴态原样返回，零回归。
+ * 侧面 3/4 视角刚体双段关节 + 3D 透视振翅变换：
+ * 去除原先连续正弦弯曲造成的“平面橡皮筋蠕动”，改以肩→肘刚体前掠与肘→翼尖折展模拟真实 3D 透缩。
  */
 export function sideWingPt(
   ox: number,
@@ -271,28 +271,33 @@ export function sideWingPt(
   const dy = y - oy;
   const dist = Math.hypot(dx, dy);
   const r = Math.min(1.2, dist / Math.max(4, span));
-  const wWrist = Math.max(0, Math.min(1, (r - 0.16) / 0.50));
-  const wTip = Math.max(0, Math.min(1, (r - 0.46) / 0.52));
-  // 主扫掠角：上抬（shoulder=-1）高举收紧，下拍（shoulder=+1）大力横扫至腹侧下方！
-  const aShoulder = -(w.shoulder * 0.58 + 0.18) * amp;
-  const aWrist = -(w.wristLag - w.shoulder) * 0.46 * amp;
-  const aTip = -(w.tipLag - w.wristLag) * 0.64 * amp;
-  const theta = aShoulder + wWrist * aWrist + wTip * aTip;
+  // 真实 3D 上抬内收（肘部折叠缩宽）与下拍强力外展（迎风展面）
+  const down = Math.max(0, w.spread);
+  const up = Math.max(0, -w.spread);
+  const foldSpan = 1 + down * 0.14 - up * 0.32 * Math.min(1, r * 1.15);
+  // 弦宽透视：上抬侧刃切风（翼面变窄），下拍宽面压风（翼面张开）
+  const chordBank = 1 + down * 0.14 - up * 0.24;
+  // 刚体分段铰链：内翼（r <= 0.48）保持硬骨直杆，仅在肘腕关节后叠加干净的折角与轻微气动翼尖滞后
+  const elbowBend = Math.max(0, r - 0.45) / 0.55;
+  const aShoulder = -(w.shoulder * 0.52 + 0.12) * amp;
+  const aElbow = -(w.wristLag - w.shoulder) * 0.28 * amp;
+  const aTip = -(w.tipLag - w.wristLag) * 0.22 * amp;
+  const theta = aShoulder + elbowBend * aElbow + elbowBend * elbowBend * aTip;
 
-  // 上抬内收减风阻，下拍满展迎风鼓张
-  const spanScale = 1 + (w.spread >= 0 ? w.spread * 0.12 : w.spread * 0.18) * Math.min(1, r * 1.15);
-  const sdx = dx * spanScale;
-  const sdy = dy * (1 + (w.spread >= 0 ? w.spread * 0.08 : w.spread * 0.10) * wWrist);
+  const sdx = dx * foldSpan;
+  const sdy = dy * chordBank;
   const cs = Math.cos(theta);
   const sn = Math.sin(theta);
-  // 下拍空气阻力造成的后缘轻微向上鼓弧（质感张力）
-  const billow = -w.gust * 1.65 * wWrist * (1 - wTip * 0.35) * amp;
-  return [ox + sdx * cs - sdy * sn, oy + sdx * sn + sdy * cs + billow];
+  // 3D 前掠/后仰深度投影：下拍时双翼向前下方扫掠，上抬时向后上方收起
+  const sweepZ = (w.shoulder * 2.6 + down * 1.8) * r * amp;
+  const billow = -w.gust * 1.15 * elbowBend * amp;
+  return [ox + sdx * cs - sdy * sn + sweepZ * 0.24, oy + sdx * sn + sdy * cs + sweepZ * 0.52 + billow];
 }
 
 /**
- * 正面左右对称视角三段关节变形：上抬时肘部内收、翼尖柔顺下垂，
- * 下拍时双翼轰然展宽、肘腕与翼尖逐级鞭甩下压至肩线以下。
+ * 正面左右对称视角刚体双段关节 + 3D 透视折翼变换：
+ * - 上抬回程：肘部清晰向内折叠（水平翼展剧烈透缩）、翼面侧转切风变窄、向后上方收回；
+ * - 强力下拍：顶点处肘部轰然弹直满展、宽翼面向前下方猛烈扫掠过肩线，杜绝平面扭曲蠕动。
  */
 export function frontWingPt(
   ox: number,
@@ -309,23 +314,206 @@ export function frontWingPt(
   const dy = y - oy;
   const dist = Math.hypot(dx, dy);
   const r = Math.min(1.2, dist / Math.max(4, span));
-  const wWrist = Math.max(0, Math.min(1, (r - 0.16) / 0.50));
-  const wTip = Math.max(0, Math.min(1, (r - 0.46) / 0.52));
+  const down = Math.max(0, w.spread);
+  const up = Math.max(0, -w.spread);
 
-  const aShoulder = (w.shoulder * 0.54 + 0.14) * amp;
-  const aWrist = (w.wristLag - w.shoulder) * 0.45 * amp;
-  const aTip = (w.tipLag - w.wristLag) * 0.62 * amp;
-  const theta = side * (aShoulder + wWrist * aWrist + wTip * aTip);
+  // 上抬时强 3D 折肘透缩（水平缩窄可达 36%），下拍顶点轰然展宽
+  const foldX = 1 + down * 0.14 - up * 0.36 * Math.min(1, r * 1.1);
+  // 弦向翻转透视：上抬侧刃切风（翼面压薄），下拍迎风全幅展开
+  const chordBank = 1 + down * 0.15 - up * 0.28;
+  // 刚体肩-肘分段角：内侧硬骨无弯曲，肘关节外侧呈利落折角，仅在翼尖末端保留极克制的气动弹性
+  const elbowBend = Math.max(0, r - 0.44) / 0.56;
+  const aShoulder = (w.shoulder * 0.48 + 0.1) * amp;
+  const aElbow = (w.wristLag - w.shoulder) * 0.26 * amp;
+  const aTip = (w.tipLag - w.wristLag) * 0.2 * amp;
+  const theta = side * (aShoulder + elbowBend * aElbow + elbowBend * elbowBend * aTip);
 
-  // 上抬明显内收（透视收折），下拍全力外展
-  const foldX = 1 + (w.spread >= 0 ? w.spread * 0.14 : w.spread * 0.24) * Math.min(1, r * 1.15);
-  const stretchY = 1 + (w.spread >= 0 ? w.spread * 0.06 : -w.spread * 0.09) * wWrist;
   const sdx = dx * foldX;
-  const sdy = dy * stretchY;
+  const sdy = dy * chordBank;
   const cs = Math.cos(theta);
   const sn = Math.sin(theta);
-  const billow = -w.gust * 1.45 * wWrist * (1 - wTip * 0.3) * amp;
-  return [ox + sdx * cs - sdy * sn, oy + sdx * sn + sdy * cs + billow];
+  // 真实 3D Z 轴前扫投影：下拍向前下方压入前景，上抬向后上方抽离
+  const sweepZ = (w.shoulder * 3.1 + down * 2.1) * r * amp;
+  const billow = -w.gust * 1.05 * elbowBend * amp;
+  return [ox + sdx * cs - sdy * sn + side * sweepZ * 0.18, oy + sdx * sn + sdy * cs + sweepZ * 0.58 + billow];
+}
+
+/** 真实 3D 刚体三关节翼骨架快照（肩→肘→腕→多根独立主羽/翼指 + 3D 受光翻面系数） */
+export interface Wing3DRig {
+  shoulder: [number, number];
+  elbow: [number, number];
+  wrist: [number, number];
+  /** 根部后缘接背点 */
+  rootBack: [number, number];
+  /** 肘部后缘点 */
+  elbowBack: [number, number];
+  /** 各根独立主飞羽/翼指的根部与尖端（从外侧第一主羽向内排列） */
+  feathers: Array<{ root: [number, number]; tip: [number, number]; trailing: [number, number] }>;
+  /** 3D 翼面受光翻面系数 ∈ [0.15, 1.0]：下拍背光面迎阳高亮，上抬侧刃/腹面压暗 */
+  faceLit: number;
+  /** 翼面弦向展开度 ∈ [0.42, 1.15] */
+  chord: number;
+  /** 3D 深度偏移（正值表示正在向前下方强力扫掠） */
+  forwardZ: number;
+}
+
+export interface Wing3DConfig {
+  /** 上臂骨长（肩→肘） */
+  humerus: number;
+  /** 前臂骨长（肘→腕） */
+  forearm: number;
+  /** 主飞羽/翼指数量（4~6） */
+  count: number;
+  /** 最外侧第一主羽/翼指长度 */
+  primaryLen: number;
+  /** 内翼弦宽 */
+  innerChord: number;
+  /** 翼展缩放 */
+  scale?: number;
+}
+
+/**
+ * 真实 3D 刚体关节翼求解器：
+ * 在三维空间 (X外展, Y抬升, Z前掠) 中按刚体骨骼链求解 肩→肘→腕→扇形主羽/翼指，
+ * 再经由斜俯视等轴相机投影到 2D 画布，彻底根除平面橡胶蠕动，呈现硬朗的折肘回抬与重磅前扫下拍！
+ */
+export function solveWing3D(
+  ox: number,
+  oy: number,
+  side: -1 | 1,
+  w: WingKinematics,
+  cfg: Wing3DConfig,
+): Wing3DRig {
+  const sc = (cfg.scale ?? 1) * (side === -1 ? 1.0 : 0.94);
+  const L1 = cfg.humerus * sc;
+  const L2 = cfg.forearm * sc;
+  const pLen = cfg.primaryLen * sc;
+  const chord0 = cfg.innerChord * sc;
+
+  // 斜俯视相机投影：(X向两侧, Y向上, Z朝向屏幕前方) -> 2D 屏幕点
+  const proj = (x3: number, y3: number, z3: number): [number, number] => [
+    ox + side * (x3 + z3 * 0.16),
+    oy - y3 + z3 * 0.56,
+  ];
+
+  // 静态图鉴姿态：庄严舒展的微拱展翼
+  if (!w.animated) {
+    const e3: [number, number, number] = [L1 * 0.72, L1 * 0.68, -L1 * 0.18];
+    const wr3: [number, number, number] = [e3[0] + L2 * 0.88, e3[1] + L2 * 0.44, e3[2] + L2 * 0.14];
+    const feathers: Wing3DRig['feathers'] = [];
+    for (let i = 0; i < cfg.count; i++) {
+      const f = i / Math.max(1, cfg.count - 1);
+      const root3: [number, number, number] = [
+        wr3[0] * (1 - f * 0.52) + e3[0] * (f * 0.52),
+        wr3[1] * (1 - f * 0.52) + e3[1] * (f * 0.52) - f * 1.4,
+        wr3[2] * (1 - f * 0.52) + e3[2] * (f * 0.52),
+      ];
+      const len = pLen * (1 - f * 0.46);
+      const ang = -0.14 - f * 1.12;
+      const tip3: [number, number, number] = [
+        root3[0] + Math.cos(ang) * len,
+        root3[1] + Math.sin(ang) * len,
+        root3[2] + (0.25 - f * 0.35) * len * 0.35,
+      ];
+      const trail3: [number, number, number] = [
+        root3[0] + Math.cos(ang - 0.24) * len * 0.78,
+        root3[1] + Math.sin(ang - 0.24) * len * 0.78,
+        root3[2] - 0.6,
+      ];
+      feathers.push({ root: proj(...root3), tip: proj(...tip3), trailing: proj(...trail3) });
+    }
+    return {
+      shoulder: proj(0, 0, 0),
+      elbow: proj(...e3),
+      wrist: proj(...wr3),
+      rootBack: proj(1.0, -chord0 * 0.46, -1.2),
+      elbowBack: proj(e3[0] * 0.85, e3[1] - chord0 * 0.82, e3[2] - 1.4),
+      feathers,
+      faceLit: 0.78,
+      chord: 0.96,
+      forwardZ: 0,
+    };
+  }
+
+  // 动态 3D 刚体关节解算：
+  // s ∈ [-1.3, 1.3]（负 = 高举蓄力，正 = 深压下拍）；down/up 区分爆发下拍与折肘回程
+  const s = Math.max(-1.25, Math.min(1.25, w.shoulder));
+  const down = Math.max(0, Math.min(1.15, w.spread));
+  const up = Math.max(0, Math.min(1, -w.spread));
+
+  // 1. 刚体上臂（肩→肘）：
+  // 上抬时向后高举（elev高、yaw负），下拍时向前下方猛压（elev落、yaw显著为正！）
+  const elev1 = 0.74 - s * 0.56;
+  const yaw1 = 0.16 + s * 0.44 + down * 0.24 - up * 0.28;
+  const e3: [number, number, number] = [
+    L1 * Math.cos(elev1) * Math.cos(yaw1),
+    L1 * Math.sin(elev1),
+    L1 * Math.cos(elev1) * Math.sin(yaw1),
+  ];
+
+  // 2. 刚体前臂（肘→腕）：
+  // 核心立体感来源：上抬回程时肘关节剧烈内折（tuck），到达顶点瞬间轰然弹直外展！
+  const tuck = up * 0.62;
+  const elev2 = elev1 - 0.28 - (w.wristLag - s) * 0.34 + tuck * 0.42;
+  const yaw2 = yaw1 + 0.18 + down * 0.32 - tuck * 0.78;
+  const ext2 = 1 - tuck * 0.34 + down * 0.08;
+  const wr3: [number, number, number] = [
+    e3[0] + L2 * ext2 * Math.cos(elev2) * Math.cos(yaw2),
+    e3[1] + L2 * ext2 * Math.sin(elev2),
+    e3[2] + L2 * ext2 * Math.cos(elev2) * Math.sin(yaw2),
+  ];
+
+  // 3. 翼面 3D 翻面角（弦宽与受光翻转）：
+  // 下拍：宽翼面正对空气与镜头（chord高、faceLit亮）；上抬：侧刃切风（chord压薄、faceLit暗）
+  const chord = Math.max(0.42, Math.min(1.16, 0.84 + down * 0.28 - up * 0.38));
+  const faceLit = Math.max(0.16, Math.min(1.0, 0.58 + down * 0.42 - up * 0.40));
+  const fanSpread = Math.max(0.54, Math.min(1.18, 0.92 + down * 0.24 - up * 0.34));
+  // 气动尖端微弯（仅下拍迎风阻微翘，绝不蠕动）
+  const aeroFlex = (w.tipLag - w.wristLag) * 0.18;
+
+  const feathers: Wing3DRig['feathers'] = [];
+  for (let i = 0; i < cfg.count; i++) {
+    const f = i / Math.max(1, cfg.count - 1);
+    // 羽根沿腕→肘刚体前缘均匀排布
+    const root3: [number, number, number] = [
+      wr3[0] * (1 - f * 0.58) + e3[0] * (f * 0.58),
+      wr3[1] * (1 - f * 0.58) + e3[1] * (f * 0.58),
+      wr3[2] * (1 - f * 0.58) + e3[2] * (f * 0.58),
+    ];
+    const len = pLen * (1 - f * 0.44) * (0.86 + 0.14 * fanSpread);
+    // 每根硬羽沿 3D 扇面张开：下拍外扇广展，上抬顺着风流向后下收拢成利刃束
+    const baseElev = elev2 - 0.34 - f * (0.88 * fanSpread) + aeroFlex * (1 - f * 0.5) - up * 0.36;
+    const baseYaw = yaw2 + 0.12 - f * (0.48 * chord) - up * 0.45 + down * 0.26;
+    const tip3: [number, number, number] = [
+      root3[0] + len * Math.cos(baseElev) * Math.cos(baseYaw),
+      root3[1] + len * Math.sin(baseElev),
+      root3[2] + len * Math.cos(baseElev) * Math.sin(baseYaw),
+    ];
+    // 羽毛后缘（决定每根飞羽/膜瓣在当前 3D 翻角下的可见宽度）
+    const trailAng = baseElev - 0.22 * chord;
+    const trail3: [number, number, number] = [
+      root3[0] + len * 0.76 * Math.cos(trailAng) * Math.cos(baseYaw - 0.18),
+      root3[1] + len * 0.76 * Math.sin(trailAng),
+      root3[2] + len * 0.76 * Math.cos(trailAng) * Math.sin(baseYaw - 0.18),
+    ];
+    feathers.push({ root: proj(...root3), tip: proj(...tip3), trailing: proj(...trail3) });
+  }
+
+  return {
+    shoulder: proj(0, 0, 0),
+    elbow: proj(...e3),
+    wrist: proj(...wr3),
+    rootBack: proj(1.0, -chord0 * 0.48 * chord, -1.2 - up * 1.4),
+    elbowBack: proj(
+      e3[0] * 0.86,
+      e3[1] - chord0 * 0.86 * chord,
+      e3[2] - 1.6 * chord,
+    ),
+    feathers,
+    faceLit,
+    chord,
+    forwardZ: wr3[2],
+  };
 }
 
 /**

@@ -222,6 +222,18 @@ interface OrbitalLanceFx {
   mode: 'lock' | 'strike';
 }
 
+interface AbyssWhisperFx {
+  kind: 'abyss-whisper';
+  x: number;
+  y: number;
+  fromX?: number;
+  fromY?: number;
+  cells: Array<{ x: number; y: number }>;
+  afflicted: Array<{ x: number; y: number }>;
+  startMs: number;
+  durationMs: number;
+}
+
 type HeroBoardFx =
   | HolyBeamFx
   | RingWaveFx
@@ -233,13 +245,15 @@ type HeroBoardFx =
   | FlameDiveTrailFx
   | TetherZipFx
   | ShieldDomeFx
-  | OrbitalLanceFx;
+  | OrbitalLanceFx
+  | AbyssWhisperFx;
 
 export interface HeroCombatHint {
   attackerId: string;
   x: number;
   y: number;
   impactMs?: number;
+  skill?: { board: string; unitId: string; skillId: string; x?: number; y?: number };
 }
 
 export interface UnitSpawnPose {
@@ -1419,6 +1433,153 @@ export function createHeroFxController(): HeroFxController {
         }
       }
     }
+
+    // 5. 诸神之门主动神术演出（克苏鲁「深渊低语」、普罗塞庇娜「冥府收割」、后土「山川」）
+    const skill = combatHint?.skill;
+    // 5a. 克苏鲁「深渊低语」（gate-strife）：优先取精确施法落点，联机/回放无 skillHint 时按新增混乱单位与城市反推十字中心
+    const newlyConfusedUnits = next.units.filter((u) => {
+      if (u.hp <= 0 || (u.status?.['gate-confusion'] ?? 0) <= 0) return false;
+      const pu = prevUnits.get(u.id);
+      return !pu || (pu.status?.['gate-confusion'] ?? 0) <= 0;
+    });
+    const prevFogCities = (prev.custom?.['gate-of-the-gods:confused-cities'] as Record<string, string> | undefined) ?? {};
+    const nextFogCities = (next.custom?.['gate-of-the-gods:confused-cities'] as Record<string, string> | undefined) ?? {};
+    const newlyConfusedCities = next.cities.filter((c) => nextFogCities[c.id] && !prevFogCities[c.id]);
+    const cthulhuCaster =
+      (skill?.skillId === 'gate-strife' ? nextUnits.get(skill.unitId) ?? prevUnits.get(skill.unitId) : undefined) ??
+      next.units.find(
+        (u) =>
+          u.hp > 0 &&
+          (u.type === 'deity-eris' || u.extraAbilities?.includes('gate-eris')) &&
+          prevUnits.get(u.id)?.skillTurn !== u.skillTurn,
+      );
+
+    if (skill?.skillId === 'gate-strife' || cthulhuCaster || newlyConfusedUnits.length > 0 || newlyConfusedCities.length > 0) {
+      let cx = skill?.skillId === 'gate-strife' ? skill.x : undefined;
+      let cy = skill?.skillId === 'gate-strife' ? skill.y : undefined;
+      const pts: Array<{ x: number; y: number }> = [
+        ...newlyConfusedUnits.map((u) => ({ x: u.x, y: u.y })),
+        ...newlyConfusedCities.map((c) => ({ x: c.x, y: c.y })),
+      ];
+      if ((cx === undefined || cy === undefined) && pts.length > 0) {
+        const avgX = pts.reduce((a, b) => a + b.x, 0) / pts.length;
+        const avgY = pts.reduce((a, b) => a + b.y, 0) / pts.length;
+        let best: { x: number; y: number; d: number } | undefined;
+        for (const p of pts) {
+          for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+            const tx = p.x + dx;
+            const ty = p.y + dy;
+            if (tx < 0 || ty < 0 || tx >= next.w || ty >= next.h) continue;
+            if (pts.every((q) => Math.abs(q.x - tx) + Math.abs(q.y - ty) <= 1)) {
+              const d = Math.hypot(tx - avgX, ty - avgY);
+              if (!best || d < best.d) best = { x: tx, y: ty, d };
+            }
+          }
+        }
+        cx = best ? best.x : Math.round(avgX);
+        cy = best ? best.y : Math.round(avgY);
+      } else if ((cx === undefined || cy === undefined) && cthulhuCaster) {
+        cx = cthulhuCaster.x;
+        cy = cthulhuCaster.y;
+      }
+
+      if (cx !== undefined && cy !== undefined) {
+        if (cthulhuCaster) highFpsUnits.set(cthulhuCaster.id, nowMs + 1250);
+        const cells: Array<{ x: number; y: number }> = [];
+        for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const tx = cx + dx;
+          const ty = cy + dy;
+          if (tx >= 0 && ty >= 0 && tx < next.w && ty < next.h) cells.push({ x: tx, y: ty });
+        }
+        activeFx.push({
+          kind: 'abyss-whisper',
+          x: cx,
+          y: cy,
+          fromX: cthulhuCaster?.x,
+          fromY: cthulhuCaster?.y,
+          cells,
+          afflicted: pts.length > 0 ? pts : [{ x: cx, y: cy }],
+          startMs: nowMs,
+          durationMs: 1480,
+        });
+        activeFx.push({
+          kind: 'ring-wave',
+          x: cx,
+          y: cy,
+          startMs: nowMs + 60,
+          durationMs: 1180,
+          maxRadiusTiles: 2.35,
+          color: '#3ae8b2',
+          secondary: '#a464ff',
+          pillar: true,
+        });
+        for (const p of pts) {
+          activeFx.push({
+            kind: 'burst-motes',
+            x: p.x,
+            y: p.y,
+            startMs: nowMs + 180,
+            durationMs: 920,
+            color: '#4ef2be',
+            accent: '#c288ff',
+            style: 'arcane',
+          });
+        }
+      }
+    }
+
+    // 5b. 普罗塞庇娜「冥府收割」（gate-reap）：绯红暗紫收割波纹 + 冥界花瓣爆发
+    if (skill?.skillId === 'gate-reap' && skill.x !== undefined && skill.y !== undefined) {
+      activeFx.push({
+        kind: 'ring-wave',
+        x: skill.x,
+        y: skill.y,
+        startMs: nowMs,
+        durationMs: 1050,
+        maxRadiusTiles: 1.9,
+        color: '#eb4b78',
+        secondary: '#b872ff',
+        pillar: true,
+      });
+      activeFx.push({
+        kind: 'burst-motes',
+        x: skill.x,
+        y: skill.y,
+        startMs: nowMs + 50,
+        durationMs: 980,
+        color: '#ff668e',
+        accent: '#e2b4ff',
+        style: 'arcane',
+      });
+    }
+
+    // 5c. 后土「山川」（gate-shape-*）：重塑地形的翠玉/碧水/鎏金地脉波纹
+    if (skill?.skillId.startsWith('gate-shape-') && skill.x !== undefined && skill.y !== undefined) {
+      const isWater = skill.skillId.endsWith('-water');
+      const isForest = skill.skillId.endsWith('-forest');
+      const col = isWater ? '#4fd4ff' : isForest ? '#52e88a' : '#e8c468';
+      const sec = isWater ? '#d4f6ff' : isForest ? '#d6ffa8' : '#8ce098';
+      activeFx.push({
+        kind: 'ring-wave',
+        x: skill.x,
+        y: skill.y,
+        startMs: nowMs,
+        durationMs: 960,
+        maxRadiusTiles: 1.75,
+        color: col,
+        secondary: sec,
+      });
+      activeFx.push({
+        kind: 'burst-motes',
+        x: skill.x,
+        y: skill.y,
+        startMs: nowMs + 40,
+        durationMs: 880,
+        color: col,
+        accent: sec,
+        style: isForest ? 'leaf' : 'dust',
+      });
+    }
   }
 
   function isActive(nowMs: number): boolean {
@@ -1529,6 +1690,62 @@ export function createHeroFxController(): HeroFxController {
   function paintUnderUnits(ctx: CanvasRenderingContext2D, nowMs: number, proj: TileProjector): void {
     prune(nowMs);
     for (const fx of activeFx) {
+      if (fx.kind === 'abyss-whisper') {
+        if (nowMs < fx.startMs) continue;
+        const t = (nowMs - fx.startMs) / fx.durationMs;
+        if (t >= 1) continue;
+        const env = t < 0.14 ? t / 0.14 : t > 0.72 ? (1 - t) / 0.28 : 1;
+        const grow = easeOutCubic(Math.min(1, t * 2.2));
+        // 十字 5 格深渊墨裂池与中心旋转旧印星芒阵（位于单位脚下层）
+        for (const cell of fx.cells) {
+          if (!proj.isVisible(cell.x, cell.y)) continue;
+          const isCenter = cell.x === fx.x && cell.y === fx.y;
+          const c = proj.projectCell(cell.x, cell.y, 0.35);
+          const s = c.scale;
+          const rx = proj.tilePx * (isCenter ? 0.54 : 0.44) * (0.45 + 0.55 * grow) * s;
+          const ry = rx * 0.52;
+          ctx.save();
+          // 暗绿深渊墨池
+          const pool = ctx.createRadialGradient(c.x, c.y, rx * 0.1, c.x, c.y, rx);
+          pool.addColorStop(0, 'rgba(8, 22, 30, 0.88)');
+          pool.addColorStop(0.55, 'rgba(24, 96, 86, 0.62)');
+          pool.addColorStop(0.84, 'rgba(112, 56, 186, 0.42)');
+          pool.addColorStop(1, 'rgba(16, 36, 48, 0)');
+          ctx.globalAlpha = env * 0.92;
+          ctx.fillStyle = pool;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 裂隙边缘碧绿-紫罗兰邪光环
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.strokeStyle = isCenter ? '#4effc4' : '#9c68ff';
+          ctx.lineWidth = (isCenter ? 1.8 : 1.2) * s;
+          ctx.globalAlpha = env * 0.72;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, rx * 0.86, ry * 0.86, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // 中心格绘制旋转旧印星芒阵
+          if (isCenter) {
+            const spin = t * 2.4;
+            ctx.strokeStyle = '#ffd86b';
+            ctx.lineWidth = 1.25 * s;
+            ctx.globalAlpha = env * 0.82;
+            ctx.beginPath();
+            for (let i = 0; i <= 5; i++) {
+              const ang = spin + ((i * 2) % 5) * ((Math.PI * 2) / 5);
+              const px = c.x + Math.cos(ang) * rx * 0.72;
+              const py = c.y + Math.sin(ang) * ry * 0.72;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        continue;
+      }
       if (fx.kind !== 'ring-wave') continue;
       if (nowMs < fx.startMs || !proj.isVisible(fx.x, fx.y)) continue;
       const t = (nowMs - fx.startMs) / fx.durationMs;
@@ -2180,6 +2397,146 @@ export function createHeroFxController(): HeroFxController {
           }
         }
         ctx.restore();
+      } else if (fx.kind === 'abyss-whisper') {
+        // 克苏鲁「深渊低语」上层演出：精神畸变声波弧 + 5 格破土扭曲深渊触手 + 受混乱单位邪瞳低语闪光！
+        const env = t < 0.14 ? t / 0.14 : t > 0.74 ? (1 - t) / 0.26 : 1;
+
+        // 1. 从克苏鲁头颅旧印向目标十字中心涌出的 4 道扭曲精神低语波纹
+        if (
+          fx.fromX !== undefined &&
+          fx.fromY !== undefined &&
+          (fx.fromX !== fx.x || fx.fromY !== fx.y) &&
+          t < 0.62 &&
+          proj.isVisible(fx.x, fx.y)
+        ) {
+          const a = proj.projectCell(fx.fromX, fx.fromY, 18);
+          const b = proj.projectCell(fx.x, fx.y, 10);
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const ang = Math.atan2(dy, dx);
+          const s = (a.scale + b.scale) * 0.5;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < 4; i++) {
+            const u = (t / 0.56) * 1.15 - i * 0.15;
+            if (u <= 0 || u >= 1) continue;
+            const px = a.x + dx * u;
+            const py = a.y + dy * u - Math.sin(u * Math.PI) * 12 * s;
+            const rad = (7 + u * 16) * s;
+            ctx.globalAlpha = Math.sin(u * Math.PI) * 0.85;
+            ctx.strokeStyle = i % 2 === 0 ? '#4effc4' : '#b478ff';
+            ctx.lineWidth = (2.6 - u * 1.2) * s;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(px, py, rad, ang - 0.82, ang + 0.82);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 2. 十字 5 格破土而出的深渊扭动触手（每格 3 条带荧光吸盘的卷曲触须！）
+        for (const cell of fx.cells) {
+          if (!proj.isVisible(cell.x, cell.y)) continue;
+          const isCenter = cell.x === fx.x && cell.y === fx.y;
+          const c = proj.projectCell(cell.x, cell.y, 0.8);
+          const s = c.scale;
+          const delay = isCenter ? 0.04 : 0.11;
+          const lt = (t - delay) / (1 - delay);
+          if (lt <= 0 || lt >= 1) continue;
+          const rise = lt < 0.24 ? easeOutBack(lt / 0.24) : lt > 0.72 ? Math.max(0, 1 - (lt - 0.72) / 0.28) : 1;
+          const seed = tileHash(cell.x, cell.y);
+
+          ctx.save();
+          const tentacleCount = isCenter ? 4 : 3;
+          for (let i = 0; i < tentacleCount; i++) {
+            const baseAng = (i / tentacleCount) * Math.PI * 2 + (seed % 7) * 0.45;
+            const ox = c.x + Math.cos(baseAng) * (isCenter ? 9 : 7) * s;
+            const oy = c.y + Math.sin(baseAng) * (isCenter ? 4.8 : 3.8) * s;
+            const h = (isCenter ? 26 : 19) * rise * s;
+            const sway1 = Math.sin(lt * 10.5 + i * 2.1 + seed) * 6.5 * s;
+            const sway2 = Math.cos(lt * 8.2 + i * 1.7 + seed) * 8.5 * s;
+            const tipX = ox + Math.cos(baseAng) * 5 * s + sway2;
+            const tipY = oy - h;
+
+            ctx.globalAlpha = Math.min(1, rise * 1.2) * 0.92;
+            ctx.lineCap = 'round';
+            // 墨黑外边
+            ctx.strokeStyle = '#0c1c24';
+            ctx.lineWidth = (isCenter ? 4.2 : 3.3) * s;
+            ctx.beginPath();
+            ctx.moveTo(ox, oy);
+            ctx.bezierCurveTo(ox + sway1 * 0.5, oy - h * 0.35, ox + sway1, oy - h * 0.75, tipX, tipY);
+            ctx.stroke();
+            // 深渊青绿躯体
+            ctx.strokeStyle = i % 2 === 0 ? '#247a6e' : '#4a3578';
+            ctx.lineWidth = (isCenter ? 2.6 : 2.0) * s;
+            ctx.stroke();
+            // 萤光碧绿脊纹
+            ctx.strokeStyle = i % 2 === 0 ? '#6effcf' : '#c796ff';
+            ctx.lineWidth = 0.85 * s;
+            ctx.stroke();
+          }
+
+          // 中心格腾起的深渊低语虚空瞳孔与光柱
+          if (isCenter) {
+            const eyeY = c.y - (18 + Math.sin(lt * Math.PI) * 8) * s;
+            const open = Math.sin(Math.min(1, lt * 1.25) * Math.PI);
+            if (open > 0.05) {
+              ctx.globalCompositeOperation = 'lighter';
+              ctx.globalAlpha = open * 0.9;
+              const eg = ctx.createRadialGradient(c.x, eyeY, 1, c.x, eyeY, 18 * s);
+              eg.addColorStop(0, 'rgba(134, 255, 198, 0.85)');
+              eg.addColorStop(0.45, 'rgba(148, 92, 255, 0.45)');
+              eg.addColorStop(1, 'rgba(30, 120, 110, 0)');
+              ctx.fillStyle = eg;
+              ctx.beginPath();
+              ctx.arc(c.x, eyeY, 18 * s, 0, Math.PI * 2);
+              ctx.fill();
+
+              // 不可名状巨瞳剪影
+              const ew = 10.5 * s;
+              const eh = 4.6 * open * s;
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.fillStyle = '#0e1922';
+              ctx.strokeStyle = '#6effcc';
+              ctx.lineWidth = 1.35 * s;
+              ctx.beginPath();
+              ctx.moveTo(c.x - ew, eyeY);
+              ctx.quadraticCurveTo(c.x, eyeY - eh * 1.5, c.x + ew, eyeY);
+              ctx.quadraticCurveTo(c.x, eyeY + eh * 1.5, c.x - ew, eyeY);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              // 竖直金绿蛇瞳
+              ctx.fillStyle = '#d4ff68';
+              ctx.beginPath();
+              ctx.ellipse(c.x, eyeY, 1.35 * s, Math.max(1.2, eh * 0.92), 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        // 3. 每个陷入混乱的目标头顶旋转暗紫螺旋晕环
+        for (const p of fx.afflicted) {
+          if (!proj.isVisible(p.x, p.y)) continue;
+          const c = proj.projectCell(p.x, p.y, 20);
+          const s = c.scale;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = env * 0.85;
+          ctx.strokeStyle = '#c48eff';
+          ctx.lineWidth = 1.6 * s;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y, 9.5 * s, 3.6 * s, Math.sin(t * 8) * 0.25, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#5effc8';
+          ctx.lineWidth = 1.0 * s;
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y - 3.2 * s, 6.2 * s, 2.3 * s, -Math.sin(t * 9) * 0.3, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (fx.kind === 'burst-motes') {
         if (!proj.isVisible(fx.x, fx.y)) continue;
         const c = proj.projectCell(fx.x, fx.y, fx.style === 'dust' ? 1 : 6);

@@ -4984,9 +4984,23 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
   function captureMotionEffects(view: PlayerView, ui?: BoardUi): void {
     if (view === effectView) return;
     const now = performance.now();
-    const combatHint = ui?.combat?.board === view.board
-      ? { attackerId: ui.combat.attacker.id, x: ui.combat.x, y: ui.combat.y, impactMs: ui.combat.impactMs }
-      : undefined;
+    const combatHint =
+      ui?.combat?.board === view.board
+        ? {
+            attackerId: ui.combat.attacker.id,
+            x: ui.combat.x,
+            y: ui.combat.y,
+            impactMs: ui.combat.impactMs,
+            skill: ui?.skillHint?.board === view.board ? ui.skillHint : undefined,
+          }
+        : ui?.skillHint?.board === view.board
+          ? {
+              attackerId: ui.skillHint.unitId,
+              x: ui.skillHint.x ?? 0,
+              y: ui.skillHint.y ?? 0,
+              skill: ui.skillHint,
+            }
+          : undefined;
     if (staticCtx && uiMotionAllowed(canvas) && !canvas.ownerDocument.hidden) {
       heroFx.capture(effectView, view, now, combatHint);
     }
@@ -5498,8 +5512,10 @@ export function createAngledBoard(canvas: HTMLCanvasElement, { cacheGround = tru
       const { points, sprite, cityBadge, unitId } = faces[i]!;
       // 城市时代铭牌不参与范围裁剪；战斗/移动动画中的占位轮廓也不应提前遮挡目标格红框
       if (cityBadge) continue;
-      // 两个待机棋子都按远近顺序绘制，前排会自然覆盖后排，无须再按静态轮廓裁一次。
-      if (unitId && (inMotion(unitId) || (dynamic && unitSymbols.get(unitId)?.dynamic))) continue;
+      // 所有动态/待机棋子都不烘进静态底图，统一按远近顺序在前景 overlays 层重绘；
+      // 不论下层是红蓝移动攻击格、高亮城体还是后排棋子，都不能按静止姿态轮廓裁洞，
+      // 否则翅膀/身体偏离静止姿势时会在红蓝格上留下“透明静态翅膀”残影遮挡判定框。
+      if (unitId && (inMotion(unitId) || unitSymbols.get(unitId)?.dynamic)) continue;
       if (!clipPath) {
         clipPath = new Path2D();
         clipPath.rect(l, t, r - l, b - t);

@@ -17,6 +17,13 @@ import { PROFILE_KEY } from '../core/roguelike/profile.ts';
 import { RUN_KEY } from '../core/roguelike/run-state.ts';
 import { writeImport } from './import-transaction.ts';
 import { addNumberWrites, checkedRoomNumbers, type RoomNumbers } from './room-memory.ts';
+import {
+  COLLECTION_KEY,
+  checkedCollectionRecord,
+  discoveredUnitCount,
+  mergeCollectionRecords,
+  type CollectionRecord,
+} from './collection.ts';
 
 /** 整档导出码的前缀与版本（改格式要换这个前缀） */
 export const WHOLE_SAVE_PREFIX = 'WSA1:';
@@ -32,6 +39,8 @@ export interface WholeSaveData {
   progress: ChapterProgress;
   /** 远征搜掠进度，没有就不带 */
   rogue?: WholeSaveRogue;
+  /** 局外典藏与成就档案（可选，兼容旧版 WSA1 码） */
+  collection?: CollectionRecord;
   /** 主动勾选后才写入。不得使用 RoomSeat 等带凭据的对象。 */
   roomNumbers?: RoomNumbers;
 }
@@ -71,6 +80,7 @@ function progressSource(storage: Storage) {
   }
   capture(PROGRESS_KEY);
   capture(ROGUE_PROGRESS_KEY);
+  capture(COLLECTION_KEY);
   if (!values.has(ROGUE_PROGRESS_KEY)) {
     capture(PROFILE_KEY);
     capture(RUN_KEY);
@@ -105,6 +115,16 @@ export function inspectProgressExport(storage: Storage, now = Date.now()) {
   } catch {
     warnings.push('远征档案未通过校验，未计入进度码。');
   }
+  const rawCol = source.get(COLLECTION_KEY);
+  if (rawCol !== undefined) {
+    try {
+      const col = checkedCollectionRecord(JSON.parse(rawCol));
+      if (col) data.collection = col;
+      else warnings.push('典藏成就档案未通过校验，未计入进度码。');
+    } catch {
+      warnings.push('典藏成就档案无法读取，未计入进度码。');
+    }
+  }
   const original = warnings.length ? JSON.stringify(Object.fromEntries(source)) : undefined;
   return { data, warnings, original };
 }
@@ -117,9 +137,17 @@ export function readWholeSave(storage: Storage, now = Date.now()): WholeSaveData
 
 /** 导出成存档码：`WSA1:<base64url>：<crc32>`（中间是英文冒号） */
 export function exportWholeSaveCode(data: WholeSaveData): string {
-  const { v, exportedAt, progress, rogue } = data;
+  const { v, exportedAt, progress, rogue, collection } = data;
   const roomNumbers = checkedRoomNumbers(data.roomNumbers);
-  const bytes = new TextEncoder().encode(JSON.stringify({ v, exportedAt, progress, rogue, roomNumbers }));
+  const payload = {
+    v,
+    exportedAt,
+    progress,
+    rogue,
+    ...(collection ? { collection } : {}),
+    roomNumbers,
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
   return `${WHOLE_SAVE_PREFIX}${base64url(bytes)}:${crc32(bytes)}`;
 }
 
@@ -159,10 +187,12 @@ function checkedProgressBundle(raw: Partial<WholeSaveData> | null): WholeSaveDat
   if (!progress) return null;
   const rogue = raw.rogue === undefined ? undefined : checkedRogueProgress(JSON.stringify(raw.rogue));
   if (rogue === null) return null;
+  const collection = raw.collection === undefined ? undefined : checkedCollectionRecord(raw.collection);
+  if (collection === null) return null;
   const roomNumbers = checkedRoomNumbers(raw.roomNumbers);
   if (raw.roomNumbers !== undefined && !roomNumbers) return null;
   return { v: 1, exportedAt: typeof raw.exportedAt === 'number' ? raw.exportedAt : 0, progress,
-    ...(rogue ? { rogue } : {}), ...(roomNumbers ? { roomNumbers } : {}) };
+    ...(rogue ? { rogue } : {}), ...(collection ? { collection } : {}), ...(roomNumbers ? { roomNumbers } : {}) };
 }
 
 export function mergeNodeRecords(local: NodeRecord | undefined, incoming: NodeRecord | undefined): NodeRecord {
@@ -264,11 +294,13 @@ export function mergeWholeSave(
   incoming: WholeSaveData,
 ): WholeSaveData {
   const rogue = mergeRogueProgress(local.rogue, incoming.rogue);
+  const collection = mergeCollectionRecords(local.collection, incoming.collection);
   return {
     v: 1,
     exportedAt: Math.max(local.exportedAt, incoming.exportedAt),
     progress: mergeChapterProgress(local.progress, incoming.progress),
     ...(rogue ? { rogue } : {}),
+    ...(collection ? { collection } : {}),
   };
 }
 
@@ -292,7 +324,7 @@ export function mergeWholeSaveIntoStorage(
     if (!validated) return { ok: false, data: local, reason: '导入内容损坏或版本不支持' };
     const data = restore ? validated : mergeWholeSave(local, validated);
     const writes = new Map<string, string | null>();
-    if (restore || validated.rogue || Object.keys(validated.progress).length) {
+    if (restore || validated.rogue || validated.collection || Object.keys(validated.progress).length) {
       writes.set(WHOLE_SAVE_BACKUP_KEY, JSON.stringify(local));
       writes.set(PROGRESS_KEY, JSON.stringify(data.progress));
     }
@@ -300,6 +332,9 @@ export function mergeWholeSaveIntoStorage(
       if (data.rogue && !checkedRogueProgress(JSON.stringify(data.rogue)))
         return { ok: false, data: local, reason: '两份远征档案存在冲突，已保留原档' };
       writes.set(ROGUE_PROGRESS_KEY, data.rogue ? JSON.stringify(data.rogue) : null);
+    }
+    if (restore || validated.collection) {
+      writes.set(COLLECTION_KEY, data.collection ? JSON.stringify(data.collection) : null);
     }
     if (!restore && validated.roomNumbers) addNumberWrites(storage, validated.roomNumbers, writes);
     if (!writeImport(storage, writes)) return { ok: false, data: local, reason: '无法保存，请检查本机存储空间' };
@@ -328,6 +363,11 @@ export function describeProgressChange(before: WholeSaveData, after: WholeSaveDa
     const show = (r?: WholeSaveRogue) => r
       ? `${r.profile.gold} 金 · 兵营 ${r.profile.barracks.length} 人 · ${r.run ? '出勤中' : '在基地'}` : '无档案';
     lines.push(`远征　${show(before.rogue)} → ${show(after.rogue)}`);
+  }
+  if (after.collection || before.collection) {
+    const showCol = (c?: CollectionRecord) => c
+      ? `${Object.keys(c.achievements).length} 成就 · 图鉴 ${discoveredUnitCount(c)} 种` : '无档案';
+    lines.push(`典藏　${showCol(before.collection)} → ${showCol(after.collection)}`);
   }
   return lines.join('\n');
 }
@@ -362,5 +402,7 @@ function describeChapters(progress: ChapterProgress): string {
 }
 
 export function describeIncoming(data: WholeSaveData): string {
-  return describeChapters(data.progress) + (data.rogue ? ' · 含远征搜掠' : '');
+  return describeChapters(data.progress)
+    + (data.rogue ? ' · 含远征搜掠' : '')
+    + (data.collection ? ' · 含典藏成就' : '');
 }

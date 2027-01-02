@@ -139,6 +139,8 @@ export interface BoardUi {
   impacts?: ReadonlyMap<string, number>;
   combat?: CombatMotion;
   volley?: VolleyMotion;
+  /** 刚施放的主动技能目标提示（供 hero-fx 精确在选定落点播放深渊低语/收割/山川等特效） */
+  skillHint?: { board: string; unitId: string; skillId: string; x?: number; y?: number };
   /**
    * 这一次动作里**真的掉了血**的单位：id → 掉血前的血量比例（0~1）。
    *

@@ -88,6 +88,11 @@ import { mainCh5Ferry } from '../levels/main-ch5-02a-ferry.ts';
 import { mainCh5Relief } from '../levels/main-ch5-02b-relief.ts';
 import { mainCh5Works } from '../levels/main-ch5-03-works.ts';
 import { mainCh5Whistle } from '../levels/main-ch5-04-whistle.ts';
+import { mainCh6Blindspot } from '../levels/main-ch6-01-blindspot.ts';
+import { mainCh6Airlift } from '../levels/main-ch6-02a-airlift.ts';
+import { mainCh6Jamming } from '../levels/main-ch6-02b-jamming.ts';
+import { mainCh6Triad } from '../levels/main-ch6-03-triad.ts';
+import { mainCh6Factory } from '../levels/main-ch6-04-factory.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
@@ -2871,6 +2876,12 @@ export const LEVELS: LevelDef[] = [
   mainCh5Relief,
   mainCh5Works,
   mainCh5Whistle,
+  /* 第六章「信息化」 */
+  mainCh6Blindspot,
+  mainCh6Airlift,
+  mainCh6Jamming,
+  mainCh6Triad,
+  mainCh6Factory,
   /* ── 收容扩展章节（2026-12-17）── */
   containment01Evac,
   containment02Wax,
