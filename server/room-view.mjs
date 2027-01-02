@@ -1,6 +1,6 @@
 import { boardIdOf, boardIds, boardOf, EARTH, idxOn } from '../src/core/board.ts';
 import { playerView } from '../src/core/fog.ts';
-import { ASCENDED, ASCEND_POWER, GATE, ascensionPoints } from '../src/core/gods/data.ts';
+import { GATE } from '../src/core/gods/data.ts';
 import { visibleRites } from '../src/core/gods/faith.ts';
 import { visibleSouls } from '../src/core/gods/actions.ts';
 import { cityTiles, eggSpots } from '../src/core/rules.ts';
@@ -61,21 +61,18 @@ export function roomView(full, seat, publicSeed, view) {
     });
   }
 
-  const units = source.units.map((unit) => {
-    if (unit.owner === seat) return unit;
-    const {
-      id, type, board, owner, x, y, hp, moved, acted, kills, status, stranded, summoned, modules,
-      extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
-      armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
-    } = unit;
-    return {
-      id, type, board, owner, x, y, hp, moved, acted, kills, status, stranded, summoned, modules,
-      extraHp, extraHpBonus, buildDone, buildNeed, buildLeft, reactedTurn, maxHpBonus, atkBonus,
-      armorBonus, magicAtkBonus, magicResBonus, buff, heroBuff,
-      ...(gate && unit.extraAbilities?.includes(ASCENDED) ? { layer: unit.layer, extraAbilities: [ASCENDED, 'fly-over'] } : {}),
-      ...(gate && ascensionPoints(unit) ? { custom: { [ASCEND_POWER]: ascensionPoints(unit) } } : {}),
-    };
-  });
+  /*
+   * 单位视图（2027-01-02）：**不在这里按字段白名单重抄敌方单位**。
+   *
+   * 以前这里手工列 28 个字段，漏了 `custom` / `extraAbilities`：
+   * 迷雾联机里敌方修士的境界、修为、境界能力全是初始状态（用户报的 bug）。
+   * `view.state` 已经是 `playerView` 按本席视野裁过的独立克隆：
+   *   · 保留的单位（自己的全部 + 视野内的敌方）**字段原样**，含 `custom` / `extraAbilities` / 可见物品；
+   *   · 视野外的敌人早已被 `playerView` 滤掉，隐形被 `isHiddenFrom` 滤掉；
+   *   · `redactUnit`（如诸神遗忘灵魂）和 `redactItems`（丹药 `visible:'never'` 整件抹掉）也在里面跑过。
+   * 所以这里直接用 `source.units`（= `view.state.units`），不再手工挑字段。
+   */
+  const units = source.units;
   const players = Object.fromEntries(Object.keys(source.players).map((id) => [
     id, id === seat ? source.players[id] : { id, name: source.players[id].name, gold: 0 },
   ]));
