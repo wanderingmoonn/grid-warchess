@@ -267,8 +267,8 @@ function resolveBounce(
     });
     if (br.unit.hp <= 0 && api.killUnit) api.killUnit(s, br.unit, ball);
   } else if (br.kind === 'city' && br.city && api.hurtCity) {
-    const dealt = api.hurtCity(s, br.city, speedBefore * speedBefore, ball, 'bouncy-ball');
-    api.pushLog(s, ball.owner, `弹力球撞上城市，城墙损失 ${dealt} 点耐久`, true);
+    // 2027-01-02 用户：弹力球的战报都别写了（撞城的公开战报也不再写）。
+    api.hurtCity(s, br.city, speedBefore * speedBefore, ball, 'bouncy-ball');
   }
   /* 速度翻倍（每回合最多 3 次） */
   const doubled = ballDoubledOf(ball);
@@ -283,7 +283,6 @@ function resolveBounce(
   const mirror = reflectDir(d, { kind: br.kind, x: br.x, y: br.y }, ball.x, ball.y);
   const nd = perturbDir(mirror, seed, api, s);
   setBallDir(ball, nd);
-  api.pushLog(s, ball.owner, `弹力球撞上东西，速度变为 ${speedAfter}，反射向 (${nd[0]}, ${nd[1]})`, true);
 }
 
 /**
@@ -312,7 +311,6 @@ export function moveBouncyBall(s: GameState, ballId: string, api: BouncyApi): nu
     /* 出界 → 掉头（不消耗移动力） */
     if (nx < 0 || ny < 0 || nx >= w || ny >= h) {
       setBallDir(ball, [-d[0], -d[1]]);
-      api.pushLog(s, ball.owner, '弹力球撞到边界，掉头', false);
       continue;
     }
     let br = blockerAt(s, ball, nx, ny);

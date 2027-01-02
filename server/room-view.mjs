@@ -14,7 +14,12 @@ export function roomView(full, seat, publicSeed, view) {
    * 观战给的是全知视角（2026-11-30 定的口径：目前没有反作弊需求）。
    * 迷雾仍然只约束参赛双方——各席位取盘还是走下面那套按视野裁剪的投影。
    */
-  if (!full.fog || full.winner || !seat) return { ...full, showAll: false, seeAllSeen: false };
+  if (!full.fog || full.winner || !seat) {
+    /* 无雾/已结束/观众：全量下发；但带席位的玩家仍看不到 `gmOnly` 日志（只给观战/上帝）。 */
+    const out = { ...full, showAll: false, seeAllSeen: false };
+    if (seat) out.log = (full.log ?? []).filter((entry) => !entry.gmOnly);
+    return out;
+  }
   view ??= playerView(full, seat, false, true);
   const source = view.state;
   const gate = full.config.expansionIds.includes(GATE);
@@ -94,7 +99,7 @@ export function roomView(full, seat, publicSeed, view) {
     w: source.w, h: source.h, tiles: projectedTiles(EARTH), boards,
     cities, units, players, memory, draft: source.draft,
     fog: true, winner: source.winner, out: source.out, nextUnitSeq: 0,
-    log: source.log.filter((entry) => entry.player === seat || entry.open),
+    log: source.log.filter((entry) => !entry.gmOnly && (entry.player === seat || entry.open)),
     heat: own(source.heat), unlocked: own(source.unlocked), researched: own(source.researched),
     orders: own(source.orders), orderSites: own(source.orderSites), orderDirectives: own(source.orderDirectives),
     orderReady: source.orderReady, planStart: source.planStart,

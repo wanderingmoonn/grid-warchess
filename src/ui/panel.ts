@@ -3600,8 +3600,18 @@ function campFoeHint(s: GameState, camp: Unit): string {
  */
 function renderLog(input: PanelInput): string {
   const { view, me } = input;
+  const s = view.state;
   const scope = input.logSide === undefined ? null : input.logSide;
-  const entries = scope ? view.state.log.filter((e) => e.player === scope || e.open === true) : view.state.log;
+  /*
+   * 2027-01-02 用户：召唤收容物 / 死境之门事件链这类条目（`gmOnly`）只给"看全图的人"看
+   * ——上帝模式（雾关着）、观战席位、双 AI 观战、复盘全图。判据和 2549 行的 `omniscient`
+   * 同一条：`(god && godFogOff) || reveal`。普通玩家（含热座）看不到，保持"突发性"。
+   */
+  const omniscient = (input.god === true && godFogOff(s)) || input.reveal === true;
+  const entries = view.state.log.filter((e) => {
+    if (e.gmOnly === true && !omniscient) return false;
+    return scope ? e.player === scope || e.open === true : true;
+  });
   if (entries.length === 0) {
     return scope
       ? '<div class="log-empty">还没有己方战报。你做的事和场上的战损会记在这里。</div>'

@@ -180,7 +180,7 @@ export interface AbilityApi {
     fromType: string,
     opts?: { sourceAbility?: string; left?: number },
   ): boolean;
-  pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
+  pushLog(s: GameState, player: PlayerId, text: string, open?: boolean, gmOnly?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];
   distToCity(u: { x: number; y: number }, city: City): number;
   cityName(city: City): string;

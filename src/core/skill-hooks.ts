@@ -88,6 +88,8 @@ export interface SkillCtx {
     ok: boolean;
     reason?: string;
     log?: string;
+    /** 2027-01-02：这条战报只有上帝模式/观战席位能看到（`LogEntry.gmOnly`）。 */
+    gmOnly?: boolean;
   };
 }
 

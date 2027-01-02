@@ -78,6 +78,8 @@ try {
   });
   fixture.players.B.gold = 98765;
   fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
+  // 2027-01-02：只给上帝/观战看的条目（召唤收容物/死境之门事件链）——玩家收不到，观众收得到。
+  fixture.log.push({ turn: 1, player: 'A', text: 'gm-only-log', gmOnly: true });
 
   const ownTile = a.y * fixture.w + a.x;
   fixture.overlays = { shadow: [ownTile, hidden] };
@@ -92,6 +94,7 @@ try {
   assert.equal(created.snapshot.state.players.B.gold, 0);
   assert.notEqual(created.snapshot.state.seed, fixture.seed);
   assert.doesNotMatch(JSON.stringify(created), /other-seat-private-log|98765/);
+  assert.equal(created.snapshot.state.log.some((e) => e.text === 'gm-only-log'), false, '带席位玩家看不到 gmOnly 日志');
   const head = await post<RoomInfo>(room + '/info', {});
   assert.equal(head.seats.A, true);
   assert.equal(head.seats.B, false);
@@ -112,6 +115,7 @@ try {
   assert.equal(watched.state.fog, true, '仍然是迷雾局');
   assert.ok(watched.state.units.some((u) => u.owner === 'B'), '观众看到全知棋盘（对方棋子也在）');
   assert.equal(watched.state.units.some((u) => u.id === b.id), true);
+  assert.equal(watched.state.log.some((e) => e.text === 'gm-only-log'), true, '观众能看到 gmOnly 日志');
   const watchedUpdate = await post<RoomSnapshot & { watchers: number }>(
     room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' },
   );

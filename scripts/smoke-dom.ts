@@ -1403,6 +1403,29 @@ check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能
   assert.ok(text.includes('翻阅'), `捡了资料卷的 ${u!.type} 要能看到「翻阅」：${text.slice(0, 300)}`);
 });
 
+check('战报：只给上帝/观战看的 gmOnly 条目，普通玩家侧栏看不到', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['containment'] }, 809);
+  // 塞两条战报：一条普通，一条 gmOnly（召唤收容物 / 死境之门事件链会打这个标）
+  st.log.push({ turn: st.turn, player: 'A', text: '普通战报' });
+  st.log.push({ turn: st.turn, player: 'A', text: '召唤收容物·仅全图可见', gmOnly: true });
+  const host = doc.createElement('div');
+  // 1) 普通玩家（A 席位，非上帝、非观战）
+  renderPanel(host, {
+    view: playerView(st, 'A'), me: 'A', logSide: 'A',
+    selectedUnit: null, selectedCityId: null, selectedTile: null,
+  });
+  const playerText = (host.textContent ?? '');
+  assert.ok(playerText.includes('普通战报'), '普通战报照常显示');
+  assert.ok(!playerText.includes('仅全图可见'), '普通玩家看不到 gmOnly 条目');
+  // 2) 观战（logSide=null）+ reveal=true（全图视角）
+  const host2 = doc.createElement('div');
+  renderPanel(host2, {
+    view: playerView(st, 'A'), me: 'A', logSide: null, reveal: true,
+    selectedUnit: null, selectedCityId: null, selectedTile: null,
+  });
+  assert.ok((host2.textContent ?? '').includes('仅全图可见'), '观战看到 gmOnly 条目');
+});
+
 check('侧栏：内容没变就不重写，变了必须重写', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 808);
