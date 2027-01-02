@@ -3947,11 +3947,11 @@ export function updateTopbar(root: HTMLElement, s: TopbarState): boolean {
     who.textContent = s.replay
       ? side + (s.limitedReplay ? '复盘 · 你的视野' : '复盘 · 全图')
       : s.god
-        ? '上帝模式 · 全图'
+        ? '上帝模式'
         : s.spectator
-          ? side + '观战 · 全图'
+          ? side + '观战'
           : s.roomStatus ? side + s.roomStatus : (s.waitingForPeer
-            ? side + '等待对方提交'
+            ? side + '等待'
             : s.currentName + (s.aiCurrent ? ` · ${s.aiLevelName}` : ''));
   }
 
