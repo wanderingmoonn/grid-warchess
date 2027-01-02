@@ -16,7 +16,7 @@
  *   · **每次晋级**把层数增加「寿元增量」`baseLifespanOf(新) − baseLifespanOf(旧)`
  *     （正常 9 层）——拖延倒计时；
  *   · 燃烧寿元（血祭）就是直接把层数减 1（`burnHeavenlyDecay`）；减到 0 同样寿尽；
- *   · 渡劫期（rank 9，寿元 ∞）：不再有天人之衰，并获得能力「**万邪不侵**」。
+ *   · 渡劫期（rank 9，寿元 ∞）：不再有天人之衰。「**万邪不侵**」已在 7 级（合体期）由解锁表发放。
  *
  * ## tier3 的口径（用户 2026-12-22 定）
  *
@@ -51,9 +51,11 @@ export const DEFIER_NAME = '逆天者';
 /** 旧「异象」能力 id：老存档兼容用（身上还带着它的，也按逆天者算） */
 export const LEGACY_ANOMALY_ABILITY_ID = 'anomaly';
 
-/** 「万邪不侵」能力 id（渡劫期获得） */
+/** 「万邪不侵」能力 id（合体期 7 级获得——2027-01-02 用户：从渡劫下放到 7 级） */
 export const WAN_XIE_ABILITY_ID = 'wan-xie-bu-qin';
 export const WAN_XIE_NAME = '万邪不侵';
+/** 「万邪不侵」从几级开始有（2027-01-02：9 级下放到 7 级） */
+export const WAN_XIE_MIN_RANK = 7;
 
 /** 「天人五衰」状态 id */
 export const HEAVENLY_DECAY_STATUS = 'heavenly-decay';
@@ -231,7 +233,7 @@ export const DEFIER: AbilityDef = {
 export const WAN_XIE: AbilityDef = {
   id: WAN_XIE_ABILITY_ID,
   name: WAN_XIE_NAME,
-  summary: '渡劫期所得：清除并抵抗所有负面状态；每回合开始再清一遍身上的普通负面。',
+  summary: '合体期（7 级）所得：清除并抵抗所有普通负面状态；每回合开始再清一遍身上的普通负面。',
   group: 'defense',
   hooks: {
     /* 免疫所有负面 = 挡负面的钩子（核心只在 debuff 上问它，增益 / 中性到不了这里）。
@@ -266,16 +268,17 @@ export const WAN_XIE: AbilityDef = {
 onRankUp((u, s, oldRank) => {
   if (!isCultivatorUnit(s, u)) return;
   const rank = getRank(u);
-  /* 渡劫（rank 9 → 寿元 ∞）：不再有天人之衰，改为获得「万邪不侵」。
+  /* 渡劫（rank 9 → 寿元 ∞）：不再有天人之衰；渡劫成功的那一刻清掉「天人五衰」。
+   * 「万邪不侵」已在 7 级由解锁表发过（2027-01-02 下放）；这里只兜底老存档里还没有它的。
    * 这条对「有逆天者」的修士生效（新修士 1 级拿到逆天者；老存档旧 id 也算）。 */
   if (hasDefier(u) && rank >= MAX_RANK) {
     clearHeavenlyDecay(u);
-    if (grantWanXie(u)) {
-      s.log.push({ turn: s.turn, player: u.owner, text: `${s.unitTypes[u.type]?.name ?? u.type} 渡劫成功，得「${WAN_XIE_NAME}」`, open: true });
-    }
+    if (rank >= WAN_XIE_MIN_RANK) grantWanXie(u);
     clearHeavenlyDoomed(u);
     return;
   }
+  /* 7 级（化神）：拿到「万邪不侵」——由 unlocks.ts 的 CULTIVATOR_ABILITY_UNLOCKS 统一发放，
+   * 这里不做（否则两个监听各发一次、战报重复）。 */
   /* 逆天者还没挂上（比如 0→1 那次突破：解锁监听可能还没跑）→ 这里不动；
    * 解锁监听那边一挂上逆天者就立刻贴初值（见 unlocks.ts 的 onRankUp 顺序与 defier 的
    * `onAbilityGranted` 出口 —— 实际由 unlocks.ts 在授权后调用 `onDefierGranted`）。 */

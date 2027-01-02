@@ -566,6 +566,7 @@ import { run as runNormal } from './tests/packs/normal.test.ts';
 import { run as runGodSearch } from './tests/god-search.test.ts';
 import { run as runDeathEnd } from './tests/packs/death-end.test.ts';
 import { run as runDefier } from './tests/packs/defier.test.ts';
+import { run as runCultivationRealmAwaken } from './tests/packs/cultivation-realm-awaken.test.ts';
 import './tests/packs/containment-levels.test.ts';
 import { run as runContainmentManual } from './tests/packs/containment-manual.test.ts';
 import { CONTAINMENT } from '../src/core/containment-packs.ts';
@@ -29296,6 +29297,7 @@ runDeathEnd();
 runGodSearch();
 runPlacementCases();
 runDefier();
+runCultivationRealmAwaken();
 runContainmentManual();
   runRoguelike();
 

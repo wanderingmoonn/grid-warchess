@@ -10,6 +10,7 @@
 import type { GameState, Unit, SkillDef } from '../../types.ts';
 import { getRank, onRankUp } from '../progression.ts';
 import { SKY_STEP_SKILL, SKY_STEP_RANK } from './sky-step.ts';
+import { XU_KONG_FANG_ZHU_MIN_RANK, XU_KONG_FANG_ZHU_SKILL } from './banish.ts';
 
 /**
  * 让单位学会一个后天技能。如果已经学过，什么都不做。
@@ -30,6 +31,8 @@ export function learnSkill(u: Unit, skill: SkillDef): boolean {
  */
 export const CULTIVATOR_SKILL_UNLOCKS: Array<{ rank: number; skill: SkillDef }> = [
   { rank: SKY_STEP_RANK, skill: SKY_STEP_SKILL },
+  // 虚空放逐：只有靠领悟（2027-01-02 用户：研发和书籍都去掉）
+  { rank: XU_KONG_FANG_ZHU_MIN_RANK, skill: XU_KONG_FANG_ZHU_SKILL },
 ];
 
 /** 检查并领悟所有达标的新技能 */

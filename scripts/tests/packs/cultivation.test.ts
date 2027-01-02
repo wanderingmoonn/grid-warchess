@@ -23,6 +23,7 @@ import {
 import { playerView } from '../../../src/core/fog.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
+import { XU_KONG_FANG_ZHU_SKILL } from '../../../src/core/cultivation/skills/banish.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
 import { addItem, itemDefOf, itemsOf, groundItemsAt } from '../../../src/core/items.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
@@ -4749,7 +4750,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;
@@ -4779,7 +4780,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6));
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;
@@ -4817,7 +4818,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6));
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;

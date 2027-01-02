@@ -413,9 +413,25 @@ function fireRankUp(u: Unit, s: GameState, newRank: number, oldRank?: number): v
  * 目前唯一的一条：掉到 rank < 4 后不再拥有「灵体道果」——再死就真死。
  * 未来若有其它 rank 门槛的能力/技能，在这里按同一条规则追加。
  */
+/** 境界觉醒能力的门槛表（id → 最低境界）——由 unlocks.ts 在加载时注入（避免 progression → 能力 文件 的导入环）。 */
+let abilityUnlockRanks: Record<string, number> = {};
+/** 由 abilities/unlocks.ts 在加载时调一次（全仓只有这一处调用） */
+export function setAbilityUnlockRanks(r: Record<string, number>): void {
+  abilityUnlockRanks = r;
+}
+
 export function cleanupAfterRankDrop(u: Unit, newRank: number): void {
   if (newRank < SPIRIT_ASCENSION_RANK && u.extraAbilities?.includes('spirit-ascension')) {
     u.extraAbilities = u.extraAbilities.filter((id) => id !== 'spirit-ascension');
+  }
+  /* 2027-01-02：境界觉醒能力（无漏金身 3 / 周天流转 5 / 万邪不侵 7 / 天人感应 8 / 返璞归真 9）
+   * 掉到门槛以下也要收回——和灵体道果同一条规矩。门槛从解锁表读（单一来源）。 */
+  if (u.extraAbilities?.length) {
+    const keep = u.extraAbilities.filter((id) => {
+      const rank = abilityUnlockRanks[id];
+      return rank === undefined || newRank >= rank;
+    });
+    if (keep.length !== u.extraAbilities.length) u.extraAbilities = keep;
   }
 }
 

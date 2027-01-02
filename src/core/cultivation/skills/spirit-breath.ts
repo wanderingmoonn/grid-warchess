@@ -24,6 +24,8 @@ import type { SkillDef } from '../../types.ts';
 import { registerSkill } from '../../skill-decl.ts';
 import { addExp, getRank } from '../progression.ts';
 import { canSpendMana, manaOf, spendMana } from '../mana.ts';
+import { unitHasAbility } from '../ability-grant-hook.ts';
+import { grantZhouTianExp, ZHOU_TIAN_LIU_ZHUAN_ID } from '../abilities/zhou-tian-liu-zhuan.ts';
 import { drainQiAt, qiAt } from '../qi-field.ts';
 
 // ── 数值 ──────────────────────────────────────────
@@ -111,6 +113,10 @@ registerSkill({
       c.result.ok = false;
       c.result.reason = `灵力不足（需要 ${SPIRIT_BREATH_COST} 点）`;
       return;
+    }
+    /* 周天流转（5 级能力）：每消耗 10 点灵力得 1 点修为（吐纳的扣灵力不经过 paySpellCost）。 */
+    if (unitHasAbility(s, self, ZHOU_TIAN_LIU_ZHUAN_ID)) {
+      grantZhouTianExp(s, self, SPIRIT_BREATH_COST);
     }
 
     /*

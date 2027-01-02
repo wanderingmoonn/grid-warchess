@@ -117,13 +117,13 @@ export function run() {
     assert.equal(effectiveStats(s, u).vision >= 0, true);
   });
 
-  test('渡劫（rank 9）：获得「万邪不侵」，清掉天人五衰', () => {
+  test('渡劫（rank 9）：寿元 ∞ 不再有天人之衰（清掉）；万邪不侵 7 级已获得', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10); // 1 级
     setCultivationRank(u, s, MAX_RANK); // 直接到渡劫
     assert.equal(getRank(u), MAX_RANK);
-    assert.ok(hasWanXie(u), '获得万邪不侵');
+    assert.ok(hasWanXie(u), '获得万邪不侵（7 级下放后仍在身上）');
     assert.equal(heavenlyDecayOf(u), 0, '渡劫期寿元 ∞：天人五衰清掉');
   });
 

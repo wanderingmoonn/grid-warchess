@@ -112,6 +112,8 @@ import { grantAbility } from './abilities/unlocks.ts';
 import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
+import { tianRenGanYingCut } from './abilities/tian-ren-gan-ying.ts';
+import { hashPick } from '../rng.ts';
 // query.ts 只 import type，不会和 rules.ts 形成环。
 import { distBetweenUnits, underConstruction, coversTile, sameTeam } from '../query.ts';
 
@@ -500,6 +502,15 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return c.damage + trueDamageWithMods(base, pct);
 	},
 
+	/* 天人感应（8 级）：非状态类来源的伤害 50% 概率闪避。
+	 * 在 `hurtUnit` 的「即将掉血前」钩子问：返回 `amount` = 这一下全减掉（不扣血）。
+	 * 掷骰走核心唯一随机入口 `hashPick`（按 seed/turn/salt 散列，回放联机一致）。
+	 * salt 混入受害者的 id 哈希和来源名，避免同一回合里所有伤害用同一个结果。 */
+	onBeforeLoseHp: ({ state, victim, amount, attrition, sourceName }) => {
+		const salt = ((victim.id.length * 131 + victim.x * 17 + victim.y * 7 + (sourceName?.length ?? 0) * 977 + state.turn * 31) >>> 0);
+		const roll = hashPick(state, salt, 1000) / 1000;
+		return tianRenGanYingCut({ victim, amount, attrition, sourceName, roll });
+	},
 	/*
 	 * 族 7（攻击附加）的结算点：血真的掉了之后，看施法者身上有没有"待结算"。
 	 *
