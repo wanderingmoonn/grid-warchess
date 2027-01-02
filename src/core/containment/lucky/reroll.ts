@@ -25,6 +25,8 @@
  */
 import type { Action, GameState, PlayerId, Unit } from '../../types.ts';
 import { boardIdOf } from '../../board.ts';
+import { setRollVeto, type RollVetoCtx } from '../../rng.ts';
+import { askBeforeRandomEvent } from '../../random-event-hook.ts';
 import { containmentCanStrike, containmentSeesTarget } from '../common/strike-hook.ts';
 import { registerLuckyActionVeto } from './veto-hook.ts';
 import { findLuckyCarriers, hasLucky } from './index.ts';
@@ -165,3 +167,87 @@ registerLuckyActionVeto(vetoLuckyAction);
 export function luckyRerollOnTurnStart(_s: GameState): void {
   resetLuckyRerollBudget();
 }
+
+/* ════════════════════════════════════════════════════════════════════
+ * 随机事件重抽（2027-01-02 幸运儿 × 雷暴）—— 走核心的 `setRollVeto`。
+ *
+ * 语义：某条带概率的随机事件（`ctx.event`，比如雷暴 `tag: 'thunder'`）掷骰
+ * **命中**时，如果这次事件会伤到带「幸运儿」的单位（由能力自己的
+ * `beforeRandomEvent` 钩子判）→ 扣掉该单位本回合的随机事件重抽预算、返回 true
+ * （核心 `roll` 换一个种子重抽），直到不命中或命中但没人受伤。
+ *
+ * 预算按**单位自己的回合数（`seatTurn`）**算：同一单位同一 seatTurn 内最多
+ * `LUCKY_REROLL_MAX` 次，seatTurn 一变自动重新算起（不依赖各扩展 onTurnStart 的先后）。
+ * 拿满后返回 false（放行、照常命中），和动作重抽的「到上限就放行」同一个口径。
+ * ════════════════════════════════════════════════════════════════════ */
+
+/**
+ * 每个 `GameState` 实例 → （unitId → 这个 seatTurn 上已用次数）。
+ * 用 WeakMap 按 state 分桶：不同对局（包括测试里每次 fresh 出的新局）互不串账；
+ * 同一局的续存状态（applyAction 每次克隆 state）在克隆里会丢——这是已知的轻折中：
+ * 克隆后预算从头算起（同一局面里直接调掷骰不会克隆，所以雷暴这种同步调用不受影响）。
+ */
+const eventRerolls = new WeakMap<GameState, Map<string, { seatTurn: number; used: number }>>();
+function rerollBucket(s: GameState): Map<string, { seatTurn: number; used: number }> {
+  let m = eventRerolls.get(s);
+  if (!m) {
+    m = new Map();
+    eventRerolls.set(s, m);
+  }
+  return m;
+}
+
+/** 这个单位在它当前的自己的回合里还能重抽几次（诊断/测试用） */
+export function luckyEventRerollsLeft(s: GameState, unit: Unit): number {
+  const st = s.seatTurn?.[unit.owner] ?? 0;
+  const rec = rerollBucket(s).get(unit.id);
+  if (!rec || rec.seatTurn !== st) return LUCKY_REROLL_MAX;
+  return Math.max(0, LUCKY_REROLL_MAX - rec.used);
+}
+
+/** 清掉某个局里的随机事件重抽记录（测试用 / 状态清空时） */
+export function resetLuckyEventRerolls(s: GameState): void {
+  eventRerolls.delete(s);
+}
+
+/**
+ * 核心的全局随机拦截器（`setRollVeto`）：
+ *   · 不认识的随机数（没带 `ctx.event` 或 `tag` 不是走这条的）→ 放行 false；
+ *   · 抽到的数 `>= chance`（这次没命中）→ 放行 false（没劈中，不用问任何人）；
+ *   · 抽到的数 `< chance`（这次命中）→ 拿 `event` 去问 `units` 身上能力的
+ *     `beforeRandomEvent` 钩子：有人说「会伤到我」→ 这个单位本回合的随机事件
+ *     重抽预算 −1、返回 true（核心换种子重抽）；预算用完 / 没人受伤 → 放行 false。
+ */
+function vetoRandomEvent(ctx: RollVetoCtx): boolean {
+  const event = ctx.event;
+  if (!event || ctx.tag !== 'thunder') return false;
+  const chance = event.chance;
+  if (chance === undefined || chance <= 0) return false;
+  if (ctx.value >= chance) return false; // 没命中
+  const state = event.state;
+  const units = event.units;
+  const api = event.api;
+  if (!state || !units || units.length === 0 || !api) return false;
+  if (!askBeforeRandomEvent({ state, units, event, api })) return false; // 没人受伤
+  /* 会受伤：谁受伤扣谁的预算（钩子对每个单位单独判，这里逐个问一遍） */
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    const hurts = askBeforeRandomEvent({ state, units: [u], event, api });
+    if (!hurts) continue;
+    const st = state.seatTurn?.[u.owner] ?? 0;
+    const bucket = rerollBucket(state);
+    const rec = bucket.get(u.id);
+    if (!rec || rec.seatTurn !== st) {
+      if (LUCKY_REROLL_MAX <= 0) continue; // 预算 0 = 直接放行
+      bucket.set(u.id, { seatTurn: st, used: 1 });
+      return true;
+    }
+    if (rec.used >= LUCKY_REROLL_MAX) continue; // 预算用完：放行（这个单位不再重抽）
+    rec.used += 1;
+    return true;
+  }
+  return false;
+}
+
+/* 收容包加载时把随机拦截器注册到核心（全仓唯一挂点） */
+setRollVeto(vetoRandomEvent);

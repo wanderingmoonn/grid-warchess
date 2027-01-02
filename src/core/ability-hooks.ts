@@ -858,6 +858,23 @@ export interface MagicCtx {
   api: AbilityApi;
 }
 
+/**
+ * 「随机事件发生前」的上下文（2027-01-02，幸运儿 × 雷暴）。
+ *
+ * 核心把**这次随机事件**（`event`，和 `rng.ts` 的 `RollVetoCtx.event` 同一份）
+ * 和**被问的那个单位**（`unit`，这次事件可能影响到它的那一个）一起递过来。
+ * 钩子只看这两样，自己判断「这次会不会伤到我」。
+ */
+export interface BeforeRandomEventCtx {
+  state: GameState;
+  /** 被问的那个单位（这次随机事件可能影响到它） */
+  unit: Unit;
+  /** 这次随机事件（tag / 落点 / 伤害 / 溅射半径） */
+  event: import('./rng.ts').RandomEventInfo;
+  /** 能力层 api（用来做距离/同队/是否建筑这类纯查询） */
+  api: AbilityApi;
+}
+
 export interface TurnStartCtx {
   state: GameState;
   /** `self` 在哪张图（2026-12-02：原来是 `view: GameState`，已删，见 `HookCtx.board`） */
@@ -1403,6 +1420,16 @@ export interface AbilityHooks {
    * 和目标的（「不能被选为目标」类规则：幸运儿）都问；`c.unit` 始终是出手的那一个。
    */
   canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit; api?: AbilityApi }) => string | null;
+  /**
+   * 「随机事件发生前」的钩子（2027-01-02 幸运儿 × 雷暴）：某条带概率的规则要掷骰「命中」时，
+   * 核心会拿这次事件的描述来问**可能受影响的那几个单位**身上挂着的能力；任何一个返回 `true`
+   * → 这次命中作废（拦截器的语义等于「重抽」，见 `rng.ts` 的 RollVeto）。
+   *
+   * 返回 `true` = 不要（这次事件不命中）；`false` / `undefined` = 不表态 / 放行。
+   * 钩子自己决定「什么算会伤到我」——比如幸运儿：事件落点或溅射范围会让我掉血就算。
+   * 核心只负责问、按结论决定要不要重抽；不认识任何具体的随机事件或具体能力。
+   */
+  beforeRandomEvent?: (c: BeforeRandomEventCtx) => boolean | null | undefined;
   /** 武器无法命中的层及原因。与选敌纪律分开，反击和溅射也不能打到这一层。 */
   blockedTargetLayers?: Partial<Record<UnitLayer, string>>;
   /**

@@ -14,6 +14,7 @@ import { earthW, earthTiles } from '../query.ts';
 import { boardIdOf, EARTH } from '../board.ts';
 import type { Expansion, RangeCtx, TurnStartCtx, VisionCtx } from '../expansions.ts';
 import { nextRandomValue } from '../rng.ts';
+import type { RandomEventInfo } from '../rng.ts';
 import { isNaval, SEASON_TURNS } from './climate.ts';
 import { FOG_VISION_LINE as FOG_RANGE_LINE } from './effect.ts';
 import { climateAt, coriolisOf, latitudeLabel, latitudeOf, latitudeSwingOf, latitudeTempOf, stepClimateField, windAt } from './field.ts';
@@ -53,12 +54,53 @@ function visionGateBase(base: number): number {
  * 同一轮里同一个单位/格子掷出来的结果固定（回放、联机、AI 推演三处一致）；
  * 每轮会重掷（round 变），所以"这次没劈中、下次还有机会"。
  * 走核心唯一的随机入口 `nextRandomValue`（`rng.ts` 的 S1 收口）。
+ *
+ * 2027-01-02（幸运儿 × 雷暴）：掷骰走核心的随机事件上下文（`tag: 'thunder'` +
+ * 落点/伤害/溅射半径 + 可能受影响的单位）。**是否命中**由核心 `roll` 的拦截器定：
+ *   1) 先掷骰（`nextRandomValue(seed, ctx)`）；抽出来的数 `>= chance` → 没劈中，不打扰任何人；
+ *   2) 抽出来的数 `< chance`（「本次会劈中」）→ 问候选单位的 `beforeRandomEvent` 钩子：
+ *      有能力的钩子说「会伤到我」→ 这次命中作废，核心换下一个随机数重抽，直到
+ *      「不命中」或「命中的那一发没人受伤」（或重抽到上限放行）。
+ * 天气不认识幸运儿：这里的钩子调用走核心的公共口子 `askBeforeRandomEvent`（由能力注册表
+ * 注入实现），判断「会不会伤到我」全在各能力自己的钩子里。
  */
-function thunderStrikes(s: GameState, u: Unit, chance: number): boolean {
+function thunderStrikes(
+  s: GameState,
+  u: Unit,
+  chance: number,
+  ed: { amount: number; splash?: number; radius?: number },
+  api: import('../ability-hooks.ts').AbilityApi,
+): boolean {
   if (chance <= 0) return false;
   if (chance >= 1) return true;
   const salt = (u.id.length * 131 + (u.x & 0xff) * 17 + (u.y & 0xff) + (s.round ?? 1) * 977) >>> 0;
-  return nextRandomValue((s.seed ^ salt) >>> 0) < chance;
+
+  /* 这次随机事件的描述（和 RollVetoCtx.event 同一份）：掷骰方只负责把「这次落雷会打到谁、
+   * 打多少」说清；「这次命中会不会伤到某单位、要不要重抽」由核心的随机拦截器（RollVeto）
+   * 拿这个事件去问各单位能力的 `beforeRandomEvent` 钩子决定。 */
+  const splash = ed.splash ?? 0;
+  const splashRadius = splash > 0 ? (ed.radius ?? 1) : 0;
+  const event: RandomEventInfo = {
+    tag: 'thunder',
+    hit: { x: u.x, y: u.y },
+    board: boardIdOf(u),
+    damage: ed.amount,
+    chance,
+    splashRadius,
+    splashDamage: splash > 0 ? Math.max(1, Math.round(ed.amount * splash)) : 0,
+    units: [u, ...s.units.filter((v) => {
+      if (v.id === u.id || v.hp <= 0) return false;
+      if (boardIdOf(v) !== boardIdOf(u)) return false;
+      if (splashRadius <= 0) return false;
+      return Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= splashRadius;
+    })],
+    state: s,
+    api,
+  };
+
+  /* 一次掷骰：抽到的随机数 < chance = 命中。命中时若「会伤到」某单位（钩子说会），
+   * 核心的 RollVeto 会换种子重抽（`roll` 里的循环），直到不命中或命中但没人受伤。 */
+  return nextRandomValue((s.seed ^ salt) >>> 0, { tag: 'thunder', event }) < chance;
 }
 
 /**
@@ -268,7 +310,7 @@ export const SEASONS: Expansion = {
         // endDamage 只剩风暴（hits 10 × 5），名字按 combo 取。
         const ed = eff.endDamage;
         if (ed) {
-          const hit = eff.thunderChance === undefined || thunderStrikes(state, u, eff.thunderChance);
+          const hit = eff.thunderChance === undefined || thunderStrikes(state, u, eff.thunderChance, ed, api);
           if (hit) {
             const srcName =
               eff.combo === 'thunder' ? '雷暴' : eff.combo === 'storm' ? '风暴' : '天气';
