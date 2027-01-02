@@ -405,53 +405,29 @@
 3. 红方开局阵容 / 蓝方开局阵容（要够打起来又别太快）。
 4. 困难三星方向（比如「孽蜥没被喂到第 N 级前就阻止蓝方」「蓝方城没塌」「红方无损」）。
 
-### 12.5 第一版定稿（2027-01-02 18:17 用户拍板后落地；`src/levels/containment-08-lizard.ts`）
+### 12.5 定稿（2027-01-02 18:17~19:21 用户多次拍板后落地；`src/levels/containment-08-lizard.ts`）
 
-- **用户拍板**：胜利条件 = **守 30 轮**；困难三星**不要零损失这类**（「具体还没想好，先做一版看看效果」）。
-- **章节**：断头支线。`containment-7` 的 `next: ['containment-8']`；`containment-8`（`level:containment-08-lizard`，num C-8）`requires: ['containment-7']`、`next: []`、`at { col: 7, row: 0 }`。以后死境之门另开一条主线岔路。
-- **地图（22×14）**：红方城 (2,11)（2×2）；蓝方城 (15,2)（2×2）；两城之间 x=13~14 一条南北向的河（`~`），渡口在 (13..14, 7..8) 浅滩（`s`）；自然地形（森林 / 丘陵 / 台地 / 谷地 / 沼泽）。孽蜥开局 (10,6)（河西岸）。
-- **开局**：`startEra 5`、`firstSide A`；开 `containment + pack-contemporary`，禁 `halving / dawn-time / normal / death-end`。
-  - 红方（A 玩家）：城 + 坦克 (4,11)、重机枪组 (5,11)、突击队 (4,12)、装甲车 (5,12)。
-  - 蓝方（B 电脑）：城 + 坦克 (16,4)、坦克 (17,4)、步枪兵 (15,5)、步枪兵 (16,5)（都在河岸**东**侧；一开始放 (13,4)/(14,4) 等格子其实是河，会被部署跳过，已挪到岸东）。
-  - 不灭孽蜥：开局 `spawn` 事件放在 (10,6)，认领 `@immortal-lizard` 席位；**不分敌我**（红蓝都会被打）。
+- **章节**：断头支线。`containment-7` 的 `next: ['containment-8']`；`containment-8`（`level:containment-08-lizard`，num C-8）`requires: ['containment-7']`、`next: []`、`at { col: 7, row: 0 }`。死境之门另开一条主线岔路（见下「死境之门占位」）。
+- **地图（22×14）**：红方城 (2,11)（2×2）；蓝方城 (15,2)（2×2）；两城之间 x=13~14 一条南北向的河（`~`），渡口在 (13..14, 7..8) 浅滩（`s`）；自然地形（森林 / 丘陵 / 台地 / 谷地 / 沼泽）。
+- **开局**：`startEra 5`、`firstSide A`；扩展包 `require: ['containment', 'pack-contemporary', 'air', 'era-arms']`（**必开空军 + 时代军备**，2027-01-02 19:12 用户：多兵种对策孽蜥——它按攻击者兵种长伤害抗性，换兵种打才有用）；禁 `halving / dawn-time / normal / death-end`。
+  - 红方（A 玩家）：城 + 坦克 (4,11)、重机枪组 (5,11)、突击队 (4,12)、装甲车 (5,12)；另有 5 个时代 6 经济单位 `ct_logistics`（物流中心，平原产 62 金）：(2,10) (3,10) (4,10) (0,11) (1,10)。
+  - 蓝方（B 电脑）：城 + 坦克 (16,4)、坦克 (17,4)、步枪兵 (15,5)、步枪兵 (16,5)（都在河岸**东**侧）。
+  - 不灭孽蜥：开局 `spawn` 事件放在 **(18,8)（河东岸，蓝方一侧）**，认领 `@immortal-lizard` 席位；**不分敌我**（红蓝都会被打）。
 - **目标**：`goals: [{ kind: 'survive', seat: 'A', untilTurn: 30, clock: 'round' }]`（`C08_SURVIVE_ROUNDS = 30`）；`onlyGoals: false`。负：红方城被拆 / 红方全灭。
-- **困难三星（2027-01-02 19:12 用户改：城池不失 → 坚守「多守 10 轮」）**：
-  - `c08-hold` 坚守：`modifier.extraSurviveRounds = C08_EXTRA_ROUNDS（10）` → 守到第 40 轮才算赢（`survive` 判据加 extra 轮数）；标签「多守 10 轮」；
-  - `c08-elite` 精锐敌军：`enemyHpPct 25 / enemyAtkPct 15` + `clearWithModifier`；
-  - `c08-poison` 流毒无穷：不灭孽蜥被击杀满 `C08_POISON_KILLS = 5` 次即失星（「孽蜥已几乎无敌」）。做法：
-    事件 `c08-liz-died`（`repeat: true`，`when: unitDied type immortal-lizard`）记死亡次数；
-    事件 `c08-liz-died-5`（`when: fired c08-liz-died times:5`）到阈值触发；
-    判据 `avoidEvent eventId: 'c08-liz-died-5'`（progress: 孽蜥还没变无敌 / 孽蜥已几乎无敌）。
+- **困难三星**（2027-01-02 18:46 恶兽横行→流毒无穷；19:12 城池不失→久守不怠；19:21 改名四字）：
+  - `c08-hold` **久守不怠**：`modifier.extraSurviveRounds = C08_EXTRA_ROUNDS（10）` → 守到第 40 轮才算赢（`survive` 判据加 extra 轮数，`rules.ts singleGoalWinner`；目标行剩余轮数也计入，`level-goal-line.ts`）；标签「多守 10 轮」；
+  - `c08-elite` **精锐敌军**：`enemyHpPct 25 / enemyAtkPct 15` + `clearWithModifier`；
+  - `c08-poison` **流毒无穷**：不灭孽蜥被击杀满 `C08_POISON_KILLS = 5` 次即失星（「孽蜥已几乎无敌」）。做法：事件 `c08-liz-died`（`repeat: true`，`when: unitDied type immortal-lizard`）记死亡次数；事件 `c08-liz-died-5`（`when: fired c08-liz-died times:5`）到阈值触发；判据 `avoidEvent eventId: 'c08-liz-died-5'`（progress: 孽蜥还没变无敌 / 孽蜥已几乎无敌）。
   - ~~`c08-beasts` 恶兽横行（多刷一只孽蜥）~~ 已删（用户：太难）。
-  - ~~`c08-city` 城池不失（`noCityLost`）~~ 2027-01-02 19:12 用户换掉：「城池不失也有些难」。
-- **开局配置（2027-01-02 19:12 用户）**：
-  - 扩展包 `require: ['containment', 'pack-contemporary', 'air', 'era-arms']`——必开**空军**与**时代军备**，多兵种对策孽蜥（孽蜥按攻击者兵种长伤害抗性，换兵种打才有用）；
-  - 玩家开局（时代 5）多给 5 个时代 6 经济单位 `ct_logistics`（物流中心，平原产 62 金）：(2,10) (3,10) (4,10) (0,11) (1,10)。
-- **2027-01-02 18:46 用户又改**：
-  - 孽蜥开局从 (10,6)（河西岸）挪到 **(18,8)（河东岸，蓝方一侧）**；
-  - 「只打败蓝方就判孽蜥赢」修掉：用户说「孽蜥打败蓝方后又打败红方最后胜利没问题，只要不是只打败蓝方就蜥蜴赢」。
-    根因：`stillStands` 要求「有兵 + 有城（有城位的）」，红方兵被孽蜥打光只剩城 → 判红方出局
-    → 剩下唯一站得住的就是孽蜥 → 判孽蜥赢。修法（局部，不动全局规则）：
-    `LevelSeats.keepStandingWithCity?: PlayerId[]`（`level.ts` 类型 + `normalizeSeats` 透传 +
-    `rules.ts checkWinner` 的 `stillStands` 读它：`keepsStandingWithCity.has(p) && 有运营城`）。
-    C-8 的 `seats.keepStandingWithCity: ['A']`：红方兵光但城在 → 仍站得住（继续打）；
-    红方城毁 + 兵光 → 孽蜥（或蓝方）赢；守到 30 轮 → A 赢。
-  - **孽蜥砸城 0 伤害 + 攻城不破防不翻倍（2027-01-02 18:59 用户定要修）**：
-    诊断：不是 AI 锁不到城（AI 会走到城边砸），是攻 10 < 时代 5 城护甲 12；且砸城走 `doSiege`，
-    原来不跑 `onStrike`，攻翻倍（atkMul）只挂在「打单位」的 modifyDamage 上。
-    修法（用户：「让无限适应在任何一次攻击行为不破防时都会触发攻击翻倍，不论是打什么」）：
-      ① 核心 `ExpansionHooks.onSiegeStrike`（2027-01-02 加，`doSiege` 结算城墙后调一次；只在真实结算里调，
-         预览/试算 `damageToCity` 不调）；`merge-hooks.ts` 的 VOID_HOOKS 同步加 `onSiegeStrike`。
-      ② 孽蜥 `hooks.ts` 的 `onSiegeStrike`：`damage <= city.armor`（打掉的血 ≤ 城甲）→ `atkMul *= 2`，
-         口径与打兵 `onStrike`（`dmg <= armor`）一致。
-      ③ 孽蜥 `modifySiegeDamage`：攻城伤害乘 `atkMul`（原来 modifyDamage 只在 `!city` 分支跑，
-         攻翻倍对砸城无效）。
-      实测：攻 10 砸城甲 12 的城 → 0 伤，翻到 atkMul 2（攻 20）→ 8 伤，再翻 4 → 28 伤，5~6 刀拆掉红方城。
+  - ~~`c08-city` 城池不失（`noCityLost`）~~ 已删（用户 19:12：城池不失也有些难）。
+- **「只打败蓝方就判孽蜥赢」已修**：根因 `stillStands` 要求「有兵 + 有城（有城位的）」，红方兵被孽蜥打光只剩城 → 判红方出局 → 剩下唯一站得住的就是孽蜥 → 判孽蜥赢。修法（局部，不动全局规则）：`LevelSeats.keepStandingWithCity?: PlayerId[]`（`level.ts` 类型 + `normalizeSeats` 透传 + `rules.ts checkWinner` 的 `stillStands` 读它）。C-8 写 `['A']`：红方兵光但城在 → 仍站得住；红方城毁 + 兵光 → 孽蜥（或蓝方）赢；守到 30 轮 → A 赢。用户口径：「只要不是只打败蓝方就蜥蜴赢就行了；孽蜥打败蓝方后又打败红方最后胜利没问题」。
+- **孽蜥砸城不破防也翻倍（2027-01-02 18:59 用户定）**：`doSiege` 原来不跑 `onStrike`，且 `atkMul` 只在打兵时的 `modifyDamage` 生效 → 攻城伤害吃不到「攻击翻倍」。修法：
+  ① 核心 `ExpansionHooks.onSiegeStrike`（`expansions.ts` 定义；`doSiege` 结算城墙后调一次，只在真实结算里调、预览 `damageToCity` 不调；`merge-hooks.ts` 的 `VOID_HOOKS` 同步加 `onSiegeStrike`）；
+  ② 孽蜥 `hooks.ts` 的 `onSiegeStrike`：`damage <= city.armor` → `atkMul *= 2`（口径与打兵 `onStrike` 的 `dmg <= armor` 一致）；
+  ③ 孽蜥 `modifySiegeDamage`：攻城伤害乘 `atkMul`。
+  实测：攻 10 砸城甲 12 的城 → 0 伤，翻到 atkMul 2（攻 20）→ 8 伤，再翻 4 → 28 伤，5~6 刀拆掉红方城。
 - **死境之门占位（2027-01-02 18:59 用户）**：`chapters.ts` 加 `containment-deathgate`（num C-9，`levelId: ''`，`title: '死境之门（待做）'`，`requires: ['containment-7']`，`at { col: 7, row: 1 }`）——和 C-8 并列为 C-7 之后的两条岔路；做出来后把空串换成真实关卡 id。
 - **解锁**：`manual-unlocks.ts` 加 `LV8 = 'level:containment-08-lizard'`、`GATE_LV8`、`HIDDEN_UNIT_V8`；孽蜥整表（名称/图标/数值）挂 C-8、`ab-lizard-adapt` + 四条对策词条挂 C-8；`index.ts` manualNotes 的「不灭孽蜥」两条标记从 `<!-- unlock: -->` 改成 `<!-- unlock: level:containment-08-lizard -->`；`public/manual-pack-containment.html` 已重生成。
 - **简报 / BGM**：`campaign-briefing.ts` 加 `level:containment-08-lizard` 简报；`bgm.ts` 的收容 BGM 列表加 C-8。
-- **探针发现（写给数值调整用）**：
-  - 蓝方兵（坦克 / 步枪兵）会真的去打孽蜥（v3 AI 会把靠近的孽蜥当目标）：孽蜥被打 1~2 轮就会护甲翻倍、射程/视野大涨，再被蓝方和孽蜥互相打，几十回合内就能长到「攻 40~80、攻次一二十、护甲上千」；
-  - 孽蜥**砸城打不动**：城护甲 12，孽蜥攻 10（攻城 ×1.5 也才 15）→ 打城 0 血；即使攻翻倍到 40 也还是 0（城护甲 12 + 攻城段折减）——所以目前孽蜥主要威胁是**打兵**（尤其对兵种抗性叠满后免疫）；
-  - 蓝方城被孽蜥或红方打掉时，孽蜥会赢（`@immortal-lizard` 胜）——这是目前这关的一个硬伤：红方「阻止蓝方」反而可能让孽蜥赢。
-- **验证**：`containment-levels.test.ts` 26 项全过（新增 C-8 一条）；`containment-manual.test.ts` 22 项全过（新增 C-8 解锁一条）；`test:rules` 2179 + 搜打撤 40 + 其它全过；`beta-devtools` 5 项全过；`tsc` 绿。
+- **探针发现（写给数值调整用）**：蓝方兵（坦克 / 步枪兵）会真的去打孽蜥（v3 AI 会把靠近的孽蜥当目标）；孽蜥被打 1~2 轮就会护甲翻倍、射程/视野大涨，几十回合内能长到「攻 40~80、攻次一二十、护甲上千」。
+- **验证**：`containment-levels.test.ts` 26 项全过（C-8 一条含：无 maxLosses / 无 noCityLost / `c08-hold` 勾选下第 30 轮不赢、第 40 轮赢 / require 含 air+era-arms / 开局有空军与时代军备兵种 / 玩家有物流中心）；`containment-manual.test.ts` 22 项全过；`test:rules` 全过；`beta-devtools` 5 项全过；`chapter.test` 73 项全过；`tsc` 绿。

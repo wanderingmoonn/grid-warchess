@@ -31,7 +31,7 @@
  *   红方城到蓝方城必须先过南边渡口再涉水。
  *
  * ── 困难三星（2027-01-02 用户改）────────────────────────────────
- *   ① 坚守：多守 `C08_EXTRA_ROUNDS`（10）轮（守到第 40 轮才算赢；`modifier.extraSurviveRounds`）。
+ *   ① 久守不怠：多守 `C08_EXTRA_ROUNDS`（10）轮（守到第 40 轮才算赢；`modifier.extraSurviveRounds`）。
  *      （原「城池不失」太难，用户 2027-01-02 19:12 换成「多守 10 轮」）
  *   ② 精锐敌军：敌军全员生命 +25%、攻击 +15%（`clearWithModifier`）；
  *   ③ 流毒无穷：勾上后要求「不灭孽蜥被击杀不到 `C08_POISON_KILLS`（5）次」——
@@ -49,7 +49,7 @@ import type { LevelDef } from '../core/level.ts';
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C08_SURVIVE_ROUNDS = 30;
 
-/** 「坚守」：多守这么多轮才判赢 */
+/** 「久守不怠」：多守这么多轮才判赢 */
 export const C08_EXTRA_ROUNDS = 10;
 
 /** 「流毒无穷」：孽蜥被击杀达到这个次数 → 失星（变得几乎无敌） */
@@ -166,7 +166,7 @@ export const containment08Lizard: LevelDef = {
   challenges: [
     {
       id: 'c08-hold',
-      title: '坚守',
+      title: '久守不怠',
       desc: `多守 ${C08_EXTRA_ROUNDS} 轮——守到第 ${C08_SURVIVE_ROUNDS + C08_EXTRA_ROUNDS} 轮才算赢（比正常多熬 ${C08_EXTRA_ROUNDS} 轮）`,
       modifier: { extraSurviveRounds: C08_EXTRA_ROUNDS },
       check: { kind: 'clearWithModifier' },
