@@ -133,3 +133,20 @@ A1（收窄 battlePlan）→ A2（收窄 b）→ A3（两把尺子一起量）
    这次只看 40 题，漏了 919。
 3. **"接管条件"比"接管里算什么"更容易出错。** `battlePlan` 内部的算法今天没发现问题，
    出问题的是**它被叫来的时机**。
+
+---
+
+## 六、未结待办（2027-01-02 追加）
+
+### 碾压能力 · AI 估值（交给 AI 负责人）
+
+「碾压」（`crush`）能力已给 5 辆坦克挂上；**AI 估值还没做，谁负责 AI 谁接**：
+
+- `src/core/unit-value.ts` 的 `ABILITY_VALUE` 里还没有 `crush` 这一项，现在走兜底
+  「没登记的能力默认按 0.05 算」（`ABILITY_VALUE[a] ?? 0.05`）。所以 AI 采购/估值把
+  「碾压」当成一条普通小能力。
+- 要做的事：给 `crush` 定一个 `aiValue`（`AbilityDef.aiValue: { bonus, tempoTilt? }`），
+  或者在 `ABILITY_VALUE` 里直接写；必要时定 `ABILITY_TEMPO`。动之前先跑
+  `npm run probe:agreement`，变化 < 5% 别跑胜率 A/B。
+- 相关代码：能力定义在 `src/core/abilities.ts`（`crush`，group `attack`）；
+  判定在 `src/core/rules.ts` 的 `canCrush` / `canCrushCity`。
