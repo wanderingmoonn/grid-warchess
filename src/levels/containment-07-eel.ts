@@ -24,8 +24,9 @@
  * 它紧贴海鳗西缘（距 3×3 外缘只有 2 格 → 在海鳗 3 格光环里）；中间是丘陵 / 森林 / 台地 / 谷地；
  * 右上角 (18,0)~(20,1) 的小岛是目标区——要从浅滩走到它，必须从海鳗头顶过去。
  *
- * ── 三方（2027-01-02 用户）：红方（A 玩家）+ 蓝方（B 电脑，有城有正规军）+ 海鳗（@giant-eel）。
- * ── 困难三星：快速护送（20 轮内）/ 囊中羞涩（开局金 200）/ 蓝方哨兵（海鳗旁放 4 个我方民兵）。
+ * ── 三方（2027-01-02 用户改）：红方（A 玩家）+ 海鳗（@giant-eel）+ **只在勾了「蓝方哨兵」时**才出现的
+ *    蓝方（B 电脑，**无城**、只在海鳗旁陆地上有 4 个正规军）。
+ * ── 困难三星：快速护送（20 轮内）/ 囊中羞涩（开局金 200）/ 蓝方哨兵（开局海鳗旁刷蓝方军队）。
  */
 import type { LevelDef } from '../core/level.ts';
 
@@ -33,7 +34,7 @@ import type { LevelDef } from '../core/level.ts';
 export const C07_CARRIER_ID = 'c07-carrier';
 export const C07_CARRIER_NAME = '密钥运载器';
 
-/** 「快速护送」的回合上限 / 「蓝方哨兵」的哨兵数量 */
+/** 「快速护送」的回合上限 / 「蓝方哨兵」开局刷的蓝方军队数量 */
 export const C07_FAST_ROUNDS = 20;
 export const C07_SENTRIES = 4;
 
@@ -77,16 +78,6 @@ const PLAYER_OPEN = [
   { type: 'armoredcar', x: 5, y: 12 },
 ];
 
-/**
- * 蓝方（B 席，电脑）开局正规军：2 坦克 / 1 重机枪组 / 1 突击队 / 1 步枪兵——在蓝方城 (4,4) 附近。
- * 蓝方与红方互打；它的兵也会被海鳗的记忆修改/恐惧光环影响（海鳗不看阵营）。
- */
-const BLUE_OPEN = [
-  { type: 'tank', x: 6, y: 4 },
-  { type: 'armoredcar', x: 6, y: 5 },
-  { type: 'rifleman', x: 6, y: 3 },
-];
-
 export const containment07Eel: LevelDef = {
   id: 'level:containment-07-eel',
   version: 1,
@@ -100,10 +91,10 @@ export const containment07Eel: LevelDef = {
     h: 14,
     rows: ROWS,
     citiesA: [{ x: 2, y: 11 }],
-    /* 2027-01-02 用户：这一关是**红方（A 玩家）+ 蓝方（B 电脑）+ 海鳗（@giant-eel）**三方 */
-    citiesB: [{ x: 4, y: 4 }],
+    /* 2027-01-02 用户：蓝方**不需要城市**——只在海鳗附近陆地上放军队（而且只有勾「蓝方哨兵」才出现） */
+    citiesB: [],
   },
-  /* A 玩家（红方）+ B 蓝方（电脑，有城有兵）；海鳗 spawn 后认领自己的 `@giant-eel` 席 → 三方 */
+  /* A 玩家（红方）+ B 蓝方（电脑，**无城**；只有勾了「蓝方哨兵」才开局刷兵）+ 海鳗（`@giant-eel`） */
   seats: { count: 2, ai: ['B'] },
   /* 2027-01-02 用户：**空军包禁掉**（运输机能直接把运载器空运过去，太简单了）；开时代 6 → 信息化要开 */
   expansions: {
@@ -134,7 +125,6 @@ export const containment07Eel: LevelDef = {
   },
   deploy: {
     A: PLAYER_OPEN,
-    B: BLUE_OPEN,
   },
   /* 开局把海鳗放进海里（(18,4) 起 3×3 深水）；spawn 认领 @giant-eel 席位。 */
   events: [
@@ -146,6 +136,21 @@ export const containment07Eel: LevelDef = {
         { kind: 'reveal', zone: C07_DEST, turns: 20 },
         { kind: 'log', text: '把密钥运载器送到右上角的小岛。浅滩紧贴着海鳗，别让运载器离开现实稳定锚的光环。' },
       ],
+    },
+    /* 勾了困难词条「蓝方哨兵」：开局在海鳗旁边的**陆地**上刷一队蓝方军队（无城的电脑席 B） */
+    {
+      id: 'c07-blue-sentries',
+      when: { all: [{ kind: 'turn', at: 1 }, { kind: 'challenge', id: 'c07-sentries' }] },
+      do: [{
+        kind: 'spawn',
+        owner: 'B',
+        units: [
+          { type: 'tank', x: 16, y: 2 },
+          { type: 'tank', x: 16, y: 4 },
+          { type: 'rifleman', x: 16, y: 3 },
+          { type: 'rifleman', x: 16, y: 5 },
+        ],
+      }],
     },
     {
       id: 'c07-eel',
@@ -186,16 +191,9 @@ export const containment07Eel: LevelDef = {
     {
       id: 'c07-sentries',
       title: '蓝方哨兵',
-      desc: `开局在海鳗旁边有 ${C07_SENTRIES} 个我方单位——它们会被记忆修改改阵营、被恐惧光环吓跑`,
-      hint: '开局海鳗旁有我方哨兵',
-      modifier: {
-        extraPlayerUnits: [
-          { type: 'militia', x: 15, y: 2 },
-          { type: 'militia', x: 15, y: 3 },
-          { type: 'militia', x: 15, y: 4 },
-          { type: 'militia', x: 15, y: 5 },
-        ],
-      },
+      desc: `开局在海鳗旁边的陆地上有 ${C07_SENTRIES} 个蓝方军队——它们会被记忆修改改阵营、被恐惧光环吓跑，变成骚扰你的敌人`,
+      hint: '开局海鳗旁有蓝方军队',
+      /* 真的刷兵由下面的开局事件 `c07-blue-sentries` 做（按 `challenge` 条件）；这里只是标记勾选 */
     },
   ],
   onlyGoals: true,
