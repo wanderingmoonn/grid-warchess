@@ -69,7 +69,7 @@ import { openSettingsDialog } from '../ui/settings.ts';
 import { chimeLabel, loadChimeVolume, playChime } from '../ui/sound.ts';
 import { loadTerrainRelief, saveTerrainRelief } from '../ui/terrain-relief.ts';
 import { currentUiMotionPreference, UI_MOTION_EVENT } from '../ui/theme.ts';
-import { chooseStackTarget, layerName, stackRank } from '../ui/unit-stack.ts';
+import { chooseStackTarget, hasCrushAbility, layerName, stackRank } from '../ui/unit-stack.ts';
 import {
   battleOutcome,
   buildBorrowBattle,
@@ -1213,10 +1213,20 @@ export function mountBorrowBattle(
     const wantAttack = forceMode === 'attack' || ev.shiftKey;
     const hatch = hatchChoices();
     const canPickTarget = humanNow && !wantMove && !pendingSkill && !hatch?.cells.length;
-    const coords =
+    /* 有「碾压」的单位：点可达格**优先移动**（2027-01-02）——先拿原始命中，是可达格
+     * 就用它，不让 targets 把这一下改写成"攻击"（想打就 Shift / 强制攻击）。 */
+    let coords =
       coordsFromEvent(ev, canPickTarget ? targets : undefined) ??
       cellAtPoint(boardEl, ev.clientX, ev.clientY);
     if (!coords) return;
+    if (canPickTarget && !wantAttack && humanNow) {
+      const curUnit = selectedUnit();
+      const raw = coordsFromEvent(ev) ?? cellAtPoint(boardEl, ev.clientX, ev.clientY);
+      if (curUnit && raw && hasCrushAbility(state, curUnit)) {
+        const rawIdx = raw.y * earthW(state) + raw.x;
+        if (reach.includes(rawIdx)) coords = raw;
+      }
+    }
     const { x, y } = coords;
     const idx = y * earthW(state) + x;
 

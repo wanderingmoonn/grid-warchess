@@ -10047,6 +10047,42 @@ check('强制移动：飞行单位点敌人那格是"飞过去"，不是选中�
   );
 });
 
+check('有碾压能力的单位：点可达格上的半血敌人是走过去碾死，不是开火', () => {
+  // 2027-01-02 用户定：坦克 / 巨兽这类带「碾压」的单位，可达格常被射程覆盖，
+  // 以前点上去会被「先开火」抢走，想碾过去得先点强制移动。现在点可达格优先移动。
+  const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
+  st.fog = false;
+  st.current = 'A';
+  const spot = freeBlock(st, 2, 2);
+  const me = st.units.find((u) => u.owner === 'A')!;
+  // 直接换成带「碾压」的坦克兵种（开局默认兵种里没有坦克）
+  me.type = 'tank';
+  me.hp = st.unitTypes['tank']!.maxHp;
+  me.x = spot.x;
+  me.y = spot.y;
+  me.moved = false;
+  me.acted = false;
+  const foe = st.units.find((u) => u.owner === 'B' && u.id !== me.id)!;
+  foe.x = spot.x + 1;
+  foe.y = spot.y;
+  // 半血以下（坦克最大血 102 → 门槛 51）
+  foe.hp = 30;
+
+  const w = bootWith(st);
+  const d = w.document;
+  const clickUnit = (id: string) =>
+    d.querySelector<HTMLElement>(`.unit[data-id="${id}"]`)!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+  clickUnit(me.id);
+  // 点敌人所在的可达格：带碾压时应走过去碾死，而不是开火（同样算"达成目标"——敌人会死）。
+  // 判据看坦克有没有动：开火的话坦克留在原地。
+  clickUnit(foe.id);
+  const after = posIn(w, me.id);
+  assert.equal(after.x, spot.x + 1, '带碾压的单位点可达格应走过去（不是原地开火）');
+  assert.equal(after.y, spot.y);
+});
+
 check('完工桥梁可通行，键鼠和触屏强制攻击直接扣耐久', () => {
   const st = createMatch({ ...DEFAULT_CONFIG }, 20261026, {});
   st.fog = false;

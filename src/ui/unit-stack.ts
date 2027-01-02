@@ -1,6 +1,18 @@
-import { unitDisplayName, unitLayer, utype } from '../core/rules.ts';
+import { unitAbilityIdsOf, unitDisplayName, unitLayer, utype } from '../core/rules.ts';
+import { abilityById } from '../core/ability-registry.ts';
 import { isNaval } from '../core/naval.ts';
 import type { GameState, Unit } from '../core/types.ts';
+
+/**
+ * 这个单位身上有没有「碾压」能力（`crush` 钩子，2027-01-02 用户定）。
+ *
+ * 只看此刻生效的能力（兵种天赋 + 后天 / 临时 / 物品授予，被屏蔽的先天能力不算）。
+ * 三个入口（主战场 / 肉鸽战斗屏 / 借兵战斗屏）点棋盘时用它决定
+ * 「可达格优先移动、Shift 才攻击」。
+ */
+export function hasCrushAbility(s: GameState, u: Unit | undefined): boolean {
+  return !!u && unitAbilityIdsOf(s, u).some((id) => abilityById(id)?.hooks?.crush === true);
+}
 
 export function stackRank(s: GameState, u: Unit): number {
   if (utype(s, u.type).category === 'building') return 3;

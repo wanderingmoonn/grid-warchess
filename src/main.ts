@@ -16,7 +16,7 @@ if (isBetaChannel() && typeof document !== 'undefined') {
   document.title = '【测试服】时代与回旋镖 · 内部预览';
 }
 
-import { stackRank, sortForPickCycle, pickOrderRank, chooseStackTarget, cyclePick } from './ui/unit-stack.ts';
+import { stackRank, sortForPickCycle, pickOrderRank, chooseStackTarget, cyclePick, hasCrushAbility } from './ui/unit-stack.ts';
 import { earthW, earthH, earthTiles } from './core/query.ts';
 import { terrainNameOf } from './core/terrain-defs.ts';
 import './style.css';
@@ -5412,9 +5412,19 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   const wantAttack = latched === 'attack' || mouse?.shiftKey === true;
   const hatch = choosingEgg() ? eggPlacement(state) : undefined;
   const placingEgg = !!hatch?.cells.length;
+  /* 有「碾压」的单位：点可达格**优先移动**（2027-01-02 用户定）。
+   * 它们的可达格常被射程覆盖（红格/红框），以前点上去会被"优先攻击"抢走——
+   * 想碾过去得先点「强制移动」。现在按可达格走，想打就 Shift / 强制攻击。
+   * 这里同时让下面的 `coordsFromEvent(e, targets)` 不吃掉点击，否则红框那一层
+   * 的 targetUnitId 会把"走"改写成"打"。 */
+  const crushes = hasCrushAbility(state, selectedUnit(state));
   if (targets.length && (latched === 'attack' || !wantMove) && !placingEgg &&
     !boardOperation.pendingSkill && !boardOperation.pendingDevice && forceSource()) {
-    if (!keyed) coords = coordsFromEvent(e, targets);
+    if (!keyed) {
+      const preferMove = crushes && !wantAttack ? coordsFromEvent(e) : null;
+      const moveHere = preferMove && reach.includes(idxOn(state, activeBoardId, preferMove.x, preferMove.y));
+      if (!moveHere) coords = coordsFromEvent(e, targets);
+    }
   }
 
   // 0) 正在选下水点：点亮的格子就是答案，点别处就当取消。
@@ -5545,6 +5555,15 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
     !inPlan &&
     Boolean(coords) &&
     (reach.includes(cell) || onlineExploreAt(unitId!, coords!.x, coords!.y));
+
+  // 1.1) 带「碾压」的单位 + 可达格 → **优先移动**（2027-01-02 用户定）。
+  //      它们的可达格常被射程覆盖（红格/红框），以前点上去会被「先开火」抢走，
+  //      想碾过去得先点「强制移动」。现在点可达格就走；要打就按住 Shift / 强制攻击。
+  //      走在这里（桥面走子那段之前）：被碾压的敌人所在格本来就在 reach 里，走上去会碾死它。
+  if (canWalkHere && coords && unitId && !wantAttack && hasCrushAbility(state, selectedUnit(state))) {
+    dispatch({ type: 'MOVE', unitId, x: coords.x, y: coords.y });
+    return;
+  }
 
   // 1.2) 点在**可达的桥面**上（且桥上没有可攻击的敌方非桥单位）：默认走上桥，拆桥按住 Shift 或强制攻击。
   const bridgeWalk =

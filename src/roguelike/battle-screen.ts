@@ -1,4 +1,4 @@
-import { stackRank, layerName, chooseStackTarget } from '../ui/unit-stack.ts';
+import { stackRank, layerName, chooseStackTarget, hasCrushAbility } from '../ui/unit-stack.ts';
 /**
  * 战斗屏：**照抄战役模式的那一套**，只删掉肉鸽用不到的部分。
  *
@@ -1124,7 +1124,18 @@ export function mountBattle(host: HTMLElement, init: BattleInit, handlers: Battl
     const wantAttack = forceMode === 'attack' || mouse?.shiftKey === true;
     const hatch = hatchChoices();
     const canPickTarget = !wantMove && !pendingSkill && !hatch?.cells.length;
-    const coords = coordsFromEvent(e, canPickTarget ? targets : undefined);
+    /* 有「碾压」的单位：点可达格**优先移动**（2027-01-02）——先看这一格是不是
+     * 可达格，是就不让 targets 把点击改写成"攻击"（想打就 Shift / 强制攻击）。 */
+    let coords = coordsFromEvent(e, canPickTarget ? targets : undefined);
+    const crushMove = (() => {
+      if (!canPickTarget || wantAttack) return null;
+      const sel = selected();
+      const raw = coordsFromEvent(e);
+      if (!sel || !raw || !hasCrushAbility(state, sel)) return null;
+      if (!reach.includes(raw.y * earthW(state) + raw.x)) return null;
+      return raw;
+    })();
+    if (crushMove) coords = crushMove;
     if (!coords) return;
     const { x, y } = coords;
 
