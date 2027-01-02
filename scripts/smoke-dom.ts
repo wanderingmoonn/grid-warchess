@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { readAppCss } from './lib/read-app-css.ts';
 
 import { CITY, UNIT_TYPES } from '../src/core/config.ts';
+import { RESOURCES, resourceShort } from '../src/core/resources.ts';
 import { CAMPAIGN_ECONOMY_PERCENT, campaignRuleName } from '../src/core/campaign-economy.ts';
 import { playerView } from '../src/core/fog.ts';
 import { EXPANSIONS, availableExpansions, conflictsWith, unitSourceIdOf } from '../src/core/expansions.ts';
@@ -1402,6 +1403,29 @@ check('侧栏：没有天赋技能的单位，捡到物品/能力授予的技能
   assert.ok(text.includes('翻阅'), `捡了资料卷的 ${u!.type} 要能看到「翻阅」：${text.slice(0, 300)}`);
 });
 
+check('战报：只给上帝/观战看的 gmOnly 条目，普通玩家侧栏看不到', () => {
+  const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['containment'] }, 809);
+  // 塞两条战报：一条普通，一条 gmOnly（召唤收容物 / 死境之门事件链会打这个标）
+  st.log.push({ turn: st.turn, player: 'A', text: '普通战报' });
+  st.log.push({ turn: st.turn, player: 'A', text: '召唤收容物·仅全图可见', gmOnly: true });
+  const host = doc.createElement('div');
+  // 1) 普通玩家（A 席位，非上帝、非观战）
+  renderPanel(host, {
+    view: playerView(st, 'A'), me: 'A', logSide: 'A',
+    selectedUnit: null, selectedCityId: null, selectedTile: null,
+  });
+  const playerText = (host.textContent ?? '');
+  assert.ok(playerText.includes('普通战报'), '普通战报照常显示');
+  assert.ok(!playerText.includes('仅全图可见'), '普通玩家看不到 gmOnly 条目');
+  // 2) 观战（logSide=null）+ reveal=true（全图视角）
+  const host2 = doc.createElement('div');
+  renderPanel(host2, {
+    view: playerView(st, 'A'), me: 'A', logSide: null, reveal: true,
+    selectedUnit: null, selectedCityId: null, selectedTile: null,
+  });
+  assert.ok((host2.textContent ?? '').includes('仅全图可见'), '观战看到 gmOnly 条目');
+});
+
 check('侧栏：内容没变就不重写，变了必须重写', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: [] }, 808);
@@ -1483,7 +1507,8 @@ check('侧栏：没有回合收入时写「0 金」，不写「免费」（关�
   assert.ok(!txt.includes('0 金'), `有城的局收入不该是 0（实际 ${txt}）`);
 });
 
-check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮食/建材，修真显示灵石', () => {
+check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示新资源，修真显示灵石', () => {
+  // 2027-01-01 F 步：旧粮/材已删——城郭局现在显示的是新资源（木头/矿石等）
   const status = doc.createElement('div');
   status.innerHTML = battleStatusShell();
 
@@ -1493,11 +1518,10 @@ check('顶栏资源条：纯金币局隐藏扩展槽，城郭与物料显示粮�
   assert.equal(extra.hidden, true, '纯原版金币局不该显示多余资源槽');
 
   const cw = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['city-works'] }, 821);
-  cw.players.A.res = { food: 140, material: 0 };
+  cw.players.A.res = { 'cw-wood': 140, 'cw-metal-ore': 0 };
   updateBattleStatus(status, cw, 'A', false);
   assert.equal(extra.hidden, false, '城郭与物料局必须显示非金币资源槽');
-  assert.equal(status.querySelector('[data-res-id="food"] b')?.textContent, '140', '粮食余额应准确显示');
-  assert.equal(status.querySelector('[data-res-id="material"] b')?.textContent, '0', '建材花到 0 时也应常驻可见');
+  assert.equal(status.querySelector('[data-res-id="cw-wood"] b')?.textContent, '140', '木头余额应准确显示');
 
   const cult = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 822);
   cult.players.A.res = { 'spirit-stone': 35 };
@@ -2004,11 +2028,10 @@ check('雾里点格子：地形和敌情都不该被点出来', () => {
 
 /**
  * 产兵建筑点开走的是 `renderCamp` 这条支路，**不会**走到单位详情卡。
- * 扩展给单位挂的操作（宗门大殿的「研发 / 遗弃」）以前只画在详情卡上，
- * 于是实战里点开宗门大殿只剩"招募弟子"，研发按钮根本不存在。
- * 这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
+ * 2027-01-01 重置后，研发按钮挂在**修士**身上（站在宗门附近时出现），
+ * 宗门大殿本身只剩「招募」。这条用例按"点开一座产兵建筑"的方式渲染，把那条支路钉住。
  */
-check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」', () => {
+check('产兵建筑点开仍有招募；研发按钮在宗门旁修士的「动作」页', () => {
   const host = doc.createElement('div');
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12, startEra: 1, expansionIds: ['cultivation'] }, 515);
   st.current = 'A';
@@ -2042,11 +2065,33 @@ check('产兵建筑上的扩展按钮：宗门大殿点开也要有「研发」'
     unitTab: 'action',
   });
 
-  const html = host.innerHTML;
   const text = host.textContent ?? '';
   assert.ok(text.includes('招募') || text.includes('生产'), '产兵那一块还应该在');
-  assert.ok(html.includes('data-action="research:palm-thunder"'), '宗门大殿的产兵面板里要能点「研发」');
-  assert.ok(text.includes('研发'), '面板上要有「研发」这一组');
+  // 宗门大殿不再有研发按钮
+  assert.ok(!host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门大殿不再列「研发」');
+  // 站在宗门旁边的修士有研发
+  const qi = st.unitTypes['qi-cultivator'];
+  const mage = {
+    id: 'qi1',
+    type: 'qi-cultivator',
+    owner: 'A' as const,
+    x: 4,
+    y: 6,
+    hp: qi.maxHp,
+    kills: 0,
+    moved: false,
+    acted: false,
+  };
+  st.units.push(mage);
+  renderPanel(host, {
+    view: playerView(st, 'A'),
+    me: 'A',
+    selectedUnit: mage,
+    selectedCityId: null,
+    selectedTile: null,
+    unitTab: 'action',
+  });
+  assert.ok(host.innerHTML.includes('data-action="research:palm-thunder"'), '宗门旁修士的动作页要能点「研发」');
   // 不还手的产兵建筑不该印"1 格内每回合 0 点"
   assert.ok(!text.includes('反应射击'), 'atk 0 的建筑不该有反应射击那一行');
 });
@@ -3182,12 +3227,12 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     return [...card!.querySelectorAll<HTMLElement>('.expansion-req')];
   };
 
-  // 正式服隐藏「城郭与物料」，且修真卡上不挂悬空的冲突红标
-  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '正式服应隐藏城郭与物料');
+  // 2026-12-31：城郭与物料正式服可见（从 BETA_ONLY 挪出），归「复杂规则」分类
+  assert.ok(doc.querySelector('[data-exp="city-works"]'), '正式服应能看到城郭与物料');
   assert.equal(
     chipsOf('cultivation').some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
     false,
-    '城郭隐藏时修真不该展示悬空冲突标签',
+    '城郭与修真不再互斥，不该有冲突红标',
   );
 
   const fan = chipsOf('fantasy');
@@ -3202,21 +3247,23 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
     '太空包不依赖别人，不该有前置标签',
   );
 
-  // 测试服解禁城郭与物料后，城郭 ↔ 修真的双向冲突红标完整呈现
+  // 2026-12-31 重置：城郭不再跟修真互斥 → 测试服两边都不该有「冲突」红标
   (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
   setChannelForTest('beta');
   try {
     click('[data-act="packs-done"]');
     click('[data-act="configure-packs"]');
     const city = chipsOf('city-works');
-    const clash = city.find((c) => c.classList.contains('is-clash'));
-    assert.ok(clash, '测试服城郭要标出冲突');
-    assert.ok(clash!.textContent?.includes('修真'), `冲突标签该指名道姓，实际：${clash!.textContent}`);
-
+    assert.equal(
+      city.some((c) => c.classList.contains('is-clash')),
+      false,
+      '城郭与修真不再互斥，不该有冲突红标',
+    );
     const cult = chipsOf('cultivation');
-    assert.ok(
+    assert.equal(
       cult.some((c) => c.classList.contains('is-clash') && c.textContent?.includes('城郭')),
-      '修真那一侧也要标出来（关系只写在城郭的数据里，显示要对称）',
+      false,
+      '修真那一侧也不该再标「城郭」冲突',
     );
   } finally {
     delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
@@ -3224,11 +3271,10 @@ check('扩展卡片标出三种关系：前置（蓝）· 冲突（红）· 联�
   }
 });
 
-check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
+check('2026-12-31 重置：城郭与修真不再互斥，可以一起勾上', () => {
   /*
-   * 规则层会把冲突的那一包剔掉（`enabledExpansionIds`），但那对玩家是**静默**的：
-   * 他勾了、开局了，才发现少了一整包。所以面板要在勾选这一刻就拒绝，
-   * 并写出挡路的那一个——玩家自己决定撤哪个。
+   * 城郭改完后不再覆盖配方表，也就和修真不冲突了——
+   * 两包可以同时勾上（面板不再拒绝、不给「被挡住」提示）。
    */
   (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__ = 'beta';
   setChannelForTest('beta');
@@ -3244,16 +3290,17 @@ check('勾选冲突的包会被拒绝，并说清是谁挡着', () => {
     if (!box('city-works').checked) box('city-works').click();
     assert.equal(box('city-works').checked, true, '前提：城郭已经勾上');
 
-    // 勾修真：应当被拒（paint 之后要重新查节点）
+    // 勾修真：不再被拦
     box('cultivation').click();
-    assert.equal(box('cultivation').checked, false, '冲突的包不该被勾上');
-    const note = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
-    assert.ok(note, '该给一行提示');
-    assert.ok(note!.textContent?.includes('修真'), `提示要指名道姓，实际：${note!.textContent}`);
+    assert.equal(box('cultivation').checked, true, '修真现在可以和城郭一起勾上');
+    const badNote = doc.querySelector<HTMLElement>('.pack-feedback.is-bad');
+    assert.equal(badNote, null, '不该再给「冲突被挡」的提示');
 
-    // 收尾：把城郭取消，别把这一局的配置留给后面的用例
+    // 收尾：把两包都取消，别把这一局的配置留给后面的用例
+    box('cultivation').click();
     box('city-works').click();
     assert.equal(box('city-works').checked, false, '取消之后能正常关掉');
+    assert.equal(box('cultivation').checked, false, '取消之后能正常关掉');
   } finally {
     delete (window as unknown as Record<string, unknown>).__WARCHESS_TEST_CHANNEL__;
     setChannelForTest(null);
@@ -3748,7 +3795,7 @@ check('起始时代只摆到这一局的上限：勾上「信息化」才多出�
 
 check('开局：聚变与黑暗动乱自动补全前置，取消前置时级联关闭', () => {
   click('[data-act="configure-packs"]');
-  assert.equal(doc.querySelector('[data-exp="city-works"]'), null, '城郭与物料正式服应隐藏');
+  assert.ok(doc.querySelector('[data-exp="city-works"]'), '2026-12-31 起城郭与物料正式服可见');
   const box = (id: string) => doc.querySelector<HTMLInputElement>('[data-exp="' + id + '"]')!;
   const toggle = (id: string, checked: boolean) => {
     box(id).checked = checked;
@@ -4512,9 +4559,10 @@ await checkAsync('自检结论要么"通"，要么说清楚断在哪（不能只
   );
 });
 
-check('面板写清了房间码就是钥匙', () => {
+check('联机面板区分邀请用的房间码和管理原房所需的凭证', () => {
   const text = doc.querySelector('.modal')?.textContent ?? '';
-  assert.ok(text.includes('房间码就是钥匙'), '应该有这句说明');
+  assert.ok(/房间[码号]|邀请码/.test(text) && /加入|进入/.test(text), '说明如何进入朋友的房间');
+  assert.ok(/凭证|原席/.test(text) && /房主/.test(text), '提醒房主保留管理房间所需的身份信息');
 });
 
 check('邀请链接：保留 sharecode、换成当前房间、去掉旧席位参数', () => {
@@ -6755,12 +6803,12 @@ check('上帝模式框选：矩形染色 + 工具栏报数 + 批量按钮都在'
     speed: 0, speedNames: ['慢', '快'], log: [], play: null, myTurn: true, passing: false, fogView: 'off',
     query: '', latitude: 0,
   });
-  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-turn-set']) {
+  for (const act of ['god-lat-reroll', 'god-lat-set', 'god-round-set']) {
     assert.ok(worldHtml.includes(`data-act="${act}"`), `「世界修改」页里缺了 ${act}`);
   }
   const worldText = worldHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(worldText.includes('赤道'), '纬度那一行要写出"赤道"（latitude 传的是 0）');
-  assert.ok(worldText.includes(`手数 ${st.turn}`), '要把当前手数写出来');
+  assert.ok(worldText.includes(`轮数 ${st.round ?? 1}`), '要把当前轮数写出来');
   assert.ok(worldHtml.includes('data-act="god-terrain"'), '「世界修改」页里要有地形 chip');
   const terrainCount = (worldHtml.match(/data-act="god-terrain"/g) ?? []).length;
   assert.ok(terrainCount >= 8, `地形 chip 该有十来个（实际 ${terrainCount}）`);
@@ -8278,18 +8326,21 @@ check('上帝模式顶栏有「撤回」（battle-status 仍藏）；战役模�
   }
 });
 
-check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工具栏里不再有它们', () => {
+check('世界修改页：地形笔刷 + 纬度/轮数都在侧栏第三页；工具栏里不再有它们', () => {
   /*
    * 2026-12-14 22:54 用户：上帝模式上面的面板太多东西 → 侧栏加第三页「世界修改」，
    * 把地形（原来工具栏「笔刷」组里的下拉菜单）+ 纬度/手数（原来「更多」折叠区「测试」组）
    * 全收进来。工具栏里不再有它们。
+   *
+   * 2027-01-01 用户：季节/天气改成按轮算 → 这个旋钮从「手数」改成「轮数」
+   * （拨的是 `state.round`，正是气候吃的那个数）。
    */
   const st = godArena(424259);
   const w = bootWith(st);
   const d = w.document;
   const click = (sel: string) =>
     d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number };
+  const saved = () => JSON.parse(durableMatchText(w)!) as { seed: number; turn: number; round: number };
 
   // ① 两级页签：第一级 普通面板｜上帝面板；上帝面板下 世界修改｜兵种货架｜细则修改（2026-12-25 改名）
   const topTabs = d.querySelectorAll('#side [data-act="god-top"]');
@@ -8311,7 +8362,7 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(!bar.includes('god-terrain-toggle'), '工具栏里不该再有地形菜单按钮');
   assert.ok(!bar.includes('god-lat-reroll'), '工具栏里不该再有纬度旋钮');
 
-  // ③ 点「世界修改」：地形 chip 与 纬度/手数 都在
+  // ③ 点「世界修改」：地形 chip 与 纬度/轮数 都在
   godTab('world', d);
   const side = d.querySelector('#side')?.textContent ?? '';
   assert.ok(side.includes('世界修改') || d.querySelector('#side .god-world-tab'), '切到世界修改页');
@@ -8319,8 +8370,8 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   assert.ok(d.querySelector('#side [data-act="god-lat-reroll"]'), '「换一条纬度」在');
   for (const delta of ['-10', '-1', '1', '10']) {
     assert.ok(
-      d.querySelector(`#side [data-act="god-turn-set"][data-turn="${delta}"]`),
-      `手数 ±${delta} 在`,
+      d.querySelector(`#side [data-act="god-round-set"][data-round="${delta}"]`),
+      `轮数 ±${delta} 在`,
     );
   }
 
@@ -8332,10 +8383,10 @@ check('世界修改页：地形笔刷 + 纬度/手数都在侧栏第三页；工
   );
   assert.ok((d.querySelector('#commander')?.textContent ?? '').includes('森林'), 'chip 上写着地形名');
 
-  // ⑤ 点手数 +1 → state.turn 变了
-  const beforeTurn = saved().turn;
-  click('#side [data-act="god-turn-set"][data-turn="1"]');
-  assert.equal(saved().turn, beforeTurn + 1, '手数 +1 生效');
+  // ⑤ 点轮数 +1 → state.round 变了（拨的是轮，不是手）
+  const beforeRound = saved().round;
+  click('#side [data-act="god-round-set"][data-round="1"]');
+  assert.equal(saved().round, beforeRound + 1, '轮数 +1 生效');
 });
 
 check('G5：上帝模式走普通点击路径（空手选中/走子，有笔刷落子），月球图上也能走', () => {
@@ -8946,7 +8997,7 @@ check('地址栏带 ?fresh=1 能清掉本机存档重开', () => {
   );
 });
 
-check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与驻军', () => {
+check('城郭与物料：HUD 显示新资源，建造清单写明施工回合与驻军', () => {
   const st = createMatch(
     {
       size: 12,
@@ -8987,21 +9038,20 @@ check('城郭与物料：HUD 显示粮和材，建造清单写明施工回合与
   });
   const html = host.innerHTML;
 
-  // 资源行：金币之外还有粮和材，而且写的是余额
-  // 余额取真实值，别写死：起步资源是按时代给的
-  const food = st.players.A.res?.food ?? 0;
-  const material = st.players.A.res?.material ?? 0;
-  assert.ok(food > 0 && html.includes(`粮 ${food}`), `HUD 要显示粮食余额 ${food}`);
-  assert.ok(material > 0 && html.includes(`材 ${material}`), 'HUD 要显示建材余额');
+  // 资源行：金币之外还有这局注册的新资源（`cw-*`），而且写的是余额
+  const cwIds = RESOURCES.filter((r) => r.id.startsWith('cw-')).map((r) => r.id);
+  assert.ok(cwIds.length > 0, '城郭局要注册新资源');
+  const shown = cwIds.filter((id) => html.includes(`${resourceShort(id)} ${st.players.A.res?.[id] ?? 0}`));
+  assert.ok(shown.length > 0, `HUD 要显示新资源余额，一个都没显示：${cwIds.join('/')}`);
 
   // 建造清单：塔要两回合、能驻军——这两条不写在按钮上，玩家第一回合就会以为它坏了
   assert.ok(html.includes('施工 2 回合'), '建造按钮要写明施工回合');
   assert.ok(html.includes('可驻军'), '塔要写明可以驻军');
-  // 造价必须是"金币 + 建材"，只写一个数字等于骗人
+  // 造价必须是"金币 + 资源"，只写一个数字等于骗人
   const towerBtn = host.querySelector('[data-act="build"][data-type="tower"]');
   assert.ok(towerBtn, '建造清单里应该有箭塔');
   const priceText = towerBtn.querySelector('.price')?.textContent ?? '';
-  assert.ok(priceText.includes('金') && priceText.includes('材'), `箭塔造价要拆成金+材：${priceText}`);
+  assert.ok(priceText.includes('金') && /铜|皮/.test(priceText), `箭塔造价要拆成金+资源：${priceText}`);
 });
 
 console.log('\n强制键');
@@ -10209,6 +10259,38 @@ check('天气块：点单位时由扩展注入（核心不认识天气）', () =
   assert.ok(side.includes('脚下的天气'), '单位卡上的标题：按格算，不是我身上的状态');
   // class 选择器只能精确匹配，所以这里用正则找 `weather-badge w-xxx`
   assert.ok(/weather-badge w-[a-zA-Z]+/.test(side), '徽标要带气候 class，才能按天气上色');
+  // 2027-01-01 三改：最上面徽标是「旧 → 新」（没变就单个），紧接着就是温度/湿度/风三行
+  // 「现在 → 下一轮」；原来那行「12°C · 相对湿度 · 风力」不再单独写（预报三行取代它）
+  assert.ok(side.includes('weather-badge-pair') || /weather-badge w-[a-zA-Z]+"[^>]*>/.test(side), '徽标要么是旧→新一对，要么是单徽标（天气没变）');
+  const fcEl = d.querySelector('.weather-forecast');
+  assert.ok(fcEl, '预报区（温度/湿度/风三行）存在');
+  assert.equal(fcEl!.children.length, 3, `预报区要有 3 行（温度/湿度/风），实际 ${fcEl!.children.length}`);
+  for (const c of Array.from(fcEl!.children)) {
+    assert.equal(c.querySelectorAll('.wfc-before, .wfc-arrow, .wfc-after').length, 3, '每行三段：旧值 / 箭头 / 新值');
+  }
+  // 预报就在徽标下面，中间不再插一行单独读数
+  assert.equal(fcEl!.previousElementSibling?.className.includes('weather-badge'), true, '预报三行紧跟在徽标后面');
+  assert.ok(!side.includes('相对湿度 '), '有预报时不再单独写「相对湿度 xx%」那行');
+});
+
+check('天气预报：天气变了时徽标变成旧→新一对', () => {
+  // 2027-01-01 用户：最上面的徽标直接是「旧图标 名字 → 新图标 名字」。
+  // 造一格下一轮天气会变的格：15°C 快饱和 → 下一步温度继续升高会走出浓雾/或进入别的档；
+  // 直接用 forecastWeatherCells 有值的情况来验：扫几个温度找一个「变」的格子。
+  const base = weatherScene(15);
+  let found: string | null = null;
+  for (let t = 60; t <= 300 && !found; t += 5) {
+    const st = weatherScene(15).st;
+    st.tiles[2 * st.w + 2]!.custom = { temp: t, wet: 60 };
+    const w = bootWith(st);
+    const d = w.document;
+    d.querySelector<HTMLElement>(`.unit[data-id="${base.me.id}"]`)!.dispatchEvent(
+      new w.MouseEvent('click', { bubbles: true }),
+    );
+    const html = d.querySelector('.side')!.innerHTML;
+    if (html.includes('weather-badge-pair')) found = html;
+  }
+  assert.ok(found, '应能找到一个「下一轮天气会变」的格子并显示旧→新徽标');
 });
 
 check('没开「季节与气候」时，界面一点天气都不出现', () => {
@@ -13518,7 +13600,9 @@ check('对局中选卡模式下，点自己/对面的城会显示对应的名单
   assert.ok(block!.querySelector('.draft-pick'), '卡片要复用选卡界面那套 .draft-pick 结构');
 });
 
-check('「撤回一步」离开「结束回合」那一块，两处点击区域不重叠', () => {
+check('战场概览：原「撤回一步」位置换成了场上搜索框（兵种 / 地形 / 物品）', () => {
+  // 2027-01-01 用户：撤回一步这里永远用不上（顶栏 + 快捷键更快）→ 删掉，
+  // 同一位换成场上搜索框；命中格由棋盘高亮（searchTiles）。
   const st = createMatch({ ...DEFAULT_CONFIG, size: 12 }, 4321);
   const host = doc.createElement('div');
   renderPanel(host, {
@@ -13528,17 +13612,47 @@ check('「撤回一步」离开「结束回合」那一块，两处点击区域�
     selectedCityId: null,
     selectedTile: null,
     canUndo: true,
+    fieldSearchQuery: '',
+    fieldSearchHits: 0,
   });
+  assert.equal(host.querySelector('[data-act="undo"]'), null, '旧的信息卡里不再有撤回一步按钮');
+  const box = host.querySelector('.field-search');
+  assert.ok(box, '原位置有搜索框那一行');
+  const input = box!.querySelector('[data-act="field-search"]');
+  assert.ok(input, '搜索框的 data-act 是 field-search');
+  assert.ok(!box!.closest('.side-footer'), '搜索框不在结束回合那一块');
+});
 
-  const undo = host.querySelector('[data-act="undo"]');
-  const endTurn = host.querySelector('[data-act="end-turn"]');
-  assert.ok(undo, '撤回按钮还得在');
-  assert.ok(endTurn, '结束回合按钮还得在');
-  assert.ok(undo!.closest('.undo-row'), '撤回要在顶部那一行里');
-  assert.ok(!undo!.closest('.side-footer'), '撤回不许留在结束回合所在的那一块');
-  assert.ok(!undo!.closest('.side-actions'), '撤回不许和认输挤同一排');
-  // 两颗按钮不在同一个父节点下，就不可能叠在一起
-  assert.notEqual(undo!.parentElement?.parentElement, endTurn!.parentElement, '两颗按钮不该共用一个容器');
+check('上帝模式「看某一方视野」下：搜索按那一方视野裁，回车把键盘交还棋盘', () => {
+  // 2027-01-01 用户两条反馈：
+  //   ① 打完字光标一直在搜索框里，按 WASD 变成打拼音 → **回车**后释放键盘；
+  //   ② 上帝模式选「看某一方视野」时搜到「N 格」却看不到棋盘高亮
+  //      —— 搜索原按 godMode 一律全图/不裁视野；现在按选中的那一方视野裁，命中画 search-ring。
+  const st = godArena(424259);
+  godPut(st, 'a1', 'A', 'militia', 2, 2);
+  godPut(st, 'b1', 'B', 'militia', 3, 2);   // A 视野内
+  godPut(st, 'b2', 'B', 'militia', 10, 10); // A 视野外
+  const w = bootWith(st);
+  const d = w.document;
+  const click = (sel: string) =>
+    d.querySelector<HTMLElement>(sel)!.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  try {
+    click('[data-act="god-fog"][data-fog="A"]');
+    // 战场概览里的场上搜索框：搜「民兵」
+    const inp = d.querySelector<HTMLInputElement>('[data-act="field-search"]');
+    assert.ok(inp, '有场上搜索框');
+    inp!.value = '民兵';
+    inp!.dispatchEvent(new w.Event('input', { bubbles: true }));
+    // ① 回车 → 输入框失焦（键盘交还棋盘）
+    inp!.focus();
+    inp!.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+    assert.notEqual(d.activeElement, inp, '回车之后输入框失焦');
+    // ② 视野内的 B 兵那格被框出来，视野外的没被框
+    assert.ok(d.querySelector('.tile.search-ring[data-x="3"][data-y="2"]'), 'A 视野内的 B 兵那格被框出来');
+    assert.equal(d.querySelector('.tile.search-ring[data-x="10"][data-y="10"]'), null, 'A 视野外的 B 兵那格没被框');
+  } finally {
+    w.close();
+  }
 });
 
 check('切图：同一块画布换成另一张图的尺寸与格子', () => {
@@ -17991,6 +18105,10 @@ check('关卡困难模式：未通关也可勾选 0~3 项星级要求并联动�
     assert.equal(doc.querySelectorAll('[data-challenge-id]').length, 3, '未通关前简报也应展示 3 项困难通关要求');
     const startNormal = doc.querySelector<HTMLElement>('[data-picker="brief"] [data-act="start"]');
     assert.equal(startNormal?.textContent?.trim(), '开始对局', '未选困难挑战时按钮为「开始对局」');
+    click('[data-act="challenge-all"]');
+    assert.equal(doc.querySelectorAll('.challenge-card.is-selected').length,
+      doc.querySelectorAll('[data-challenge-id]').length, '首次进关也能一键全选可用挑战');
+    click('[data-act="challenge-all"]');
     click('[data-act="brief-cancel"]');
 
     // 2. 已通关且已拿 1 颗星：路线图出现星标，简报解锁 3 项勾选卡并支持全选/反选

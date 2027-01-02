@@ -142,6 +142,7 @@ import {
   DEFAULT_GOAL_SAVE_SCORE,
   buildBudgetFor,
   goalStepsInPlay,
+  coordinateGoalPlans,
   registerCoreGoal,
   resolveCommit,
 } from './ai-goal.ts';
@@ -169,6 +170,8 @@ const WADE_COST = 14;
 interface Candidate {
   action: Action;
   score: number;
+  /** 已由产业链协调过预算的工地，不能动用重建预留金。 */
+  fundedBuild?: boolean;
   /**
    * 跳过"推演削分"（下面 lookahead 那一段）。
    *
@@ -3257,12 +3260,12 @@ registerCoreGoal(NAVY_GOAL);
 registerCoreGoal(ARMOR_FRAME_GOAL);
 
 /* ══════════════════════════════════════════════════════════════════
- * 资源缺口：缺粮/缺材/缺灵石时，去建**产出那种资源**的建筑（2026-11-20）
+ * 资源缺口：缺木头/缺矿石/缺灵石这类资源时，去建**产出那种资源**的建筑（2026-11-20）
  *
  * ── 为什么需要它 ──────────────────────────────────────────────
  *
- * 实测（城郭与物料，24×24 三局）：AI 会建粮仓和采石场，但**建得太多**——
- * 某一局粮食存量 666、建材 1543，还在继续修采石场。因为通用经济评分只问
+ * 实测（城郭与物料，24×24 三局）：AI 会建经济建筑，但**建得太多**——
+ * 某一局某种资源存量早就溢出，还在继续修采石场。因为通用经济评分只问
  * "这一格能产多少值多少分"，从来不问"我还缺吗"，堆到"每城两座"的上限为止。
  *
  * ── 它怎么做到不认识扩展 ─────────────────────────────────────
@@ -3273,7 +3276,7 @@ registerCoreGoal(ARMOR_FRAME_GOAL);
  *   · **谁能产**：建筑的 `yield` / `yieldByTerrain` 里有没有那种资源；
  *   · **这格值多少**：`unitYield` 探针（和通用经济评分同一把尺子）。
  *
- * 核心不认识"粮食""灵石"这些词，只认识"资源 id"和"产出表"。
+ * 核心不认识"木头""灵石"这些词，只认识"资源 id"和"产出表"。
  * ══════════════════════════════════════════════════════════════════ */
 
 
@@ -3698,7 +3701,7 @@ function scoreBuild(
  * ── 为什么要它 ──────────────────────────────────────────────
  *
  * 建造候选只看**当前站位周围**（`buildSpots`）。需要"紧贴某个建筑"的东西
- * （修真的藏经阁贴着宗门）就永远卡住：条件全齐、人也在，就差一格空地，
+ * （举例：曾有建筑要求紧贴某个建筑才许建）就永远卡住：条件全齐、人也在，就差一格空地，
  * 而工人不会为了那一格走下去。实测执事在宗门旁边转了整局，藏经阁 0 座。
  *
  * ── 怎么做到不认识扩展 ─────────────────────────────────────
@@ -3707,7 +3710,7 @@ function scoreBuild(
  *
  *   1. 扫一片格子（自己城市/建筑周围，不是全图）；
  *   2. 逐格问目标："在这儿盖这个建筑，值多少？"——`buildScore`，
- *      返回 `null` 的格子直接跳过，所以"贴宗门""建在水上"这些规则
+ *      返回 `null` 的格子直接跳过，所以"要相邻某建筑""建在水上"这类规则
  *      全由扩展自己表达，核心一个字都不知道；
  *   3. 挑最值的那一格，从可达格子里找一个能站着盖的位置，发一条 MOVE。
  *
@@ -3756,7 +3759,7 @@ function goalApproachCandidate(
          * "这个局面下建它没意义"，不是"这里不许建"。
          * 扫全图时必须补这一问，否则会朝一个盖不了的格子走过去。
          * 判据用 `buildSiteError`（和 doBuild 同一个函数），核心不需要
-         * 知道"藏经阁要贴宗门"这种规则。
+         * 知道"某建筑要相邻某建筑"这种规则。
          */
         if (buildSiteError(s, buildDef, { ...unit, x, y }, x, y) !== null) continue;
         const spot = { x, y, terrain: tile.terrain };
@@ -3878,12 +3881,12 @@ function unitCandidates(
         /*
          * 脚下没有位置 → **走向能盖的地方**（2026-11-20，T11）。
          *
-         * 现场：修真的藏经阁要求"紧贴宗门"，执事站在宗门旁边转了半天，
+         * 现场：曾有建筑要求"紧贴另一个建筑"，工人站在那建筑旁边转了半天，
          * 周围全被占满，于是永远不建。条件是全齐的（时代、钱、人）。
          *
          * 判据仍然全在扩展那边：核心只做三件事——扫格子、问目标"这个位置
          * 值多少"（`buildScore`）、把"走过去"发成一条普通的 MOVE 候选。
-         * 核心不知道"藏经阁要贴着宗门"，也没必要知道：`buildScore` 返回
+         * 核心不知道"某建筑要贴着某建筑"，也没必要知道：`buildScore` 返回
          * `null` 的格子自动被跳过，能给出高分的格子自然就是规则允许的。
          */
         if (!unit.moved && spots.length === 0) {
@@ -5590,17 +5593,17 @@ function recruitCandidate(
     const unlockFee = quote.unlockFee;
     const price = recruitCost(s, me, d);
     /*
-     * 多资源：粮食/建材不够时，光有金币也买不起。
+     * 多资源：非金币资源不够时，光有金币也买不起。
      *
      * 2026-11-02 修：这里原本判的是 `quote.total`，而 total **包含金币**，
-     * 于是"差 30 金"也被记成「粮食/建材不够」。查"好兵没人造"时，
-     * 90% 的拒绝理由都是这四个字——顺着它去找粮材产出，方向完全是错的。
+     * 于是"差 30 金"也被记成「资源不够」。查"好兵没人造"时，
+     * 90% 的拒绝理由都是这四个字——顺着它去找资源产出，方向完全是错的。
      * 金币有自己的闸门（下面那句 `gold < quote.gold`），这里只该管非金币资源。
      */
     const nonGold: ResourceCost = { ...quote.total };
     delete nonGold[GOLD];
     if (!canPay(s.players[me], nonGold)) {
-      deny('粮食/建材不够', d.id);
+      deny('资源不够', d.id);
       continue;
     }
 
@@ -5633,7 +5636,7 @@ function recruitCandidate(
         (plan.savingFor === 'hero' && hasFlag(d, 'hero')) ||
         (plan.savingFor === 'unit' && plan.targetUnitId === d.id);
       // 回本 ≤8 回合的经济单位不冻结：它是"以后每回合多几金"，停了等于
-      // 把攒钱速度砍掉一半。工匠（现在一个都没有时）同理，第一座磨坊/粮仓
+      // 把攒钱速度砍掉一半。工匠（现在一个都没有时）同理，第一座经济建筑
       // 的边际收益比任何一个兵都高。
       const ecoInc = campaignEconomyGold(s.config, d, maxIncome(d));
       const payback = ecoInc > 0 ? price / ecoInc : 99;
@@ -6019,7 +6022,7 @@ export function flankSplit(
  *      这一手是"有余力时整理编成"，不该和救城抢那个动作位。
  *
  * 为什么用"如果有一个空位它会买什么"来定替代目标：采购那一套评分（编队配比、
- * 时代窗口、粮食建材、水域需求）已经写了六百行，换血不该另起一套理解。
+ * 时代窗口、资源需求、水域需求）已经写了六百行，换血不该另起一套理解。
  * 把上限那一关关掉问一次，拿到的就是"这一回合它真正想买的那个兵"。
  */
 function swapOutCandidate(
@@ -6977,15 +6980,14 @@ function aiNextActionCoreInner(
    * 一场只问一次：这些是**席位级**的决定，跟着每个兵问一遍只会得到重复候选。
    * 扩展写的 handler 抛错只警告一次、跳过——一个写坏的目标不该把整局打死。
    */
-  {
-    const goalCtx = goalCtxOf(view, me, fields.era, fields.urgent, fields.threat, fields.goalCommit);
-    for (const { step } of goalStepsInPlay(goalCtx)) {
-      if (!step.actions) continue;
-      try {
-        for (const c of step.actions(goalCtx)) candidates.push(c);
-      } catch (err) {
-        unitAiWarn(`goal-actions:${step.id}`, `[ai-goal] 目标段「${step.id}」的动作抛错，跳过：${String(err)}`);
-      }
+  const goalCtx = goalCtxOf(view, me, fields.era, fields.urgent, fields.threat, fields.goalCommit);
+  const goalSteps = goalStepsInPlay(goalCtx);
+  for (const { step } of goalSteps) {
+    if (!step.actions) continue;
+    try {
+      for (const c of step.actions(goalCtx)) candidates.push(c);
+    } catch (err) {
+      unitAiWarn(`goal-actions:${step.id}`, `[ai-goal] 目标段「${step.id}」的动作抛错，跳过：${String(err)}`);
     }
   }
 
@@ -7081,6 +7083,10 @@ function aiNextActionCoreInner(
    * 这里的"进攻"只算 ATTACK / SIEGE 两类显式开火动作；
    * "朝敌城推进"的走位留在战术层，等这一步验证完再决定要不要一起压。
    */
+  if (!commander && !order && !orderSite && goalSteps.some(g => g.step.plan)) {
+    coordinateGoalPlans(goalCtx, goalSteps, candidates, { mayRecruit, mayAttack,
+      rebuilding: plan.savingFor === 'rebuild' || !!front.length, idle: claimedIdleIds(view), rejected });
+  }
   const post = depth === 0 && front.length && mayAttack && plan.stance !== 'trade'
     ? defendRebuiltCities(playerViewNow, front, fields.tactical, candidates, claimedIdleIds(view), rejected, cityDistanceField)
     : undefined;
@@ -7112,7 +7118,8 @@ function aiNextActionCoreInner(
       // 扩展也能直接提 BUILD。与普通工匠共用预算，并复核雾中可能被占用的工地。
       const builder = s.units.find((u) => u.id === action.unitId);
       const def = view.unitTypes[action.unitType];
-      if (!builder || !def || !mayBuild(def) || buildSiteError(s, def, builder, action.x, action.y)) {
+      const funded = candidates[i]!.fundedBuild && plan.savingFor !== 'rebuild';
+      if (!builder || !def || (!funded && !mayBuild(def)) || buildSiteError(s, def, builder, action.x, action.y)) {
         candidates.splice(i, 1);
       }
     }

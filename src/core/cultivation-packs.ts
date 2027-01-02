@@ -59,7 +59,7 @@ import { PILL_ITEMS, pillCarryCap } from './cultivation/pills.ts';
 import { BOOK_ITEMS } from './cultivation/spells.ts';
 import { ARTIFACT_ITEMS } from './cultivation/artifacts.ts';
 import { isCultivatorDef } from './cultivation/identity.ts';
-import { spellSlotsOf } from './cultivation/spells.ts';
+import { CULTIVATOR_BOOK_CAP } from './cultivation/spells.ts';
 import { SHADOW_DAMAGE } from './cultivation/shadow-world.ts';
 import { CULTIVATION_MARK_KINDS } from './cultivation/spell-marks.ts';
 import { TOWER_CHARGE_COST, TOWER_BURST_CHARGES } from './cultivation/skills/index.ts';
@@ -104,10 +104,10 @@ export const CULTIVATION_PACK: Expansion = {
   slots: [
     { slot: 'pill', cap: (u) => pillCarryCap(u) },
     /*
-     * 藏书 `book` 槽 = 法术位 `⌊境界 ÷ 2⌋`，只给**修士**
-     * （法器和宗门大殿/藏经阁不带这个槽；藏经阁书架写在兵种 `slots` 上，这里只给修士）。
+     * 藏书 `book` 槽 = 固定 2 格，只给**修士**（2027-01-01 起不随境界涨）。
+     * 法器和宗门大殿不带这个槽；藏经阁书架写在兵种 `slots` 上（4 格）。
      */
-    { slot: 'book', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? spellSlotsOf(u) : 0) },
+    { slot: 'book', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? CULTIVATOR_BOOK_CAP : 0) },
     /* 识海 `sea`：修士的背包（放法器），不设上限（给个大数） */
     { slot: 'sea', cap: (u, s) => (isCultivatorDef(s.unitTypes[u.type]) ? 99 : 0) },
   ],
@@ -193,9 +193,9 @@ export const CULTIVATION_PACK: Expansion = {
     SPIRIT_SPRING,
     // 宗门大殿：2×2，靠相邻的修士招募弟子（灵石）并传承（打坐加成）
     SECT,
-    // 藏经阁：只能贴着自家宗门，给本阵营 +2 研发额度，修士在这学法术
+    // 藏经阁：哪都能建，藏书 4 格；修士在它旁边可学法术，书丢旁边自动收进来（2027-01-01 起）
     SCRIPTURE_PAVILION,
-    // 静心阁：和藏经阁对称，贴着宗门建；修士在这忘掉法术、腾出法术位
+    // 静心阁：哪都能建；修士在它旁边可忘掉法术腾法术位，书丢旁边自动销毁
     SILENT_PAVILION,
     // 炼丹炉：修士站在旁边才能炼丹药（丹药随身带，见 pills.ts）
     ALCHEMY_FURNACE,

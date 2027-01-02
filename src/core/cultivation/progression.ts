@@ -1,7 +1,7 @@
 // 境界、经验、寿元、生命
 
 import type { GameState, Unit, UnitTypeDef } from '../types.ts';
-import { ANOMALY_ABILITY_ID, SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
+import { SPIRIT_ASCENSION_RANK, isSwordCultivatorType, isBloodCultivatorType } from './identity.ts';
 
 // --- 升级事件监听机制 ---
 type RankUpListener = (u: Unit, s: GameState, oldRank?: number) => void;
@@ -394,14 +394,8 @@ export function addExp(u: Unit, s: GameState, amount: number): void {
  *
  * 所以凡是要产生突破的地方都必须经过这个函数——别再各自抄一遍。
  */
-function fireRankUp(u: Unit, s: GameState, newRank: number, oldRank?: number): void {
-  const hasAnomaly = (u.extraAbilities ?? []).some((id) => id === ANOMALY_ABILITY_ID || id === 'anomaly');
-  s.log.push({
-    turn: s.turn,
-    player: u.owner,
-    text: `${s.unitTypes[u.type]?.name ?? u.type} 突破至 ${REALMS[newRank]} 期！`,
-    ...(hasAnomaly ? { open: true } : {}),
-  });
+function fireRankUp(u: Unit, s: GameState, _newRank: number, oldRank?: number): void {
+  // 境界突破不写战报（2027-01-02 用户：修真的境界升级、领悟能力/技能不用写战报）。
   for (const fn of rankUpListeners) {
     fn(u, s, oldRank);
   }
@@ -413,9 +407,25 @@ function fireRankUp(u: Unit, s: GameState, newRank: number, oldRank?: number): v
  * 目前唯一的一条：掉到 rank < 4 后不再拥有「灵体道果」——再死就真死。
  * 未来若有其它 rank 门槛的能力/技能，在这里按同一条规则追加。
  */
+/** 境界觉醒能力的门槛表（id → 最低境界）——由 unlocks.ts 在加载时注入（避免 progression → 能力 文件 的导入环）。 */
+let abilityUnlockRanks: Record<string, number> = {};
+/** 由 abilities/unlocks.ts 在加载时调一次（全仓只有这一处调用） */
+export function setAbilityUnlockRanks(r: Record<string, number>): void {
+  abilityUnlockRanks = r;
+}
+
 export function cleanupAfterRankDrop(u: Unit, newRank: number): void {
   if (newRank < SPIRIT_ASCENSION_RANK && u.extraAbilities?.includes('spirit-ascension')) {
     u.extraAbilities = u.extraAbilities.filter((id) => id !== 'spirit-ascension');
+  }
+  /* 2027-01-02：境界觉醒能力（无漏金身 3 / 周天流转 5 / 万邪不侵 7 / 天人感应 8 / 返璞归真 9）
+   * 掉到门槛以下也要收回——和灵体道果同一条规矩。门槛从解锁表读（单一来源）。 */
+  if (u.extraAbilities?.length) {
+    const keep = u.extraAbilities.filter((id) => {
+      const rank = abilityUnlockRanks[id];
+      return rank === undefined || newRank >= rank;
+    });
+    if (keep.length !== u.extraAbilities.length) u.extraAbilities = keep;
   }
 }
 

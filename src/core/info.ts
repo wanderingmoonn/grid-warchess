@@ -10,7 +10,7 @@ import { campaignEconomyGold, hasTerrainIncome, riverEconomy, terrainIncomeOf } 
 import { CONFIG, UNIT_TYPES, buildCostOf, eraDef } from './config.ts';
 import { hasFlag, buildPowerSpecOf } from './ability-registry.ts';
 import { activeExpansions, unitSourceOf } from './expansions.ts';
-import { adjacentRequirementText, nearSpecText } from './rules.ts';
+import { adjacentRequirementText, inUnitAttackRange, nearSpecText } from './rules.ts';
 import { buildListOf } from './build-list.ts';
 import { canUseType } from './draft.ts';
 import { isProducer, produceEveryTurns, produceOf } from './produce.ts';
@@ -317,6 +317,21 @@ export function describeUnit(
   if (src) lines.push(`来源：${src}`);
 
   return lines;
+}
+
+/**
+ * 单位卡「说明」区的**全部**文字（2027-01-01 加）：`describeUnit` 的行 +
+ * 各扩展 `getUnitPanelLines` 的纯文本行。面板和场上搜索共用这一份——
+ * 玩家在说明里看到的字，搜索也能搜到，不会两边各算一份。
+ */
+export function unitPanelNoteLines(s: GameState, def: UnitTypeDef, owner?: PlayerId, unit?: Unit): string[] {
+  const out = describeUnit(s, def, owner, unit);
+  const inAttackRange = (attacker: Unit, target: Unit) => inUnitAttackRange(s, attacker, target);
+  for (const expansion of activeExpansions(s)) {
+    const lines = expansion.hooks.getUnitPanelLines?.({ state: s, unit: unit as Unit, viewer: owner, inAttackRange });
+    if (lines) out.push(...lines);
+  }
+  return out;
 }
 
 /**

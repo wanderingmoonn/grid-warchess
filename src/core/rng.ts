@@ -35,6 +35,47 @@ export interface RollVetoCtx {
   value: number;
   /** 这次抽的第几次（从 0 开始）；重抽一次 +1 */
   attempt: number;
+  /**
+   * 这次掷骰属于哪种随机事件（2027-01-02 幸运儿 × 雷暴）：'thunder' 等。
+   * 不传 = 普通随机数（拦截器可能不认、直接放行）。
+   */
+  tag?: string;
+  /**
+   * 这次随机事件的参数（和「能力钩子 `beforeRandomEvent`」拿到的是同一份）：
+   * 比如雷暴的落点格 / 基础伤害 / 溅射半径。拦截器靠它判「这次会不会伤到某单位」。
+   * 不传 = 普通随机数。
+   */
+  event?: RandomEventInfo;
+}
+/**
+ * 一次「随机事件」（掷骰决定是否发生的规则）的描述。能力钩子 `beforeRandomEvent`
+ * 和 `RollVetoCtx.event` 共用这一份。
+ */
+export interface RandomEventInfo {
+  /** 事件类型：'thunder'（雷暴落雷）等 */
+  tag: string;
+  /** 这次判定要打的格子（世界坐标） */
+  hit?: { x: number; y: number };
+  /** 落点在哪张图（不写 = 地球；跨图的距离判断靠它） */
+  board?: string;
+  /** 主体伤害（可选，0 = 无直接伤害） */
+  damage?: number;
+  /** 本事件的命中概率（0~1；抽到的随机数 < 它 = 命中）。拦截器靠它判「这次抽的是不是命中」 */
+  chance?: number;
+  /** 掷骰方提供的 api（拦截器里问能力钩子要用；不填 = 拦截器没有 api、会放行） */
+  api?: import('./ability-hooks.ts').AbilityApi;
+  /** 溅射半径（格）；0 / 不写 = 不溅射 */
+  splashRadius?: number;
+  /** 溅射伤害（可选） */
+  splashDamage?: number;
+  /**
+   * 这次事件**可能影响到**的单位（落点本人 + 溅射半径内同图单位）。
+   * 由掷骰方填；拦截器用它来问这些单位身上能力「会不会受伤」（`beforeRandomEvent`），
+   * 并据此扣该单位的预算。不填 = 拦截器不知道牵涉谁（会直接放行）。
+   */
+  units?: readonly import('./types.ts').Unit[];
+  /** 当前局面（拦截器拿它查单位/回合数；不填 = 无法判预算、放行） */
+  state?: import('./types.ts').GameState;
 }
 let rollVeto: RollVeto | null = null;
 
@@ -154,7 +195,7 @@ export interface RollResult {
  * 拦截器的语义：抽出的数被否 → 用**新种子**再抽一次（advance 分支继续推进；
  * hash/noise 把 salt 换一个再算），直到通过或到上限（`ROLL_MAX_ATTEMPTS`）。
  */
-export function roll(s: SeedOnly | RollState, spec: RollSpec): RollResult {
+export function roll(s: SeedOnly | RollState, spec: RollSpec, ctx?: { tag?: string; event?: RandomEventInfo }): RollResult {
   const st = asRollState(s);
   let seed = st.seed;
   let attempt = 0;
@@ -192,7 +233,11 @@ export function roll(s: SeedOnly | RollState, spec: RollSpec): RollResult {
       value = aiNoiseRand({ ...st, seed }, (spec.salt ?? 0) + attempt);
       kind = 'noise';
     }
-    if (!rollVeto || !rollVeto({ kind, value, attempt }) || attempt >= ROLL_MAX_ATTEMPTS) {
+    if (
+      !rollVeto ||
+      !rollVeto({ kind, value, attempt, ...(ctx?.tag !== undefined ? { tag: ctx.tag } : {}), ...(ctx?.event !== undefined ? { event: ctx.event } : {}) }) ||
+      attempt >= ROLL_MAX_ATTEMPTS
+    ) {
       return { value, seed: next };
     }
     if (spec.kind === 'advance') seed = next; // 推进：换下一个数
@@ -209,8 +254,8 @@ export function nextRandom(seed: number): { value: number; seed: number } {
 }
 
 /** 推进一步种子、返回 [0,1) 的值（只取值的旧写法；等价 `nextRandom(seed).value`） */
-export function nextRandomValue(seed: number): number {
-  return roll({ seed }, { kind: 'advance', float: true }).value;
+export function nextRandomValue(seed: number, ctx?: { tag?: string; event?: RandomEventInfo }): number {
+  return roll({ seed }, { kind: 'advance', float: true }, ctx).value;
 }
 
 /** 推进一步种子，返回 [min, max] 整数（原 `nextInt`） */

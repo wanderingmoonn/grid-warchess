@@ -146,6 +146,14 @@
   justify-content: space-between;
   gap: 6px 12px;
 }
+.room-history-links,
+.recovery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
 .room-history-head a {
   color: var(--text);
   font-size: var(--fs-sm);
@@ -173,6 +181,93 @@
   margin-right: auto;
   color: var(--text-2);
   font-size: var(--fs-sm);
+}
+.room-quota,
+.archive-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.room-quota {
+  justify-content: space-between;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.archived-rooms summary b {
+  padding-left: 1em;
+}
+.archived-rooms summary b[hidden] {
+  display: none;
+}
+.archive-actions {
+  margin-left: auto;
+}
+.room-deadline {
+  flex-basis: 100%;
+  text-wrap: balance;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.archived-rooms .remembered-rooms {
+  max-height: min(37vh, 300px);
+  margin-top: 7px;
+}
+.owner-recovery [hidden] {
+  display: none;
+}
+.recovery-guide {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  line-height: 1.65;
+  font-size: var(--fs-body);
+}
+.recovery-row {
+  margin-top: 9px;
+}
+.recovery-row input.text-input {
+  font-family: ui-monospace, monospace;
+  font-size: 16px;
+  user-select: text;
+}
+.recovery-row button {
+  margin: 0;
+}
+.recovery-warn,
+.field-hint.recovery-warn {
+  font-weight: 600;
+  color: var(--b);
+}
+@media (max-width: 480px) {
+  .room-history-links,
+  .archive-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .archive-actions .btn,
+  .remembered-rooms > div > .btn {
+    padding-inline: 7px;
+  }
+  .remembered-rooms > div {
+    gap: 6px;
+  }
+}
+.archived-rooms {
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.archived-rooms summary {
+  cursor: pointer;
+  padding: 5px 0;
+}
+[data-room-host] .btn-block + .btn-block {
+  margin-top: 6px;
 }
 .online-notes {
   margin: 0;
@@ -1546,6 +1641,42 @@
   margin-top: 6px;
   font-size: var(--fs-sm);
   color: var(--text-3);
+}
+
+/* 天气预报（2027-01-01 二改）：最上面徽标变成「旧 → 新」；下面三行（温度/湿度/风）
+   是两列对齐的「旧值 → 新值」。用网格让箭头对齐成一条竖线，没变的那行箭头留空 */
+.weather-badge-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.weather-arrow {
+  font-size: var(--fs-sm);
+  color: var(--text-3, var(--text-2));
+}
+/* 三改：预报三行直接顶掉原来的单行读数，排在徽标下面。
+   第一列定宽 + 箭头固定列宽，保证「转」在同一条竖线上；没变的那行箭头留空 */
+.weather-forecast {
+  display: grid;
+  grid-template-columns: 6.5em auto auto;
+  justify-items: start;
+  column-gap: 8px;
+  margin: 4px 0 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-3, var(--text-2));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.weather-fc-row {
+  display: contents;
+}
+.weather-fc-row .wfc-before,
+.weather-fc-row .wfc-arrow,
+.weather-fc-row .wfc-after {
+  white-space: nowrap;
+}
+.weather-fc-row .wfc-arrow {
+  text-align: center;
 }
 
 .weather-badge.w-mild {

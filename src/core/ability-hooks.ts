@@ -23,7 +23,7 @@
  * 因为那些先后有实际意义（狂暴要在加减之后乘、盾墙要在冲锋之后减）。
  */
 
-import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Unit, UnitLayer, UnitTypeDef } from './types.ts';
+import type { BoardId, BoardUnit, City, GameState, ItemDef, ItemInstance, PlayerId, Terrain, Tile, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import { distBetweenUnits } from './query.ts';
 import type { ExternalKind } from './expansions.ts';
 
@@ -70,7 +70,7 @@ export interface StatItem {
 export interface AbilityApi {
   utype(s: GameState, id: string): UnitTypeDef;
   /** 某一格的格信息。`board` 必填——见上面接口注释。 */
-  tileAt(s: GameState, board: BoardId, x: number, y: number): { terrain: Terrain } | null;
+  tileAt(s: GameState, board: BoardId, x: number, y: number): Pick<Tile, 'terrain' | 'bridge'> | null;
   distance(a: { x: number; y: number }, b: { x: number; y: number }): number;
   strikeDistance(s: GameState, a: Unit, b: Unit): number;
   /**
@@ -86,7 +86,7 @@ export interface AbilityApi {
     x: number,
     y: number,
     type: string,
-    opts?: { ignoreUnits?: boolean },
+    opts?: { ignoreUnits?: boolean; moving?: Unit },
   ): boolean;
   /** 批量查询同类单位的落点，一旦单位位置改变就要重新创建。 */
   standTest?(s: GameState, board: BoardId, type: string): (x: number, y: number) => boolean;
@@ -120,10 +120,7 @@ export interface AbilityApi {
     sourceAbility?: string,
   ): Unit | null;
   /**
-   * 把一个单位淹死（浅水那一档，会走 hurtUnit，所以有战报、能被装甲吸掉）。
-   *
-   * 海妖把人拖进水里要用它——"拖进水域直接秒杀"如果写成 `hp = 0`，
-   * 就绕过了死亡钩子（自爆、亡语、战报全不触发），看着像"人凭空消失"。
+   * 结算一次落水损耗，返回是否存活。调用方须为幸存者保留合法站位。
    */
   drown(s: GameState, u: Unit): boolean;
   /**
@@ -183,7 +180,7 @@ export interface AbilityApi {
     fromType: string,
     opts?: { sourceAbility?: string; left?: number },
   ): boolean;
-  pushLog(s: GameState, player: PlayerId, text: string, open?: boolean): void;
+  pushLog(s: GameState, player: PlayerId, text: string, open?: boolean, gmOnly?: boolean): void;
   citiesOf(s: GameState, p: PlayerId): City[];
   distToCity(u: { x: number; y: number }, city: City): number;
   cityName(city: City): string;
@@ -288,6 +285,23 @@ export interface AbilityApi {
       sourceName?: string;
     },
   ): number;
+  /**
+   * **把技能这一下造成的实际伤害报出去**（不是扣血——扣血已经由 `hurt` / `hurtPhysical` 做完）。
+   *
+   * 和普攻打出的伤害走同一条"造成伤害"通知（`ExpansionHooks.onDealDamage`），
+   * 所以修真「战斗历练」这类挂在伤害上的规则对技能同样生效。
+   *
+   * 调用约定：技能自己每打出一条真实伤害就报一次（`damage > 0` 才算；0 伤害不报）；
+   * 技能给自己加的代价（反噬、扣血自伤）不报。别在 `hurt` 里自动报——
+   * 那样冷却扣血、回血、时代伤害都会被当成"历练"，得由技能自己知道哪几下是打人。
+   */
+  dealDamage?(
+    s: GameState,
+    attacker: Unit,
+    defender: Unit,
+    damage: number,
+    splash?: boolean,
+  ): void;
   /**
    * 这一格对这个单位算不算「被别的单位占着」（同图、同层、活着、覆盖这一格）。
    * 供扩展判断「撞上去」用——核心 `doMove` 对弹力球放行这种格子。
@@ -811,6 +825,8 @@ export interface StrikeCtx {
     healed: number;
     /** 目标被推开了 */
     pushed: boolean;
+    /** 拖拽实际走完的格数，不包括落水后退回的那一步。 */
+    pulled?: number;
   };
 }
 
@@ -839,6 +855,23 @@ export interface MagicCtx {
   foe: Unit;
   /** 已经减过魔抗的魔法伤害 */
   magic: number;
+  api: AbilityApi;
+}
+
+/**
+ * 「随机事件发生前」的上下文（2027-01-02，幸运儿 × 雷暴）。
+ *
+ * 核心把**这次随机事件**（`event`，和 `rng.ts` 的 `RollVetoCtx.event` 同一份）
+ * 和**被问的那个单位**（`unit`，这次事件可能影响到它的那一个）一起递过来。
+ * 钩子只看这两样，自己判断「这次会不会伤到我」。
+ */
+export interface BeforeRandomEventCtx {
+  state: GameState;
+  /** 被问的那个单位（这次随机事件可能影响到它） */
+  unit: Unit;
+  /** 这次随机事件（tag / 落点 / 伤害 / 溅射半径） */
+  event: import('./rng.ts').RandomEventInfo;
+  /** 能力层 api（用来做距离/同队/是否建筑这类纯查询） */
   api: AbilityApi;
 }
 
@@ -1387,6 +1420,16 @@ export interface AbilityHooks {
    * 和目标的（「不能被选为目标」类规则：幸运儿）都问；`c.unit` 始终是出手的那一个。
    */
   canAttackTarget?: (c: { state: GameState; unit: Unit; target: Unit; api?: AbilityApi }) => string | null;
+  /**
+   * 「随机事件发生前」的钩子（2027-01-02 幸运儿 × 雷暴）：某条带概率的规则要掷骰「命中」时，
+   * 核心会拿这次事件的描述来问**可能受影响的那几个单位**身上挂着的能力；任何一个返回 `true`
+   * → 这次命中作废（拦截器的语义等于「重抽」，见 `rng.ts` 的 RollVeto）。
+   *
+   * 返回 `true` = 不要（这次事件不命中）；`false` / `undefined` = 不表态 / 放行。
+   * 钩子自己决定「什么算会伤到我」——比如幸运儿：事件落点或溅射范围会让我掉血就算。
+   * 核心只负责问、按结论决定要不要重抽；不认识任何具体的随机事件或具体能力。
+   */
+  beforeRandomEvent?: (c: BeforeRandomEventCtx) => boolean | null | undefined;
   /** 武器无法命中的层及原因。与选敌纪律分开，反击和溅射也不能打到这一层。 */
   blockedTargetLayers?: Partial<Record<UnitLayer, string>>;
   /**
@@ -1538,6 +1581,25 @@ export interface AbilityHooks {
    * null = 不表态。核心只负责问，不比深度。
    */
   diffStatusEffect?: DiffStatusEffectFn;
+  /**
+   * 挡负面（2027-01-02，渡劫「万邪不侵」改成「免疫所有负面」用）。
+   *
+   * 和 `diffStatusEffect` 分开：那个按信息深度比大小（更深的能力能压过抵抗方），
+   * 这条是「免疫所有负面」——核心在 `putStatusOn` 的 `statusApplyGate` 之后、等级免疫
+   * 之前，只对 debuff 调它。返回 true = 这次负面施加作废；不表态 / false = 照常走后面的
+   * 等级免疫与写入。**收容物的负面（来源带信息深度 / 状态自身带深度）不归它管**——
+   * 钩子拿得到 core 给的 `infoDepth`，自己选择是否放行（万邪不侵放行，见 defier）。
+   * 只看目标身上（天赋 + 已挂上的能力）。
+   */
+  diffBlocksDebuff?: (c: {
+    state: GameState;
+    target: Unit;
+    status: string;
+    /** 这次施加来源的能力 id（没有 = undefined） */
+    sourceAbility?: string;
+    /** 来源的信息深度（能力 infoDepth / 状态自身 containment:infoDepth；没有 = 0） */
+    infoDepth: number;
+  }) => boolean | null | undefined;
   /** 「状态移除前」的裁决（信息深度，药瓶清负面用）：见 `DiffStatusRemovalFn` / `StatusRemoveGateCtx` */
   diffStatusRemoval?: DiffStatusRemovalFn;
   /** 「强制位移前」的裁决（信息深度，2026-12-19）：见 `DiffDisplaceFn` / `DisplaceGateCtx` */

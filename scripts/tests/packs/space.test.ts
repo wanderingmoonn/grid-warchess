@@ -41,6 +41,7 @@ import { tileAtOn } from '../../../src/core/query.ts';
 import { CONFIG } from '../../../src/core/config.ts';
 import { activeExpansions } from '../../../src/core/expansions.ts';
 import { paintTerrain, paintTerrainsFor, placeUnit, removeAt } from '../../../src/core/sandbox.ts';
+import { addItem } from '../../../src/core/items.ts';
 import { ORBITAL_GUARD_ID, ORBITAL_TROOPER_ID, SPACE_ENGINEER_ID, SPACE_TROOPER_ID } from '../../../src/core/space/astronaut.ts';
 import { footprintOf, distBetweenUnits } from '../../../src/core/query.ts';
 import { onlyVisibleCells, playerView, viewOnBoard } from '../../../src/core/fog.ts';
@@ -97,7 +98,8 @@ import {
 } from '../../../src/core/space/station.ts';
 import { ASTRONAUT_ID } from '../../../src/core/space/astronaut.ts';
 import { returnActions, setReturnStation } from '../../../src/core/space/return-to-orbit.ts';
-import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf, citiesOf } from '../../../src/core/rules.ts';
+import { destroyCity, effectiveStats, activeSkillsOf, incomeOf, isEliminated, movePower, reachableTiles, recruitPriceOf, visionOf, citiesOf, unitYield } from '../../../src/core/rules.ts';
+import { GOLD } from '../../../src/core/resources.ts';
 import { reconCellsOn } from '../../../src/core/recon.ts';
 import { markFiredTurn } from '../../../src/core/ability-hooks.ts';
 import {
@@ -1549,12 +1551,44 @@ test('天气不串到空间站：地球上在打雷，站里的核心舱不掉�
   const hp0 = foe.core.hp;
 
   cur.current = 'A';
-  const r = applyAction(cur, { type: 'END_TURN' });
-  assert.ok(r.ok, r.ok ? '' : r.reason);
-  const core = r.state.units.find((u) => u.id === foe.core.id)!;
+  // 2027-01-01：天气伤害改在**阵营自己的回合开始**结算（onTurnStart），
+  // 不再在回合末扫全场。要让 A 的天气结算发生，得先把回合交给 A 再看他自己的
+  // 下一个回合开始：A 结束回合 → B 结束回合 → A 的回合开始。
+  // 注意：A 的 onTurnStart 发生前 `onRoundEnd` 已经把天气场走进下一轮
+  // （雷暴格温度会掉），所以这里用**B 阵营的兵**站在同一格雷暴上更稳：
+  // A 结束回合 → B 的回合开始，这一步天气还没步进。
+  const paxB = putOnBoard(cur, EARTH, 'B', 'militia', 2, 2);
+  const hpB0 = paxB.hp;
+  let stNow = cur;
+  const r1 = applyAction(stNow, { type: 'END_TURN' });
+  assert.ok(r1.ok, r1.ok ? '' : r1.reason);
+  stNow = r1.state;
+  const core = stNow.units.find((u) => u.id === foe.core.id)!;
   assert.equal(core.hp, hp0, '回合末的天灾不该打到站里来');
-  const paxAfter = r.state.units.find((u) => u.id === pax.id);
-  assert.ok(!paxAfter || paxAfter.hp < pax.hp, '地球上的兵照样吃这一记');
+  // 雷暴现在 10% 概率 + 吃护甲：被劈中时民兵 28 血会被 50 点物理伤害打死（护甲 0→50 伤害）。
+  // 逐轮重设雷暴格（模拟"这一格一直是雷暴"），直到它挨劈（阵亡或掉血）。
+  let hurt = stNow.units.find((u) => u.id === paxB.id)?.hp !== hpB0
+    || !stNow.units.some((u) => u.id === paxB.id);
+  for (let i = 0; i < 300 && !hurt; i += 1) {
+    // 把格子重新钉成雷暴（每轮回合流转会天然把温度带走，这里为了锁定场景手工重设）
+    const tt = stNow.tiles[idxOn(stNow, EARTH, 2, 2)]!;
+    tt.custom = { temp: 300, wet: 100 };
+    const a = applyAction(stNow, { type: 'END_TURN' });
+    if (!a.ok) break;
+    stNow = a.state;
+    const pb = stNow.units.find((u) => u.id === paxB.id);
+    hurt = !pb || pb.hp < hpB0;
+    if (!hurt) {
+      // 让 B 结束、回到 A，再 A 结束把回合交回 B
+      const b = applyAction(stNow, { type: 'END_TURN' });
+      if (!b.ok) break;
+      const c = applyAction(b.state, { type: 'END_TURN' });
+      if (!c.ok) break;
+      stNow = c.state;
+    }
+  }
+  assert.ok(hurt, '地球上的兵照样吃这一记');
+  void pax;
 });
 
 console.log('\n太空战争：功能舱段');
@@ -2060,15 +2094,20 @@ test('月球建筑：有定居点才产出，定居点没了就停摆', () => {
   state.cities = saved;
 
   /*
-   * 差值里除了两座矿站，还有**城自己产的金**（月球城 1 代，不产金——
-   * 但 `settleOnMoon` 造出来的城按 eraDef(1) 算 cityIncome，这里把那一段扣掉）。
+   * 2027-01-01 两颗矿站改成逐单位产出金币：没定居点 → unitYield 给 0 金。
+   * 只看两座矿站自己的产出（不拿总收入做差：月球城的城收入本身也会跟着"城没了"一起消失）。
    */
-  const cityGold = withCity - withoutCity - HELIUM3_PER_TURN - TITANIUM_PER_TURN;
   assert.ok(
-    // 城自己也能产一点金（5 代城），所以差值会比两座矿站略大——不钉具体数
-    cityGold >= 0 && cityGold <= 200,
-    `定居点在时两座矿站都产出（差额 ${withCity - withoutCity} = ${HELIUM3_PER_TURN} + ${TITANIUM_PER_TURN} + 城 ${cityGold}）`,
+    (unitYield(state, he)[GOLD] ?? 0) >= HELIUM3_PER_TURN
+      && (unitYield(state, ti)[GOLD] ?? 0) >= TITANIUM_PER_TURN,
+    '有定居点 → 两座矿站各按自己的地形给金',
   );
+  // 抽走定居点：两座矿站都停摆
+  state.cities = state.cities.filter((c) => c.id !== mc.id);
+  assert.equal(unitYield(state, he)[GOLD] ?? 0, 0, '没定居点 → 氦站一分不给');
+  assert.equal(unitYield(state, ti)[GOLD] ?? 0, 0, '没定居点 → 钛站一分不给');
+  state.cities = saved;
+  void withCity; void withoutCity;
 });
 
 test('月球建筑：地形要求不同（氦在月壤、钛在环形山）', () => {
@@ -3616,14 +3655,16 @@ test('两个扩展都挂单位动作时：谁列的按钮谁执行', () => {
   const s = fresh({ expansionIds: ['space-age', 'cultivation'], startEra: 5 });
   flatten(s, 'plain');
   place2(s, 'A', 'cultivation-sect', 6, 6);
-  place2(s, 'A', 'cultivation-scripture-pavilion', 8, 6);
+  const lib = place2(s, 'A', 'cultivation-scripture-pavilion', 8, 6);
   const cult = place2(s, 'A', 'qi-cultivator', 9, 6);
+  // 新口径：藏经阁里得有书，修士在它旁边才有「学」的按钮
+  addItem(s, lib, 'book:palm-thunder', { slot: 'book' });
 
   const offered = activeExpansions(s).flatMap(
     (e) => e.hooks.unitActions?.({ state: s, unit: cult, viewer: 'A' }) ?? [],
   );
   const learn = offered.find((o) => o.id.startsWith('learn:'));
-  assert.ok(learn, '修士站在藏经阁旁该有「学法术」按钮');
+  assert.ok(learn, '修士站在有书的藏经阁旁该有「学」按钮');
 
   const r = applyAction(s, { type: 'UNIT_ACTION', unitId: cult.id, actionId: learn!.id });
   assert.notEqual(

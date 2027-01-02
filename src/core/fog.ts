@@ -13,6 +13,8 @@
 
 import { CONFIG } from './config.ts';
 import { activeExpansions } from './expansions.ts';
+import { GATE } from './gods/data.ts';
+import { visibleRites } from './gods/faith.ts';
 import { hidesTerrainInFog } from './blackout.ts';
 import { boardIdOf, boardIds, boardKindOf, boardOf, EARTH, idxOn } from './board.ts';
 import { bridgeAt, migrateBridges, surfaceTerrain, isBridgeDef } from './bridges.ts';
@@ -207,6 +209,9 @@ export function playerView(
   const scoped = focus && !reveal && (s.fog || clipByVision)
     ? { ...cloneSrc, aiFocus: focus[p] ? { [p]: focus[p] } : {} } : cloneSrc;
   const cloned = migrateRuins(migrateBridges(structuredClone(scoped)));
+  if (!reveal && s.fog && s.config.expansionIds.includes(GATE)) {
+    cloned.custom = { ...cloned.custom, ...visibleRites(s, p) };
+  }
 
   /*
    * 「反侦察」地形伪装：扩展的 `hideTerrain` 钩子可以让某一格在

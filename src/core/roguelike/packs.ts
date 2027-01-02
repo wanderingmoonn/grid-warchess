@@ -113,6 +113,10 @@ export const EXPEDITION_PACKS: Record<string, ExpeditionPackPlan> = {
     kind: 'unsupported',
     reason: '需要海域与临水港，远征战区以陆地与河谷渡口为主',
   },
+  'gate-of-the-gods': {
+    kind: 'unsupported',
+    reason: '请神依赖局内建设和金币生产，远征战区没有这条产线',
+  },
   'space-age': {
     kind: 'unsupported',
     reason: '需要月球与星图系统，暂未适配地面搜掠战区',

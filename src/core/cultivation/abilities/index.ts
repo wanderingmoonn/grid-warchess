@@ -16,6 +16,10 @@ import { FORMATION_KILL } from './formation-kill.ts';
 import { FORMATION_SEAL } from './formation-seal.ts';
 import { SPIRIT_ASCENSION } from './spirit-ascension.ts';
 import { SPIRIT_AURA } from './spirit-aura.ts';
+import { WU_LOU_JIN_SHEN } from './wu-lou-jin-shen.ts';
+import { ZHOU_TIAN_LIU_ZHUAN } from './zhou-tian-liu-zhuan.ts';
+import { TIAN_REN_GAN_YING } from './tian-ren-gan-ying.ts';
+import { FAN_PU_GUI_ZHEN } from './fan-pu-gui-zhen.ts';
 import { PILL_ABILITIES } from '../pills.ts';
 import { IDENTITY_ABILITIES } from './identity-abilities.ts';
 
@@ -29,6 +33,10 @@ export * from './formation-kill.ts';
 export * from './formation-seal.ts';
 export * from './spirit-ascension.ts';
 export * from './spirit-aura.ts';
+export * from './wu-lou-jin-shen.ts';
+export * from './zhou-tian-liu-zhuan.ts';
+export * from './tian-ren-gan-ying.ts';
+export * from './fan-pu-gui-zhen.ts';
 export * from './unlocks.ts';
 // 法器的两条公共能力：定义在 cultivation/artifacts.ts（那里还有身份判定与查询），
 // 这里只把它们汇进能力表，好让面板/词条/悬停都能看到。
@@ -46,6 +54,10 @@ export const CULTIVATION_ABILITIES: AbilityDef[] = [
   FORMATION_GUARDIAN,
   SPIRIT_ASCENSION,
   SPIRIT_AURA,
+  WU_LOU_JIN_SHEN,
+  ZHOU_TIAN_LIU_ZHUAN,
+  TIAN_REN_GAN_YING,
+  FAN_PU_GUI_ZHEN,
   ...PILL_ABILITIES,
   ...IDENTITY_ABILITIES,
   STONE_WARD,

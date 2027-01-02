@@ -107,7 +107,6 @@ export {
   GANG_WIND_BASE,
   GANG_WIND_PER_RANK,
   GANG_WIND_MIN_RANK,
-  GANG_WIND_RESEARCH_COST,
   gangWindDamage,
   gangWindInRange,
   RU_LAI_SHEN_ZHANG_SKILL,

@@ -52,6 +52,7 @@ import {
   DRILL_PER_DAMAGE,
   DRILL_DIGEST_BASE,
   DRILL_DIGEST_PER_RANK,
+  DRILL_FULL_DIGEST_MULT,
   DRILL_STOCK_BASE,
   DRILL_STOCK_PER_RANK,
   DRILL_CONV_SWORD,
@@ -132,7 +133,7 @@ import {
   ARTIFACT_FIRE,
 } from '../src/core/cultivation/units.ts';
 import { SECT_MASTER_MIN_RANK, sectRecruitStone } from '../src/core/cultivation/sect.ts';
-import { LIBRARY_SPELL_SLOTS, RESEARCH_BASE_SLOTS, RESEARCH_STONE_COST } from '../src/core/cultivation/spells.ts';
+import { CULTIVATOR_BOOK_CAP } from '../src/core/cultivation/spells.ts';
 import {
   QI_ABSORB,
   QI_BUILDING_SOURCE,
@@ -762,14 +763,23 @@ function termTable(keys: readonly string[], opts: { abilities?: boolean } = {}):
    *     词条的 id 仍是第一条的，所以正文里其它几条的链接点过去仍能落在表上。
    */
   const shownName = new Map<string, string>(); // 显示名 → 已印过的词条 key
+  /*
+   * 「速度 n / 产能 m」这类能力是按参数生成的（id 带数字、显示名也带数字）：
+   * 一册里只会用到其中几条，但正文里的链接指向的是各自的 id（`#t-ab-smelt-speed-25`）。
+   * 只印一条的话，其它链接就成了死链（2027-01-01 实测：24 条）。所以这里把
+   * **这一册用到的** 所有「基名 + 数字」能力都印出来（词条名仍是带数字的）；
+   * 只有「衰败」这类已经有一份通用词条的才照旧合并。
+   */
   for (const k of keys) {
     if (seen.has(k)) continue;
     seen.add(k);
     if (!withAbilities && k.startsWith('ab-')) continue;
     const t = termOf(k);
     if (!t) continue;
-    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复
-    const nameForTable = t.name.replace(/\s+\d+$/, '');
+    // 「基名 数字」→ 基名（如「衰败 3」→「衰败」）——一行一条，不再重复。
+    // 但 **能力**里带数字参数的（速度 n / 产能 m，按参数生成的不同 id）：保留数字，
+    // 否则一册里 24 个 id 会合并成 1 条、其余正文链接全成死链。
+    const nameForTable = k.startsWith('ab-') ? t.name : t.name.replace(/\s+\d+$/, '');
     /*
      * 同名去重**只吃同类的**（技能 ↔ 技能、常用词 ↔ 常用词、能力 ↔ 能力）：
      * 但能力与常用词/技能撞名很常见（能力的「分裂 / 召唤 / 隐匿」与常用词的
@@ -939,7 +949,7 @@ function traitsOf(u: UnitTypeDef): string {
   } else if (u.income) {
     parts.push(ref('income', `+${u.income} 金/回合`));
   }
-  // 只写 yield 的建筑（粮仓、采石场、砖窑这一串）不产金币，特性列得自己说出来源，
+  // 只写 yield 的建筑（采矿场、灵田这类）不产金币，特性列得自己说出来源，
   // 否则它们在表里看着像"什么都没干"的石头墩子。
   if (u.yield) {
     const table = Object.entries(u.yield)
@@ -2248,8 +2258,8 @@ const CORE_BODY_MAIN = `    <section id="goal">
       <h3>修正项</h3>
       <ul>
         <li><b>破甲</b>：防守方护甲（含地形和光环）先砍半再参与计算。</li>
-        <li><b>盾墙</b>：防守方本回合没移动过时，最终伤害 −2。</li>
-        <li><b>光环</b>：相邻友军提供 +2 攻击（指挥）或 +2 护甲（守护）。只加不乘，不递归。</li>
+        <li><b>盾墙</b>：防守方本回合没移动过时，最终伤害降低 20%（至少 −3）。</li>
+        <li><b>光环</b>：2 格内友军提供攻击 +6 且额外 +15%（指挥）或护甲 +2（守护）。不递归。</li>
       </ul>
       <h3>反击</h3>
       <div class="formula">
@@ -3208,29 +3218,28 @@ const PACK_NOTES: Record<string, string> = {
   'fantasy-arcane': `<p>召唤物（骷髅、僵尸犬、土元素这类）和土墙<b>不占编制</b>：它们不算进
         "最多多少个单位"那道门槛，所以不会把你自己的产线堵死。召唤师被杀，已经召出来的还在场上。</p>`,
   'cultivation': `<p>这个包引入了全新的<b>修士</b>体系。修士不按传统兵种升级，而是通过战斗和打坐积累修为，不断突破境界。</p>`,
-  'city-works': `<p>这个包动的是<b>骨架</b>，六条要记住：</p>
+  'city-works': `<p>这个包动的是<b>骨架</b>，七条要记住：</p>
         <ul class="bullets">
           <li><b>主城 3×3</b>：城市占九格，耐久 +50%。城墙更厚，攻城就成了苦差事。</li>
-          <li><b>两种新资源</b>：活人（战斗、经济、建造单位）的造价里有七成是<b>粮食</b>，
-              机械与建筑的造价里有七成是<b>建材</b>；金币只占三成。
-              <b>粮和材才是主要成本，金币是零头</b>——所以缺钱通常不是问题，
-              缺粮缺材才是。开局就把经济铺开，别把钱攒成一座金山。
-              开局按时代给一笔起步粮材，之后就要靠经济单位挣。</li>
-          <li><b>一种兵，多种产出</b>：经济单位看脚下——平地打粮、森林丘陵出建材，
-              另一部分换回少量金币。</li>
-          <li><b>经济建筑只做经济</b>：攻击归零、收益 +20%，而造价只有同类单位的
-              <b>两成金币 + 五成半资源</b>（时代 1-2 连金币都不要），四五个回合就能回本；
-              代价是耐久只加一成、护甲还少一点——它是个好投资，<b>不是一堵墙</b>。
-              它们产什么就吃什么呢：粮仓花粮、采石场花材。</li>
-          <li><b>建材产线一路排到现代</b>：伐木工（2）→ 采石工（3）→ 矿队（4）→ 建材公司（5），
-              配套采石场（2）→ 砖窑（3）→ 水泥厂（4）→ 建材基地（5）。
-              建筑<b>不挑地形</b>，产出 13 → 24 → 40 → 58 材/回合；
-              想要更多建材，要么换人，要么换建筑，不必抢那块丘陵。</li>
+          <li><b>新资源按时代来</b>：每个时代两种主/次资源（铜/木头、铁/煤……直到超导合金/锂），
+              造价 = 两成金币 + 两成当代次要资源 + 六成主资源（主资源从当代往前按 2/3 递减、&lt;10 截断），
+              配方写进每个兵种的配料表里。</li>
+          <li><b>经济单位按地形折资源</b>：采矿三兄弟（采矿工/矿队/采矿公司）只出<b>矿石</b>不产金；
+              其余经济单位（含原版伐木工/农民/牧民）按地形把<b>一部分金币折成木头或矿石</b>——
+              平原折木头、森林折得更多（全折）、丘陵/台地/盆地折矿石；城市里照旧收金。看脚底下那块地。</li>
+          <li><b>经济建筑只做经济</b>：攻击归零、收益 +20%，而代价是耐久只加一成、护甲还少一点——
+              它是个好投资，<b>不是一堵墙</b>。</li>
+          <li><b>三条线排到现代</b>：冶炼（坩埚炉→土高炉→化铁炉→高炉→电弧炉→半导体炉→真空熔炼炉→超导炉）、
+              化工（化工作坊→化工厂→电子化工厂→化工装配厂→原子锻炉）、采矿（露天煤矿场→洞穴煤矿场→
+              深层煤矿场、伐木场、深层矿井）。每座设施每回合按<b>速度</b>投料几次、缺料就不产；
+              时代 7 起还要吃电。</li>
           <li><b>塔要施工</b>：箭塔/石堡/炮台/要塞/碉堡先落一个<b>工地</b>（两回合），
               工地开不了火、产不了兵，但看得见也拆得掉；成型后视野 +2，并<b>允许驻军</b>——
               友军站上去多 3 点护甲、还能借用它的视野。相应地，塔自己的攻击被削了三成。</li>
+          <li><b>税官的光环「收税」</b>：半径 3 格内，所有非金币资源产出减半（向下取整），
+              减掉的那一半换成金币（向上取整）。税官自己每回合不产出，只照光环吃饭。</li>
         </ul>
-        <p>时代 3 起的经济与工程兵种（劳工、工程师、建筑队，以及采石工、矿队、建材公司这类采集兵）
+        <p>时代 3 起的经济与工程兵种（劳工、工程师、建筑队，以及采矿工、矿队、采矿公司这类采集兵）
           攻击 +3、生命 +6，现代那一档再 +1 护甲——它们不该一上前线就是送人头。</p>
         <p class="era-meta">上面总表印的是兵种表里的<b>原始数值</b>。这个包在开局时会再叠一层：
           经济建筑护甲 −1、耐久 ×1.1；时代 3 起的经济与工程兵 +3 攻 +6 血（现代再 +1 甲）。
@@ -3267,7 +3276,17 @@ function mergedTable(
     ? ['名称', '图标', '来源', '时代', '造价', '血', '甲', '魔攻', '魔抗', '攻', '射', '视', '移', '溅射', '属性', '特性']
     : ['名称', '图标', '来源', '时代', '造价', '血', '甲', '攻', '射', '视', '移', '溅射', '特性'];
   // 单册只有一个包时"来源"恒等于包名，多这一列只是把数值挤窄
-  const useCols = withSource ? cols : cols.filter((c) => c !== '来源');
+  const useCols = withSource ? [...cols] : cols.filter((c) => c !== '来源');
+  // 分册和合订表共用一套插列顺序。同名列只印一次，未声明该列的包留空。
+  const inserts: Array<{ at: number; label: string }> = [];
+  const tail = { atk: '攻', armor: '甲', hp: '血', move: '移', range: '射', vision: '视' };
+  for (const column of packs.flatMap(p => p.manualColumns ?? [])) {
+    if (useCols.includes(column.label)) continue;
+    const at = column.after ? useCols.indexOf(tail[column.after]) + 1 : useCols.length - 1;
+    useCols.splice(at, 0, column.label);
+    if (column.after) tail[column.after] = column.label;
+    inserts.push({ at, label: column.label });
+  }
 
   const rows: string[] = [];
   for (const p of packs) {
@@ -3306,6 +3325,10 @@ function mergedTable(
       raw.push(['num', u.splash ? String(u.splash) : '—']);
       if (magic) raw.push(['traits', elementCell(u)]);
       raw.push(['traits', magic ? fantasyTraits(u) : traitsOf(u)]);
+      for (const { at, label } of inserts) {
+        const column = p.manualColumns?.find(c => c.label === label);
+        raw.splice(at, 0, [column?.cls ?? 'num', esc(column?.cell(u) || '—')]);
+      }
       /* 列标题按 useCols 的顺序对：单元格数组和 useCols 一一对应（跳过「来源」时也成立） */
       const cells = raw.map(([cls, html], i) => {
         const col = useCols[i] ?? '';
@@ -3332,7 +3355,7 @@ function mergedTable(
   return `
     <div class="scroll-x${tall}">
       <table class="wide">
-        <thead><tr>${useCols.map((c) => `<th>${c}</th>`).join('')}</tr></thead>
+        <thead><tr>${useCols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
         <tbody>${rows.join('')}</tbody>
       </table>
     </div>`;
@@ -3957,6 +3980,8 @@ function cultivationRules(): string {
           打得多攒得多，<b>但历练值有上限</b>：${DRILL_STOCK_BASE} + ${DRILL_STOCK_PER_RANK} × 境界。</li>
         <li><b>消化历练值 → 修为</b>。自己回合开始时，自动把仓库里最多
           ${DRILL_DIGEST_BASE} + ${DRILL_DIGEST_PER_RANK} × 境界 点历练转成修为经验。</li>
+        <li><b>仓库满了的奖励</b>：如果消化前历练值是<b>满的</b>（= 上限），这一回合的消化上限
+          <b>×${DRILL_FULL_DIGEST_MULT}</b>（三倍）。只在满仓时生效——消完就掉下来，打不满就没了。</li>
       </ol>
 
       <h4>转化效率</h4>
@@ -3991,7 +4016,7 @@ function cultivationRules(): string {
       <h3>逆天者与天人五衰</h3>
       <p>修士突破时天象外泄，藏不住。带「逆天者」的修士每突破一次，它的位置会在地图上被点亮一格一回合：</p>
       <h4>天人五衰</h4>
-      <p>逆天者的修士同时背负「<b>天人五衰</b>」——一个 <b>3 级负面状态</b>，层数就是寿元的倒计时：</p>
+      <p>逆天者的修士同时背负「<b>天人五衰</b>」——一个<b>中性状态</b>（不算负面：净化/万邪不侵都不清它，免疫负面也不挡它），层数就是寿元的倒计时：</p>
       <ul>
         <li><b>层数 = 当前境界的寿元长度</b>。</li>
         <li><b>每回合 −1</b>，层数到 <b>0 立刻寿尽</b>。</li>
@@ -4024,14 +4049,15 @@ function cultivationRules(): string {
         <li><b>攻击范围</b>：半径 ${BLOOD_RITE_RADIUS_BASE} 格起（四邻一圈，含斜角），
           境界每满 ${BLOOD_RITE_RADIUS_STEP} 级再 +1 格——${MAX_RANK} 级是
           ${bloodRiteRadiusForRank(MAX_RANK)} 格。</li>
-        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效）。
-          但<b>友军最低只被抽到 1 点血</b>，永远不会被自己人抽死——不然献祭自家杂兵就能刷
-          「战争经济」「老兵不死」那类击杀奖励。</li>
+        <li><b>不分敌我</b>：范围内的单位全部挨一下完整伤害（护甲、真元、守御阵转移照常生效），
+          友军和敌军一视同仁、<b>也能被抽死</b>。代价是献祭自家兵同样能拿到击杀奖励——
+          这是魔修明知故犯的路数。</li>
         <li><b>修为</b>：按"实际打掉的伤害"折算。0 级每点伤害折
           ${Math.round(bloodRiteExpMul(0) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%，境界每高 1 级按 1 ÷ (1 + ${BLOOD_RITE_EXP_DECAY} × 境界) 衰减——
           ${MAX_RANK} 级只剩 ${Math.round(bloodRiteExpMul(MAX_RANK) * BLOOD_RITE_EXP_PER_DAMAGE * 100)}%。友军那部分伤害只按
           ${Math.round(BLOOD_RITE_ALLY_EXP_MUL * 100)}% 折算。<b>这条修为不走历练仓库、直接进修为</b>
-          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。</li>
+          （所以不受消化上限限制），但伤害溢出的部分不算（打残血小兵不会更划算）。
+          打敌人的伤害另外照常换成<b>战斗历练</b>进仓库（打自己人不算战斗、不攒）。</li>
         <li><b>代价</b>：每次释放扣 ${BLOOD_RITE_LIFESPAN_COST} 层「天人五衰」。</li>
       </ul>
 
@@ -4106,34 +4132,27 @@ function cultivationRules(): string {
         <li><b>灵力</b>：每个修士自己一池子，不是国库的灵石。上限
           <b>${manaLimitForRank(0)} / ${manaLimitForRank(9)}</b> 点（0 期 / 9 期），
           每回合开始回 <b>${MANA_REGEN}</b> 点。数值全是整十，方便以后细调。</li>
-        <li><b>法术位</b>：<b>⌊境界 ÷ 2⌋</b>——这是<b>一个修士</b>能记住几门法术。
-          所以 <b>0～1 期一个法术位都没有</b>，新招的弟子要先修炼才谈得上"学法术"。
+        <li><b>法术位</b>：<b>境界等级 + 1</b>——这是<b>一个修士</b>能记住几门法术（0 期也有 1 个）。
           流派技能（剑气纵横、血祭）和境界技能（御空）<b>不占</b>法术位。</li>
-        <li><b>研发额度</b>：<b>${RESEARCH_BASE_SLOTS > 0 ? `${RESEARCH_BASE_SLOTS} + ` : ''}${LIBRARY_SPELL_SLOTS} × 生效中的藏经阁</b>——
-          这是<b>整个阵营</b>能掌握几门法术。它和法术位是两件事：
-          额度决定"本方知道几门"，法术位决定"某个修士记得住几门"。
-          所以一座藏经阁能让全宗门多认两门法术，但不会让某个筑基修士多背一门。</li>
+        <li><b>背包藏书</b>：每个修士的背包里能存 <b>${CULTIVATOR_BOOK_CAP}</b> 本法术书（固定，不随境界涨）。</li>
         <li><b>${SCRIPTURE_PAVILION.name}</b>（${SCRIPTURE_PAVILION.era} 代，${SCRIPTURE_PAVILION.cost} 金 +
           ${SCRIPTURE_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SCRIPTURE_PAVILION.maxHp} 血 /
-          ${SCRIPTURE_PAVILION.armor} 甲）：<b>只能建在自家宗门旁边</b>，每一座给本阵营
-          <b>+${LIBRARY_SPELL_SLOTS} 点研发额度</b>——所以<b>没有藏经阁就一门法术都研发不了</b>。
-          没有数量上限，宗门周围的空地就是上限。
-          <b>宗门一被拆，这座楼立刻失效</b>：额度没了，也读不了书。</li>
-        <li><b>研发</b>：选中自家的<b>宗门大殿</b>，在「研发」里花灵石把一门法术写进本方藏书目录
-          （每门 <b>${RESEARCH_STONE_COST}</b> 灵石，只收灵石）。额度满了、灵石不够都会灰着写原因。</li>
-        <li><b>遗弃</b>：研发过的法术在同一个面板的「遗弃」里可以划掉，<b>腾出研发额度</b>。
-          这一步<b>会弹确认框</b>（误点一次就少一门法术，代价太大）。
-          <b>已经学会的修士不受影响</b>——那属于遗忘，是静心阁的事。</li>
-        <li><b>怎么学</b>：把修士挪到生效中的藏经阁旁边，选中它，在「研修」里点
-          <b>研读「某某」</b>。本方没研发过、<b>境界不够</b>（有些法术有境界门槛）、
-          法术位满了、流派不符、没站在藏书楼旁边，
-          按钮会灰着并写清原因。</li>
+          ${SCRIPTURE_PAVILION.armor} 甲）：<b>哪都能建</b>（不再要求贴着宗门），藏书 <b>4</b> 本。
+          修士把书丢在它附近（四邻 1 格或重合）会自动收进它的背包；它满了就不收，书留在地上。
+          它也能「放下」书——放下时自动塞进<b>附近修士背包的空位</b>，没空位才掉地上。
+          被打烂时，书原地掉在地上。书被谁捡到都能用（不分敌我）。</li>
+        <li><b>研发</b>：选中修士，修士站在<b>宗门大殿附近</b>（四邻 1 格或重合）、境界 n 够得上那门法术的门槛时，
+          在「研发」里花<b>50 + 10n 灵石</b>研发出这本书（n = 该法术的门槛境界，见下表「门槛」列）。
+          书直接进这个修士的背包（放不下就掉在脚下）。<b>同一本书可以重复研发</b>——
+          不再有「本方研发过」或「研发额度」。</li>
+        <li><b>怎么学</b>：修士背包里带着某本书、或者站在藏经阁旁边（阁里有这本书）→ 在「研修」里点
+          <b>学习「某某」</b>。门槛：<b>境界够</b>（见下表「门槛」）、<b>法术位没满</b>（境界 + 1）、
+          流派（目前所有法术通用）。书<b>不消耗</b>。已经会了的不能再学。</li>
         <li><b>${SILENT_PAVILION.name}</b>（${SILENT_PAVILION.cost} 金 +
           ${SILENT_PAVILION.costRes?.['spirit-stone'] ?? 0} 灵石，${SILENT_PAVILION.maxHp} 血 /
-          ${SILENT_PAVILION.armor} 甲）：藏经阁的<b>对称件</b>——同样 1×1、同样只能贴着自家宗门。
-          站在旁边的修士可以<b>忘掉</b>一门已学的法术，<b>腾出法术位</b>。
-          这一步会弹确认框；忘掉之后回藏经阁还能<b>重新学</b>（研发没丢），
-          所以"换一门法术"的代价是走两趟路，不是重练。</li>
+          ${SILENT_PAVILION.armor} 甲）：<b>哪都能建</b>。站在旁边的修士可以<b>忘掉</b>一门已学的法术，
+          <b>腾出法术位</b>。另外它还会把<b>丢在附近（四邻 1 格或重合）的书直接销毁</b>——
+          不想留的书可以丢它旁边。</li>
       </ul>
 
       <!--
@@ -4226,7 +4245,7 @@ function cultivationRules(): string {
         <li><b>${ALCHEMY_FURNACE.name}</b>（${ALCHEMY_FURNACE.era} 代，1×1，
           ${ALCHEMY_FURNACE.cost} 金 + ${ALCHEMY_FURNACE.costRes?.['spirit-stone'] ?? 0} 灵石，
           ${ALCHEMY_FURNACE.maxHp} 血 / ${ALCHEMY_FURNACE.armor} 甲，执事修）：
-          修士<b>站在它旁边</b>才炼得动。它不限选址（不像藏经阁要贴着宗门）——
+          修士<b>站在它旁边</b>才炼得动。它不限选址——
           丹药是补给，前线后方都该能起炉子。</li>
         <li><b>发起动作的是修士，不是炉子</b>：选中修士，在面板的「炼丹」里点
           <b>炼制「某某」</b>，花金币和灵石，丹<b>直接进这个修士自己的袋子</b>。
@@ -4358,8 +4377,8 @@ function cultivationRules(): string {
 
       <h3>寿元</h3>
       <p>修士的寿元由「<b>天人五衰</b>」状态承载（见上文「逆天者与天人五衰」）：层数 = 剩余回合，每回合 −1，到 0 立刻寿尽。
-        境界每高一级寿元 +${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元 ∞，不再是限制，并获得「<b>万邪不侵</b>」
-        （清除并抵抗 3 级及以下负面状态）。</p>
+        境界每高一级寿元 +${LIFESPAN_PER_RANK} 年；到 ${MAX_RANK} 级（${REALMS[MAX_RANK]}）寿元 ∞，不再是限制。
+        「<b>万邪不侵</b>」改为 7 级（合体期）获得（清除并抵抗所有普通负面状态；收容物负面与中性的「天人五衰」不算）。</p>
 
       <h3>灵体道果与重生</h3>
       <p>当修士的境界达到 <b>${SPIRIT_ASCENSION_RANK} 级（${REALMS[SPIRIT_ASCENSION_RANK]}期）</b> 时，他们将初步参悟“灵体道果”。此时若他们在战场上被击杀（非寿元耗尽），强大的元神会强行挣脱肉体的束缚，化作<b>灵体</b>存活下来，等待重塑肉身的机会。</p>
@@ -4502,8 +4521,8 @@ const BOOK_GROUPS: BookGroup[] = [
         而海军的线是<b>横着</b>的——同一时代的陆军在平原上打，船在水里打，
         两套数值不该放在同一张表里比。要看"同代陆军与海军各给了什么解法"，
         翻「时代兵备」；要看"海战从桨帆到航母长成什么样"，就是这一本。</p>
-      <p>两条规则跟着册子走，不绑在某条船上：<b>封锁</b>（敌方船贴着你的城，那座城少收 8 金，三座封顶）
-        与<b>港口抢修</b>（船贴着自家城每回合回 4 点）。这两条说的是"海权有什么意义"，
+      <p>两条规则跟着册子走，不绑在某条船上：<b>封锁</b>（敌方船贴着你的城，那座城少收该城基础收入的 40%，不设总上限）
+        与<b>港口抢修</b>（船贴着自家城每回合回复 15% 生命上限，至少 8 点）。这两条说的是"海权有什么意义"，
         所以任何一条船都做得到，不需要挂能力。</p>
       <p><b>航空母舰是大型单位</b>：占 2×2 四格、四格一起挡路，只在四格里挨一份溅射，
         也因此需要 2×2 的开阔水面才能停靠与生产——一格宽的河里开不进航母。
@@ -4542,8 +4561,8 @@ const BOOK_GROUPS: BookGroup[] = [
           <li><b>反舰</b>（+12，只对水面单位）：俯冲轰炸机、舰载机的本职。它让"没有制空权的舰队"
               成为一个真实的处境——二战太平洋就是这么打的。</li>
         </ul>
-      <p><b>支援机不杀伤。</b>预警机自己一发子弹都没有（攻击 0），价值是视野 13 加
-        相邻友军 +2 攻；电子战机几乎不杀伤，靠相邻敌军 −2 攻削对面一整条战线。
+      <p><b>支援机不杀伤。</b>预警机自己一发子弹都没有（攻击 0），价值是视野 14 加
+        3 格内友军攻击 +25%；电子战机靠 3 格内敌军攻击 −18% 与护甲 −3（减甲可无限叠加）压制整条战线。
         它们是最该被护航的单位：打掉一架预警机，整支编队的输出都掉一档。</p>
       <p><b>便宜的一定脆。</b>无人机 280 金、视野 10，但只有 40 血——它的用法是"去看、去换、
         去逼对方开火"，不是去赢。反过来战略轰炸机 950 金、200 血、溅射 2 加破城，

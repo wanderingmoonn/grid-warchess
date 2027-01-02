@@ -5,8 +5,6 @@
 
 export type IconName =
   | 'gold'
-  | 'food'
-  | 'material'
   | 'spirit'
   | 'resource'
   | 'income'
@@ -36,12 +34,11 @@ export type IconName =
   | 'book'
   | 'swords'
   | 'chevron'
-  | 'keyboard';
+  | 'keyboard'
+  | 'trophy';
 
 const PATHS: Record<IconName, string> = {
   gold: '<circle cx="8" cy="8" r="5.8"/><path d="M8 5v6M6.3 6.8c0-.8.8-1.3 1.7-1.3s1.7.5 1.7 1.3c0 1.4-3.4.9-3.4 2.4 0 .8.8 1.3 1.7 1.3s1.7-.5 1.7-1.3"/>',
-  food: '<path d="M8 13.4V3.4M8 6.4 5.4 4.2M8 6.4l2.6-2.2M8 9.2 5.2 7M8 9.2l2.8-2.2M8 11.8 5.6 9.8M8 11.8l2.4-2"/>',
-  material: '<path d="M8 2.4 13 5.2v5.6L8 13.6 3 10.8V5.2L8 2.4Z"/><path d="M3 5.2 8 8l5-2.8M8 8v5.6"/>',
   spirit: '<path d="M8 2.2 12.2 6.8 8 13.8 3.8 6.8 8 2.2Z"/><path d="M3.8 6.8h8.4"/>',
   resource: '<path d="M8 2.4 12.8 5.2v5.6L8 13.6 3.2 10.8V5.2L8 2.4Z"/>',
   income: '<path d="M3 11.5 6.8 7.7l2.5 2.3L13 5.5"/><path d="M9.8 5.5H13v3.2"/>',
@@ -72,6 +69,7 @@ const PATHS: Record<IconName, string> = {
   swords: '<path d="m12.8 3.2-7 7M10.4 3.2h2.4v2.4M3.2 3.2l7 7M5.6 3.2H3.2v2.4M4 12l2-2M12 12l-2-2"/>',
   chevron: '<path d="m5 6.2 3 3.2 3-3.2"/>',
   keyboard: '<rect x="1.8" y="3.8" width="12.4" height="8.4" rx="1.6"/><path d="M4.2 6.6h.6M6.8 6.6h.6M9.4 6.6h.6M11.6 6.6h.6M4.2 9.2h.6M6.5 9.2h3M11.4 9.2h.8"/>',
+  trophy: '<path d="M5 2.5h6v4.2a3 3 0 0 1-6 0V2.5Z"/><path d="M5 3.8H2.8v1.5a2 2 0 0 0 2 2H5M11 3.8h2.2v1.5a2 2 0 0 1-2 2H11"/><path d="M8 9.7v2.8M5.4 13.5h5.2"/>',
 };
 
 export function uiIcon(name: IconName, className = ''): string {

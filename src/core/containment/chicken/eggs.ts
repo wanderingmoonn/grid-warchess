@@ -111,7 +111,6 @@ export function settleChickenEggs(c: TurnStartCtx): void {
     const spot = adjacentFreeSpot(state, u, CHICKEN_EGG, api);
     if (!spot) continue; // 四邻全占：这次没产出来，计数已归 0
     api.spawn(state, u.owner, CHICKEN_EGG, spot.x, spot.y, boardIdOf(u));
-    api.pushLog(state, u.owner, '否决人类产下了一枚卵。');
   }
 
   // 2) 卵：回血 + 孵化
@@ -137,7 +136,6 @@ export function settleChickenEggs(c: TurnStartCtx): void {
     // 移除这枚卵（孵化 = 卵变成鸡人）
     state.units = state.units.filter((x) => x.id !== u.id);
     api.spawn(state, owner, CHICKEN, spot.x, spot.y, board);
-    api.pushLog(state, owner, '卵破开了——一只否决人类爬了出来。');
   }
 }
 
@@ -154,6 +152,5 @@ export function leaveEggOnDeath(c: { state: GameState; victim: Unit; api: TurnSt
     : nearestFreeSpot(state, victim, CHICKEN_EGG, api);
   if (!spot) return false;
   api.spawn(state, victim.owner, CHICKEN_EGG, spot.x, spot.y, board);
-  api.pushLog(state, victim.owner, '否决人类倒下了——原地留下一枚卵。');
   return true;
 }

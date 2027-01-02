@@ -16,7 +16,7 @@
 
 import { earthW, earthH, earthTiles } from './query.ts';
 import { isNaval } from './naval.ts';
-import type { Action, BoardId, City, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
+import type { Action, BoardId, City, FallenRecord, GameState, ItemDef, ItemInstance, PlayerId, ProduceSource, SlotDef, Terrain, Unit, UnitTypeDef } from './types.ts';
 import { isExpansionHidden } from './channel.ts';
 import { increaseCityMaxHp } from './city.ts';
 import { seatsOf } from './types.ts';
@@ -68,6 +68,7 @@ import { ARMOR_ERA7, ARMOR_ERA8 } from './armor-expansion.ts';
 // 海军两包（海战 / 现代海军）。舰船数值与两条海权规则都在 naval-packs.ts，
 // 航母甲板那道"留给空军扩展"的接口在 naval-carrier.ts。这里只负责注册。
 import { NAVAL } from './naval-packs.ts';
+import { GATE_OF_THE_GODS } from './gods/index.ts';
 // 空军两包（空军 / 现代空军）。兵种与能力在 air-packs.ts，
 // 航母甲板的空军侧实现在同一个文件的 AIRWING_OPS 里（模块加载即注册）。
 import { AIR } from './air-packs.ts';
@@ -250,14 +251,14 @@ export interface MoveCtx {
 }
 
 /**
- * 金币之外那份价格的钩子（粮食、建材……）。
+ * 金币之外那份价格的钩子（矿石、木头、灵石……）。
  *
  * 和 modifyCost 分开：那个签名连着所有既有扩展，改成"价格对象"
  * 等于把每一个钩子都重写一遍，而它们关心的只有金币。
  * 这里进来的是**当前**的附加价格表，返回新的表即可（返回空表 = 不要额外资源）。
  *
  * baseCost 是兵种的原始金币价（没被 modifyCost 改过），goldCost 是折后价——
- * 想按"总价的 40% 收粮食"的扩展，应该用 baseCost 算，否则两次折价会叠加。
+ * 想按"总价的 40% 再收资源"的扩展，应该用 baseCost 算，否则两次折价会叠加。
  */
 export interface ResourceCostCtx {
   state: GameState;
@@ -284,6 +285,8 @@ export interface YieldCtx {
   unit: Unit;
   /** 已经算好的产出表（含金币、地形加成、临水加成） */
   yields: ResourceCost;
+  /** 纯几何攻击范围判定（同图、含射程与高差修正），供需要按攻击范围加成的产出光环使用。 */
+  inAttackRange?: (attacker: Unit, target: Unit) => boolean;
 }
 
 export interface IncomeCtx {
@@ -624,10 +627,12 @@ export interface ExpansionHooks {
   modifyMove?: (c: MoveCtx) => number;
   /** 纯函数：修正兵种造价 */
   modifyCost?: (c: CostCtx) => number;
-  /** 纯函数：修正金币之外的那部分造价（粮食、建材……） */
+  /** 纯函数：修正金币之外的那部分造价（矿石、木头、灵石……） */
   modifyResourceCost?: (c: ResourceCostCtx) => ResourceCost;
-  /** 纯函数：修正单位每回合的产出（金币换成粮食这类改写走这里） */
+  /** 纯函数：修正单位每回合的产出（金币换成资源这类改写走这里） */
   modifyYield?: (c: YieldCtx) => ResourceCost;
+  /** 纯函数：在所有扩展的 `modifyYield` 完成后再套用的产出倍率（如奇美拉三相之力翻倍），避免受扩展勾选顺序影响。 */
+  modifyYieldPost?: (c: YieldCtx) => ResourceCost;
   /** 纯函数：修正回合收入 */
   modifyIncome?: (c: IncomeCtx) => number;
   /** 纯函数：修正视野半径 */
@@ -721,6 +726,15 @@ export interface ExpansionHooks {
     source: ProduceSource;
     target: UnitTypeDef;
   }) => string | null;
+  /** 只在正常落点已满或产线处于冷却时询问。价格和名单仍由 produceAt 决定。 */
+  extraProduction?: (c: { state: GameState; source: ProduceSource }) => boolean;
+  /** 实际扣费落子后才记账。预览、空格不足和支付失败都不触发。 */
+  onProduced?: (c: { state: GameState; source: ProduceSource; extra: boolean }) => void;
+  /** 对局动作全部结算完成后，统一维护进出光环的实例状态。 */
+  afterAction?: (c: { state: GameState; previous: GameState; action: Action; api: AbilityApi }) => void;
+  /** 只影响复活候选名单，不能抹掉本次战损。返回 false 表示不留下可供复生的遗体。 */
+  recordFallen?: (c: { state: GameState; unit: Unit; record: FallenRecord; action: Action }) => boolean;
+  disbandProblem?: (c: { state: GameState; unit: Unit }) => string | null;
 
   /**
    * 护盾：在扣血之前先把伤害吃掉一部分。返回**吸收了多少点**。
@@ -962,7 +976,7 @@ export interface ExpansionHooks {
     killer?: Unit;
     /** 凶手那条能力的 id（信息深度裁决用；不传 = 深度 0） */
     killerAbility?: string;
-  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean };
+  }) => boolean | { block: boolean; depth?: number; blockLog?: boolean; reviveFraction?: number };
   /**
    * **单位出场**（2026-12-17，作者：上帝模式直接摆兵时这东西没出现美术——需要一个“出场”钩子）。
    * 单位被生成到场上的那一刻（`api.spawn`、上帝模式 `placeUnit` 等）→ 扩展可以在这里给单位
@@ -970,6 +984,28 @@ export interface ExpansionHooks {
    * 传的是 `state` 与刚生成的 `unit`（拿得到它的坐标/主人/类型）。
    */
   onUnitSpawned?: (c: { state: GameState; unit: Unit; api: AbilityApi }) => void;
+  /**
+   * **物品落地时**：一件具体物品（`item:<id>`）刚被放到 `state.drops` 里的那一刻。
+   *
+   * 触发点：`dropItemAction`（玩家点「放下」）、`dropItemsOnDeath`（单位 / 建筑阵亡掉落）、
+   * `api.spawnItem`（外部把物品放到某格）。核心只发通知，**不认识任何具体扩展**——
+   * 由扩展自己决定要不要把它「吸走」「销毁」或什么都不做。
+   *
+   * 扩展可以在钩子里改 `state`（比如把这个 drop 从 `state.drops` 里摘掉、塞进别的背包）。
+   */
+  onItemDropped?: (c: { state: GameState; x: number; y: number; board: BoardId; itemId: string }) => void;
+  /**
+   * **放下物品之前**（核心 `drop:<uid>` 的拦截口）：扩展可以先决定这件东西去哪。
+   *
+   * 核心在 `doUnitAction` 里处理 `drop:` 之前先问一遍所有扩展：
+   *   · 返回 `true` = **这次放下已经由扩展处理完**（物品已离手、去向由扩展定），
+   *     核心不再走默认的「放到脚下」；
+   *   · 返回 `false` / `undefined` = 不认领，核心照常把物品放到脚下并吹 `onItemDropped`。
+   *
+   * 例：藏经阁「放下」书 → 优先塞进附近修士的背包（修真在 `onUnitAction` 里拦走），
+   * 核心不认识修真，只认这个钩子。**返回 true 时扩展应已完成 `removeItem`**。
+   */
+  beforeItemDrop?: (c: { state: GameState; unit: Unit; uid: string; itemId: string }) => boolean | void;
   /**
    * 单位**走完一步之后**的收尾时机（`doMove` 在 `unit.moved = true` 旁边问一句）：
    * 扩展返回 `false` → 把 `moved` 改回 `false`（这一回合还能再走）。
@@ -1081,6 +1117,23 @@ export interface ExpansionHooks {
   onWorldEvent?: (c: { state: GameState; kind: 'era' | 'kinds'; player?: PlayerId }) => void;
   /** 有副作用：某方回合结束时（可以扣血、扣钱、写战报） */
   onTurnEnd?: (c: TurnEndCtx) => void;
+  /**
+   * 电力：**这个单位是不是一个额外的耗电设备**（2027-01-01 装甲时代开放接入，给「城郭与物料」的
+   * 真空熔炼炉这类吃电设施用）。
+   *
+   * 返回 null = 不是；返回正数 = 它此刻要从**甲方电力系统**里吃走多少电。
+   * 供电电表（`armor.energyReport`）按「电站 `armorPower` + 装备自带供电 − 装甲素体与模块耗电
+   * − 各扩展的耗电设备」算余量并决定超载时哪些装甲模块断电——装设备的一方能多占电，
+   * 「电不够」这条约束才会在真正的电力账上成立，而不是各算各的。
+   * 也随断电一起决定：设备没电就停工（见规则层的 `onPowerSettled`）。
+   */
+  powerDraw?: (c: { state: GameState; player: PlayerId; unit: Unit }) => number | null;
+  /**
+   * 电力：某方进入回合时（收入结算前）**电力系统算完余量之后**叫一声（2027-01-01 装甲时代开放接入）。
+   * 各扩展的「吃电设备」在这一步决定自己开不开工（电够 → 扣料生产；不够 → 停工）。
+   * 调在收入结算后、`onIncomeSettled` 之前。
+   */
+  onPowerSettled?: (c: { state: GameState; player: PlayerId }) => void;
   /** 有副作用：开局时改初始状态 */
   onMatchStart?: (c: MatchStartCtx) => void;
   /**
@@ -1094,6 +1147,8 @@ export interface ExpansionHooks {
    * 的初始化，挂这里。现在没人用，先把口子留着。
    */
   onRuleEnabled?: (c: MatchStartCtx) => void;
+  /** 停用时只撤销持续效果，保留单位和已结算的数值。 */
+  onRuleDisabled?: (c: { state: GameState; api: AbilityApi }) => void;
   /**
    * 纯函数：后手开局额外金币的**比例**（0.05 = 多拿 5% 起始金）。
    *
@@ -1170,7 +1225,12 @@ export interface ExpansionHooks {
    * （修真包的丹药数量就是——敌方卡片上印一行"携带 0 颗"比不印更误导）。
    * 老调用方不传也不会坏。
    */
-  getUnitPanelLines?: (c: { state: GameState; unit: Unit; viewer?: PlayerId }) => string[];
+  getUnitPanelLines?: (c: {
+    state: GameState;
+    unit: Unit;
+    viewer?: PlayerId;
+    inAttackRange?: (attacker: Unit, target: Unit) => boolean;
+  }) => string[];
 
   /**
    * ★ 单位详情卡的**属性网格**里，扩展想加的几个格子（2026-12-14）。
@@ -1299,7 +1359,7 @@ export interface ExpansionHooks {
    *
    * 返回空数组 = 这局没有常驻徽章，顶栏那块整块不占位。
    */
-  topbarBadges?: (c: { state: GameState }) => Array<{
+  topbarBadges?: (c: { state: GameState; viewer?: PlayerId }) => Array<{
     /** 稳定 id：换局重建、diff 都用它 */
     id: string;
     /** 徽章上的字，短 */
@@ -1340,6 +1400,9 @@ export interface ExpansionHooks {
     state: GameState;
     unit: Unit;
     actionId: string;
+    /** 需要同时处理多个目标时，由扩展重新核实每个单位的资格。 */
+    targetIds?: string[];
+    api: AbilityApi;
   }) => string | null;
 
   /**
@@ -1480,8 +1543,8 @@ export interface UnitActionOption {
   /**
    * 分组标题。同一组的按钮排在同一个标题下面（缺省 = 「研修」）。
    *
-   * 有它是因为同一个单位上可能同时挂两类操作：宗门大殿要给"研发"和"遗弃"，
-   * 修士只有"研修"。混在一行里，玩家分不清"花灵石"和"免费"这两件事。
+   * 有它是因为同一个单位上可能同时挂两类操作：修士要分别列"研发"（花灵石）和
+   * "研修"（学习，免费）。混在一行里，玩家分不清"花灵石"和"免费"这两件事。
    */
   group?: string;
   /** 小字：这一下会发生什么 */
@@ -1492,7 +1555,7 @@ export interface UnitActionOption {
   /**
    * 需要二次确认的文案（不写 = 点了就执行）。
    *
-   * 破坏性操作（遗弃法术、遗忘技能）必须由**扩展**声明这句话：界面不知道
+   * 破坏性操作（遗忘法术、遗忘技能）必须由**扩展**声明这句话：界面不知道
    * 哪个按钮是"能撤回"的。核心只负责把它弹出来，玩家点「取消」就什么都不发。
    */
   confirm?: string;
@@ -2587,6 +2650,7 @@ export const EXPANSIONS: Expansion[] = [
   // 「奇想」：法则 + 骑士团 + 荒兽 + 秘法 + 英雄，一个包（2026-11-04 合并）。
   // 兵种数据在 fantasy-packs.ts 里——七十多个单位摆在这里会把钩子表淹掉。
   FANTASY,
+  GATE_OF_THE_GODS,
   /*
    * 「地形高差」不在这一列里了（2026-12-03 并进本体）。
    *

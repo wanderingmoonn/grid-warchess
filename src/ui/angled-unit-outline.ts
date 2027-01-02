@@ -62,6 +62,7 @@ export function createAngledUnitOutlines(document: Document) {
       isMine: local.isMine,
       activity: local.isMine ? local.activity : 'ready',
       airborne: local.airborne,
+      ascended: local.ascended,
       fitToCell: local.fitToCell,
       facing: local.facing,
       footprint: local.footprint,

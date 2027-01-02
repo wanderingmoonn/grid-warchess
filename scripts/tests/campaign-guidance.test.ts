@@ -75,9 +75,9 @@ export function run() {
     const upgraded = after(s, { type: 'UPGRADE', cityId: home.id });
     const end: Action = { type: 'END_TURN' };
     assert.equal(previousCampaignEvent(upgraded), undefined);
+    // 2027-01-02：时代升级不写战报，所以"刚升了级"不再是首页摘要来源。
     const next = after(after(upgraded, end), end);
-    const event = previousCampaignEvent(next, { seat: 'A' });
-    assert.match(event ?? '', /^上轮 · H8 升至/);
+    assert.equal(previousCampaignEvent(next, { seat: 'A' }), undefined);
     assert.equal(previousCampaignEvent(next, { seat: 'B' }), undefined);
     assert.equal(previousCampaignEvent(next, { seat: 'A', spectator: true }), undefined);
     next.aiControl = { A: false, B: false };

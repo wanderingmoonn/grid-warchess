@@ -13,6 +13,7 @@
  */
 import type { GameState, PlayerId, UnitTypeDef } from './types.ts';
 import { productionEraFor } from './produce.ts';
+import { TEMPLES } from './gods/data.ts';
 
 export interface BuildList {
   /** 过滤后确实存在的建筑 id，顺序与兵种数据里的 builds 一致 */
@@ -31,18 +32,20 @@ export interface BuildList {
  * 判据写在这里而不是让每座建筑自带一个字段：分组是**读法**（玩家想干什么），
  * 不是建筑属性。同一座兵工厂既产金又能打，归到"经济"是因为它主要是拿来挣钱的。
  */
-export type BuildGroup = 'defense' | 'camp' | 'economy' | 'bridge' | 'space';
+export type BuildGroup = 'defense' | 'camp' | 'economy' | 'bridge' | 'space' | 'temple';
 
 export const BUILD_GROUP_LABEL: Record<BuildGroup, string> = {
   defense: '防御工事',
   camp: '营地（产兵点）',
+  temple: '诸神之门',
   economy: '经济建筑',
   bridge: '桥',
   space: '太空设施',
 };
 
 /** 组与组的先后：先看能不能守住，再看能不能出兵、挣钱，最后才是过河与上天 */
-export const BUILD_GROUP_ORDER: BuildGroup[] = ['defense', 'camp', 'economy', 'bridge', 'space'];
+export const BUILD_GROUP_ORDER: BuildGroup[] = ['defense', 'camp', 'economy', 'bridge', 'temple', 'space'];
+const TEMPLE_BUILDINGS = new Set(TEMPLES.map(t => t.id));
 
 /** 归到"经济"的那几座：产金为主，顺便有点防御力（兵工厂 atk5、工业园 atk5） */
 const ECONOMY_BUILDINGS = new Set([
@@ -65,6 +68,7 @@ const ECONOMY_BUILDINGS = new Set([
 const SPACE_BUILDINGS = new Set(['rocket_silo', 'landing-pad']);
 
 export function buildGroupOf(id: string): BuildGroup {
+  if (TEMPLE_BUILDINGS.has(id)) return 'temple';
   if (SPACE_BUILDINGS.has(id)) return 'space';
   if (id.startsWith('bridge')) return 'bridge';
   if (id.startsWith('camp')) return 'camp';

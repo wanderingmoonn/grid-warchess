@@ -12,9 +12,11 @@
 
 import { earthW, earthTiles } from '../query.ts';
 import { boardIdOf, EARTH } from '../board.ts';
-import type { Expansion, RangeCtx, TurnEndCtx, VisionCtx } from '../expansions.ts';
-import { activeExpansions } from '../expansions.ts';
+import type { Expansion, RangeCtx, TurnStartCtx, VisionCtx } from '../expansions.ts';
+import { nextRandomValue } from '../rng.ts';
+import type { RandomEventInfo } from '../rng.ts';
 import { isNaval, SEASON_TURNS } from './climate.ts';
+import { FOG_VISION_LINE as FOG_RANGE_LINE } from './effect.ts';
 import { climateAt, coriolisOf, latitudeLabel, latitudeOf, latitudeSwingOf, latitudeTempOf, stepClimateField, windAt } from './field.ts';
 import { effectAt, effectOfUnit } from './effect.ts';
 import { climateOverlayCells, seasonLabel, weatherBlock, windArrowCells } from './view.ts';
@@ -32,21 +34,73 @@ function defOf(s: GameState, u: Unit) {
 }
 
 /**
- * 不受天气影响时，这支部队能看多远。
+ * 这支部队**在天气之外**实际能看多远（含兵种、装备、驻军、境界/丹药等所有
+ * 非天气修正）。用来判"浓雾 / 雨天按不按得住它"——闸门比较的是**最终视野**
+ * （2027-01-01 用户：不用兵种自身视野算，而是在最后结算）。
  *
- * 只用来判"浓雾按不按得住它"，所以只求量级对：从**兵种自身的视野**起算，
- * 再把其它扩展给的视野加成叠上来（境界、丹药那一类），跳过天气自己。
- * 不走 `rules.visionOf`——规则层反过来 import 这个文件，成环。
- *
- * 驻军抬视野这类核心细节这里没算：判的是 5 这条线，差一两格不影响结论。
+ * 怎么算：从 `base`（上游所有非天气修正跑完后的值）折回天气前的值。
+ * `modifyVision` 的 `base` 已经含了驻军、装备和其它扩展的加成；
+ * 但天气自己（`seasons`）还没跑——它就是第一个拿 `base` 的钩子，
+ * 所以这里拿到的就是"不含天气时的最终视野"，不需要另算一遍。
  */
-function visionBeforeFog(s: GameState, u: Unit): number {
-  let r = defOf(s, u)?.vision ?? 0;
-  for (const e of activeExpansions(s)) {
-    if (e.id === 'seasons' || !e.hooks.modifyVision) continue;
-    r = e.hooks.modifyVision({ state: s, player: u.owner, unit: u, base: r });
-  }
-  return r;
+function visionGateBase(base: number): number {
+  return base;
+}
+
+/**
+ * 这一格的雷暴**这一次**有没有劈到 `u` 头上（2027-01-01 用户：10% 概率）。
+ *
+ * 纯函数、不推进 `state.seed`：按 (seed, round, 单位 id, 格子) 散列出 [0,1)，
+ * 同一轮里同一个单位/格子掷出来的结果固定（回放、联机、AI 推演三处一致）；
+ * 每轮会重掷（round 变），所以"这次没劈中、下次还有机会"。
+ * 走核心唯一的随机入口 `nextRandomValue`（`rng.ts` 的 S1 收口）。
+ *
+ * 2027-01-02（幸运儿 × 雷暴）：掷骰走核心的随机事件上下文（`tag: 'thunder'` +
+ * 落点/伤害/溅射半径 + 可能受影响的单位）。**是否命中**由核心 `roll` 的拦截器定：
+ *   1) 先掷骰（`nextRandomValue(seed, ctx)`）；抽出来的数 `>= chance` → 没劈中，不打扰任何人；
+ *   2) 抽出来的数 `< chance`（「本次会劈中」）→ 问候选单位的 `beforeRandomEvent` 钩子：
+ *      有能力的钩子说「会伤到我」→ 这次命中作废，核心换下一个随机数重抽，直到
+ *      「不命中」或「命中的那一发没人受伤」（或重抽到上限放行）。
+ * 天气不认识幸运儿：这里的钩子调用走核心的公共口子 `askBeforeRandomEvent`（由能力注册表
+ * 注入实现），判断「会不会伤到我」全在各能力自己的钩子里。
+ */
+function thunderStrikes(
+  s: GameState,
+  u: Unit,
+  chance: number,
+  ed: { amount: number; splash?: number; radius?: number },
+  api: import('../ability-hooks.ts').AbilityApi,
+): boolean {
+  if (chance <= 0) return false;
+  if (chance >= 1) return true;
+  const salt = (u.id.length * 131 + (u.x & 0xff) * 17 + (u.y & 0xff) + (s.round ?? 1) * 977) >>> 0;
+
+  /* 这次随机事件的描述（和 RollVetoCtx.event 同一份）：掷骰方只负责把「这次落雷会打到谁、
+   * 打多少」说清；「这次命中会不会伤到某单位、要不要重抽」由核心的随机拦截器（RollVeto）
+   * 拿这个事件去问各单位能力的 `beforeRandomEvent` 钩子决定。 */
+  const splash = ed.splash ?? 0;
+  const splashRadius = splash > 0 ? (ed.radius ?? 1) : 0;
+  const event: RandomEventInfo = {
+    tag: 'thunder',
+    hit: { x: u.x, y: u.y },
+    board: boardIdOf(u),
+    damage: ed.amount,
+    chance,
+    splashRadius,
+    splashDamage: splash > 0 ? Math.max(1, Math.round(ed.amount * splash)) : 0,
+    units: [u, ...s.units.filter((v) => {
+      if (v.id === u.id || v.hp <= 0) return false;
+      if (boardIdOf(v) !== boardIdOf(u)) return false;
+      if (splashRadius <= 0) return false;
+      return Math.abs(v.x - u.x) + Math.abs(v.y - u.y) <= splashRadius;
+    })],
+    state: s,
+    api,
+  };
+
+  /* 一次掷骰：抽到的随机数 < chance = 命中。命中时若「会伤到」某单位（钩子说会），
+   * 核心的 RollVeto 会换种子重抽（`roll` 里的循环），直到不命中或命中但没人受伤。 */
+  return nextRandomValue((s.seed ^ salt) >>> 0, { tag: 'thunder', event }) < chance;
 }
 
 /**
@@ -76,22 +130,26 @@ export const SEASONS: Expansion = {
   name: '季节与气候',
   blurb: '四季轮换与实时温湿风场，动态影响经济、机动与视野。',
   summary:
-    '每 10 回合交替四季，每张地图按随机纬度拥有独立气候带，逐格演化气温、湿度、降水与风向。' +
+    '每 10 轮交替四季，每张地图按随机纬度拥有独立气候带，逐格演化气温、湿度、降水与风向。' +
     '常规冷暖与雨湿按加法修正经济产出（合计 −60%~+90%）及潮湿维护费（每单位 4 金）；' +
-    '极端天气会直接左右战局：严冬/酷暑压低移速，强逆风拖慢空军，浓雾限制中短视距部队的视野与射程，风暴与雷暴造成区域伤害，封冻冻结水面航道。城市不受气候影响。',
+    '极端天气会直接左右战局：严冬/酷暑压低移速，强逆风拖慢空军，浓雾限制中短视距部队的视野与射程，降雨使射程≤4的部队射程−1/−2，风暴与雷暴造成区域伤害（吃护甲；雷暴每回合10%概率落雷），封冻冻结水面航道。城市不受气候影响。',
   scale: 'large',
   hooks: {
     /**
-     * 回合开始：温湿度场走一步。
+     * 一圈走完（`onRoundEnd`，`state.round` 刚 +1 的那一下）：温湿度场走一步。
      *
-     * 和灵气同一个节奏（每方回合一步，物理上"时间在流动"）。
-     * 一年 40 回合 = 80 步：陆地热容 260‰ 走完 99%，水面 40‰ 只走 56%——
-     * **夏天到了海水还是凉的**，这就是相位延迟。
+     * 2027-01-01 用户反馈「天气变化太快」：以前挂在每方回合开始（`onTurnStart`），
+     * 两人局一轮走两步、三人局一轮走三步，天气场跟着走得比季节快好几倍。
+     * 现在和季节同一个节拍——**每轮一步**（一轮 = 各席位各走一次）。
      *
-     * 它不产出任何规则效果，只更新状态。所以放在钩子的最前面，
-     * 让后面那些 modifyMove / modifyArmor 读到的都是这一回合的天气。
+     * 一年 40 轮 = 40 步：陆地热容 260‰ 走完 99%，水面 40‰ 只走 28%
+     * （原来是 80 步走 56%）——**夏天到了海水还是凉的**，这就是相位延迟，
+     * 只是比原来慢了一半。这是节奏改动，参数不跟着调。
+     *
+     * 它不产出任何规则效果，只更新状态。走完一圈的那一刻调，
+     * 下一轮开始读到的都是新一轮的天气。
      */
-    onTurnStart: ({ state }) => {
+    onRoundEnd: ({ state }) => {
       stepClimateField(state);
     },
 
@@ -152,31 +210,34 @@ export const SEASONS: Expansion = {
      * 只在有 unit 的调用里生效：那才是"这一格的雾有多大"；
      * 没有 unit 的是"这一方的整体视野"，雾属于格子不属于阵营。
      *
-     * 高视野单位（6 以上，基本只有扩展里的高境界修士和侦察单位）不受影响：
-     * 一律压到 2 等于把"看得远"这个卖点从它们身上没收掉，玩家会觉得
-     * "我养到五境还是被雾糊住"。雾只收拾那些本来就靠得近才看得见的部队。
+     * **闸门看最终视野**（2027-01-01 用户）：`base` 是上游所有非天气修正
+     * （兵种、装备、驻军、境界、丹药……）跑完之后的值，不再从兵种自身视野
+     * 另算一遍——天气是第一个拿 `base` 的钩子，拿到的就是不含天气时的最终值。
+     * 最终视野 ≤4 才被压（用户把闸门从 5 改成 4）。
      */
     modifyVision: ({ state, unit, base }: VisionCtx) => {
       if (!unit) return base;
       const eff = effectOfUnit(state, unit);
       if (!eff.visionMax) return base;
-      if (eff.fogVisionLine !== undefined && visionBeforeFog(state, unit) > eff.fogVisionLine) {
+      if (eff.fogVisionLine !== undefined && visionGateBase(base) > eff.fogVisionLine) {
         return base;
       }
       return Math.min(base, eff.visionMax);
     },
 
-    /** 攻击范围：阴雨 -1、暴雨 -2；浓雾压到 2（和视野同一道闸）。最少留 1 格。 */
+    /**
+     * 攻击范围：阴雨 -1、暴雨 -2；浓雾压到 2。最少留 1 格。
+     *
+     * 2027-01-01 用户：雨天减射程和浓雾**走同一道闸门**——最终射程 ≤4
+     * 才会被减/压，超过 4 的部队不吃雨天减射程（浓雾那边同样）。
+     */
     modifyRange: ({ state, unit, range }: RangeCtx) => {
       const eff = effectOfUnit(state, unit);
+      const gate = eff.fogVisionLine ?? FOG_RANGE_LINE;
       let out = range;
+      if (out > gate) return Math.max(1, out);
       if (eff.rangeAdd) out += eff.rangeAdd;
-      if (eff.rangeMax) {
-        // 和视野用同一把尺子：雾按不住的部队，射程也不该被按
-        const caught =
-          eff.fogVisionLine === undefined || visionBeforeFog(state, unit) <= eff.fogVisionLine;
-        if (caught) out = Math.min(out, eff.rangeMax);
-      }
+      if (eff.rangeMax) out = Math.min(out, eff.rangeMax);
       return Math.max(1, out);
     },
 
@@ -217,51 +278,62 @@ export const SEASONS: Expansion = {
     },
 
     /**
-     * 回合末：雷暴 / 风暴的伤害，湿冷 / 湿热的维护费。
+     * 阵营回合开始（`onTurnStart`）：雷暴 / 风暴的伤害、湿冷 / 湿热的维护费。
      *
-     * 战报按"每方一条"汇总，不逐兵写。天气一次性打到全场十几个单位，
-     * 逐个写会把战报刷屏，玩家反而看不见真正重要的那几条。
+     * 2027-01-01 用户：以前挂在**回合末**、且扫全场单位——三人局里一艘船
+     * 在海上会挨 3 次雷暴（每个阵营结束都扫一遍全场）。现在改成**只在
+     * 当前行动方自己的回合开始**，只结算**这个阵营自己的单位**。
+     *
+     * 雷暴也改了：吃护甲（走 `hurtPhysical`）、每个被雷暴覆盖的格子有
+     * 10%（`thunderChance`）概率被劈——不再是必中 50 真伤。
+     * 风暴（10×5 吃甲）和潮湿维护费照旧。
      */
-    onTurnEnd: ({ state, hurt, log }: TurnEndCtx) => {
-      const hurtTotal: Record<string, number> = { A: 0, B: 0 };
-      const hurtCount: Record<string, number> = { A: 0, B: 0 };
-      const feeTotal: Record<string, number> = { A: 0, B: 0 };
+    onTurnStart: ({ state, player, api }: TurnStartCtx) => {
+      const hurtTotal: Record<string, number> = {};
+      const hurtCount: Record<string, number> = {};
+      const feeTotal: Record<string, number> = {};
 
       for (const u of [...state.units]) {
+        if (u.hp <= 0) continue;
+        if (u.owner !== player) continue; // 只结算当前行动方（三人局不再重复挨劈）
         const def = state.unitTypes[u.type];
         if (!def) continue;
         const eff = effectOfUnit(state, u);
 
-        // ── 固定伤害 ──
-        // 雷暴是雷劈：50 点真伤、不看护甲，周围 1 格再吃一半。
-        // 风暴是风刮：5 次 10 点**普通伤害**，每一下都吃护甲。
+        // ── 固定伤害（雷暴 / 风暴）──
+        // 两种都吃护甲（走 api.hurtPhysical：先减 ownArmorOf，再扣血）。
+        // 雷暴另有 10% 概率闸门（thunderChance）：每个自己的回合掷一次。
+        //
+        // 2027-01-01 用户：每种伤害要传**自己的名字**当来源（`sourceName`），
+        // 别再一律写成「天气」——渡劫者那类"名字里含雷/电"的规则要靠它认。
+        // 雷暴是 `eff.combo === 'thunder'`（它一定带 thunderChance）；其余
+        // endDamage 只剩风暴（hits 10 × 5），名字按 combo 取。
         const ed = eff.endDamage;
         if (ed) {
-          let dmg = 0;
-          for (let i = 0; i < ed.hits; i++) {
-            // 雷暴（50 点）是真伤，不看护甲；风暴（5 点）吃护甲。
-            //
-            // **不设保底**：10×5 的意图就是"5 甲以下重伤、5 甲以上免伤"——
-            // 护甲在风暴里是一条硬门槛，不是可以慢慢磨穿的减伤。
-            dmg += ed.amount >= 50 ? ed.amount : Math.max(0, ed.amount - (def.armor ?? 0));
-          }
-          if (dmg > 0) {
-            hurt(u, dmg);
-            hurtTotal[u.owner] = (hurtTotal[u.owner] ?? 0) + dmg;
-            hurtCount[u.owner] = (hurtCount[u.owner] ?? 0) + 1;
-          }
-          const splash = ed.splash ?? 0;
-          if (splash > 0) {
-            const r = ed.radius ?? 1;
-            const extra = Math.max(1, Math.round(ed.amount * splash));
-            for (const v of state.units) {
-              if (v.id === u.id) continue;
-              // 溅射也只在**同一张图**上：雷暴打的是地球上的那一圈，
-              // 不该顺着格号劈到空间站/月球上坐标相同的人（跨图之后
-              // "隔壁"这件事本身就不成立）
-              if (boardIdOf(v) !== boardIdOf(u)) continue;
-              if (Math.abs(v.x - u.x) + Math.abs(v.y - u.y) > r) continue;
-              hurt(v, extra);
+          const hit = eff.thunderChance === undefined || thunderStrikes(state, u, eff.thunderChance, ed, api);
+          if (hit) {
+            const srcName =
+              eff.combo === 'thunder' ? '雷暴' : eff.combo === 'storm' ? '风暴' : '天气';
+            let dealtTotal = 0;
+            for (let i = 0; i < ed.hits; i++) {
+              dealtTotal += api.hurtPhysical(state, u, ed.amount, { sourceName: srcName });
+            }
+            if (dealtTotal > 0) {
+              hurtTotal[u.owner] = (hurtTotal[u.owner] ?? 0) + dealtTotal;
+              hurtCount[u.owner] = (hurtCount[u.owner] ?? 0) + 1;
+            }
+            const splash = ed.splash ?? 0;
+            if (splash > 0) {
+              const r = ed.radius ?? 1;
+              const extra = Math.max(1, Math.round(ed.amount * splash));
+              for (const v of state.units) {
+                if (v.id === u.id || v.hp <= 0) continue;
+                // 溅射只在**同一张图**上：雷暴打的是地球上的那一圈，
+                // 不该顺着格号劈到空间站/月球上坐标相同的人
+                if (boardIdOf(v) !== boardIdOf(u)) continue;
+                if (Math.abs(v.x - u.x) + Math.abs(v.y - u.y) > r) continue;
+                api.hurtPhysical(state, v, extra, { sourceName: srcName });
+              }
             }
           }
         }
@@ -275,19 +347,27 @@ export const SEASONS: Expansion = {
             p.gold -= fee;
             feeTotal[u.owner] = (feeTotal[u.owner] ?? 0) + fee;
           } else if (eff.upkeepHpRatio) {
+            // 潮湿维护费交不出 → 掉血。来源名写「维护费」（2027-01-01 用户），
+            // 让它和雷暴/风暴一样有能认出来的名字。
             const d = weatherUpkeepHpLoss(def.maxHp ?? 1);
-            hurt(u, d);
+            api.hurt(state, u, d, { sourceName: '维护费' });
             hurtTotal[u.owner] = (hurtTotal[u.owner] ?? 0) + d;
             hurtCount[u.owner] = (hurtCount[u.owner] ?? 0) + 1;
           }
         }
       }
 
+      // 回合开始钩子里造成的死亡不一定会被核心的 sweepDead 扫到（见破晓之时），
+      // 这里对归零的单位主动走死亡流程。
+      for (const u of [...state.units]) {
+        if (u.hp <= 0) api.killUnit(state, u, undefined, `${state.unitTypes[u.type]?.name ?? u.type} 在天气中倒下`);
+      }
+
       for (const p of seatsOf(state)) {
         const dmg = hurtTotal[p] ?? 0;
         const fee = feeTotal[p] ?? 0;
-        if (dmg > 0) log(p, `天气让 ${hurtCount[p]} 个部队共损失 ${dmg} 点生命`);
-        if (fee > 0) log(p, `部队维护费支出 ${fee} 金`);
+        if (dmg > 0) api.pushLog(state, p, `天气让 ${hurtCount[p]} 个部队共损失 ${dmg} 点生命`);
+        if (fee > 0) api.pushLog(state, p, `部队维护费支出 ${fee} 金`);
       }
     },
 
@@ -317,7 +397,7 @@ export const SEASONS: Expansion = {
         {
           id: 'seasons-season',
           text: seasonLabel(state.round ?? 1),
-          hint: `季节：每 ${SEASON_TURNS} 回合换一季`,
+          hint: `季节：每 ${SEASON_TURNS} 轮换一季`,
         },
       ];
       /*

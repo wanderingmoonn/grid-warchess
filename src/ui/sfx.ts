@@ -462,6 +462,14 @@ export function classifyWeaponSfx(
     return 'blunt';
   }
 
+  // 0b. 诸神之门（gate-of-the-gods）：神明与天兵专属神术/灵刃音效（不误落为木弓）
+  if (id === 'gate-celestial' || id === 'deity-odin' || id === 'deity-nuada' || id === 'deity-houtu' || id === 'deity-vishnu') {
+    return 'qi';
+  }
+  if (id.startsWith('deity-')) {
+    return 'magic';
+  }
+
   // 0. 明确排除收容物不串入修真/太空
   if (id === 'immortal-lizard') return 'blunt';
   if (id === 'giant-eel') return 'blunt';
@@ -724,6 +732,11 @@ export function classifyMoveSfx(
   if (def?.category === 'building' && !isNaval(def) && def?.layer !== 'air' && !def?.abilities?.includes('fly-over')) {
     return (def?.era ?? 1) >= 7 ? 'mech' : 'foot';
   }
+
+  // 1b. 诸神之门（gate-of-the-gods）：奇美拉走奔袭蹄步，其余浮空真神走空灵御风音效（避免误判螺旋桨/直升机）
+  if (id === 'deity-forge') return 'hoof';
+  if (id.startsWith('deity-')) return 'qi';
+  if (id === 'gate-prayer' || id === 'gate-celestial') return 'foot';
 
   // 2. 水军（排除陆地坦克 ind_landship）
   if (

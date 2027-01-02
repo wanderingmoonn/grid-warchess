@@ -7,7 +7,7 @@ import {
   loadProgressBackup, mergeWholeSave, mergeWholeSaveIntoStorage, parseWholeSaveCode,
   readWholeSave, WHOLE_SAVE_BACKUP_KEY, type WholeSaveData,
 } from '../storage/whole-save.ts';
-import { copyText } from './clipboard.ts';
+import { copyText, downloadText } from './clipboard.ts';
 import { cycleDialogTab } from './dialog-keys.ts';
 
 type Mode = 'export' | 'import' | 'restore';
@@ -19,19 +19,6 @@ interface TransferOptions {
 
 const storageHint = '无法访问本机存储。请用原设备、原浏览器的普通窗口打开，并允许本站使用本地存储。';
 const hasData = (data: WholeSaveData) => !!data.rogue || Object.keys(data.progress).length > 0;
-
-function download(content: string, name: string) {
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  try { link.click(); }
-  finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
-}
 
 /** 仅切换同一渠道的协议。地址不携带存档、房间码、原查询串或片段。 */
 function transferAddress(to: 'http:' | 'https:') {
@@ -176,7 +163,7 @@ export function openProgressTransfer(mode: Mode, opts: TransferOptions = {}) {
     });
     function offerFile(content: string, name: string) {
       try {
-        download(content, name);
+        downloadText(content, name);
         say('已请求下载。请确认文件保存成功，再离开原页面。');
       } catch { say('浏览器未能下载，请保留原页并尝试复制进度码。', true); }
     }

@@ -287,6 +287,8 @@ export interface StatusDef {
 
   /** 修正攻击力（可以留给未来的面板和使用，目前先挂着） */
   modifyAtk?: (s: GameState, u: Unit, val: number, atk: number) => number;
+  /** 临时改变上限，与永久成长和装备分开。进出状态的当前生命由状态来源维护。 */
+  modifyMaxHp?: (s: GameState, u: Unit, val: number, hp: number) => number;
 
   /**
    * 修正射程。
@@ -565,7 +567,7 @@ type StatusRemoveGateImpl = (c: {
 let statusRemoveGateImpl: StatusRemoveGateImpl | null = null;
 
 /** 一条状态自己的信息深度（`traits['containment:infoDepth']`；没写 = 0） */
-function statusTraitDepth(def: StatusDef | undefined): number {
+export function statusTraitDepth(def: StatusDef | undefined): number {
   const v = def?.traits?.['containment:infoDepth'];
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }

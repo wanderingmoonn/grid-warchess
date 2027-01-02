@@ -24,6 +24,7 @@ import type { Terrain, Unit, UnitTypeDef } from './types.ts';
 import { injectAbilityLookup } from './containment/common/ability-lookup-hook.ts';
 import { injectAbilitySkillLookup } from './containment/common/skill-grant-hook.ts';
 import { injectBlocksVisionLookup } from './block-vision-hook.ts';
+import { injectBeforeRandomEventAsk, makeBeforeRandomEventCtx } from './random-event-hook.ts';
 
 const byId = new Map<string, AbilityDef>();
 // 核心优先：同 id 的条目以本体为准，扩展重复声明不会盖掉它
@@ -48,6 +49,30 @@ injectAbilitySkillLookup((id) => byId.get(id)?.skills);
 /* 挡视野：`sight.ts`（底层、被 query.ts 引用）不能 import 本模块，
  * 走 `block-vision-hook.ts` 的注入口。判据 = 能力 `blocks-vision` 的 hooks.blocksVision。 */
 injectBlocksVisionLookup((def) => (def ? hasFlag(def, 'blocksVision') : false));
+
+/*
+ * 「随机事件发生前」查询（2027-01-02 幸运儿 × 雷暴）：天气扩展通过
+ * `random-event-hook.ts` 的 `askBeforeRandomEvent` 问一句「这些单位里有没有能力
+ * 说这次别命中」。这里把实现注入进去。
+ *
+ * `extra` 用「单位实际生效的后天能力」（`u.extraAbilities` + 未到期临时能力 + 物品
+ * 授予 —— 和 `unitAbilityIdsOf` 同口径，但这文件不能 import rules.ts）。物品/临时
+ * 能力在雷暴这种场合很少，这里先用 extraAbilities + tempAbilities 的简单并集兜住；
+ * 若将来有「物品给的幸运儿」需要它，再统一改走 core 的 abilitiesOf。
+ */
+injectBeforeRandomEventAsk(({ state, units, event, api }) => {
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    const def = state.unitTypes[u.type];
+    const temps = (u.tempAbilities ?? []).map((t) => t.ids).flat();
+    const extra = [...(u.extraAbilities ?? []), ...temps];
+    for (const h of hooksFor(def, extra)) {
+      if (!h.beforeRandomEvent) continue;
+      if (h.beforeRandomEvent(makeBeforeRandomEventCtx(state, u, event, api)) === true) return true;
+    }
+  }
+  return false;
+});
 
 /**
  * 把 `def.abilities` 和实例挂的 `extraAbilities` 合并成一个 id 列表。

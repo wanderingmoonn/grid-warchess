@@ -8,7 +8,8 @@
  */
 
 import { FIRST_CAPTURE, FORD_OBJECTIVE } from '../core/level-objective.ts';
-export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'musou' | 'containment';
+export type BriefingTheme = 'bronze' | 'iron' | 'gunpowder' | 'steam' | 'mechanized' | 'info' | 'musou' | 'containment'
+  | 'dragon' | 'crown';
 
 export interface CampaignBriefing {
   levelId: string;
@@ -22,6 +23,18 @@ export interface CampaignBriefing {
 }
 
 const PORTRAITS: Record<BriefingTheme, string> = {
+  dragon: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#183737" stroke="#c4a362" stroke-width="2"/>
+    <path d="M18 23 7 14l2 10 4-1 3 5 5-2m5-3 11-9-2 10-4-1-3 5-5-2" fill="#72bfab"/>
+    <path d="M22 10c-4 0-9 11-9 16a9 9 0 1 0 18 0c0-5-5-16-9-16" fill="#f2dc98"/>
+    <path d="m14 21 6 3 3-5 7 5m-10 0 2 4-2 3" stroke="#765329" stroke-width="1.8" fill="none"/>
+  </svg>`,
+  crown: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#402743" stroke="#d2aa62" stroke-width="2"/>
+    <path d="m9 15 8 5 5-11 5 11 8-5-3 13H12zm4 15h18v3H13z" fill="#edc576"/>
+    <path d="m22 16 3 6-3 4-3-4z" fill="#b04454"/>
+    <path d="m30 10 6 20" stroke="#402743" stroke-width="1.5" fill="none"/>
+  </svg>`,
   bronze: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#d4a359"/><stop offset="100%" stop-color="#7c5324"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#2d2419" stroke="url(#cb-b)" stroke-width="2"/><path d="M13 15 L22 10 L31 15 V25 C31 31 22 35 22 35 C22 35 13 31 13 25 Z" fill="url(#cb-b)" opacity=".92"/><path d="M22 12 V33 M15 20 H29" stroke="#2d2419" stroke-width="1.8"/></svg>`,
   iron: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-i" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#475569"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#1e2430" stroke="url(#cb-i)" stroke-width="2"/><path d="M14 25 C14 15 17 11 22 10 C27 11 30 15 30 25 L27 32 H17 Z" fill="url(#cb-i)"/><path d="M16 22 H28 M22 13 V29" stroke="#1e2430" stroke-width="2"/><path d="M22 6 L24.5 11 H19.5 Z" fill="#dc2626"/></svg>`,
   gunpowder: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#9a3412"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#261c17" stroke="url(#cb-g)" stroke-width="2"/><path d="M12 30 L30 12 M32 30 L14 12" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/><circle cx="22" cy="22" r="6" fill="url(#cb-g)"/><circle cx="22" cy="22" r="2.2" fill="#fff7ed"/></svg>`,
@@ -35,6 +48,15 @@ const PORTRAITS: Record<BriefingTheme, string> = {
     <path d="M34 28q0 5-10 5" fill="none" stroke="#f7d69a" stroke-width="1.7"/>
     <circle cx="23" cy="33" r="2.2" fill="#f7d69a"/>
   </svg>`,
+  info: `<svg viewBox="0 0 44 44" aria-hidden="true">
+    <circle cx="22" cy="22" r="20" fill="#102230" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="22" cy="22" r="13" fill="none" stroke="#38bdf8" stroke-width="1.3" opacity=".45"/>
+    <circle cx="22" cy="22" r="7.5" fill="none" stroke="#7dd3fc" stroke-width="1.3" opacity=".7"/>
+    <path d="M22 22 L33 13 A14 14 0 0 1 35 24 Z" fill="#38bdf8" opacity=".32"/>
+    <path d="M22 9 V35 M9 22 H35" stroke="#38bdf8" stroke-width="1" opacity=".35"/>
+    <circle cx="22" cy="22" r="2.8" fill="#e0f2fe"/>
+    <circle cx="30" cy="16" r="2" fill="#f59e0b"/>
+  </svg>`,
   musou: `<svg viewBox="0 0 44 44" aria-hidden="true"><defs><linearGradient id="cb-m" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#991b1b"/></linearGradient></defs><circle cx="22" cy="22" r="20" fill="#291214" stroke="#f59e0b" stroke-width="2"/><path d="M22 9 L26 20 L35 22 L26 25 L22 35 L18 25 L9 22 L18 20 Z" fill="url(#cb-m)" stroke="#fde68a" stroke-width="1"/></svg>`,
   containment: `<svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="#111318" stroke="#eab308" stroke-width="2"/><circle cx="22" cy="22" r="11" fill="none" stroke="#eab308" stroke-width="1.8" stroke-dasharray="10 5"/><circle cx="22" cy="22" r="4.2" fill="#ef4444"/><path d="M22 10 V16 M12 28 L17 25 M32 28 L27 25" stroke="#eab308" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
@@ -44,6 +66,42 @@ export function portraitSvgOf(theme: BriefingTheme): string {
 }
 
 const BRIEFINGS: Record<string, CampaignBriefing> = {
+  'level:fantasy-bells': {
+    levelId: 'level:fantasy-bells', theme: 'dragon', code: '恶龙的急件 · 一',
+    commander: '吟游诗人', quote: '两处签章，少一处也不行。牢大，你怎么开始数自己了？',
+    victoryLine: '船夫翻到收件人那一栏。上面写着两个还没起好的名字。',
+    defeatLine: '河水卷走了诗人的签收单。',
+  },
+  'level:fantasy-tide': {
+    levelId: 'level:fantasy-tide', theme: 'dragon', code: '恶龙的急件 · 二',
+    commander: '海妖', quote: '别开舱。有颗蛋在里面打喷嚏。',
+    victoryLine: '水涨了。船底又响了两下，这回是从里面敲的。',
+    defeatLine: '桅杆倒了，摇篮曲也停了。',
+  },
+  'level:fantasy-nests': {
+    levelId: 'level:fantasy-nests', theme: 'dragon', code: '恶龙的急件 · 三',
+    commander: '邪龙王', quote: '飞不动就叫我。别一人挑一个方向啊！',
+    victoryLine: '勇者把剑插回鞘里，替两只小龙按了爪印。急件签收。',
+    defeatLine: '幼龙叫了两声。山那边没有回答。',
+  },
+  'level:fantasy-knights': {
+    levelId: 'level:fantasy-knights', theme: 'crown', code: '王冠借我一天 · 一',
+    commander: '吟游诗人', quote: '陛下出城一天，我从酒馆找了三个替身。马都认得陛下，幸好人不一定。',
+    victoryLine: '骑士把王命送到了关前。门上贴着三张告示，笔迹各不相同。',
+    defeatLine: '东关还等着那道盖过印的王命。',
+  },
+  'level:fantasy-standin': {
+    levelId: 'level:fantasy-standin', theme: 'crown', code: '王冠借我一天 · 二',
+    commander: '幻术师', quote: '我今天替陛下挨了十七箭。第三个替身上哪儿去了？',
+    victoryLine: '援军带来了一封请柬。第三个替身明早登基，今晚先给国王办葬礼。',
+    defeatLine: '最后一道门倒下时，满城的替身一起摘了王冠。',
+  },
+  'level:fantasy-funeral': {
+    levelId: 'level:fantasy-funeral', theme: 'crown', code: '王冠借我一天 · 三',
+    commander: '暗夜死灵法师', quote: '陛下，今早我只复活了一位。那边致悼词的，又是谁？',
+    victoryLine: '国王亲自谢过了来宾。此后每逢巡营，诗人只准替他看马。',
+    defeatLine: '悼词终于念完了。台下再没有人站起来反驳。',
+  },
   /* ── 新手教学（4 关） ── */
   'level:tutorial-basics': {
     levelId: 'level:tutorial-basics',
@@ -289,7 +347,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '换防电报 · 5-2b',
     commander: '斥候',
-    quote: '北路已经交火。第三轮南路来兵，第五轮南北夹击。',
+    quote: '北路已经交火。第三轮南路来兵，第七轮提防城侧。',
     victoryLine: '接防的守军带来一张停产令。签发的城，就在长桥东头。',
     defeatLine: '接防队赶到时，城头已换了旗。',
   },
@@ -298,8 +356,8 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '厂区电报 · 5-3',
     commander: '队长',
-    quote: '他们刚拿下东城，头一道命令竟是停工。',
-    tip: '每摧毁一座配电房，获得 180 金。',
+    quote: '桥头的机器停了，东城的烟囱却还在冒烟。',
+    tip: '配电房每座值 180 金。两座全拆，援军过桥。',
     victoryLine: '停产令底下没有签名，只有两座号令塔的呼号。有人从湖那头指挥。',
     defeatLine: '长桥那头，厂房的灯一盏盏灭了。',
   },
@@ -308,9 +366,61 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'mechanized',
     code: '湖区电报 · 5-4',
     commander: '斥候',
-    quote: '头一声汽笛，炮口垂了下去。第二声，炮口又抬了起来。',
+    quote: '头一声汽笛，炮口垂了下去。第二声，北岸的督战车动了。',
     victoryLine: '斥候从督战车的残骸里取出一卷录音。“另一边最后一间工厂开起来那天，也响过两声汽笛。别让他们再开……”',
     defeatLine: '城门失守了。湖上又响了两声汽笛。',
+  },
+
+  /* ── 第六章　最后一间工厂（信息化） ── */
+  'level:main-ch6-blindspot': {
+    levelId: 'level:main-ch6-blindspot',
+    theme: 'info',
+    code: '频段截获 · 6-1',
+    commander: '信号官',
+    quote: '过河之后全是加密频道。南北两座雷达站把整条山谷罩死了，防空营就蹲在雷达前面。',
+    tip: '电子战机半径 3 格可大幅削弱敌防空与护甲；隐身战机与特种部队可绕切防空盲区。',
+    victoryLine: '屏幕黑了。两道航线同时露出来：北边是峡谷空降走廊，南边是敌军的炮兵引导网。',
+    defeatLine: '防空导弹锁定了我们的编队。先用电子战机压制，或从雷达盲区切入。',
+  },
+  'level:main-ch6-airlift': {
+    levelId: 'level:main-ch6-airlift',
+    theme: 'info',
+    code: '空降简报 · 6-2a',
+    commander: '空勤队长',
+    quote: '峡谷没桥，北坡那条窄道挤满了反坦克伏兵。重型运输机一趟就能把特种和工程兵送到对面中继站。',
+    tip: '打掉 K3 变电箱会瞬间瘫痪峡谷东岸的防空火力；也可以借电子战机压制后直接强行空投。',
+    victoryLine: '中继站接通了。海面上的加密信标全部显形，海峡对面就是他们的补给基地。',
+    defeatLine: '运输机一旦中弹，舱内人员会一同损失。先清理或压制落点附近的防空营。',
+  },
+  'level:main-ch6-jamming': {
+    levelId: 'level:main-ch6-jamming',
+    theme: 'info',
+    code: '前指电报 · 6-2b',
+    commander: '信号官',
+    quote: '对面两座引导所一直在给炮兵和战机报点。要么顶住七轮攻势，要么直接推上去把两座引导所砸哑。',
+    tip: '每摧毁一座引导所可获 180 金并切断后续增援波次；两座全毁将立刻提前获胜。',
+    victoryLine: '电台里只剩白噪声。截获的最后一段坐标，指向海峡东岸的海空联防基地。',
+    defeatLine: '别让敌军贴近河岸城防，优先拦截空中威胁并借桥梁阻滞重甲。',
+  },
+  'level:main-ch6-triad': {
+    levelId: 'level:main-ch6-triad',
+    theme: 'info',
+    code: '联合作战 · 6-3',
+    commander: '联合参谋',
+    quote: '海峡中岛立着他们的海空协调所，两艘导弹驱逐舰正在海峡巡弋。把预警机推上去，海空陆一起破阵。',
+    tip: '预警机半径 3 格内友军攻击 +25%；打掉中岛协调所可获 260 金并在中岛空降特种先遣队。',
+    victoryLine: '东岸基地降旗了。穿过港后的山道，我们听见了最后一间工厂的机器轰鸣。',
+    defeatLine: '让预警机在安全距离为驱逐舰和攻击机提供增益，先夺制空权再推过长桥。',
+  },
+  'level:main-ch6-factory': {
+    levelId: 'level:main-ch6-factory',
+    theme: 'info',
+    code: '总厂终战 · 6-4',
+    commander: '信号官',
+    quote: '终于找到它了——「最后一间工厂」。正面硬拆主控核心，或者切断东西两座频率节点让它无损停机。',
+    tip: '频率节点存活时工厂会定时装配增援；每拔除一座节点不仅加 180 金，还会反冲核心 60 点耐久。',
+    victoryLine: '主控核心在火光中坍塌，机器停了。灰烬里只剩半截烧焦的磁带——第二声汽笛再也不会响了。',
+    defeatLine: '自动化产线淹没了南岸防线。尽早拔除两翼频率节点或集中空地火力直击核心。',
   },
 
   /* ── 无双章节 ── */
@@ -490,8 +600,14 @@ export function briefingForLevel(levelId?: string | null): CampaignBriefing | nu
 
 /** 章末救援和强攻留下不同的证词。结算页直接显示，避免剧情卡被结算遮住。 */
 export function briefingVictoryLine(briefing: CampaignBriefing, fired?: readonly string[]): string {
+  if (briefing.levelId === 'level:fantasy-nests' && fired?.includes('slain')) {
+    return '两枚爪印落在签收单上。信封里还多了一柄断剑。';
+  }
   if (briefing.levelId === 'level:main-ch5-ring' && fired?.includes('silence')) {
     return '第二声汽笛没有响。车长推开舱盖。“我见过另一边。他们开动最后一间工厂的那天，也响过两声。”车里的报话机还在叫他的名字。';
+  }
+  if (briefing.levelId === 'level:main-ch6-factory' && fired?.includes('full-shutdown')) {
+    return '东西双频同步熄灭，总厂一盏盏暗了下来。主控台吐出最后一份完整档案：原来两声汽笛从来不是进攻号，而是有人在另一边按下的停机锁。';
   }
   return briefing.victoryLine;
 }

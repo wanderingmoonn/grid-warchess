@@ -9,6 +9,7 @@
  *
  * 布局（一个表一个目录）：
  *   data/rooms/<code>.json       第一行房间头，其余是局面
+ *   data/room-archive/<code>.json 归档时原子移入，聊天仍以原号保存在 chat
  *   data/presence/<code>-<cid>.json  一行一个客户端，过了 TTL 就当没这个人
  *   data/chat/<code>.jsonl       追加日志，按 id 游标分页
  *   data/snapshots|maps|levels|reports/<id>.json
@@ -19,12 +20,16 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { roomCapacity } from './room-capacity.mjs';
+import { archiveWindow, startProtection } from './room-retention.mjs';
+import { roomRetirement } from './room-retirement.mjs';
 
 const DATA = process.env.WARCHESS_DATA || path.join(process.cwd(), 'data');
 
 /** 表名 → 目录名。表名沿用云端那套，前端不用改 */
 const TABLES = {
   warchess_rooms: 'rooms',
+  warchess_archive: 'room-archive',
   warchess_chat: 'chat',
   warchess_presence: 'presence',
   warchess_snapshots: 'snapshots',
@@ -53,10 +58,16 @@ function safeName(key) {
   return String(key).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
 }
 
-function atomicWrite(file, text) {
+function atomicWrite(file, text, keepTime) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, text);
+    if (keepTime) fs.utimesSync(tmp, keepTime.atime, keepTime.mtime);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* 未生成临时文件 */ }
+    throw err;
+  }
 }
 
 export function allKeys(table) {
@@ -74,7 +85,7 @@ const legacyHeads = new Map();
 function parseRow(file, table) {
   try {
     const row = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (table === 'warchess_rooms' && row) delete row._head;
+    if ((table === 'warchess_rooms' || table === 'warchess_archive') && row) delete row._head;
     return row;
   } catch (err) {
     if (err.code === 'ENOENT') return null;
@@ -136,9 +147,15 @@ export function withRowHead(table, key, visit) {
 export function writeRow(table, row, head) {
   const key = keyOf(row);
   if (!key) throw new Error('这一行没有主键（code 或 id）');
-  const text = JSON.stringify(row);
+  const body = JSON.stringify(row);
+  const text = head ? HEAD_PREFIX + JSON.stringify(head) + ',\n' + body.slice(1) : body;
   const file = rowFile(table, key);
-  atomicWrite(file, head ? HEAD_PREFIX + JSON.stringify(head) + ',\n' + text.slice(1) : text);
+  if (table === 'warchess_rooms' || table === 'warchess_archive') {
+    const old = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (old && !old.isFile()) throw new Error('房间文件异常');
+    const keepTime = table === 'warchess_archive' ? old : undefined;
+    capacity.write(Buffer.byteLength(text) - (old?.size ?? 0), !old, () => atomicWrite(file, text, keepTime));
+  } else atomicWrite(file, text);
   legacyHeads.delete(file);
   return row;
 }
@@ -164,6 +181,93 @@ export function deleteRow(table, key) {
 
 function chatFile(code) {
   return path.join(dirOf('warchess_chat'), `${safeName(code)}.jsonl`);
+}
+
+const liveRoomFile = code => rowFile('warchess_rooms', code);
+const archiveFile = code => rowFile('warchess_archive', code);
+export const protectedSince = startProtection(DATA);
+export function archiveDeadline(code, now = Date.now()) {
+  const file = fs.lstatSync(archiveFile(code), { throwIfNoEntry: false });
+  return file?.isFile() ? archiveWindow(protectedSince, file.mtimeMs, now) : null;
+}
+const retirement = roomRetirement(dirOf('warchess_archive'), liveRoomFile, archiveFile, chatFile);
+const capacity = roomCapacity(DATA, ['warchess_rooms', 'warchess_archive', 'warchess_chat'].map(dirOf));
+export const hasRoomSpace = capacity.canCreate;
+export const requireRoomGrowth = capacity.requireGrowth;
+export const wasDisbanded = retirement.retired;
+
+export function disbandArchive(code) {
+  try {
+    retirement.disband(code);
+    legacyHeads.delete(archiveFile(code));
+    chatIndexes.delete(code);
+  } finally {
+    capacity.reset();
+  }
+}
+
+export function hasArchivedRoom(code) {
+  return fs.existsSync(archiveFile(code));
+}
+
+export function roomActive(code) {
+  return fs.existsSync(liveRoomFile(code));
+}
+
+// 旧号即使只剩聊天、损坏的原件或归档，也不能分给一局新棋。
+export function roomCodeInUse(code) {
+  return roomActive(code) || hasArchivedRoom(code) || fs.existsSync(chatFile(code)) || retirement.reserved(code);
+}
+
+// 两个目录在同一数据根下。只移动准入所需的房间原件，聊天无需跟着搬第二次。
+// 所有变更均在唯一的服务进程内同步完成。跨文件系统或文件异常时保留原件。
+export function moveRoomFile(code, archive) {
+  const from = archive ? liveRoomFile(code) : archiveFile(code);
+  const to = archive ? archiveFile(code) : liveRoomFile(code);
+  if (!fs.lstatSync(from).isFile() || fs.lstatSync(to, { throwIfNoEntry: false })) {
+    throw new Error('房间文件冲突');
+  }
+  // 先标记再改名，中途失败至多延后下一次归档。恢复后亦从现在重新计算闲置。
+  const stamp = new Date(Date.now());
+  fs.utimesSync(from, stamp, stamp);
+  fs.renameSync(from, to);
+  legacyHeads.delete(from);
+  legacyHeads.delete(to);
+  chatIndexes.delete(code);
+}
+
+/** 有效席位读盘也算活动。只更新文件时间，不重写棋局，不影响行动时间和版本。 */
+export function touchRoomFile(code, now) {
+  const path = liveRoomFile(code);
+  const stat = fs.lstatSync(path);
+  if (stat.isFile() && stat.mtimeMs < now) fs.utimesSync(path, stat.atime, new Date(now));
+}
+
+/** 只有房间和聊天均已闲置的正常文件才可进入归档检查。 */
+export function roomFilesIdle(code, cutoff, archived = false) {
+  const room = fs.lstatSync(archived ? archiveFile(code) : liveRoomFile(code));
+  if (!room.isFile() || !(room.mtimeMs > 0 && room.mtimeMs <= cutoff)) return false;
+  const chat = fs.lstatSync(chatFile(code), { throwIfNoEntry: false });
+  if (!chat) return true;
+  if (!chat.isFile() || !(chat.mtimeMs > 0 && chat.mtimeMs <= cutoff)) return false;
+  if (!chat.size) return true;
+  return withChatIndex(code, (fd, index, size) => {
+    if (!index?.count || index.offset !== size) return false;
+    if (archived) {
+      // 删除前逐行核实，遇到残缺、串房、时间异常的聊天保留整个归档。
+      let prior = 0;
+      for (const { row } of chatLines(fd, 0, size)) {
+        if (row?.room !== code || !Number.isSafeInteger(row.id) || row.id <= prior ||
+            typeof row.body !== 'string' || typeof row.created_at !== 'string' ||
+            !(Date.parse(row.created_at) <= cutoff)) return false;
+        prior = row.id;
+      }
+      return prior === index.lastId;
+    }
+    let last;
+    for (const { row } of chatLines(fd, index.pages.at(-1).start, size)) last = row;
+    return last?.room === code && typeof last.created_at === 'string' && Date.parse(last.created_at) <= cutoff;
+  });
 }
 
 const CHAT_CHUNK = 8192;
@@ -254,7 +358,8 @@ export function appendChat(code, msg) {
   return withChatIndex(code, (_fd, index, size) => {
     const row = { ...msg, id: (index?.lastId ?? 0) + 1 };
     const prefix = index && index.offset < size ? '\n' : '';
-    fs.appendFileSync(chatFile(code), prefix + JSON.stringify(row) + '\n');
+    const line = prefix + JSON.stringify(row) + '\n';
+    capacity.write(Buffer.byteLength(line), false, () => fs.appendFileSync(chatFile(code), line));
     return row;
   });
 }

@@ -263,6 +263,7 @@ export function swordMul(u: Unit, def?: UnitTypeDef | null): number {
 //
 //   ① 造成伤害  →  历练值（仓库，有总量上限）
 //   ② 自己回合开始 →  消化：把仓库里的一部分转成修为经验
+//      （仓库**满了**时这一回合的消化上限 ×3 —— `DRILL_FULL_DIGEST_MULT`，2027-01-01）
 //
 // **修为只从"消化"来。** 打得多不会直接升级，只是把仓库填满；
 // 升级速度由"每回合能转多少"决定，不由"这一回合杀了多少"决定。
@@ -380,6 +381,15 @@ export function addDrill(unit: Unit, damage: number): number {
 }
 
 /**
+ * 历练满了的奖励：本回合消化上限 ×3（2027-01-01 用户定）。
+ *
+ * 仓库上限是"限速器"——打再多也只消化那么多。但把仓库打到**满**本身是
+ * 一件费劲的事（打满 = 这段时间一直在拼），这时给一份奖励：消化得更凶。
+ * 只在"消化的时候仓库正好是满的"生效；消完就掉下来了，下一回合打不回去就没了。
+ */
+export const DRILL_FULL_DIGEST_MULT = 3;
+
+/**
  * 消化：把仓库里的一部分转成修为经验，返回转化出的经验值。
  *
  * **不做 `addExp`**——那是调用方的事（`hooks.ts` 的回合开始）。
@@ -387,12 +397,21 @@ export function addDrill(unit: Unit, damage: number): number {
  *
  * 取整放在最后：`Math.floor(digest × conv)`。剑修 conv=2 时，
  * 消化 22 点就是 44 点经验——不会被中间取整吃掉。
+ *
+ * 仓库**满了**（`stock >= drillStockCap(境界)`）时，本回合上限 ×3
+ * （`DRILL_FULL_DIGEST_MULT`）——这是"把历练打满"的奖励。
  */
-export function digestDrill(unit: Unit, def?: UnitTypeDef | null): { digest: number; gain: number } {
+export function digestDrill(
+  unit: Unit,
+  def?: UnitTypeDef | null,
+): { digest: number; gain: number; full: boolean } {
   const stock = getDrill(unit);
-  if (stock <= 0) return { digest: 0, gain: 0 };
-  const digest = Math.min(stock, drillDigestCap(getRank(unit)));
-  if (digest <= 0) return { digest: 0, gain: 0 };
+  if (stock <= 0) return { digest: 0, gain: 0, full: false };
+  const rank = getRank(unit);
+  const full = stock >= drillStockCap(rank);
+  const cap = drillDigestCap(rank) * (full ? DRILL_FULL_DIGEST_MULT : 1);
+  const digest = Math.min(stock, cap);
+  if (digest <= 0) return { digest: 0, gain: 0, full };
   unit.custom = { ...(unit.custom ?? {}), drillStock: stock - digest };
-  return { digest, gain: Math.floor(digest * drillConvOf(unit, def)) };
+  return { digest, gain: Math.floor(digest * drillConvOf(unit, def)), full };
 }

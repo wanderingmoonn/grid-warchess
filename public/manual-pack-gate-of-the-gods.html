@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<!--
+  2026-11-11 补：以前这里没有 viewport，手机上打开规则书整页按 980px 渲染再缩小 ——
+  文字小到读不了，十二列的兵种表挤成一团，"数据和顶上的分类对不上"有一大半是它。
+  顺带让 @media (max-width: 860px) 在真机上第一次真正生效（原来视口按 980 算，永远不触发）。
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>时代与回旋镖 · 诸神之门</title>
+<style>
+  :root {
+    --bg: #f5f2ea;
+    --panel: #ffffff;
+    --panel-2: #faf8f4;
+    --text: #2b2823;
+    --muted: #6b6459;
+    --faint: #9a9287;
+    --line: #e2ddd3;
+    --a: #2f6ea8;
+    --b: #b8433a;
+    --accent: #b08442;
+    --row-alt: #fcfbf8;
+    --row-line: #efece4;
+    --callout-bg: #fbf7ea;
+    --callout-line: #e7dcc0;
+    --callout-text: #5d4c28;
+    --callout-strong: #4a3b1c;
+    --tip-bg: #2b2823;
+    --tip-text: #f3efe6;
+  }
+  /*
+   * 深色主题（2026-12-20 作者：规则书的背景一直是浅色，不会跟随游戏主题设置）。
+   * 规则书是**独立打开的静态页**（新标签页），不是游戏里的 iframe，所以没有
+   * 游戏里的 html[data-ui="modern"] 可继承——要在页面脚本里自己从 localStorage
+   * 读同一个键 warchess:ui（游戏「设置 → 浅色/深色」写的就是它），
+   * 然后把 data-ui='modern' 挂到 html 上，这里用属性选择器换一套变量。
+   * 打印时始终用浅色（见 @media print）。
+   */
+  [data-ui='modern'] {
+    --bg: #11151b;
+    --panel: #191f28;
+    --panel-2: #212834;
+    --text: #e6e9ef;
+    --muted: #a6adbb;
+    --faint: #8b93a3;
+    --line: #3a4250;
+    --a: #5b9cf0;
+    --b: #e06058;
+    --accent: #d5b78a;
+    --row-alt: #1d242e;
+    --row-line: #2c3441;
+    --callout-bg: #1f2733;
+    --callout-line: #3d4a5e;
+    --callout-text: #c8d3e2;
+    --callout-strong: #eef2f8;
+    --tip-bg: #e9ecf2;
+    --tip-text: #1a1f27;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.75 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    gap: 44px;
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 48px 28px 100px;
+  }
+  nav {
+    position: sticky;
+    top: 40px;
+    align-self: start;
+    font-size: 13px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+  nav .nav-title {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--faint);
+    margin-bottom: 10px;
+  }
+  nav a {
+    display: block;
+    padding: 4px 0 4px 10px;
+    color: var(--muted);
+    text-decoration: none;
+    border-left: 2px solid transparent;
+  }
+  nav a:hover { color: var(--text); border-left-color: var(--line); }
+  /* 2026-12-20 R2 / B 步：子条目目录链接（tactics 包下的 12 行）缩进一级、字小一号 */
+  nav a.subrule-link {
+    padding-left: 24px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .subrule { margin-top: 14px; }
+  .subrule > h3 { font-size: 15px; margin: 16px 0 4px; }
+  .pack-diagram {
+    margin: 10px 0 18px; padding: 10px 6px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    overflow-x: auto;
+  }
+  .pack-diagram svg { display: block; max-width: 100%; height: auto; }
+  /* 位图版的关系图（作者用 XMind 画好导出的 PNG）：同一套约束 */
+  .pack-diagram img.call-tree { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  nav a.sub { padding-left: 22px; font-size: 12px; }
+  nav a.sub2 { padding-left: 34px; font-size: 12px; opacity: .8; }
+  /* 「特殊规则」的小节收进可折叠分组：全摊开会把后面的项挤出屏幕 */
+  nav details.nav-group { margin: 2px 0; }
+  nav details.nav-group > summary {
+    display: flex; align-items: center; gap: 6px;
+    cursor: pointer; list-style: none; padding: 2px 0;
+  }
+  nav details.nav-group > summary::-webkit-details-marker { display: none; }
+  nav details.nav-group > summary::before {
+    content: '▸'; font-size: 10px; color: var(--faint); width: 10px;
+  }
+  nav details.nav-group[open] > summary::before { content: '▾'; }
+  nav details.nav-group > summary i {
+    font-style: normal; font-size: 11px; color: var(--faint);
+  }
+  nav details.nav-group > a { display: block; padding-top: 1px; padding-bottom: 1px; }
+
+  main { min-width: 0; }
+  header.page-head { margin-bottom: 44px; }
+  header.page-head h1 {
+    font-size: 28px;
+    font-weight: 600;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  header.page-head p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  section { margin-bottom: 48px; scroll-margin-top: 24px; }
+  h2 {
+    font-size: 19px;
+    font-weight: 600;
+    margin: 0 0 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  h2 .sec-num { color: var(--faint); font-weight: 400; margin-right: 8px; }
+  h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 26px 0 8px;
+  }
+  h4 {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
+    margin: 18px 0 7px;
+    letter-spacing: 0.02em;
+  }
+  p { margin: 0 0 12px; }
+  ul, ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 5px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.9em;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+  b { font-weight: 600; }
+
+  .formula {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin: 12px 0 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 14px;
+    line-height: 1.9;
+    color: var(--text);
+  }
+  .formula .c { color: var(--faint); }
+
+  .callout {
+    background: var(--callout-bg);
+    border: 1px solid var(--callout-line);
+    border-radius: 10px;
+    padding: 12px 15px;
+    margin: 14px 0 18px;
+    font-size: 14px;
+    color: var(--callout-text);
+  }
+  .callout b { color: var(--callout-strong); }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin: 8px 0 18px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  th {
+    text-align: left;
+    font-weight: 500;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel-2);
+    padding: 7px 9px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  td {
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--row-line);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:nth-child(even) { background: var(--row-alt); }
+  td.name { font-weight: 500; white-space: nowrap; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  td.nowrap { white-space: nowrap; }
+  /* 规则书物品表（物品 / 槽位 / 生效 / 说明）：短列不换行，给它们固定宽度
+     （2026-12-31 用户：「槽位」和「生效」太窄了，一字一行）。 */
+  table.item-table th:nth-child(1), table.item-table td:nth-child(1) { width: 18%; }
+  table.item-table th:nth-child(2), table.item-table td:nth-child(2) { width: 7%; white-space: nowrap; }
+  table.item-table th:nth-child(3), table.item-table td:nth-child(3) { width: 9%; white-space: nowrap; }
+  /* 合册开头那张总览：列宽固化，否则"它解决什么"会把前面几列挤成一字一行 */
+  table.overview { table-layout: fixed; }
+  table.overview th:nth-child(1), table.overview td:nth-child(1) { width: 17%; }
+  table.overview th:nth-child(2), table.overview td:nth-child(2) { width: 7%; }
+  table.overview th:nth-child(3), table.overview td:nth-child(3) { width: 11%; }
+  table.overview th:nth-child(4), table.overview td:nth-child(4) { width: 11%; }
+  /* 修真各境界表：13 列，列宽由 <colgroup> 给（不借用 .overview 的列宽，
+     那个类把第 1 列钉在 17%，而这里的「境界」只有一个数字）。
+     数字居中才好竖着扫；名称和特殊能力左对齐，它们是文字。 */
+  table.rank-table { table-layout: fixed; font-size: 12px; }
+  table.rank-table th, table.rank-table td { padding: 6px 5px; text-align: center; }
+  table.rank-table th:nth-child(3), table.rank-table td:nth-child(3),
+  table.rank-table th:nth-child(13), table.rank-table td:nth-child(13) { text-align: left; }
+  td.glyph {
+    text-align: center;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  td.traits { color: var(--muted); font-size: 12px; }
+  td.traits b { color: var(--a); font-weight: 500; }
+
+  /* 合册的总表列多，窄屏上让它自己滚。阈值取 700：正文区在 1080 宽下是 764px，
+     所以桌面上不滚；手机上滚，但那种屏幕本来也读不了十五列 */
+  .scroll-x { overflow-x: auto; margin: 8px 0 18px; }
+  .scroll-x table { margin: 0; min-width: 700px; }
+
+  /*
+   * 长表：表头吸顶 + 首列吸左（2026-11-11）。
+   *
+   * 起因是用户那句"兵种一多，数据和顶上那几个分类根本对不上"：
+   *   ① 89 行的表滚过两屏之后表头早就没了，12 个数字列全靠记；
+   *   ② 手机上横向滚一下，兵种名跟着滚出去，一屏只剩一串光秃秃的数字。
+   *
+   * 为什么以前不做吸顶：.scroll-x 是 overflow-x: auto，按规范它同时
+   * 把 overflow-y 也算成 auto —— 它本身就是滚动容器，
+   * thead 的 position: sticky; top: 0 会相对它自己贴，
+   * 而它自己不纵向滚，等于没效果。现在反过来利用这一点：
+   * 给它一个 max-height 让它真的纵向滚，表头就贴在它自己的顶边。
+   *
+   * 代价是页面上多一层内滚动，所以只给长表挂（>20 行），短表照旧。
+   */
+  .scroll-x.tall {
+    max-height: 74vh;
+    overflow: auto;
+    /* 圆角改由容器提供（表格自己那条 overflow: hidden 会把 sticky 废掉，见下） */
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding-bottom: 1px;
+  }
+  /*
+   * 表格自己那条 overflow: hidden（用来裁圆角）是表头吸顶失效的第二个原因：
+   * 它让 table 成为 sticky 的包含滚动容器，而 table 自己不滚。
+   * 长表把这条撤掉，圆角交给外层 .scroll-x.tall。
+   */
+  .scroll-x.tall table {
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+  }
+  .scroll-x.tall thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--panel-2);
+    box-shadow: inset 0 -1px 0 var(--line);
+  }
+  .scroll-x.tall th:first-child,
+  .scroll-x.tall td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    /* 必须不透明：底下滚过去的数字会从半透明里透出来，比不吸左还乱 */
+    background: var(--panel);
+  }
+  /* 斑马纹要跟着搬过来，否则吸左那一列变成一条纯白竖带 */
+  .scroll-x.tall tbody tr:nth-child(even) td:first-child { background: var(--row-alt); }
+  /* 左上角那一格同时吸顶和吸左，层级要压过两者 */
+  .scroll-x.tall thead th:first-child { z-index: 4; }
+  /* 分组行是整行 colspan，别跟着吸左——它会横着盖住半张表 */
+  .scroll-x.tall tr.grp td { position: static; }
+
+  table.wide { font-size: 12px; }
+  table.wide th, table.wide td { padding: 6px 8px; }
+  td.src { color: var(--faint); font-size: 12px; white-space: nowrap; }
+  /* 分组行：包与包的边界。写了 !important 是因为 :nth-child(even) 的斑马纹
+     会把它盖掉，而这条边界比斑马纹重要得多 */
+  tr.grp td {
+    background: var(--panel-2) !important;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  /* 机制引用：正文里只留名字，解释在悬停浮层与词条表里 */
+  a.ref {
+    color: inherit;
+    text-decoration: none;
+    border-bottom: 1px dashed #bfb6a4;
+    cursor: help;
+  }
+  a.ref:hover, a.ref:focus { color: var(--a); border-bottom-color: var(--a); outline: none; }
+  td.traits a.ref { color: var(--a); }
+
+  .tip {
+    position: fixed;
+    z-index: 90;
+    max-width: 320px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--tip-bg);
+    color: var(--tip-text);
+    font-size: 12px;
+    line-height: 1.65;
+    box-shadow: 0 8px 26px rgba(30, 24, 12, 0.22);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .tip.on { opacity: 1; }
+
+  .terms {
+    display: grid;
+    grid-template-columns: 132px 1fr;
+    gap: 7px 18px;
+    margin: 6px 0 18px;
+    font-size: 13px;
+  }
+  .terms dt {
+    color: var(--text);
+    font-weight: 500;
+    padding-top: 1px;
+    scroll-margin-top: 24px;
+  }
+  .terms dd { margin: 0; color: var(--muted); }
+  .terms dd .more { color: var(--faint); }
+  .terms dt:target { color: var(--a); }
+
+  .era-block {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px 6px;
+    margin-bottom: 20px;
+  }
+  .era-block h3 { margin-top: 0; }
+  .era-meta {
+    font-size: 12px;
+    color: var(--faint);
+    margin: 0 0 4px;
+  }
+  .era-block table { border: none; background: transparent; }
+  .era-block th { background: transparent; border-bottom: 1px solid var(--line); }
+  .era-block tbody tr:nth-child(even) { background: transparent; }
+
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 16px; font-size: 14px; margin-bottom: 16px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+
+  footer {
+    margin-top: 60px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--faint);
+  }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; gap: 24px; padding: 28px 18px 70px; }
+    nav { position: static; max-height: none; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+  }
+  @media print {
+    :root, [data-ui='modern'] {
+      --bg: #ffffff;
+      --panel: #ffffff;
+      --panel-2: #faf8f4;
+      --text: #2b2823;
+      --muted: #6b6459;
+      --faint: #9a9287;
+      --line: #e2ddd3;
+      --row-alt: #fcfbf8;
+      --row-line: #efece4;
+      --callout-bg: #fbf7ea;
+      --callout-line: #e7dcc0;
+      --callout-text: #5d4c28;
+      --callout-strong: #4a3b1c;
+      --tip-bg: #2b2823;
+      --tip-text: #f3efe6;
+    }
+    body { background: #fff; font-size: 11pt; }
+    .layout { display: block; max-width: none; padding: 0; }
+    nav { display: none; }
+    .tip { display: none; }
+    a.ref { border-bottom: none; }
+    section { page-break-inside: avoid; margin-bottom: 26px; }
+    .era-block, table, .callout, .formula { page-break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+<script>
+(function () {
+  var KEY = 'warchess:ui';
+  function apply() {
+    var mode = null;
+    try { mode = window.localStorage.getItem(KEY); } catch (e) {}
+    if (mode === 'modern') document.documentElement.setAttribute('data-ui', 'modern');
+    else document.documentElement.removeAttribute('data-ui');
+  }
+  window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
+  window.addEventListener('focus', apply);
+  apply();
+})();
+</script>
+</head>
+<body>
+<div class="layout">
+  <nav>
+    <div class="nav-title">目录</div>
+    
+    <a href="#pack-intro">1. 简介</a>
+    <a href="#pack-units">2. 兵种表</a>
+    
+    <a href="#pack-terms">3. 机制词条</a>
+  
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <h1>时代与回旋镖 · 诸神之门</h1>
+      <p>扩展分册 · 21 个兵种</p>
+    </header>
+
+
+    <section id="pack-intro">
+      <h2><span class="sec-num">01</span>简介</h2>
+      <p>神像、神殿与牧师提供信仰。达标后可花金币请神，也可献祭信仰来源让原兵登神。每方一个神位，送回己神后下轮可更换。</p><ul class="pack-notes"><li>建造者修神像与神殿，城市或神殿训练祈祷牧师。只计算在场的牧师和完工设施，供奉减少不驱逐已经在场的神。</li><li>请神台按神的基础生命每点 2 金收费。登神台可令台上或相邻的己方部队登神。两者共用唯一神位。</li><li>登神前需 16 信仰。先选原兵，再从全场任选一个或多个己方神殿、神像或祈祷牧师。确认后支付 300 金并摧毁所选来源，不返金、不能复生。原兵保留技能并飞行。信仰每下降 1 点，永久增加 120 生命和 40 攻击，半点折半。每满 2 点加 1 移动，每满 4 点加 1 射程。重建来源不会撤回强化。</li><li>送神台按剩余生命每点 1 金送神，最高 200 金。只可选 6 格内可见的敌神或本方的神，主动送回后下个己方回合才能换神。</li><li>所有神术都不消耗信仰。亡者仅保留本轮和上一轮的记录，复生不复制装备或乘员。神明不会进入复活名单。</li></ul>
+      <dl class="kv">
+        <dt>兵种数量</dt><dd>21 个</dd>
+        <dt>覆盖时代</dt><dd>1（青铜时代）、2（铁器时代）、3（火器时代）、4（蒸汽时代）</dd>
+        
+        
+        
+      </dl>
+      
+    </section>
+
+    <section id="pack-units">
+      <h2><span class="sec-num">02</span>兵种表</h2>
+      
+    <div class="scroll-x tall">
+      <table class="wide">
+        <thead><tr><th>名称</th><th>图标</th><th>时代</th><th>造价</th><th>血</th><th>甲</th><th>攻</th><th>射</th><th>视</th><th>信仰门槛</th><th>移</th><th>溅射</th><th>特性</th></tr></thead>
+        <tbody><tr class="grp" id="p-gate-of-the-gods"><td colspan="13">诸神之门 · 21 个</td></tr><tr data-unit="gate-prayer"><td class="name">祈祷牧师</td><td class="glyph">祈</td><td class="num">1</td><td class="num">52</td><td class="num">52</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">4</td><td class="num">—</td><td class="num">4</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-prayer">祈祷</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="gate-statue"><td class="name">神像</td><td class="glyph">像</td><td class="num">1</td><td class="num">55</td><td class="num">70</td><td class="num">7</td><td class="num">0</td><td class="num">0</td><td class="num">5</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-statue">敬奉</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="gate-invoke"><td class="name">请神台</td><td class="glyph">请</td><td class="num">2</td><td class="num">90</td><td class="num">130</td><td class="num">10</td><td class="num">0</td><td class="num">0</td><td class="num">6</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-invoke">请神</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-ab-camp">军营</a> · <a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="gate-send"><td class="name">送神台</td><td class="glyph">送</td><td class="num">2</td><td class="num">100</td><td class="num">110</td><td class="num">9</td><td class="num">0</td><td class="num">0</td><td class="num">6</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-send">送神</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="gate-celestial"><td class="name">天兵</td><td class="glyph">天</td><td class="num">2</td><td class="num">125</td><td class="num">80</td><td class="num">7</td><td class="num">39</td><td class="num">4</td><td class="num">4</td><td class="num">5</td><td class="num">5</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-celestial">天兵</a> · <a class="ref" href="#t-ab-aoe-immune">阵列</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="gate-temple"><td class="name">神殿</td><td class="glyph">殿</td><td class="num">2</td><td class="num">130</td><td class="num">145</td><td class="num">11</td><td class="num">0</td><td class="num">0</td><td class="num">6</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-temple">香火</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-ab-camp">军营</a> · <a class="ref" href="#t-produce">产兵</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="deity-agni"><td class="name">大天使乌尔列</td><td class="glyph">火</td><td class="num">2</td><td class="num">520</td><td class="num">260</td><td class="num">13</td><td class="num">53×2</td><td class="num">6</td><td class="num">7</td><td class="num">6</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-agni">神之火</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-eris"><td class="name">克苏鲁</td><td class="glyph">乱</td><td class="num">2</td><td class="num">620</td><td class="num">310</td><td class="num">14</td><td class="num">73</td><td class="num">5</td><td class="num">7</td><td class="num">8</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-eris">不可名状</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-sk-gate-strife">深渊低语 CD0</a></td></tr><tr data-unit="deity-houtu"><td class="name">后土</td><td class="glyph">土</td><td class="num">2</td><td class="num">680</td><td class="num">340</td><td class="num">16</td><td class="num">69</td><td class="num">4</td><td class="num">8</td><td class="num">8</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-houtu">山川</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-sk-gate-shape-plain">平地 CD0</a> · <a class="ref" href="#t-sk-gate-shape-forest">植林 CD0</a> · <a class="ref" href="#t-sk-gate-shape-water">引水 CD0</a></td></tr><tr data-unit="deity-nuada"><td class="name">努阿达</td><td class="glyph">银</td><td class="num">2</td><td class="num">720</td><td class="num">360</td><td class="num">16</td><td class="num">95×2</td><td class="num">5</td><td class="num">6</td><td class="num">11</td><td class="num">8</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-nuada">银手</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-forge"><td class="name">奇美拉</td><td class="glyph">合</td><td class="num">2</td><td class="num">760</td><td class="num">380</td><td class="num">17</td><td class="num">90</td><td class="num">5</td><td class="num">6</td><td class="num">10</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-forge">三相之力</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-yomi"><td class="name">黄泉丑女</td><td class="glyph">泉</td><td class="num">2</td><td class="num">800</td><td class="num">400</td><td class="num">14</td><td class="num">148</td><td class="num">2</td><td class="num">6</td><td class="num">12</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-yomi">黄泉追兵</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-anubis"><td class="name">巫毒僵尸</td><td class="glyph">魂</td><td class="num">2</td><td class="num">800</td><td class="num">400</td><td class="num">17</td><td class="num">58×3</td><td class="num">4</td><td class="num">6</td><td class="num">12</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-anubis">归魂</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-mirror"><td class="name">特斯卡特利波卡</td><td class="glyph">镜</td><td class="num">2</td><td class="num">860</td><td class="num">430</td><td class="num">20</td><td class="num">0</td><td class="num">0</td><td class="num">5</td><td class="num">13</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-mirror">烟镜</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-nephthys"><td class="name">奈芙蒂斯</td><td class="glyph">翼</td><td class="num">2</td><td class="num">880</td><td class="num">440</td><td class="num">17</td><td class="num">81</td><td class="num">5</td><td class="num">6</td><td class="num">14</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-nephthys">覆翼</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-proserpina"><td class="name">普罗塞庇娜</td><td class="glyph">葵</td><td class="num">2</td><td class="num">960</td><td class="num">480</td><td class="num">19</td><td class="num">135</td><td class="num">6</td><td class="num">7</td><td class="num">16</td><td class="num">6</td><td class="num">1</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-proserpina">冥府收割</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-sk-gate-reap">收割 CD0</a></td></tr><tr data-unit="deity-medicine"><td class="name">药师佛</td><td class="glyph">药</td><td class="num">2</td><td class="num">980</td><td class="num">490</td><td class="num">20</td><td class="num">0</td><td class="num">0</td><td class="num">6</td><td class="num">14</td><td class="num">6</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-medicine">琉璃净光</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-vishnu"><td class="name">毗湿奴</td><td class="glyph">衡</td><td class="num">2</td><td class="num">1080</td><td class="num">540</td><td class="num">19</td><td class="num">56</td><td class="num">6</td><td class="num">7</td><td class="num">18</td><td class="num">7</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-vishnu">均衡</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="deity-odin"><td class="name">奥丁</td><td class="glyph">枪</td><td class="num">2</td><td class="num">1200</td><td class="num">600</td><td class="num">22</td><td class="num">185</td><td class="num">9</td><td class="num">10</td><td class="num">18</td><td class="num">7</td><td class="num">1</td><td class="traits"><a class="ref" href="#t-ab-fly-over">飞行</a> · <a class="ref" href="#t-ab-gate-divine">神位</a> · <a class="ref" href="#t-ab-gate-odin">贯界之矛</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a></td></tr><tr data-unit="gate-treasury"><td class="name">金银台</td><td class="glyph">金</td><td class="num">3</td><td class="num">140</td><td class="num">135</td><td class="num">12</td><td class="num">0</td><td class="num">0</td><td class="num">7</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-treasury">纳贡</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-building">建筑</a></td></tr><tr data-unit="gate-ascend"><td class="name">登神台</td><td class="glyph">登</td><td class="num">4</td><td class="num">270</td><td class="num">240</td><td class="num">16</td><td class="num">0</td><td class="num">0</td><td class="num">8</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="traits"><a class="ref" href="#t-ab-gate-ascend">登神</a> · <a class="ref" href="#t-ab-gate-offering">供奉</a> · <a class="ref" href="#t-building">建筑</a></td></tr></tbody>
+      </table>
+    </div>
+    </section>
+
+    
+
+    <section id="pack-terms">
+      <h2><span class="sec-num">03</span>机制词条</h2>
+      <dl class="terms"><dt id="t-ab-gate-prayer">祈祷</dt><dd>提供 0.5 信仰。己方回合开始时为 3 格内受伤最重的一支普通友军恢复至多 18 点生命。</dd><dt id="t-ab-gate-offering">供奉</dt><dd>诸神之门开启时才可生产。造价不被任何机制修正——只花金币（不折成粮食、材料或别的资源）。</dd><dt id="t-ab-gate-statue">敬奉</dt><dd>建成提供 2 信仰。</dd><dt id="t-building">建筑</dt><dd>移动力 0。</dd><dt id="t-ab-gate-invoke">请神</dt><dd>按神的基础生命上限每点 2 金请神。信仰达到门槛即可，不扣信仰。</dd><dt id="t-ab-camp">军营</dt><dd>每回合从营门四邻的空地出兵，按自己的时代等级出兵。</dd><dt id="t-produce">产兵</dt><dd>这是一座产兵点：兵从营门四邻的空地出来，按它自己的档位决定能造哪些。 <span class="more">括号里是这座营和&quot;默认产能&quot;不一样的地方：几回合一批（默认当回合成型）、造价打几折（默认原价）、自己占几格编制（默认不占）。这三条都写在兵种数据的 `produce` 上，所以两座营可以完全不同——比如前进基地在它这儿产兵便宜一成。它不靠后方城市供货：城全丢了也照样出兵，但档位也不会跟着城市涨。</span></dd><dt id="t-ab-gate-send">送神</dt><dd>免受神的直接伤害。每轮可送走 6 格内一位可见的敌神或己神，按剩余生命每点 1 金，最多 200 金。主动送回下轮才可换神。</dd><dt id="t-ab-gate-celestial">天兵</dt><dd>神殿训练，需 5 信仰，只消耗金币。</dd><dt id="t-ab-aoe-immune">阵列</dt><dd>免疫溅射伤害。</dd><dt id="t-ab-gate-temple">香火</dt><dd>建成提供 5 信仰。可训练祈祷牧师与天兵。</dd><dt id="t-ab-fly-over">飞行</dt><dd>飞在空中，只被敌方城市拦住。</dd><dt id="t-ab-gate-divine">神位</dt><dd>可飞行。一方只能同时拥有一位真神或登神者，信仰只用于解锁。</dd><dt id="t-ab-gate-agni">神之火</dt><dd>需 6 信仰。5 格内能攻击的普通友军射程 +2，不能叠加。自身连击两次。</dd><dt id="t-ab-gate-eris">不可名状</dt><dd>需 8 信仰。选 7 格内可见地格，使目标与相邻四格的敌我部队、产兵点混乱一轮，神与送神台除外。</dd><dt id="t-sk-gate-strife">深渊低语</dt><dd>选 7 格内一格。十字区内敌我各失去一轮移动、攻击、施技和生产。 <span class="more">冷却 0 回合；不占移动与攻击。</span></dd><dt id="t-ab-gate-houtu">山川</dt><dd>需 8 信仰。每回合可重塑 8 格内一处可见空地。保留城市、设施、桥梁、单位与特殊地貌。</dd><dt id="t-sk-gate-shape-plain">平地</dt><dd>将 8 格内的空闲丘陵、森林、高山或水域改为平原。 <span class="more">冷却 0 回合；不占移动与攻击。</span></dd><dt id="t-sk-gate-shape-forest">植林</dt><dd>在 8 格内空闲的平原或丘陵造林。 <span class="more">冷却 0 回合；不占移动与攻击。</span></dd><dt id="t-sk-gate-shape-water">引水</dt><dd>将 8 格内的空闲平原、森林或丘陵改为水域。 <span class="more">冷却 0 回合；不占移动与攻击。</span></dd><dt id="t-ab-gate-nuada">银手</dt><dd>需 11 信仰。5 格内普通友军可多攻击一次。已用次数仍然有效，反复进出不会重置。</dd><dt id="t-ab-gate-forge">三相之力</dt><dd>需 10 信仰。攻击范围内的己方生产单位（含经济建筑）每回合生产效率翻倍，不能叠加。</dd><dt id="t-ab-gate-yomi">黄泉追兵</dt><dd>需 12 信仰。6 格内的普通敌兵死亡时留下魂名。可花其原价，将其满血招回己方。</dd><dt id="t-ab-gate-anubis">归魂</dt><dd>需 12 信仰。6 格内的普通部队死亡时留下魂名。可花其原价，使其在本神身边满血复活，归原主。</dd><dt id="t-ab-gate-mirror">烟镜</dt><dd>需 13 信仰。在场时，敌方每座城市或产兵建筑每回合最多生产 1 队。</dd><dt id="t-ab-gate-nephthys">覆翼</dt><dd>需 14 信仰。5 格内普通友军首次阵亡时原地满血复生，不能重复获得。神、建筑和临时召唤物除外。</dd><dt id="t-ab-gate-proserpina">冥府收割</dt><dd>需 16 信仰。每轮可按原价拆除 7 格内一座可见的敌方建筑。不能拆城或受神术保护的送神台。</dd><dt id="t-sk-gate-reap">收割</dt><dd>点选 7 格内的敌方建筑，花费该建筑原价将其摧毁。 <span class="more">冷却 0 回合；不占移动与攻击。</span></dd><dt id="t-ab-gate-medicine">琉璃净光</dt><dd>需 14 信仰。己方回合开始时，医治 6 格内的普通友军，每队至多恢复 60 点生命。</dd><dt id="t-ab-gate-vishnu">均衡</dt><dd>需 18 信仰。5 格内敌我普通部队的生命上限和攻击压缩为向下取整的二进制对数加一。离开时按比例还原，伤势保留。</dd><dt id="t-ab-gate-odin">贯界之矛</dt><dd>需 18 信仰。单位溅射无视护甲。主命中追加目标基础生命上限 35% 的真实伤害，无上限。溅射和反击不追加。</dd><dt id="t-ab-gate-treasury">纳贡</dt><dd>每座每轮产金等于敌方最高信仰，向下取整。每方至多 4 座。</dd><dt id="t-ab-gate-ascend">登神</dt><dd>献祭前需 16 信仰，支付 300 金。选台上或相邻己方部队，再任选至少一个己方信仰来源摧毁。原兵保留技能并飞行。信仰每下降 1 点，永久增加 120 生命和 40 攻击，半点折半。每满 2 点加 1 移动，每满 4 点加 1 射程。</dd></dl>
+    </section>
+  
+    <footer>
+      时代与回旋镖 · 诸神之门 · 由 build-manual.ts 生成，数值直接取自配置，改完请重跑 <code>npm run manual</code>。
+    </footer>
+  </main>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+<script>
+(function () {
+  var tip = document.getElementById('tip');
+  if (!tip) return;
+  var cur = null;
+
+  /** 从词条落点读一句话。取不到就返回空串，浮层不弹（而不是弹一个空框） */
+  function textOf(href) {
+    var key = (href || '').slice(1);
+    if (!key) return '';
+    var el = document.getElementById(key);
+    if (!el) return '';
+    // 能力总表：一行一个能力，效果在第二格
+    if (el.tagName === 'TR') {
+      var cell = el.cells && el.cells[1];
+      return cell ? cell.textContent : '';
+    }
+    // 词条表：<dt> 名字，下一格 <dd> 是说明。more 太长，浮层只要第一段
+    var dd = el.nextElementSibling;
+    if (!dd) return '';
+    var brief = dd.firstChild ? dd.firstChild.textContent : dd.textContent;
+    return (brief || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function show(a) {
+    var text = textOf(a.getAttribute('href'));
+    if (!text) return;
+    tip.textContent = text;
+    tip.classList.add('on');
+    var r = a.getBoundingClientRect();
+    var w = tip.offsetWidth;
+    var h = tip.offsetHeight;
+    var x = r.left + r.width / 2 - w / 2;
+    var y = r.top - h - 9;
+    if (y < 8) y = r.bottom + 9;
+    if (x < 8) x = 8;
+    if (x + w > window.innerWidth - 8) x = window.innerWidth - w - 8;
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+    cur = a;
+  }
+
+  function hide() {
+    tip.classList.remove('on');
+    cur = null;
+  }
+
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a) { if (a !== cur) show(a); } else hide();
+  });
+  document.addEventListener('mouseout', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a && a === cur && !a.contains(e.relatedTarget)) hide();
+  });
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a.ref') : null;
+    if (a) show(a);
+  });
+  document.addEventListener('focusout', hide);
+  window.addEventListener('scroll', hide, true);
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 /** 5-2a　接线房内必须同时留人。两类乘员各有替补，保护目标在货舱中也算存活。 */
 import type { LevelDef } from '../core/level.ts';
 import { FERRY_OBJECTIVE } from '../core/level-objective.ts';
-import { built, deadline, guard, place } from './main-ch5-common.ts';
+import { built, deadline, guard, place } from './level-tools.ts';
 
 const southBridge = { x0: 8, y0: 11, x1: 11, y1: 11 };
 

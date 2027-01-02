@@ -35,6 +35,9 @@ import { bridgeAt, bridgeCombatTarget, isBridgeDef } from './core/bridges.ts';
 import { coversTile, skillsOf as skillsOfQuery, underConstruction } from './core/query.ts';
 import { abilityGrantedSkills } from './core/containment/common/skill-grant-hook.ts';
 import { isProducer } from './core/produce.ts';
+import { ASCEND, ASCEND_PREFIX, SEND } from './core/gods/data.ts';
+import { chooseOfferings } from './ui/ascension.ts';
+import { owns as hasGateAbility } from './core/gods/faith.ts';
 import { activeExpansions, eraCeilingOf, isKnownRuleId } from './core/expansions.ts';
 // 上帝模式的「修士境界」：判定谁是修士、以及设等级要用的三个函数
 import { isCultivatorDef } from './core/cultivation/identity.ts';
@@ -258,6 +261,15 @@ import type { LoggedAction } from './core/report.ts';
 import { battleIntel, battleMoments, type BattleMoment } from './core/battle-moments.ts';
 import { loadRecordPref } from './storage/record-detail.ts';
 import {
+  noteExpeditionEvent,
+  noteMatchSettled,
+  noteMatchStart,
+  notePlayerAction,
+  syncCollectionFromProgress,
+  type AchievementDef,
+} from './storage/collection.ts';
+import { openCollectionModal, showAchievementBanners } from './ui/collection-modal.ts';
+import {
   newTimeline,
   noteAction,
   noteDeaths,
@@ -268,6 +280,7 @@ import {
 import { godBarHtml, godItemsHtml, godShelfHtml, godWorldHtml } from './ui/god-panel.ts';
 import { openAbilityEdit } from './ui/ability-edit.ts';
 import { searchUnitTiles, searchItemTiles, searchAbilityTiles } from './ui/god-search.ts';
+import { searchVisibleTiles } from './core/search.ts';
 import type { GodBrush } from './ui/god-panel.ts';import { openMapUpload } from './ui/map-upload.ts';
 import { openExpansionEdit } from './ui/expansion-edit.ts';
 import { chimeLabel, loadChimeVolume, playChime } from './ui/sound.ts';
@@ -914,7 +927,7 @@ function syncTopbarBadges(): void {
   }
   for (const e of activeExpansions(state)) {
     if (!e.hooks.topbarBadges) continue;
-    badges.push(...e.hooks.topbarBadges({ state }));
+    badges.push(...e.hooks.topbarBadges({ state, viewer: me() ?? state.current }));
   }
   const sig = badges.map((b) => `${b.id}:${b.text}:${b.hint}`).join('|');
   if (box.dataset.sig === sig) return;
@@ -1083,6 +1096,7 @@ const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
 let pendingVolley: { view: PlayerView; motion: VolleyMotion } | undefined;
+let pendingSkillFx: { view: PlayerView; board: string; unitId: string; skillId: string; x?: number; y?: number } | undefined;
 
 const {
   reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -1833,6 +1847,9 @@ function panelInput(known?: PlayerView, eggHint?: PanelInput['eggHint']): PanelI
     // 联机同样能撤：提交（结束回合）会把栈清空，所以「还能撤」本身就等于「还没提交」
     canUndo: room ? roomCanUndo : undoStack.length > 0,
     battleStatusInHeader: showBattleStatus(),
+    fieldSearchQuery,
+    fieldSearchHits: fieldSearchHits(),
+
     chimeVolume,
     recruitQuery,
     recruitPack,
@@ -2449,6 +2466,9 @@ function render(): void {
     hpDrops,
     combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
     volley: pendingVolley?.view === view && pendingVolley.motion.board === activeBoardId ? pendingVolley.motion : undefined,
+    skillHint: pendingSkillFx?.view === view && pendingSkillFx.board === activeBoardId
+      ? { board: pendingSkillFx.board, unitId: pendingSkillFx.unitId, skillId: pendingSkillFx.skillId, x: pendingSkillFx.x, y: pendingSkillFx.y }
+      : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -2478,6 +2498,7 @@ function render(): void {
 
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -2731,6 +2752,20 @@ function render(): void {
     if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
+    if (replay === null && !watching()) {
+      const seat = me();
+      const myLosses = seat ? (state.lossTally?.[seat] ?? 0) : 0;
+      try {
+        announceAchievements(noteMatchSettled(
+          state,
+          seat,
+          myLosses,
+          readProgress(localStorage),
+          readRogueProgress(),
+          localStorage,
+        ));
+      } catch { /* 存储不可用时忽略 */ }
+    }
     /*
      * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
      * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
@@ -2920,9 +2955,10 @@ function campaignMeta(): BattleCardCampaignMeta | null {
   const seat = me();
   const victory = seat !== null && state.winner === seat;
   const progressKey = hit ? hit.node.id : levelId;
-  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : undefined;
+  const side = !hit && briefing ? levelById(levelId) : null;
+  const challenges = state.config.level?.musou ? levelById(levelId)?.challenges : side?.challenges;
   let stars: number | null = null;
-  if (hit && hit.chapter.kind !== 'tutorial') {
+  if ((hit && hit.chapter.kind !== 'tutorial') || side?.challenges?.length) {
     try {
       stars = earnedStarsOf(readProgress(localStorage), progressKey, challenges).size;
     } catch {
@@ -2930,11 +2966,11 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     }
   }
   // 第五章胜利结语是旁白，章末还内含车长或录音的原话。不要再套上指挥官台词和目标复述。
-  const narration = victory && levelId.startsWith('level:main-ch5-');
+  const narration = victory && (levelId.startsWith('level:main-ch5-') || !!side?.side);
   const objective = narration ? undefined : openingObjective(state.config.level, seat ?? 'A');
   const theme = briefing?.theme ?? (hit?.chapter.id === 'musou' ? 'musou' : hit?.chapter.id === 'containment' ? 'containment' : 'bronze');
   return {
-    chapterTitle: hit?.chapter.title ?? '战役',
+    chapterTitle: hit?.chapter.title ?? side?.chapter ?? '战役',
     levelNum: hit?.node.num,
     levelName: hit?.node.title ?? state.config.level?.name ?? levelId,
     victory,
@@ -2945,10 +2981,17 @@ function campaignMeta(): BattleCardCampaignMeta | null {
     epilogue: (!victory && levelId === 'level:main-ford' && seat === 'A' &&
       !state.units.some(u => u.owner === seat && u.type === 'archer' && u.hp > 0)
       ? '我方弓手已阵亡。即使歼灭敌军，也必须让弓手活下来。'
-      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective + '。' : '') + (victory
+      : objective ? (victory ? '已达成 · ' : '本关目标 · ') + objective.replace(/。$/, '') + '。' : '') + (victory
       ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
+}
+
+function announceAchievements(unlocked: readonly AchievementDef[]): void {
+  if (!unlocked.length) return;
+  showAchievementBanners(unlocked, () => {
+    openCollectionModal({ host: document.body });
+  });
 }
 
 function recordChapterClear(): void {
@@ -3784,8 +3827,13 @@ function activeBoardView(view: PlayerView): PlayerView {
  * 选中自己的产兵建筑（军营 / 宗门大殿……）：和普通选中一样，但默认页签落在「动作」页
  *（产兵列表、扩展包/时代筛选、搜索都在动作页）。
  */
+function opensActionTab(u: Unit): boolean {
+  return u.owner === me() && !godMode() && (isProducer(utype(state, u.type))
+    || hasGateAbility(state, u, ASCEND) || hasGateAbility(state, u, SEND));
+}
 function selectCampDefault(u: Unit): void {
   selectUnit(u);
+  recruitQuery = '';
   unitTab = 'action';
   unitTabFor = u.id;
   render();
@@ -4433,6 +4481,14 @@ function recordActionOutcome(
   const visible = ai?.before ?? step?.feedbackBefore;
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
+  if (step?.action.type === 'HERO_SKILL' && uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+    const view = viewNow();
+    const act = step.action;
+    const caster = before.units.find((u) => u.id === act.unitId) ?? state.units.find((u) => u.id === act.unitId);
+    const board = act.targetBoard ?? (caster ? boardIdOf(caster) : activeBoardId);
+    pendingSkillFx = { view, board, unitId: act.unitId, skillId: act.skillId, x: act.targetX, y: act.targetY };
+  }
   if (visible && step && (isCombatAction(step.action) || step.trace?.volleys?.length) &&
       uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
     const view = viewNow();
@@ -4733,6 +4789,20 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore: visualBefore, combatDefeats: result.combatDefeats, trace });
+  if (!replay && !watching()) {
+    try {
+      announceAchievements(notePlayerAction(
+        before,
+        state,
+        action,
+        actor,
+        me(),
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -5032,7 +5102,7 @@ function inspectAt(coords: BoardHit | null): void {
   if (u) {
     // 军营现在就是普通单位（页签照旧）；自己的产兵建筑点开先落到「动作」页，
     // 产兵列表和筛选搜索都在那儿（2026-12-30 用户）。
-    if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+    if (opensActionTab(u)) selectCampDefault(u);
     else selectUnit(u);
     return;
   }
@@ -5671,7 +5741,7 @@ function onBoardClick(e: Event, keyed?: { x: number; y: number }): void {
   if (clickedUnitId) {
     const u = viewNow().state.units.find((x) => x.id === clickedUnitId);
     if (u) {
-      if (u.owner === me() && isProducer(utype(state, u.type)) && !godMode()) selectCampDefault(u);
+      if (opensActionTab(u)) selectCampDefault(u);
       else selectUnit(u);
       return;
     }
@@ -6312,7 +6382,19 @@ function handleAction(act: string, el: HTMLElement): void {
       const id = el.dataset.id;
       const actionId = el.dataset.action;
       if (!id || !actionId) return;
-      // 破坏性操作（遗弃法术……）由扩展在按钮上声明确认文案，核心只负责弹
+      if (actionId.startsWith(ASCEND_PREFIX)) {
+        const altar = state.units.find(u => u.id === id && u.owner === state.current);
+        const chosen = state.units.find(u => u.id === actionId.slice(ASCEND_PREFIX.length) && u.owner === state.current);
+        if (!altar || !chosen) return;
+        const original = state;
+        chooseOfferings(state, altar, chosen, targetIds => {
+          if (original !== state) { toast('局面已变化，请重新选择献祭对象'); return; }
+          dispatch({ type: 'UNIT_ACTION', unitId: id, actionId, targetIds });
+          render();
+        });
+        return;
+      }
+      // 破坏性操作（遗忘法术……）由扩展在按钮上声明确认文案，核心只负责弹
       const confirmText = el.dataset.confirm;
       if (confirmText && !window.confirm(confirmText)) return;
       // dispatch 自己会 toast 失败原因，这里只管发
@@ -7415,11 +7497,11 @@ function handleAction(act: string, el: HTMLElement): void {
     }
 
     /*
-     * ── 测试旋钮：纬度 / 手数（2026-12-14）──────────────────────
+     * ── 测试旋钮：纬度 / 轮数（2026-12-14；2027-01-01 手数改轮数）─────
      *
      * 天气那一整套（气温 / 年温差 / 地转偏向力 / 季节曲线）都挂在两个数上：
-     * 种子派生的纬度、以及 turn。想在沙盒里观察"赤道图会不会有严冬"
-     * "第 35 手是不是仲冬"，就得能原地改这两个数。
+     * 种子派生的纬度、以及 round（第几轮）。想在沙盒里观察"赤道图会不会有严冬"
+     * "第 35 轮是不是仲冬"，就得能原地改这两个数。
      *
      * 两个都**只改状态、不动棋盘**：不重新生成地形、不动兵和城。
      * 所以改完看到的是"同一张图换了个气候前提"，变量只有一个。
@@ -7458,22 +7540,25 @@ function handleAction(act: string, el: HTMLElement): void {
       return;
     }
 
-    case 'god-turn-set': {
+    case 'god-round-set': {
       /*
-       * 拨手数。
+       * 拨轮数。
        *
-       * 调的是 `state.turn`——它就是顶栏那个"第 N 回合"，每次结束回合 +1。
+       * 2027-01-01 用户：季节 / 天气都改成按**轮**（`state.round`，各席位各走一次
+       * 才 +1）算，这个旋钮也从"手数"跟着改成"轮数"——拨的就是气候真正吃的那个数。
+       * （原来拨 `state.turn` 是行动次数，一轮拨两下才等于过了一轮。）
+       *
        * 往前拨（+1/+10）**不走 `doEndTurn`**：那会顺便切行动方、扣维护费、
-       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 手"。
+       * 判一次胜负，副作用太多；这里要的只是"现在当成第 N 轮"。
        *
        * 所以拨完之后**必须重跑一遍气候场**（`refreshAfterKnob` 里做），
-       * 否则温度还停在上一手：季节是由 turn 算的，而场是每回合走一步攒出来的。
-       * 不重跑的话，玩家会看到"拨到第 35 手、天还是春天"。
+       * 否则温度还停在上一轮：季节是由 round 算的，而场是每轮走一步攒出来的。
+       * 不重跑的话，玩家会看到"拨到第 35 轮、天还是春天"。
        */
-      const delta = Number(el.dataset.turn ?? 0);
+      const delta = Number(el.dataset.round ?? 0);
       if (!Number.isFinite(delta) || delta === 0) return;
-      state.turn = Math.max(1, state.turn + delta);
-      refreshAfterKnob('turn');
+      state.round = Math.max(1, (state.round ?? 1) + delta);
+      refreshAfterKnob('round');
       return;
     }
 
@@ -8111,6 +8196,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       // 无法预览的旧存档仍可从原入口尝试继续。
     }
   }
+  // 首次进入首页前静默对账历史章节/远征进度到典藏系统，保证老玩家直接继承成就
+  try {
+    syncCollectionFromProgress(readProgress(localStorage), readRogueProgress(), localStorage, true);
+  } catch { /* 隐私模式忽略 */ }
   setBoardCanvasPaused(boardEl, true);
   closeTitle = openTitle(host, {
     onClose: () => {
@@ -8345,6 +8434,15 @@ function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoin
   resetZoom();
   clearSelection();
   resetRecorder(!lesson);
+  try {
+    announceAchievements(noteMatchStart(
+      state,
+      me(),
+      readProgress(localStorage),
+      readRogueProgress(),
+      localStorage,
+    ));
+  } catch { /* 存储不可用时忽略 */ }
   // 详细记录只影响本机复盘，战报意愿只从玩家在结算时的选择读取。
   if (!tutorial.lessonOfGuide(config.level?.guide)) {
     persistMatch();
@@ -9172,7 +9270,18 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
     cachedView = null;
   }
   announceRaidLoot(events);
-  if (events.length) playSfx('chest-open');
+  if (events.length) {
+    playSfx('chest-open');
+    try {
+      announceAchievements(noteExpeditionEvent(
+        'chest',
+        events.length,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
   if (spawned.length) {
     playSfx('alert-wave');
@@ -9274,6 +9383,17 @@ function finishRogueStage(): void {
   const ownCity = state.cities.find((c) => c.owner === 'A');
   if (ownCity) rogue.run.cityHp = Math.max(1, ownCity.hp);
   let saved = ending ? archiveRun(ending) : rogueSave();
+  if (ending !== 'wiped') {
+    try {
+      announceAchievements(noteExpeditionEvent(
+        ending === 'clear' ? 'clear' : 'extract',
+        1,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   syncRogueHud();
   openSettlePanel({
     gold: res.gold, detail: res, healPaid: heal.paid,
@@ -10758,13 +10878,39 @@ function godRectIndices(): number[] {
  * 搜索高亮格子（2026-12-24 用户）：兵种货架「按名字搜场上单位」或物品增删「搜物品」命中的格子。
  * 只有上帝模式有用；两个搜索词可以同时有（取并集），按当前正在看的那张图算格号。
  */
+/**
+ * 场上搜索按谁的视野算（2027-01-01 用户：「从某一方视角在上帝模式……看不到格子高亮」）。
+ *
+ * 上帝模式「看谁的视野」选到某一方（`fogView = 'A'/'B'`）时，`me()` 是 null，
+ * 得用那一方当视角；全图（`fogView = 'off'`）时传后一个、不按视野裁。
+ * 普通对局仍是「我」。
+ */
+function fieldSearchViewer(): { viewer: PlayerId; god: boolean } {
+  const godSeat = godFogSeat();
+  if (godSeat) return { viewer: godSeat, god: false };
+  if (godMode() && godFogOff(state)) return { viewer: me() ?? state.current, god: true };
+  return { viewer: me() ?? state.current, god: false };
+}
+
+/** 场上搜索命中格数（面板右侧那个「N 格」）；和棋盘高亮同一个来源 */
+function fieldSearchHits(): number {
+  if (!fieldSearchQuery) return 0;
+  const { viewer, god } = fieldSearchViewer();
+  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery, god).length;
+}
+
 function searchHighlightTiles(): number[] {
-  if (!godMode()) return [];
-  const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
-  const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
-  const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
-  const all = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
-  return all;
+  if (godMode()) {
+    const a = godFieldQuery ? searchUnitTiles(state, activeBoardId, godFieldQuery) : [];
+    const b = godItemQuery ? searchItemTiles(state, activeBoardId, godItemQuery) : [];
+    const c = godAbilityQuery ? searchAbilityTiles(state, activeBoardId, godAbilityQuery) : [];
+    const godUnion = [...new Set([...a, ...b, ...c])].sort((x, y) => x - y);
+    if (godUnion.length > 0) return godUnion;
+  }
+  if (!fieldSearchQuery) return [];
+  // 普通对局 / 上帝某方视角：按**看的人**的视野裁——只搜看得见的东西（2027-01-01 用户）
+  const { viewer, god } = fieldSearchViewer();
+  return searchVisibleTiles(state, activeBoardId, viewer, fieldSearchQuery, god);
 }
 
 /** 工具栏那块摘要要的三个数 */
@@ -10775,28 +10921,28 @@ function godSelectionForUi(): { w: number; h: number; cells: number; units: numb
 }
 
 /**
- * 改完「测试」旋钮之后统一收尾（纬度 / 手数，2026-12-14）。
+ * 改完「测试」旋钮之后统一收尾（纬度 / 轮数，2026-12-14；2027-01-01 手数改轮数）。
  *
  * 三件事：
- *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每回合走一步），
- *      换了纬度或 turn 之后不重跑，场上还是旧气候——玩家会看到
- *      "明明调到赤道了，还是冷的"。这里从当前 turn 起跑几步，让场重新收敛。
+ *   1. **重跑气候场**。温度、湿度、风都是**攒出来**的（每轮走一步），
+ *      换了纬度或 round 之后不重跑，场上还是旧气候——玩家会看到
+ *      "明明调到赤道了，还是冷的"。这里从当前轮起跑几步，让场重新收敛。
  *   2. 作废视图缓存：`cachedView` 里存着"这个状态算出来的视野"，
  *      天气一变，气温/风速这些读出来的东西也跟着变。
- *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/手数"
+ *   3. 清掉 `godSig` 与货架签名，让工具栏和侧栏重画（不然那一行"赤道/轮数"
  *      停在旧数上，看着像没生效）。
  *
  * **不压撤销**：这两个旋钮是"改前提再看一遍"，不是一步棋。
  * 压进撤销栈的话，玩家想撤回一手棋会先撤回十次调纬度，很烦。
  */
-function refreshAfterKnob(what: 'latitude' | 'turn'): void {
+function refreshAfterKnob(what: 'latitude' | 'round'): void {
   /*
-   * 从当前 turn 起跑三步气候场。
+   * 从当前轮起跑三步气候场。
    *
-   * 为什么不从第 1 手重跑一遍：那要跑几十上百步（一年 40 回合 × 每回合 2 步），
+   * 为什么不从第 1 轮重跑一遍：那要跑几十上百步（一年 40 轮 × 每轮 1 步），
    * 沙盒里点一下卡一下。三步足够让温度朝"这一季的目标"靠过去一大半，
    * 而玩家真正要看的"这个纬度上大概多少度"已经能读出来了。
-   * 要精确复现某一手的天气，得重开一局——那是另一件事。
+   * 要精确复现某一轮的天气，得重开一局——那是另一件事。
    */
   for (let i = 0; i < 3; i++) stepClimateField(state);
   cachedView = null;
@@ -10807,7 +10953,7 @@ function refreshAfterKnob(what: 'latitude' | 'turn'): void {
   render();
   const lat = latitudeOf(state.seed);
   const where = lat === 0 ? '赤道' : lat > 0 ? `北纬 ${lat}°` : `南纬 ${-lat}°`;
-  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.turn} 手`);
+  toast(what === 'latitude' ? `纬度改成 ${where}` : `拨到第 ${state.round ?? 1} 轮`);
 }
 
 /**
@@ -10936,6 +11082,12 @@ let godFieldQuery = '';
 let godItemQuery = '';
 /** 「细则修改」页的能力搜索词（2026-12-25 用户）：按名字搜场上能力、框出单位所在格 */
 let godAbilityQuery = '';
+/**
+ * 普通对局的场上搜索词（2027-01-01 用户）：战场概览里的一个框——
+ * 兵种 / 地形 / 物品三合一，**只搜玩家看得见的东西**（视野内 + 没藏起来）。
+ * 和上帝模式那三个搜索词分开存：沙盒搜全场，对局里只搜看得见的。
+ */
+let fieldSearchQuery = '';
 /**
  * 快捷模式：开着的时候按空格直接结束回合。
  *
@@ -12265,7 +12417,7 @@ topbarEl.addEventListener('mouseout', (e) => {
  * 这份逻辑**必须只有一份**：它里面那几条全是从"输入法把字打成乱码"里换来的，
  * 复制一遍就等于把同一个 bug 复制一遍。两个搜索框共用同一个 input 元素生命周期。
  */
-const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search']);
+const SEARCH_ACTS: ReadonlySet<string> = new Set(['recruit-search', 'god-search', 'action-search', 'god-field-search', 'god-item-search', 'god-ability-search', 'field-search']);
 
 const isSearchInput = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && SEARCH_ACTS.has(el.dataset.act ?? '');
@@ -12300,9 +12452,28 @@ function applySearchQuery(act: string, value: string): void {
   else if (act === 'god-field-search') godFieldQuery = value;
   else if (act === 'god-item-search') godItemQuery = value;
   else if (act === 'god-ability-search') godAbilityQuery = value;
+  else if (act === 'field-search') fieldSearchQuery = value;
   else if (act === 'action-search') actionQuery = value;
   else recruitQuery = value;
 }
+
+/** 会改棋盘高亮的搜索框（输入时除了重绘面板还要重画棋盘） */
+const BOARD_SEARCH_ACTS: ReadonlySet<string> = new Set([
+  'god-field-search', 'god-item-search', 'god-ability-search', 'field-search',
+]);
+
+/*
+ * 2027-01-01 用户：搜索框打完字一直在焦点上，按 WASD 就变成输入拼音。
+ * **回车 = 释放键盘**：输入框失焦，键盘交还给棋盘（WASD 平移、快捷键都能用）；
+ * 搜索词和棋盘高亮保留，鼠标点别处也不会把它弄丢。
+ */
+appEl.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const el = e.target as HTMLInputElement | null;
+  if (!el || !isSearchInput(el)) return;
+  e.preventDefault();
+  el.blur();
+});
 
 appEl.addEventListener('compositionstart', (e) => {
   if (isSearchInput(e.target)) searchComposing = true;
@@ -12315,7 +12486,7 @@ appEl.addEventListener('compositionend', (e) => {
   applySearchQuery(act, e.target.value);
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
+  if (BOARD_SEARCH_ACTS.has(act)) render();
 });
 
 appEl.addEventListener('input', (e) => {
@@ -12329,7 +12500,7 @@ appEl.addEventListener('input', (e) => {
 
   repaintSearchPanel(act);
   /* 场上搜索/物品搜索会改棋盘上的框：要连棋盘一起重画（2026-12-24） */
-  if (act === 'god-field-search' || act === 'god-item-search' || act === 'god-ability-search') render();
+  if (BOARD_SEARCH_ACTS.has(act)) render();
 });
 
 /**

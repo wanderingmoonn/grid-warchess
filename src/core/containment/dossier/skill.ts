@@ -54,5 +54,6 @@ registerSkill({
     self.acted = true;
     c.result.ok = true;
     c.result.log = `翻阅资料卷：${released} 被卷进了这个世界`;
+    c.result.gmOnly = true; // 2027-01-02：召唤收容物只给上帝/观战看
   },
 });

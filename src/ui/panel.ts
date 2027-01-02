@@ -70,7 +70,9 @@ import {
   unitDraw,
 } from '../core/armor.ts';
 import { canProduce, isProducer, produceEveryTurns, productionEraFor } from '../core/produce.ts';
-import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, type UnitActionOption } from '../core/expansions.ts';
+import { ASCEND, ASCEND_NEED, ASCEND_PRICE, CONFUSION, GATE, GATE_ABILITIES, PANTHEON, PRAYER, SEND, SEND_CAP, SEND_RADIUS, SUMMON, TEMPLE, signOf } from '../core/gods/data.ts';
+import { faith, invocationProblem, owns, productionBlocked, slotSummary } from '../core/gods/faith.ts';
+import { expansionById, expansionNameOf, unitSourceOf, activeExpansions, ruleOn, type UnitActionOption } from '../core/expansions.ts';
 import { allyAuraOf } from '../core/auras.ts';
 import { bagOf, canPickUp, isItemActive, itemDefOf, itemsOf, slotNameOf } from '../core/items.ts';
 import { useItemActionId, dropItemActionId, useVerbOf, dropModeOf, isItemDrop } from '../core/item-actions.ts';
@@ -85,6 +87,7 @@ import {
   describeUnit,
   ELEMENT_EFFECT,
   TERRAIN_INFO,
+  unitPanelNoteLines,
   unitStatLine,
 } from '../core/info.ts';
 import {
@@ -282,6 +285,13 @@ export interface PanelInput {
   openFolds?: ReadonlySet<string>;
   /** 撤回栈里还有没有东西（联机局提交过也会清空）；不传按 false 处理 */
   canUndo?: boolean;
+  /**
+   * 场上搜索框里的字（2027-01-01 用户）：一个框搜兵种 / 地形 / 物品，
+   * 命中格由棋盘高亮（`BoardUi.searchTiles`）。只在普通面板战场概览里显示。
+   */
+  fieldSearchQuery?: string;
+  /** 场上搜索命中的格子数（0 = 没搜或没命中；给搜索框旁边的计数用） */
+  fieldSearchHits?: number;
   /** 回合提示音的音量（0~1），按钮上直接显示档位 */
   chimeVolume?: number;
   /**
@@ -774,24 +784,20 @@ function incomeNoteOf(s: GameState, income: string): string {
     : '没有城就没有回合产出（底薪已取消）：金币只能从战果拿';
 }
 
-const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['food', 'material', 'spirit-stone'];
+const EXTRA_RESOURCE_ORDER: readonly ResourceId[] = ['spirit-stone'];
 const battleExtraSigs = new WeakMap<HTMLElement, string>();
 
 /**
- * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序：粮食 → 建材 → 灵石 → 其余自定义资源）。
+ * 找出本局对 `me` 真正生效的非金币资源列表（固定顺序看 `EXTRA_RESOURCE_ORDER`，其余按发现顺序）。
  *
  * - 纯原版只玩金币时返回空数组，不给顶栏和侧栏添多余空徽章；
- * - 启用了「城郭与物料」时固定显示粮食/建材，启用了「修真」等自带资源的扩展时固定显示其声明资源——
+ * - 扩展自带的资源（如修真的灵石、城郭的矿石/木头）照 `Expansion.resources` 固定显示——
  *   即使当下恰好花到 0 也保持常驻可见，不让玩家误以为计数器消失；
  * - 若关卡/编辑器额外塞了其它资源余额或回合产出，也自动一并列出。
  */
 export function activeExtraResourceIds(s: GameState, me: PlayerId): ResourceId[] {
   const found = new Set<ResourceId>();
   const exps = s.config.expansionIds;
-  if (exps.includes('city-works')) {
-    found.add('food');
-    found.add('material');
-  }
   for (const expId of exps) {
     for (const def of expansionById(expId)?.resources ?? []) {
       if (def.id !== 'gold') found.add(def.id);
@@ -823,8 +829,6 @@ export function extraResourceSummary(s: GameState, me: PlayerId): string {
 }
 
 function resourceIconHtml(id: ResourceId): string {
-  if (id === 'food') return uiIcon('food', 'stat-ico stat-ico-food');
-  if (id === 'material') return uiIcon('material', 'stat-ico stat-ico-material');
   if (id === 'spirit-stone') return uiIcon('spirit', 'stat-ico stat-ico-spirit');
   const col = resourceById(id)?.color;
   const style = col ? ` style="color:${escapeHtml(col)}"` : '';
@@ -1119,16 +1123,19 @@ function panelContent(input: PanelInput, detached: boolean): PanelCard[] {
       })() : ''}
       ${
         /*
-         * 经典布局的撤回仍在信息卡里，和结束行动分开。
-         * 新版由顶栏提供撤回，关闭详情时也能点到。
+         * 2027-01-01 用户：原来这里是「撤回一步」那行。顶栏（battle-undo）和快捷键
+         * 都更快，这里永远用不上 → 删掉，换成**场上搜索框**（兵种 / 地形 / 物品
+         * 三合一，只搜看得见的东西，命中格在棋盘上高亮）。
+         * 复盘时没有搜索的意义 → 不画。
          */
-        input.replay || input.battleStatusInHeader
+        input.replay
           ? ''
-          : `<div class="undo-row">
-               <button class="btn btn-sm" data-act="undo" ${
-                 input.canUndo === true && myTurn ? '' : 'disabled'
-               } title="退回上一步（只在同一回合内可用）">撤回一步</button>
-               <span class="hint">仅本回合</span>
+          : `<div class="field-search">
+               <input type="search" class="recruit-search-input" data-act="field-search"
+                 value="${escapeHtml(input.fieldSearchQuery ?? '')}"
+                 placeholder="搜索兵种 / 地形 / 物品 / 能力 / 说明（只搜看得见的）"
+                 autocomplete="off" spellcheck="false" />
+               <span class="recruit-search-count">${input.fieldSearchQuery ? `${input.fieldSearchHits ?? 0} 格` : ''}</span>
              </div>`
       }
       ${panelFold('match', '对局与阵营', `<div class="battle-seats">
@@ -1544,7 +1551,14 @@ function unitActionBlock(
   for (const e of activeExpansions(s)) {
     all.push(...(e.hooks.unitActions?.({ state: s, unit: u, viewer: me }) ?? []));
   }
-  if (all.length === 0) return '';
+  const hasAltar = owns(s, u, ASCEND) || owns(s, u, SEND);
+  const hint = !ruleOn(s, GATE) ? '' : hasAltar && underConstruction(u) ? '完工后可用。'
+    : hasAltar && u.status?.[CONFUSION] ? '混乱中，本回合不能使用。'
+    : owns(s, u, SEND) ? `可送走 ${SEND_RADIUS} 格内可见敌神或送回己神。每点剩余生命 1 金，最多 ${SEND_CAP} 金。`
+    : owns(s, u, ASCEND) ? `献祭前信仰 ${faith(s, me)} / ${ASCEND_NEED} · ${slotSummary(s, me)}。先选台上或相邻的己方部队，再选献祭对象。确认后支付 ${ASCEND_PRICE} 金。`
+    : owns(s, u, signOf('zonbi')) || owns(s, u, signOf('yomi')) ? '仅显示本轮及上轮在附近阵亡、尚未复生的部队。' : '';
+  const guide = hint ? `<div class="hint">${escapeHtml(hint)}${all.length ? '' : ' 当前没有可选目标。'}</div>` : '';
+  if (all.length === 0) return guide;
 
   /*
    * 搜索：和产兵那个搜索框同一套口径（空格分词、全部命中才算）。
@@ -1639,12 +1653,12 @@ function unitActionBlock(
         }),
         { key, open: opts.folds.has(key), limit: keep, noun: '项' },
       );
-      return `<div class="card-title" style="margin-top:14px">${escapeHtml(title)}</div>
+      return `<div class="card-title" style="margin-top:14px;white-space:pre-line">${escapeHtml(title)}</div>
     <div class="recruit-list">${body}</div>`;
     })
     .join('');
 
-  return `${queryBox}${chipRow}${blocks}`;
+  return `${guide}${queryBox}${chipRow}${blocks}`;
 }
 
 /**
@@ -1891,7 +1905,8 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const canHold = held || input.orders?.all.some(u => u.id === selectedUnit.id);
   const readyToAttack = canAttack(selectedUnit) && isArmed(s, selectedUnit) && !underConstruction(selectedUnit);
   const refund = disbandRefundOf(s, selectedUnit);
-  const canDisband = !spectator && selectedUnit.owner === me && myTurn;
+  const canDisband = !spectator && selectedUnit.owner === me && myTurn
+    && !activeExpansions(s).some(e => e.hooks.disbandProblem?.({ state: s, unit: selectedUnit }));
   const canBuildNow = mine && !selectedUnit.acted;
   const elNow = elementOf(s, selectedUnit);
   const hasMastery = (def.abilities ?? []).includes('element-mastery');
@@ -1903,13 +1918,11 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
   const campFoeLine = isProducer(def) && !campIsMine(input, selectedUnit, me)
     ? campFoeHint(s, selectedUnit)
     : '';
-  const notes = describeUnit(s, def, undefined, selectedUnit);
-  const customLines: string[] = [];
-  for (const e of activeExpansions(s)) {
-    if (e.hooks.getUnitPanelLines) {
-      customLines.push(...e.hooks.getUnitPanelLines({ state: s, unit: selectedUnit, viewer: me }));
-    }
-  }
+  /* 2027-01-01：说明区两段（核心说明 + 扩展行）和场上搜索共用同一个来源（unitPanelNoteLines） */
+  const notesAll = unitPanelNoteLines(s, def, me, selectedUnit);
+  const noteCount = describeUnit(s, def, undefined, selectedUnit).length;
+  const notes = notesAll.slice(0, noteCount);
+  const customLines = notesAll.slice(noteCount);
   /* 2026-12-30 用户：没解锁的词条「完全隐形」——规则书还锁着的能力，单位卡上连
    * 名字和悬停提示都不该出现（和地形卡的能力芯片同一个判断）。 */
   const clearedNow = clearedLevelSetNow();
@@ -1979,7 +1992,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
                b,
                (id) => s.unitTypes[id]?.name ?? id,
              );
-             const tag =
+             const tag = g.group === 'temple' ? (GATE_ABILITIES.find(a => a.id === b.id)?.summary ?? '') :
                (isBridgeDef(b)
                  ? `架在${(b.buildOn ?? ['water']).map((t) => terrainNameOf(t)).join('/')}上 · 双向通行`
                  : isProducer(b)
@@ -2234,7 +2247,7 @@ function renderUnitBase(input: PanelInput, myTurn: boolean, selectedUnit: Unit):
             : ''
         }
         ${
-          // 条件看"产出表非空"而不是"金币 > 0"：只产灵石/粮食的单位以前整行都不出现。
+          // 条件看"产出表非空"而不是"金币 > 0"：只产资源的单位以前整行都不出现。
           // 施工中的单位 unitYield 返回空表，这一行自然消失，和以前的观感一致。
           Object.keys(yields).length > 0
             ? `<div class="info-row"><span>每回合收入${riverside ? ' · 临水翻倍' : ''}</span><b>${costLabel(yields)}</b></div>`
@@ -2927,7 +2940,9 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     // 前两条不能拿 freeSlots 代替：那个数是按地面算的，空军照着它会被误判成没地方。
     const slotsOk = recruitSpawnCells(s, city.id, undefined, def.id).length > 0;
     // 下单模式下"城里有没有空位 / 现在轮不轮得到你"都不作数：那些是 AI 执行那一回合才面对的事
-    const disabled = ordering ? queueFull : !myTurn || !slotsOk;
+    const limit = !ordering && ruleOn(s, GATE)
+      ? productionBlocked({ state: s, source: { kind: 'city', city }, target: def }) : null;
+    const disabled = ordering ? queueFull : !myTurn || !slotsOk || !!limit;
 
     let extra = '';
     if (def.incomeByTerrain) {
@@ -2953,7 +2968,7 @@ function renderCity(input: PanelInput, myTurn: boolean): string {
     return recruitButton(s, me, def, disabled, extra, ordering ? 'order' : 'recruit', city.id, {
       kind: 'city',
       city,
-    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : !slotsOk ? '没有可用出兵位置' : '', budget);
+    }, ordering ? '生产队列已满' : !myTurn ? '等待本方回合' : limit ?? (!slotsOk ? '没有可用出兵位置' : ''), budget);
   };
 
   const q = (input.recruitQuery ?? '').trim();
@@ -3224,7 +3239,7 @@ function emptyRecruitHint(
 
 /** 建造按钮上"产出 X"那半句：只看兵种表里写了什么，不猜运行时换算 */
 function yieldShort(def: UnitTypeDef): string {
-  // 只写 yield 的建筑（粮仓、砖窑、建材基地……）产多少就是它的全部卖点，
+  // 只写 yield 的建筑（采矿场、灵田……）产多少就是它的全部卖点，
   // 所以这里印数值而不是只印一个"材"字——建造按钮上那行字是玩家唯一会读的地方。
   if (def.yield) {
     const flat = Object.entries(def.yield)
@@ -3330,7 +3345,8 @@ function recruitButton(
       ${estimate}
       ${builds.names.length > 0 ? `<span class="tip-row tip-abil">可建造：${escapeHtml(builds.names.join('、'))}（共 ${builds.names.length} 种）</span>` : ''}
     </span>`;
-  const role = `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : isNaval(def) ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
+  const role = def.abilities?.includes(PRAYER) ? '治疗 · 信仰 +0.5'
+    : `${def.category === 'combat' ? def.range > 1 ? '远程' : '近战' : CATEGORY_NAME[def.category] ?? '单位'}${underwaterLayer(def) ? ' · 水下层' : isNaval(def) ? ' · 水' : airLayer(def) ? ' · 空' : ''}${mode === 'order' ? ' · ＋队列' : ''}`;
   const microStats = `<span class="recruit-micro" aria-hidden="true"><span>${uiIcon('hp', 'micro-ico')}${def.maxHp}</span>${
     def.atk > 0 ? `<span>${uiIcon('atk', 'micro-ico')}${def.atk}</span>` : ''
   }<span>${uiIcon('armor', 'micro-ico')}${def.armor}</span><span>${uiIcon('move', 'micro-ico')}${def.move}</span></span>`;
@@ -3374,6 +3390,53 @@ function campIsMine(input: PanelInput, camp: Unit, me: PlayerId): boolean {
  * 产兵块：可建造名单 + 扩展包筛选 + 时代筛选 + 搜索框 + 按钮列表。
  * 放在单位侧栏的「动作」页（2026-12-30 用户：把军营造兵、兵种筛选搜索挪到动作里）。
  */
+// 请神台按门槛排成单列。头像只画固定神谱，避免每次切选时重做 13 张缩略图。
+const godPortraits = new Map<string, string>();
+function invocationRoster(s: GameState, camp: Unit, me: PlayerId, myTurn: boolean, candidates: UnitTypeDef[], q: string, ordering: boolean, queueFull: boolean): string {
+  const source = { kind: 'camp' as const, camp };
+  const total = faith(s, me);
+  const lock = queueFull ? '指令队列已满' : underConstruction(camp) ? '请神台还在建造' : !myTurn && !ordering ? '等待本方回合'
+    : invocationProblem(s, me, 0);
+  const gods = PANTHEON.map(p => ({ p, def: candidates.find(d => d.abilities?.includes(signOf(p.key))) }))
+    .filter(({ def }) => !!def).sort((a, b) => a.p.faith - b.p.faith || a.p.hp - b.p.hp);
+  const rows = gods.filter(({ def, p }) => matchRecruit(def!, q) || (p.power + p.text).includes(q)).map(({ p, def }) => {
+    const d = def!;
+    const verdict = produceAt(s, source, d);
+    const quote = productionQuote(s, me, d, source).total;
+    const need = p.faith - total;
+    const blocked = lock ? '' : !verdict.ok ? (need > 0 ? '差 ' + need + ' 信仰' : verdict.reason)
+      : ordering ? '' : !canPay(s.players[me], quote) ? '差 ' + ((quote.gold ?? 0) - s.players[me].gold) + ' 金'
+      : recruitSpawnCells(s, undefined, camp.id, d.id).length === 0 ? '四邻没有空中位置' : '';
+    const iconKey = me + ':' + d.id;
+    let icon = godPortraits.get(iconKey);
+    if (!icon) {
+      const portrait = unitThumbHtml({ type: d.id, def: d, owner: me, size: 40 }, '');
+      if (portrait) godPortraits.set(iconKey, portrait);
+      icon = portrait ?? escapeHtml(d.short);
+    }
+    const price = escapeHtml(costLabel(quote));
+    return `<div class="gate-choice">
+      <button type="button" class="gate-invoke" data-act="${ordering ? 'order-add' : 'recruit'}" data-type="${escapeHtml(d.id)}" data-site="${escapeHtml(camp.id)}"
+        ${lock || blocked ? 'disabled' : ''}>
+        <span class="gate-art" aria-hidden="true">${icon}</span>
+        <span class="gate-copy">
+          <span class="gate-label"><b>${escapeHtml(d.name)}</b><strong>${price}</strong></span>
+          <span class="gate-meta"><span>${p.power}</span><span>需 ${p.faith} 信仰</span></span>
+          <span class="gate-power">${p.text}</span>
+          ${blocked ? `<span class="gate-why">${escapeHtml(blocked)}</span>` : ''}
+        </span>
+      </button>
+      ${panelFold('gate-' + camp.id + '-' + d.id, '属性', `<div class="hint">${escapeHtml(unitStatLine(d))}</div>`, false, 'gate-stats', d.name + '属性')}
+    </div>`;
+  });
+  return `<section class="gate-roster" aria-label="请神">
+    <div class="gate-ledger"><b>信仰 ${total}</b><span>${escapeHtml(slotSummary(s, me))}</span></div>
+    <div class="hint">${lock ? escapeHtml(lock) : ordering ? '选神加入生产队列，实际生产时检查神位和信仰。' : '请神只花金币。神像 +2，神殿 +5，祈祷牧师 +0.5。'}</div>
+    ${recruitSearchBox(q, rows.length, gods.length)}
+    ${rows.join('') || '<div class="hint">没有匹配的神明。</div>'}
+  </section>`;
+}
+
 function campRecruitBlock(input: PanelInput, myTurn: boolean, camp: Unit, me: PlayerId): string {
   const { view } = input;
   const s = view.state;
@@ -3419,6 +3482,10 @@ function campRecruitBlock(input: PanelInput, myTurn: boolean, camp: Unit, me: Pl
       eraWindowOk(s, d, productionEraFor(def, d.id, s, camp.owner)) &&
       canUseType(s, camp.owner, d.id),
   );
+  if (mine && owns(s, camp, SUMMON)) {
+    return invocationRoster(s, camp, me, myTurn, candidates, (input.recruitQuery ?? '').trim(), ordering, queueFull);
+  }
+  const temple = owns(s, camp, TEMPLE);
   const verdictOf = (d: UnitTypeDef) => produceAt(s, { kind: 'camp', camp }, d);
   const buildable = candidates.filter((d) => verdictOf(d).ok);
   /** 白名单里有、但现在造不出来的：灰着列出来，附上原因 */
@@ -3477,7 +3544,7 @@ function campRecruitBlock(input: PanelInput, myTurn: boolean, camp: Unit, me: Pl
     const body = foldRows(
       gated.map((d) => {
         const v = verdictOf(d);
-        return recruitButton(s, me, d, true, ` · ${v.ok ? '' : v.reason}`);
+        return recruitButton(s, me, d, true, '', 'recruit', camp.id, { kind: 'camp', camp }, v.ok ? '' : v.reason);
       }),
       { key, open: folds.has(key), limit: foldLimit(gated.length), noun: '种' },
     );
@@ -3493,7 +3560,7 @@ function campRecruitBlock(input: PanelInput, myTurn: boolean, camp: Unit, me: Pl
       : grouped) + gatedGroup;
 
   return `<div class="card-title" style="margin-top:14px">${
-      ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : '生产'
+      ordering ? `生产 <span class="order-note">点兵种排进本回合队列（${ordersOf(s, me).length}/${CONFIG.commanderSlots}）</span>` : temple ? '神殿训练 · 信仰 ' + faith(s, me) : '生产'
     }</div>
     ${ordering && queueFull ? '<div class="hint">队列已满，请删除或执行。</div>' : ''}
     ${mine ? `${packRow(buildable, pack)}${eraChipRow(buildable, eraFilter)}${recruitSearchBox(q, shown.length, buildable.length)}${groups}` : ''}
@@ -3533,14 +3600,24 @@ function campFoeHint(s: GameState, camp: Unit): string {
  */
 function renderLog(input: PanelInput): string {
   const { view, me } = input;
+  const s = view.state;
   const scope = input.logSide === undefined ? null : input.logSide;
-  const entries = scope ? view.state.log.filter((e) => e.player === scope || e.open === true) : view.state.log;
+  /*
+   * 2027-01-02 用户：召唤收容物 / 死境之门事件链这类条目（`gmOnly`）只给"看全图的人"看
+   * ——上帝模式（雾关着）、观战席位、双 AI 观战、复盘全图。判据和 2549 行的 `omniscient`
+   * 同一条：`(god && godFogOff) || reveal`。普通玩家（含热座）看不到，保持"突发性"。
+   */
+  const omniscient = (input.god === true && godFogOff(s)) || input.reveal === true;
+  const entries = view.state.log.filter((e) => {
+    if (e.gmOnly === true && !omniscient) return false;
+    return scope ? e.player === scope || e.open === true : true;
+  });
   if (entries.length === 0) {
     return scope
       ? '<div class="log-empty">还没有己方战报。你做的事和场上的战损会记在这里。</div>'
       : '<div class="log-empty">还没有战报。走第一步吧。</div>';
   }
-  const recent = entries.slice(-14).reverse();
+  const recent = entries.slice(-50).reverse();
   return `<div class="log">${recent
     .map((e) => {
       const side = String(e.player ?? '').toLowerCase();

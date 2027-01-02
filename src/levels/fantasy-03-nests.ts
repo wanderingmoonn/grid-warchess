@@ -1,0 +1,105 @@
+import { guard, place } from './level-tools.ts';
+import {
+  mission,
+  zone,
+  escort,
+  protect,
+  event,
+  lost,
+  enter,
+  round,
+  active,
+  rush,
+  reinforcements,
+  avoid,
+  challenge,
+} from './fantasy-common.ts';
+
+const north = zone('X2', 'Y3'),
+  south = zone('X17', 'Y18');
+export const fantasyNests = mission({
+  key: 'nests',
+  volume: '恶龙的急件',
+  name: '第一堂飞行课',
+  era: 6,
+  rows: [
+    '^^h..ff...~~~^^^^^...ff^^',
+    '^h....f..~~.h^^^..ff.....',
+    'hf...h..~~...h....h.....f',
+    'f...f..~~...f..h........h',
+    '..^^^..~...h..ff..^^^...f',
+    '.^h...~~.h...^^^^^....h..',
+    '....f.~~...^^^......h..^^',
+    '..f....~h...h...h.....^^^',
+    '.......~.....f..f.h.^^^^h',
+    '.h.....=...........h.h^^^',
+    '.......~.....f..f.h.^^^^h',
+    '..f....~h...h...h.....^^^',
+    '....h.~~...^^^.........^^',
+    '.^...f~~..h..^^^^^.h....f',
+    '..^^^..~......ff..^^^..f.',
+    'f...h..~~...f.....h......',
+    'hf......~~.h..h..h......f',
+    '^h..f.....~~.^^^..f......',
+    '^^h..f.f..~~~^^^^^..ff.^^',
+  ],
+  brief: '邪龙王施放「陨卵」，两轮后孵出魔龙。让两座巢同时各有魔龙，龙王不能阵亡。',
+  deploy: {
+    A: [
+      place('evil-dragon-king', 'C10'),
+      place('griffin-rider', 'D6'),
+      place('air-elemental', 'E13'),
+      place('elf-archer', 'D10'),
+    ],
+    B: [
+      guard('sword-saint', 'O10', 3, { patrolTo: 'J10' }),
+      guard('elf-archer', 'U3', 3, { patrolTo: 'Q3' }),
+      guard('elf-archer', 'V17', 3, { patrolTo: 'R17' }),
+      guard('griffin-rider', 'V5', 3, { patrolTo: 'S4' }),
+      guard('griffin-rider', 'U16', 3, { patrolTo: 'S16' }),
+      rush('wolf-rider', 'K9'),
+      rush('wolf-rider', 'L11'),
+    ],
+  },
+  goals: [
+    escort('magic-dragon', north, '北巢'),
+    escort('magic-dragon', south, '南巢'),
+    protect('evil-dragon-king', '邪龙王'),
+  ],
+  challenges: [
+    challenge(
+      'mercy',
+      '放过勇者',
+      '通关时，敌方圣剑勇者仍须存活。',
+      '留下勇者',
+      avoid('slain', '勇者尚在', '勇者阵亡'),
+    ),
+    challenge(
+      'border',
+      '王不越界',
+      '邪龙王不可在 I 列及以东落脚。魔龙和护卫可以通过。',
+      '龙王留在西岸',
+      avoid('crossed', '龙王未越界', '龙王已越界'),
+    ),
+    challenge('hunter', '高地猎手', '第 3 轮，南北山脊各增援一名精灵弓手。', '山脊有弓手', {
+      kind: 'clearWithModifier',
+    }),
+  ],
+  events: [
+    event('slain', lost('B', 'sword-saint'), '勇者的剑坠入了山谷。'),
+    event(
+      'crossed',
+      { all: [active('border'), enter('A', zone('I1', 'Y19'), 'evil-dragon-king')] },
+      '龙王越过了界河。',
+    ),
+    event(
+      'hunters',
+      { all: [active('hunter'), round(3)] },
+      '山脊上亮起两道弓光。',
+      reinforcements(
+        guard('elf-archer', 'R4', 2, { patrolTo: 'O4' }),
+        guard('elf-archer', 'Q16', 2, { patrolTo: 'O16' }),
+      ),
+    ),
+  ],
+});

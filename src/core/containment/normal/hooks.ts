@@ -42,7 +42,7 @@ export function normalOnRoundEnd(s: GameState, api: Pick<AbilityApi, 'hashPick' 
     by,
     NORMAL_ABILITY,
   );
-  if (released) api.pushLog(s, by, `常态：${released} 被带进了这个世界`);
+  if (released) api.pushLog(s, by, `常态：${released} 被带进了这个世界`, false, true); // 2027-01-02：召唤收容物只给上帝/观战看
   return released !== null;
 }
 

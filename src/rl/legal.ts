@@ -32,7 +32,7 @@ import { earthW, tileAtOn } from '../core/query.ts';
 import { isNaval } from '../core/naval.ts';
 import { EARTH } from '../core/board.ts';
 import { effectHandlerOf, implOf } from '../core/skill-decl.ts';
-import { canStandAt } from '../core/rules.ts';
+import { canStandAt, extraProductionReady } from '../core/rules.ts';
 import {
   attackableTargets,
   blockedFor,
@@ -218,7 +218,7 @@ export function legalActions(s: GameState, seat: PlayerId = s.current): Action[]
     const campDef = utype(s, u.type);
     if (!isProducer(campDef)) continue;
     if (underConstruction(u)) continue;
-    if (produceCooldownLeft(s, u, campDef) > 0) continue;
+    if (produceCooldownLeft(s, u, campDef) > 0 && !extraProductionReady(s, { kind: 'camp', camp: u })) continue;
     const costScale = produceCostScale(campDef);
     // 有指定城池解锁项时保留候选，让 produceAt 按名单和己方城市实际时代裁决。
     const candidates = campDef.cityEraUnlocks?.length ? allBaseTypes : typesUpTo(campDef.era);

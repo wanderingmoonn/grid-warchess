@@ -19,6 +19,10 @@ import type { GameState, Terrain } from '../core/types.ts';
 import { loadTerrainRelief } from './terrain-relief.ts';
 import { getBgmVolume, setBgmVolume, subscribeBgm, syncBgmTitle } from './bgm.ts';
 import { openMusicBox } from './music-box.ts';
+import { openCollectionModal } from './collection-modal.ts';
+import { collectionOverview, readCollection, subscribeCollection } from '../storage/collection.ts';
+import { readProgress } from '../storage/chapter-progress.ts';
+import { loadRogueProgress } from '../storage/rogue.ts';
 import { isBetaChannel, isRogue2Enabled } from '../core/channel.ts';
 
 export interface TitleOptions {
@@ -152,6 +156,12 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     <div class="title-scrim" aria-hidden="true"></div>
 
     <div class="title-corner-top">
+      <button type="button" class="title-bgm-toggle" data-title-collection title="查看典藏图鉴与成就">
+        ${uiIcon('trophy')}
+        <span>典藏成就</span>
+        <span class="title-col-badge" data-title-col-badge></span>
+        <span class="title-col-dot" data-title-col-dot hidden></span>
+      </button>
       <button type="button" class="title-bgm-toggle" data-title-jukebox title="打开原声音乐盒">
         <span aria-hidden="true">♪</span>
         <span>原声集</span>
@@ -223,6 +233,31 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
   if (latest) latest.textContent = opts.latest ?? '';
 
 
+  // 典藏与成就入口 + 实时计数/未读红点
+  const colBtn = layer.querySelector<HTMLButtonElement>('[data-title-collection]');
+  const colBadgeEl = layer.querySelector<HTMLElement>('[data-title-col-badge]');
+  const colDotEl = layer.querySelector<HTMLElement>('[data-title-col-dot]');
+  const syncTitleCollectionBtn = (): void => {
+    try {
+      const storage = win.localStorage;
+      const ov = collectionOverview(
+        readCollection(storage),
+        readProgress(storage),
+        loadRogueProgress(storage),
+      );
+      if (colBadgeEl) colBadgeEl.textContent = `${ov.unlockedCount}/${ov.totalAchievements}`;
+      if (colDotEl) colDotEl.hidden = ov.unreadCount <= 0;
+    } catch {
+      if (colBadgeEl) colBadgeEl.textContent = '';
+      if (colDotEl) colDotEl.hidden = true;
+    }
+  };
+  syncTitleCollectionBtn();
+  const unsubCol = subscribeCollection(syncTitleCollectionBtn);
+  colBtn?.addEventListener('click', () => {
+    openCollectionModal({ host: doc.body });
+  });
+
   // 原声音乐盒入口 + 配乐一键开关
   const jukeboxBtn = layer.querySelector<HTMLButtonElement>('[data-title-jukebox]');
   jukeboxBtn?.addEventListener('click', () => {
@@ -286,6 +321,7 @@ export function openTitle(host: HTMLElement, opts: TitleOptions): () => void {
     if (closed) return;
     closed = true;
     unsubBgm();
+    unsubCol();
     if (dioramaCanvas) dioramaCanvas.hidden = true;
     layer.remove();
     win.removeEventListener('keydown', onKey);

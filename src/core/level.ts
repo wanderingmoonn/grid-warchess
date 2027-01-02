@@ -41,6 +41,7 @@ import { containment03AirCandy } from '../levels/containment-03-aircandy.ts';
 import { containment04Pool } from '../levels/containment-04-pool.ts';
 import { containment05aHalving } from '../levels/containment-05a-halving.ts';
 import { containment05bDawnTime } from '../levels/containment-05b-dawntime.ts';
+import { fantasySideLevels } from '../levels/fantasy-side.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
  *
@@ -87,6 +88,11 @@ import { mainCh5Ferry } from '../levels/main-ch5-02a-ferry.ts';
 import { mainCh5Relief } from '../levels/main-ch5-02b-relief.ts';
 import { mainCh5Works } from '../levels/main-ch5-03-works.ts';
 import { mainCh5Whistle } from '../levels/main-ch5-04-whistle.ts';
+import { mainCh6Blindspot } from '../levels/main-ch6-01-blindspot.ts';
+import { mainCh6Airlift } from '../levels/main-ch6-02a-airlift.ts';
+import { mainCh6Jamming } from '../levels/main-ch6-02b-jamming.ts';
+import { mainCh6Triad } from '../levels/main-ch6-03-triad.ts';
+import { mainCh6Factory } from '../levels/main-ch6-04-factory.ts';
 // 只取类型，编译后不留 import：types.ts 那边也是用内联 `import('./level.ts')` 的
 // 类型位置引用来避开循环依赖，两边都不会在运行期真的互相加载。
 import type { CardHighlight, ExtraSeat, MatchConfig, PlayerId, SeatCount, SeatState, Terrain, UnitTypeDef } from './types.ts';
@@ -220,7 +226,7 @@ export type LevelWhenLeaf =
   /** 某个单位死了。只写 owner 就是"这一家的任何一个兵死" */
   | { kind: 'unitDied'; owner?: PlayerId; type?: string }
   /** 某个单位从区域外走进区域内 */
-  | { kind: 'enter'; zone: LevelZone; owner?: PlayerId }
+  | { kind: 'enter'; zone: LevelZone; owner?: PlayerId; type?: string }
   /**
    * 某条事件**已经发生过**。用 `id` 引用本关里的另一条事件。
    *
@@ -2870,6 +2876,12 @@ export const LEVELS: LevelDef[] = [
   mainCh5Relief,
   mainCh5Works,
   mainCh5Whistle,
+  /* 第六章「信息化」 */
+  mainCh6Blindspot,
+  mainCh6Airlift,
+  mainCh6Jamming,
+  mainCh6Triad,
+  mainCh6Factory,
   /* ── 收容扩展章节（2026-12-17）── */
   containment01Evac,
   containment02Wax,
@@ -2877,6 +2889,7 @@ export const LEVELS: LevelDef[] = [
   containment04Pool,
   containment05aHalving,
   containment05bDawnTime,
+  ...fantasySideLevels,
 ];
 
 /**
@@ -3138,8 +3151,9 @@ export function validateLevel(raw: unknown): { ok: true; level: LevelDef } | { o
   const checkedChallenges = validateLevelChallenges(obj.challenges);
   if (!checkedChallenges.ok) errors.push(checkedChallenges.error);
   else for (const { title, check } of checkedChallenges.challenges) {
-    if (check?.kind !== 'sameTurnEvents') continue;
-    for (const id of [check.first, check.last]) {
+    const ids = check?.kind === 'sameTurnEvents' ? [check.first, check.last]
+      : check?.kind === 'requireEvents' ? check.ids : [];
+    for (const id of ids) {
       if (!events?.some((event) => event.id === id)) errors.push(`「${title}」指定的事件「${id}」不存在`);
     }
   }
@@ -3786,7 +3800,8 @@ function normalizeWhen(
     if (!zone) return undefined;
     const owner = ownerOf(w.owner);
     if (owner === null) return undefined;
-    return { kind: 'enter', zone, ...(owner ? { owner } : {}) };
+    const type = typeof w.type === 'string' && w.type.trim() ? w.type.trim() : undefined;
+    return { kind: 'enter', zone, ...(owner ? { owner } : {}), ...(type ? { type } : {}) };
   }
 
   errors.push(

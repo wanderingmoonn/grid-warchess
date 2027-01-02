@@ -2,7 +2,7 @@
  * 资源表与结算工具。
  *
  * 原版只流通金币，但规则层从第一天起就该认"资源不止一种"这件事：
- * 养兵吃粮、盖楼用材，这两条比金币更硬。之所以现在才补：
+ * 扩展会带自己的资源（城郭与物料的矿石/木头/铜、修真的灵石……）。之所以现在才补：
  * 金币在代码里是 `player.gold` 一个数字，散落在两百多处读写里，
  * 直接改成"资源表"会把每一处都变成 `?.` 容错；而先留出接口、
  * 让扩展去用，代价只有这个文件和几行 helper。
@@ -10,26 +10,49 @@
  * 三条约定：
  *   1. gold 永远是"主资源"，读写仍然走 `player.gold`（快、直观、旧存档能读）。
  *   2. 其它资源一律走 `player.res[id]`，默认 0，不用初始化。
- *   3. 规则层不认识"粮食""建材"这些名字，只认 id；名字和颜色在这个表里，
+ *   3. 核心不认识具体资源名（"木头""灵石"），只认 id；名字和颜色在这个表里，
  *      所以扩展加一种新资源只需要在这里注册一行。
+ *      （2027-01-01 F 步：城郭的旧粮/材「food / material」已从本表删掉。）
  */
 
 import { PLAYER_ORDER } from './types.ts';
-import { isNaval } from './naval.ts';
-import type { PlayerId, ResourceId, UnitTypeDef } from './types.ts';
+import type { PlayerId, ResourceId } from './types.ts';
 
 /** 主资源的 id。写死成常量，避免各处手打字符串。 */
 export const GOLD: ResourceId = 'gold';
 
 export interface ResourceDef {
   id: ResourceId;
-  /** 中文全名（"粮食"） */
+  /** 中文全名（"灵石"） */
   name: string;
   /** 一个字的简称，印在 HUD 徽章和按钮上（"粮"） */
   short: string;
   /** HUD 徽章的主色 */
   color: string;
   summary: string;
+  /**
+   * 联动开关（2027-01-01，E1）：**要开着这个扩展包，本资源才注册进这一局**。
+   *
+   * 照 `UnitTypeDef.requiresPack` 的做法（兵种级前置）。没写这个字段的资源照旧：
+   * 只要「拥有它的扩展」开着就注册。
+   */
+  requiresPack?: string;
+  /**
+   * 联动开关（2027-01-01 15:06，太空时代）：**这组包里有任意一个开着，本资源就注册**。
+   * 例：石英砂 / 粗稀土——信息化或太空时代任一开着就算「这局有它」。
+   * 与 `requiresPack` 同时写时，两个条件都要满足。
+   */
+  requiresAny?: string[];
+}
+
+/** 一个资源在「这些包开着」的局里要不要注册（setup / rules / 战后开规则三处共用）。 */
+export function resourceLiveUnder(
+  r: Pick<ResourceDef, 'requiresPack' | 'requiresAny'>,
+  live: { has(id: string): boolean },
+): boolean {
+  if (r.requiresPack && !live.has(r.requiresPack)) return false;
+  if (r.requiresAny && r.requiresAny.length > 0 && !r.requiresAny.some((id) => live.has(id))) return false;
+  return true;
 }
 
 export const RESOURCES: ResourceDef[] = [
@@ -39,20 +62,6 @@ export const RESOURCES: ResourceDef[] = [
     short: '金',
     color: '#b8862b',
     summary: '通用通货：升级城市、造兵、修建筑都要它。原版唯一流通的资源。',
-  },
-  {
-    id: 'food',
-    name: '粮食',
-    short: '粮',
-    color: '#5f8f3e',
-    summary: '生物单位的粮食：活人要吃饭，马也要。机械和建筑不吃它，改吃建材。',
-  },
-  {
-    id: 'material',
-    name: '建材',
-    short: '材',
-    color: '#6b7280',
-    summary: '建材：盖房子、造投石机和船用的东西。木头、石头最后都算到这里。',
   },
 ];
 
@@ -157,26 +166,11 @@ export function costLabel(cost: ResourceCost): string {
   return parts.length > 0 ? parts.join(' ') : '免费';
 }
 
-/** 资源不足的中文提示："粮食缺 12" */
+/** 资源不足的中文提示："灵石缺 12" */
 export function missingLabel(p: PlayerResources, cost: ResourceCost): string {
   const miss = missingRes(p, cost);
   const parts = Object.entries(miss).map(([id, n]) => `${resourceName(id)}缺 ${n}`);
   return parts.length > 0 ? parts.join('，') : '';
-}
-
-/**
- * 这个兵种是"活的"吗。
- *
- * 三条线索按优先级：显式写了 bio 就用它；建筑、机械、水上单位一律算非生物；
- * 其余都算活的。做成推断而不是逼两百多个兵种条目标注一遍，
- * 是因为"会动的都是活人"这个默认对 95% 的兵都成立，剩下 5% 才需要写一行。
- */
-export function isBioUnit(def: UnitTypeDef): boolean {
-  if (typeof def.bio === 'boolean') return def.bio;
-  if (def.category === 'building') return false;
-  if (isNaval(def)) return false;
-  if (def.abilities?.includes('machine')) return false;
-  return true;
 }
 
 /** 初始资源：只给金币，其它资源从 0 开始 */
@@ -184,7 +178,7 @@ export function startingResources(gold: number): PlayerResources {
   return { gold };
 }
 
-/** `{ food: 3 }` → 只保留正数的干净表（避免到处出现 0 值） */
+/** `{ wood: 3 }` → 只保留正数的干净表（避免到处出现 0 值） */
 export function cleanCost(cost: ResourceCost): ResourceCost {
   const out: ResourceCost = {};
   for (const [id, n] of Object.entries(cost)) {
@@ -226,7 +220,7 @@ export function incomeLabel(income: ResourceCost): string {
   const parts: string[] = [];
   for (const [id, n] of Object.entries(income)) {
     if (!n || n <= 0) continue;
-    // 战报里用全名（金币、粮食、灵石）
+    // 战报里用全名（金币、灵石……）
     parts.push(`${n} ${resourceName(id)}`);
   }
   return parts.length > 0 ? parts.join('、') : '没有收入';

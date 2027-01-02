@@ -12,8 +12,8 @@
 
 export type AppChannel = 'prod' | 'beta';
 
-/** 仅在测试服向玩家开放的扩展 ID（正式服隐藏，旧存档/回放引擎仍可读取） */
-export const BETA_ONLY_EXPANSION_IDS = ['city-works'] as const;
+/** 仅在测试服向玩家开放的扩展 ID（正式服隐藏，旧存档/回放引擎仍可读取）；目前为空——城郭 2026-12-31 起正式服可见 */
+export const BETA_ONLY_EXPANSION_IDS = [] as const;
 
 const BETA_ONLY_EXP_SET = new Set<string>(BETA_ONLY_EXPANSION_IDS);
 

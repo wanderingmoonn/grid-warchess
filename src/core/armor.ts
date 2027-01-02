@@ -22,10 +22,12 @@ import { surfaceTerrain } from "./bridges.ts";
 import type { GameState, ItemDef, ItemInstance, PlayerId, Unit, UnitLayer, UnitTypeDef } from './types.ts';
 import type { UnitActionOption } from './expansions.ts';
 import { godFreeMount } from './types.ts';
+import { activeExpansions } from './expansions.ts';
 import type { AuraSpec } from './ability-hooks.ts';
 
 import { addMark, marksAt } from './marks.ts';
 import { addItem } from './items.ts';
+import { ascensionGain, ascensionPoints } from './gods/data.ts';
 
 /* ===========================================================================
  * 0. 装甲的运行时状态
@@ -559,7 +561,7 @@ export const MODULES: Record<string, ModuleDef> = {
     cost: 240,
     draw: 6,
     unique: true,
-    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: -4, maxLayers: 2, radius: 3 },
+    aura: { label: '电子压制', foeAtkPct: 0.14, foeArmor: -4, radius: 3 },
   },
   gyro: {
     id: 'gyro',
@@ -946,9 +948,14 @@ export function fitsFrame(u: Unit, def: UnitTypeDef, m: ModuleDef): boolean {
 /** 这台单位此刻的全部武器（素体自带撞击不算在内） */
 export function weaponsOf(u: Unit): { id: string; m: ModuleDef; w: WeaponProfile }[] {
   const out: { id: string; m: ModuleDef; w: WeaponProfile }[] = [];
+  // 装甲命中时走独立武器面板，不读普通兵的攻击和射程。只调整本机实例。
+  const points = ascensionPoints(u);
+  const gain = points ? ascensionGain(points) : null;
   for (const id of modulesOf(u)) {
     const m = MODULES[id];
-    if (m?.weapon) out.push({ id, m, w: m.weapon });
+    if (!m?.weapon) continue;
+    const w = m.weapon;
+    out.push({ id, m, w: gain ? { ...w, damage: w.damage + gain.atk, range: w.range + gain.range } : w });
   }
   return out;
 }
@@ -963,7 +970,27 @@ export interface EnergyReport {
   headroom: number;
 }
 
-/** 某方此刻的供电 / 需求 / 余量（含货舱、货箱、在途与烂柯棋局里的装甲素体，防止装车绕过供电上限） */
+/**
+ * 某个「外部设备」从电力系统要吃多少电（2027-01-01）：各扩展用 `hooks.powerDraw` 接入，
+ * 比如城郭与物料的真空熔炼炉（在开工时吃 30 电）。没有接入的扩展返回 0。
+ *
+ * 口径：只要设备**在开工**就算耗电（停了/没造/没开对应包 → 不计），
+ * 怎么算「开工」由扩展自己回答（它读得到 `state`、`player`、`unit`）。
+ */
+export function externalPowerDraw(s: GameState, player: PlayerId, unit: Unit): number {
+  let sum = 0;
+  for (const e of activeExpansions(s)) {
+    const hook = e.hooks.powerDraw;
+    if (!hook) continue;
+    const n = hook({ state: s, player, unit });
+    if (typeof n === 'number' && n > 0) sum += n;
+  }
+  return sum;
+}
+
+/** 某方此刻的供电 / 需求 / 余量（含货舱、货箱、在途与烂柯棋局里的装甲素体，防止装车绕过供电上限）
+ *  供电 = 电站 `armorPower` + 装甲模块自带供电（超载协议）；
+ *  需求 = 装甲素体与模块耗电 + 各扩展接进来的耗电设备（`hooks.powerDraw`）。 */
 export function energyReport(s: GameState, player: PlayerId): EnergyReport {
   let supply = 0;
   let demand = 0;
@@ -977,6 +1004,8 @@ export function energyReport(s: GameState, player: PlayerId): EnergyReport {
       // 这条额度**不看断电**——它要是也被自己拖断电，"开了还过载"就变成死结。
       for (const id of modulesOf(u)) supply += MODULES[id]?.power ?? 0;
     }
+    // 外部耗电设备（城郭熔炉这类）：只算「此刻开着」的（扩展自己答）
+    demand += externalPowerDraw(s, player, u);
   }
   return { supply, demand, headroom: supply - demand };
 }
@@ -1094,6 +1123,8 @@ export function energyBreakdown(s: GameState, player: PlayerId): {
       frames += 1;
       for (const id of modulesOf(u)) modulePower += MODULES[id]?.power ?? 0;
     }
+    // 外部耗电设备（城郭熔炉这类）
+    demand += externalPowerDraw(s, player, u);
   }
   const supply = plantPower + modulePower;
   return { plantPower, modulePower, supply, demand, headroom: supply - demand, plants, frames };
@@ -1342,7 +1373,13 @@ export function extraHpCap(s: GameState, u: Unit): number {
 
 /** 素体的撞击伤害：一件武器都没有时的唯一手段 */
 export function ramAtkOf(s: GameState, u: Unit): number {
-  return s.unitTypes[u.type]?.ramAtk ?? 0;
+  const points = ascensionPoints(u);
+  return (s.unitTypes[u.type]?.ramAtk ?? 0) + (points ? ascensionGain(points).atk : 0);
+}
+
+export function ramRangeOf(u: Unit): number {
+  const points = ascensionPoints(u);
+  return 1 + (points ? ascensionGain(points).range : 0);
 }
 
 /** 这台装了「陀螺稳定器」吗：移动后开火不再吃 ×0.7 */
@@ -1437,7 +1474,7 @@ export function resolveArmorWeapon(
   }
 
   // 没有任何武器可打：退到撞击（素体永远不会"不能还手"）
-  return { kind: 'ram', moduleId: null, w: { damage: ramAtkOf(s, u), range: 1 } };
+  return { kind: 'ram', moduleId: null, w: { damage: ramAtkOf(s, u), range: ramRangeOf(u) } };
 }
 
 /** 这件武器这一回合还能不能再打一次 */

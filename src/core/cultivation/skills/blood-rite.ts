@@ -12,13 +12,15 @@
  * · 每次释放减 1 年寿元。寿元本来就挂在境界上，这条等于把"修炼速度"
  *   直接接到了"还能活多久"上。
  *
- * ── 两条不能被绕过的底线 ───────────────────────────────────────────
+ * ── 两条底线（2027-01-01 用户重定）────────────────────────────────
  *
- * 1. **友军不会被抽死**：伤害照吃，但最低留 1 点。
- *    否则「战争经济」（击杀 +15 金）和「老兵不死」（击杀永久 +1 攻）这些
- *    击杀奖励，就能靠献祭自己 65 金的仆役刷出来。
- * 2. **友军的伤害只算 25% 修为**：友军也能炼，但绝不能让"围一圈自己的肉盾"
- *    成为最优刷法。友军被抽到 1 血之后就抽不出东西了，这是第二道闸。
+ * 1. **友军和敌军一视同仁，也能被抽死**：不再留 1 血。
+ *    代价：献祭自家兵能刷到击杀奖励（击杀数/老兵不死这类），这是明知的设计代价。
+ *    实战里"先抽死自家兵再转身打人"比"抽一圈敌军"更少见，留着当魔修的玩法。
+ * 2. **友军的伤害只算 25% 修为，且不给战斗历练**：
+ *    - 友军也能炼，但绝不能让"围一圈自己的肉盾"成为最优刷法；
+ *    - 打自己人不算战斗 → 不报 `dealDamage`（规则层同阵营也不报），只有打敌军的
+ *      实际伤害才进战斗历练仓库（境界高了靠历练转化那半份）。
  *
  * ⚠️ 红线：本文件不许 import `../units.ts`（原因见 sky-step.ts 顶部）。
  */
@@ -37,7 +39,7 @@ export const BLOOD_RITE_RADIUS_BASE = 1;
 /** 境界每提高这么多级，半径再 +1 格 */
 export const BLOOD_RITE_RADIUS_STEP = 3;
 /** 每 1 点伤害折算多少修为（未按境界衰减前） */
-export const BLOOD_RITE_EXP_PER_DAMAGE = 1;
+export const BLOOD_RITE_EXP_PER_DAMAGE = 1.5;
 /** 每级境界让折算率衰减多少：1 / (1 + 0.5 × 境界) */
 export const BLOOD_RITE_EXP_DECAY = 0.5;
 /** 打在友军身上的伤害，只按这个比例折算修为 */
@@ -132,20 +134,26 @@ registerSkill({
     for (const v of victims) {
       const dmg = c.api.computeDamage(c.state, self, v);
       if (dmg <= 0) continue;
+      // 实际掉多少血：伤害可能被护盾/转移/减伤吃掉一截，修为和历练都按这个算
+      const hpBefore = v.hp;
 
       if (v.owner === self.owner) {
-        // 友军：抽到最后一口气为止。宁可少打，也绝不制造"自己杀自己人"的击杀奖励。
-        const capped = Math.min(dmg, v.hp - 1);
-        if (capped <= 0) continue;
-        c.api.hurt(c.state, v, capped, { source: self });
-        allyDamage += capped;
+        // 友军：一视同仁，伤害不封顶、能被抽死（2027-01-01 用户定）。
+        // 不给历练：不报 dealDamage（规则层同阵营也不报）。
+        c.api.hurt(c.state, v, dmg, { source: self });
+        const dealt = Math.max(0, hpBefore - v.hp);
+        allyDamage += dealt;
         allyHit += 1;
+        if (v.hp <= 0) doomed.push(v);
         continue;
       }
 
       // 敌人：溢出伤害不算修为（否则打残血小兵最划算）
       foeDamage += Math.min(dmg, v.hp);
       c.api.hurt(c.state, v, dmg, { source: self });
+      const dealt = Math.max(0, hpBefore - v.hp);
+      // 打敌军算战斗：报这一下的实际伤害（战斗历练按它进仓库；境界高了才消化得动）
+      if (dealt > 0) c.api.dealDamage?.(c.state, self, v, dealt);
       if (v.hp <= 0) doomed.push(v);
     }
 

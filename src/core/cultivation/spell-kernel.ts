@@ -41,6 +41,8 @@ import { boardIdOf, EARTH } from '../board.ts';
 import { canSpendMana, manaOf, spendMana } from './mana.ts';
 import { daiTargetOf } from './transfer.ts';
 import { tryVoidRefill } from './legacy-status.ts';
+import { unitHasAbility } from './ability-grant-hook.ts';
+import { grantZhouTianExp, ZHOU_TIAN_LIU_ZHUAN_ID } from './abilities/zhou-tian-liu-zhuan.ts';
 
 // ── 数据行 ────────────────────────────────────────────────────────
 
@@ -294,6 +296,11 @@ export function paySpellCost(c: SkillCtx, cost: number): boolean {
     if (w(c, cost)) return true;
   }
   const ok = spendMana(c.self, cost);
+  /* 周天流转（5 级能力）：每消耗 10 点灵力得 1 点修为。扣灵力只有这一处（和吐纳术），
+   * 挂在这里就覆盖了所有法术。 */
+  if (ok && unitHasAbility(c.state, c.self, ZHOU_TIAN_LIU_ZHUAN_ID)) {
+    grantZhouTianExp(c.state, c.self, cost);
+  }
   /*
    * 虚无生道：灵力扣到见底的那一刻自己续上。
    *
@@ -467,6 +474,8 @@ export function strike(
     c.api.hurt(s, victim, dmg, { source: c.self, logText, sourceName });
   }
   const dealt = Math.max(0, before - victim.hp);
+  /* 法术打出的真实伤害也报一次（和普攻同一个战斗历练入口）。 */
+  if (dealt > 0) c.api.dealDamage?.(s, c.self, victim, dealt);
   if (victim.hp <= 0) {
     c.api.killUnit(s, victim, c.self, text.kill(victim));
     return { dealt, killed: true };

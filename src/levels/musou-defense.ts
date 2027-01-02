@@ -121,7 +121,7 @@ function defenseSpecialists(): NonNullable<LevelDef['units']> {
   return {
     cnt_specops: {
       ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_specops')!,
-      atk: 48, burst: 2, range: 7,
+      atk: 58, burst: 2, range: 7,
     },
     cnt_atgm: {
       ...CONTEMPORARY_WAR.find((u) => u.id === 'cnt_atgm')!,
@@ -129,7 +129,7 @@ function defenseSpecialists(): NonNullable<LevelDef['units']> {
     },
     ct_infantry: {
       ...CONTEMPORARY_BASE_PACK.units!.find((u) => u.id === 'ct_infantry')!,
-      armor: 8, maxHp: 64, move: 3,
+      armor: 10, maxHp: 88, move: 3,
     },
     musou_raider: {
       id: 'musou_raider', name: '突击装甲车', artId: 'armoredcar', short: '突', category: 'combat', era: 5,
@@ -137,11 +137,11 @@ function defenseSpecialists(): NonNullable<LevelDef['units']> {
     },
     musou_recon: {
       id: 'musou_recon', name: '高速侦察车', artId: 'ct_recon', short: '侦', category: 'combat', era: 6,
-      summonedOnly: true, cost: 425, move: 6, atk: 32, armor: 8, maxHp: 64, range: 4, vision: 6, burst: 3,
+      summonedOnly: true, cost: 425, move: 6, atk: 40, armor: 10, maxHp: 82, range: 4, vision: 6, burst: 3,
     },
     musou_gatling: {
       id: 'musou_gatling', name: '速射机枪组', artId: 'hmg', short: '速', category: 'combat', era: 6,
-      summonedOnly: true, cost: 350, move: 2, atk: 28, armor: 6, maxHp: 52, range: 5, vision: 5, burst: 4,
+      summonedOnly: true, cost: 350, move: 2, atk: 35, armor: 8, maxHp: 70, range: 5, vision: 5, burst: 4,
     },
   };
 }

@@ -140,7 +140,7 @@ export function spawnDeathGateDoor(
   const door = s.units.length > before ? s.units[s.units.length - 1]! : null;
   if (door) {
     (door.custom ??= {})[DOOR_KIND_KEY] = 'door';
-    api.pushLog(s, 'A', '死境之门在地球上出现了一扇门。', true);
+    api.pushLog(s, 'A', '死境之门在地球上出现了一扇门。', false, true); // 2027-01-02：死境事件链只给上帝/观战看（要突发性）
   }
   return door;
 }
@@ -363,7 +363,7 @@ export function settleNestAtDeathGateTurnEnd(s: GameState, api: GateApi): number
     drops.splice(i, 1);
   }
   for (let i = 0; i < consumed; i++) spawnBlackFigure(s, api);
-  if (consumed > 0) api.pushLog(s, 'A', `死境中央的 ${consumed} 颗心脏化作了新的黑色人影。`, true);
+  if (consumed > 0) api.pushLog(s, 'A', `死境中央的 ${consumed} 颗心脏化作了新的黑色人影。`, false, true); // 2027-01-02：同上
   return consumed;
 }
 

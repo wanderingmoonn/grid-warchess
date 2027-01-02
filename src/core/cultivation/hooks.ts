@@ -5,6 +5,7 @@ import { boardIdOf } from '../board.ts';
 import type { ExpansionHooks, UnitActionOption } from '../expansions.ts';
 import type { GameState, PlayerId, Unit } from '../types.ts';
 import { hasAbility } from '../abilities.ts';
+import { cityWorksExternalBonus } from '../city-works.ts';
 import { isCultivatorUnit, isCultivatorDef, isSwordCultivatorType, isSpirit, UNIT_IDS } from './identity.ts';
 import {
   SECT_ID,
@@ -62,22 +63,19 @@ import { addRes } from '../resources.ts';
 import {
   SPELLS,
   type SpellDef,
-  abandonProblem,
-  activeLibrariesOf,
+  availableSpellsFor,
   bookItemDef,
   bookItemId,
   forgetProblem,
   forgetSpell,
-  isResearched,
   knownSpells,
-  libraryBookShelf,
-  libraryHoldingBook,
-  libraryNextTo,
+  pavilionNearTile,
+  sectNearForResearch,
   researchCostOf,
   researchProblem,
   silentPavilionNextTo,
-  spellIdOfBook,
   spellLearnProblem,
+  spellIdOfBook,
   spellOf,
   spellSlotsOf,
   teachSpell,
@@ -114,17 +112,34 @@ import { grantAbility } from './abilities/unlocks.ts';
 import { bestAdjacentCultivatorRank } from './abilities/formation-guard.ts';
 import { guardianFor } from './abilities/formation-guardian.ts';
 import { SEAL_AURA_RADIUS, SEAL_MOVE_PCT } from './abilities/formation-seal.ts';
+import { tianRenGanYingCut } from './abilities/tian-ren-gan-ying.ts';
+import { hashPick } from '../rng.ts';
 // query.ts 只 import type，不会和 rules.ts 形成环。
-import { distBetweenUnits, underConstruction, coversTile } from '../query.ts';
+import { distBetweenUnits, underConstruction, coversTile, sameTeam } from '../query.ts';
 
 /**
  * 写一条**公开**战报。
  *
- * 研发、遗弃、学会法术这三件事对面迟早会通过"对面多了一门法术"察觉，
+ * 研发、学会法术、遗忘这几件事对面迟早会通过"对面多了一门法术"察觉，
  * 藏着反而像是 bug（"他什么时候会这个的"）。所以统一走 open: true。
  */
 function push(s: GameState, player: PlayerId, text: string): void {
   s.log.push({ turn: s.turn, player, text, open: true });
+}
+
+/**
+ * 藏经阁「放下书」时，找附近（四邻 1 格或重合）能接这本书的修士：
+ * 己方存活修士 + 背包 book 槽还有空位（`canAddItem` 不拒）。按 id 顺序取第一个，结果可复现。
+ */
+function nearbyCultivatorWithBookRoom(s: GameState, lib: Unit, def: import('../types.ts').ItemDef): Unit | null {
+  for (const u of s.units) {
+    if (u.id === lib.id || u.owner !== lib.owner || u.hp <= 0) continue;
+    if (!isCultivatorUnit(s, u)) continue;
+    if (distBetweenUnits(s, lib, u) > 1) continue;
+    if (canAddItem(s, u, def)) continue;
+    return u;
+  }
+  return null;
 }
 
 /**
@@ -393,6 +408,12 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 	 */
 	onDealDamage: (c) => {
 		/*
+		 * 只给"打敌人"记历练：打自己人（血祭抽友军、自伤）不算战斗。
+		 * 规则层 `notifyDealDamage` 已经在同阵营时拦了一道，这里再守一道——
+		 * 直接驱动这个钩子的测试/回放也能守住同一条规则。
+		 */
+		if (sameTeam(c.state, c.attacker.owner, c.defender.owner)) return;
+		/*
 		 * 化身分神：分身打出来的伤害，历练归本体。
 		 *
 		 * 分身不是修士（另一类兵种），下面那条"是修士才攒"会把它挡掉。
@@ -481,6 +502,15 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return c.damage + trueDamageWithMods(base, pct);
 	},
 
+	/* 天人感应（8 级）：非状态类来源的伤害 50% 概率闪避。
+	 * 在 `hurtUnit` 的「即将掉血前」钩子问：返回 `amount` = 这一下全减掉（不扣血）。
+	 * 掷骰走核心唯一随机入口 `hashPick`（按 seed/turn/salt 散列，回放联机一致）。
+	 * salt 混入受害者的 id 哈希和来源名，避免同一回合里所有伤害用同一个结果。 */
+	onBeforeLoseHp: ({ state, victim, amount, attrition, sourceName }) => {
+		const salt = ((victim.id.length * 131 + victim.x * 17 + victim.y * 7 + (sourceName?.length ?? 0) * 977 + state.turn * 31) >>> 0);
+		const roll = hashPick(state, salt, 1000) / 1000;
+		return tianRenGanYingCut({ victim, amount, attrition, sourceName, roll });
+	},
 	/*
 	 * 族 7（攻击附加）的结算点：血真的掉了之后，看施法者身上有没有"待结算"。
 	 *
@@ -783,7 +813,17 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		return move + moveModifier(unit, state.unitTypes[unit.type]);
 	},
   modifyYield: ({ state, unit, yields }) => {
-    if (!hasAbility(state.unitTypes[unit.type], 'mine-mountain-bonus')) return yields;
+    // 2027-01-01 16:28：灵田 → 灵草、灵矿 → 玄铁（照无人矿队 / 钛采矿站先例）。
+    // 只加不减（灵石照旧）；物料包开着才多给。
+    const def = state.unitTypes[unit.type];
+    if (def && (def.id === 'cultivation-spirit-field' || def.id === 'cultivation-spirit-mine')) {
+      if (state.config.expansionIds.includes('city-works')) {
+        const out: typeof yields = { ...yields };
+        cityWorksExternalBonus(def, out.gold ?? 0, out);
+        yields = out;
+      }
+    }
+    if (!hasAbility(def, 'mine-mountain-bonus')) return yields;
     let mountainCount = 0;
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (const [dx, dy] of dirs) {
@@ -855,29 +895,34 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		// 而不是按折后价——以后要是再来一条"宗门打折"的规则，两次折算不会打架。
 		return { ...cost, [SPIRIT_STONE]: (cost[SPIRIT_STONE] ?? 0) + sectRecruitStone(baseCost) };
 	},
-	// ── 藏经阁：学法术 / 宗门大殿：研发与遗弃（2026-11-08）──
+	// ── 修士：研发 / 研读 / 遗忘（2027-01-01 重置）──
 	//
-	// 按钮和判定是同一份（`spellLearnProblem` / `researchProblem` / `abandonProblem`）：
+	// 按钮和判定是同一份（`researchProblem` / `spellLearnProblem` / `forgetProblem`）：
 	// 面板拿它决定灰不灰，这里拿它决定放不放行。两处各写一遍就会变成
 	// "按钮能点、点下去被拒"。
 	//
 	// 每组都带 `filter` + `search`（2026-11-20）：法术有 78 门，宗庙那一屏平铺下来
 	// 是十几屏。界面不认"境界"这个概念，所以由这里告诉它"这一门属于第几层"，
 	// 其余（搜索框、chip 行、折叠）交给通用的那套。
-	//
-	// 两组按钮从不打架：修士站在藏经阁旁边才有「研修」，宗门大殿自己才有
-	// 「研发 / 遗弃」，所以按 `group` 分组渲染就够了。
 	unitActions: ({ state, unit, viewer }) => {
 		if (unit.owner !== viewer) return [];
 		const out: UnitActionOption[] = [];
 
-		// 宗门大殿：研发（花灵石）+ 遗弃（腾出研发额度）
-		if (unit.type === SECT_ID) {
-			if (underConstruction(unit)) return [];
-			for (const sp of SPELLS) {
-				const done = isResearched(state, unit.owner, sp.skill.id);
-				if (!done) {
-					const problem = researchProblem(state, unit.owner, sp);
+		// 修士：站在宗门大殿附近 → 研发；带着书 / 站在藏经阁附近 → 研读；站在静心阁旁 → 遗忘
+		if (!isCultivatorUnit(state, unit)) return [];
+
+		const slots = spellSlotsOf(unit);
+		const known = knownSpells(unit);
+
+		/*
+		 * 研发：修士站在宗门大殿附近（四邻 1 格或重合）+ 境界 n ≥ 法术 minRank。
+		 * 不再有「阵营额度 / 研发过」：同一本书可以重复研发。
+		 */
+		{
+			const sect = sectNearForResearch(state, unit);
+			if (sect && !underConstruction(sect)) {
+				for (const sp of SPELLS) {
+					const problem = researchProblem(state, unit, sp);
 					out.push({
 						id: `research:${sp.skill.id}`,
 						group: '研发',
@@ -888,42 +933,22 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 						filter: rankFilterOf(sp),
 						search: spellSearchOf(sp),
 					});
-					continue;
 				}
-				out.push({
-					id: `abandon:${sp.skill.id}`,
-					group: '遗弃',
-					label: `遗弃「${sp.skill.name}」`,
-					detail: '从本方藏书目录里划掉这一门，腾出研发额度；已经学会的修士不受影响',
-					confirm: `遗弃「${sp.skill.name}」？这会从本方的藏书目录里划掉它，` +
-						`腾出的研发额度可以用来研发别的法术。已经学会的修士保留它，但本方再也教不了新的弟子。`,
-					note: '不可撤回',
-					filter: rankFilterOf(sp),
-					search: spellSearchOf(sp),
-				});
 			}
-			return out;
 		}
 
-		// 修士：站在生效中的藏经阁旁边才能读；站在静心阁旁边才能忘
-		if (!isCultivatorUnit(state, unit)) return [];
-
-		const slots = spellSlotsOf(unit);
-		const known = knownSpells(unit);
-
 		/*
-		 * 研读要站在**贴着藏经阁的宗门大殿**旁边（用户口径：
-		 * 到藏经阁相邻的宗门大殿的相邻格子上学习）。原来只看"贴藏经阁"，现在多了一道
-		 * 位置闸；`spellLearnProblem` 里也判同一份（按钮灰不灰 / 放不放行一个口径）。
+		 * 研读：书在自己背包里，或者在旁边的藏经阁里（不分敌我，捡到谁的都能学）。
+		 * 资格（境界门槛、法术位、流派）由 `spellLearnProblem` 判。
 		 */
-		if (libraryNextTo(state, unit)) {
-			for (const sp of SPELLS) {
-				if (known.some((sk) => sk.id === sp.skill.id)) continue;
+		{
+			const avail = availableSpellsFor(state, unit);
+			for (const sp of avail) {
 				const problem = spellLearnProblem(state, unit, sp);
 				out.push({
 					id: `learn:${sp.skill.id}`,
 					group: '研修',
-					label: `研读「${sp.skill.name}」`,
+					label: `学习「${sp.skill.name}」`,
 					detail: sp.skill.summary,
 					disabled: !!problem,
 					note: problem ?? `法术位 ${known.length} / ${slots}`,
@@ -932,39 +957,8 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 				});
 			}
 		}
-		/* 书在藏经阁里但修士只贴阁不贴殿：也要能让玩家看到「研读」按钮（灰着写原因 "要站在宗门大殿旁边研读"）。
-		 * 现在只在对的站位列出去——先按原来的列（贴着阁），上面那条已经做了。 */
 
-		/* 藏书取放：贴藏经阁可以取书进背包，背包有书时可以放回书架 */
-		const libNear = libraryNextTo(state, unit);
-		if (libNear) {
-			for (const it of itemsOf(libNear)) {
-				if (it.slot !== 'book') continue;
-				const sp = spellOf(spellIdOfBook(it.id) ?? '');
-				if (!sp) continue;
-				if (known.some((sk) => sk.id === sp.skill.id)) continue;
-				out.push({
-					id: `take-book:${sp.skill.id}`,
-					group: '藏书',
-					label: `取阅《${sp.skill.name}》`,
-					detail: '把这本书从藏经阁带进自己背包（占一个藏书位，离开藏经阁也带着）',
-					note: `法术位 ${known.length} / ${slots}`,
-				});
-			}
-		}
-		for (const it of itemsOf(unit)) {
-			if (it.slot !== 'book') continue;
-			const sp = spellOf(spellIdOfBook(it.id) ?? '');
-			if (!sp) continue;
-			out.push({
-				id: `put-book:${sp.skill.id}`,
-				group: '藏书',
-				label: `归还《${sp.skill.name}》`,
-				detail: '把这本书放回贴着的藏经阁书架',
-				disabled: !libNear,
-				note: libNear ? `法术位 ${known.length} / ${slots}` : '要站在藏经阁旁边',
-			});
-		}
+		/* 遗忘：站在己方静心阁旁边（保留） */
 		if (silentPavilionNextTo(state, unit)) {
 			for (const sk of known) {
 				const sp = spellOf(sk.id);
@@ -974,9 +968,9 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 					id: `forget:${sp.skill.id}`,
 					group: '遗忘',
 					label: `忘掉「${sp.skill.name}」`,
-					detail: '腾出一个法术位；想再学要回藏经阁重新研读',
+					detail: '腾出一个法术位；想再学要再找到这本书',
 					confirm: `忘掉「${sp.skill.name}」？这个修士会立刻失去它，` +
-						`腾出的法术位可以学别的。要重新学回来，得回藏经阁再读一遍。`,
+						`腾出的法术位可以学别的。`,
 					disabled: !!problem,
 					note: problem ?? `法术位 ${known.length} / ${slots}`,
 					filter: rankFilterOf(sp),
@@ -1032,7 +1026,7 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (coreItem.kind === 'pickup-unit') return pickUpUnitFormById(state, unit, coreItem.unitId);
 			return dropItemAction(state, unit, coreItem.uid);
 		}
-		const m = /^(learn|research|abandon|forget|take-book|put-book|use|brew):(.+)$/.exec(actionId);
+		const m = /^(learn|research|forget|use|brew):(.+)$/.exec(actionId);
 		if (!m) return `认不出这个操作：${actionId}`;
 		const kind = m[1]!;
 
@@ -1044,34 +1038,6 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 		 * （服用按钮收进背包页的 `use:i<uid>`）；但老存档 / 回放 / 老测试还发这个动作，
 		 * 下面 `onUnitAction` 仍认它，保持兼容。
 		 */
-		if (kind === 'take-book' || kind === 'put-book') {
-			const sp = spellOf(m[2]!);
-			if (!sp) return '没有这门法术';
-			if (kind === 'take-book') {
-				const lib = libraryNextTo(state, unit);
-				if (!lib) return '要站在藏经阁旁边才能取书';
-				const inst = itemsOf(lib).find((it) => it.id === bookItemId(sp.skill.id));
-				if (!inst) return `藏经阁里没有《${sp.skill.name}》`;
-				const room = canAddItem(state, unit, bookItemDef(sp));
-				if (room) return room;
-				removeItem(lib, inst.uid);
-				const r = addItem(state, unit, bookItemId(sp.skill.id), { slot: 'book' });
-				if (typeof r === 'string') return r;
-				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}从藏经阁取走《${sp.skill.name}》`);
-				return null;
-			}
-			const inst = itemsOf(unit).find((it) => it.id === bookItemId(sp.skill.id));
-			if (!inst) return `背包里没有《${sp.skill.name}》`;
-			const lib = libraryNextTo(state, unit);
-			if (!lib) return '要站在藏经阁旁边才能放回书架（可以用「放下」丢在脚下）';
-			const room = canAddItem(state, lib, bookItemDef(sp));
-			if (room) return room;
-			removeItem(unit, inst.uid);
-			const r = addItem(state, lib, bookItemId(sp.skill.id), { slot: 'book' });
-			if (typeof r === 'string') return r;
-			push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}把《${sp.skill.name}》放回藏经阁`);
-			return null;
-		}
 		if (kind === 'use' || kind === 'brew') {
 			const pill = pillOf(m[2]!);
 			if (!pill) return '没有这种丹药';
@@ -1110,8 +1076,11 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			if (kind === 'learn') {
 				const problem = spellLearnProblem(state, unit, spell);
 				if (problem) return problem;
+				// 书在背包里或旁边藏经阁里才能学（availableSpellsFor 算出「够得着的书」）
+				const avail = availableSpellsFor(state, unit);
+				if (!avail.some((x) => x.skill.id === spell.skill.id)) return `够不着《${spell.skill.name}》`;
 				if (!teachSpell(unit, spell)) return `已经会「${spell.skill.name}」了`;
-				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}在藏经阁研读，学会了法术「${spell.skill.name}」`);
+				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}学会了法术「${spell.skill.name}」`);
 				return null;
 			}
 			const problem = forgetProblem(state, unit, spell);
@@ -1121,39 +1090,120 @@ export const CULTIVATION_HOOKS: ExpansionHooks = {
 			return null;
 		}
 
-		// 研发 / 遗弃都发生在宗门大殿上：不是大殿就拒绝（否则一个手搓动作能随处改写阵营状态）
-		if (state.unitTypes[unit.type]?.id !== SECT_ID) return '只有宗门大殿能做这件事';
-		if (underConstruction(unit)) return '宗门大殿还在施工';
-
+		// 研发：修士站在宗门大殿附近 + 境界够，花灵石产出一本书进自己背包（满了掉脚下）
 		if (kind === 'research') {
-			const problem = researchProblem(state, unit.owner, spell);
+			if (!isCultivatorUnit(state, unit)) return '只有修士能研发';
+			const problem = researchProblem(state, unit, spell);
 			if (problem) return problem;
 			const cost = researchCostOf(spell);
 			addRes(state.players[unit.owner], SPIRIT_STONE, -cost);
-			/* 研发成功 = 产出一件「藏书」放进贴宗门的藏经阁书架（`book` 槽） */
-			const shelves = activeLibrariesOf(state, unit.owner);
-			const lib = shelves.find((b) => libraryBookShelf(state, b).used < libraryBookShelf(state, b).cap);
-			if (!lib) {
-				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
-				return '藏经阁的书架满了';
-			}
-			const item = addItem(state, lib, bookItemId(spell.skill.id), { slot: 'book' });
+			const item = addItem(state, unit, bookItemId(spell.skill.id), { slot: 'book' });
 			if (typeof item === 'string') {
-				addRes(state.players[unit.owner], SPIRIT_STONE, cost);
-				return item;
+				/* 背包 book 槽满了 → 书掉在修士脚下地上（不再退回灵石：研发已经发生了） */
+				state.drops = state.drops ?? [];
+				state.drops.push({
+					x: unit.x,
+					y: unit.y,
+					board: boardIdOf(unit),
+					fromType: `item:${bookItemId(spell.skill.id)}`,
+				});
+				push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}研发出法术「${spell.skill.name}」（耗 ${cost} 灵石），背包满了，书掉在脚下`);
+				return null;
 			}
-			push(state, unit.owner, `宗门大殿研发出法术「${spell.skill.name}」，藏书已放入藏经阁（耗 ${cost} 灵石）`);
+			push(state, unit.owner, `${state.unitTypes[unit.type]?.name ?? unit.type}研发出法术「${spell.skill.name}」，书已放进背包（耗 ${cost} 灵石）`);
 			return null;
 		}
 
-		const problem = abandonProblem(state, unit.owner, spell);
-		if (problem) return problem;
-		const lib = libraryHoldingBook(state, unit.owner, spell.skill.id);
-		const inst = lib ? itemsOf(lib).find((it) => it.id === bookItemId(spell.skill.id)) : undefined;
-		if (!lib || !inst) return `「${spell.skill.name}」的藏书不在藏经阁里`;
-		removeItem(lib, inst.uid);
-		push(state, unit.owner, `宗门大殿遗弃了法术「${spell.skill.name}」，藏书已下架，研发额度已腾出`);
-		return null;
+		return `认不出这个操作：${actionId}`;
+	},
+	/*
+	 * ── 放下物品之前（核心 beforeItemDrop）：藏经阁「放下」书 ──
+	 *
+	 * 藏经阁也是一个普通单位，背包里放着的书一样能按通用「放下」。
+	 * 这里认领它的 drop：优先塞给附近（四邻 1 格或重合）背包有空位的己方修士，
+	 * 没人才落到地上。**不触发藏经阁自己的收纳**（返回 true 后核心不再吹 onItemDropped）。
+	 */
+	beforeItemDrop: ({ state, unit, uid, itemId }) => {
+		if (unit.type !== UNIT_IDS.SCRIPTURE_PAVILION) return false;
+		const inst = itemsOf(unit).find((it) => it.uid === uid);
+		if (!inst || inst.slot !== 'book') return false;
+		const sp = spellOf(spellIdOfBook(itemId) ?? '');
+		if (!sp) return false;
+		const def = bookItemDef(sp);
+		const receiver = nearbyCultivatorWithBookRoom(state, unit, def);
+		if (receiver) {
+			removeItem(unit, inst.uid);
+			const r = addItem(state, receiver, def.id, { slot: 'book' });
+			if (typeof r !== 'string') return true;
+			/* 塞不进（理论上 canAddItem 已判过，兜底）→ 落地 */
+		}
+		removeItem(unit, inst.uid);
+		state.drops = state.drops ?? [];
+		state.drops.push({ x: unit.x, y: unit.y, board: boardIdOf(unit), fromType: `item:${itemId}` });
+		return true;
+	},
+	/*
+	 * ── 物品落地（核心 onItemDropped）：书掉在藏经阁/静心阁旁边 ──
+	 *
+	 * · 藏经阁附近（四邻 1 格或重合）：自动收进藏经阁的 book 槽（满了留地上）；
+	 * · 静心阁附近：自动销毁（不写战报——战报要留给人真正关心的信息）；
+	 * · 不分敌我：谁的书掉到旁边都能被收 / 被毁。
+	 *
+	 * 触发点：修士放下书、修士/藏经阁阵亡掉书、外部 spawnItem。藏经阁自己「放下」
+	 * 书走的是另一条路（`drop:<uid>` 被本包在 `onUnitAction` 里拦走 → 优先塞附近修士背包），
+	 * 那条路不会走到这里，所以不会「自己收自己」。
+	 */
+	onItemDropped: ({ state, x, y, board, itemId }) => {
+		const sp = spellOf(spellIdOfBook(itemId) ?? '');
+		if (!sp) return;
+		const sil = pavilionNearTile(state, UNIT_IDS.SILENT_PAVILION, x, y, board);
+		if (sil) {
+			// 静心阁销毁：把刚落地的这条从 drops 里摘掉（同样落的其他书不动）
+			state.drops = (state.drops ?? []).filter(
+				(d) => !((d.board ?? EARTH) === board && d.x === x && d.y === y && d.fromType === `item:${itemId}`),
+			);
+			return;
+		}
+		const lib = pavilionNearTile(state, UNIT_IDS.SCRIPTURE_PAVILION, x, y, board);
+		if (!lib) return;
+		const def = bookItemDef(sp);
+		const why = canAddItem(state, lib, def);
+		if (why) return; // 满了 / 没有槽 → 留在地上
+		addItem(state, lib, def.id, { slot: 'book' });
+		state.drops = (state.drops ?? []).filter(
+			(d) => !((d.board ?? EARTH) === board && d.x === x && d.y === y && d.fromType === `item:${itemId}`),
+		);
+	},
+	/*
+	 * ── 建筑建成（核心 onUnitBuilt）：藏经阁落成时扫一遍附近的旧书 ──
+	 *
+	 * 之前掉在附近的、无主（或谁的都行）的书书籍——建出来一座藏经阁就自动吸进背包。
+	 * 同样遵循「附近 = 四邻 1 格或重合」「不分敌我」「满了留地上」。
+	 */
+	onUnitBuilt: ({ state, unit }) => {
+		if (unit.type !== UNIT_IDS.SCRIPTURE_PAVILION) return;
+		const board = (unit.board ?? EARTH);
+		const fp = state.unitTypes[unit.type]?.footprint ?? 1;
+		const ux2 = unit.x + fp - 1;
+		const uy2 = unit.y + fp - 1;
+		const drops = state.drops ?? [];
+		const left: typeof drops = [];
+		for (const d of drops) {
+			const db = d.board ?? EARTH;
+			if (db !== board) { left.push(d); continue; }
+			const dx = Math.max(0, Math.max(d.x - ux2, unit.x - d.x));
+			const dy = Math.max(0, Math.max(d.y - uy2, unit.y - d.y));
+			if (dx + dy > 1) { left.push(d); continue; }
+			if (!d.fromType.startsWith('item:')) { left.push(d); continue; }
+			const id = d.fromType.slice('item:'.length);
+			const sp = spellOf(spellIdOfBook(id) ?? '');
+			if (!sp) { left.push(d); continue; }
+			const def = bookItemDef(sp);
+			const why = canAddItem(state, unit, def);
+			if (why) { left.push(d); continue; }
+			addItem(state, unit, def.id, { slot: 'book' });
+		}
+		state.drops = left;
 	},
 	/*
 	 * 隐藏信息：丹药是"藏起来的实力"，敌方数不出你兜里还有几颗。

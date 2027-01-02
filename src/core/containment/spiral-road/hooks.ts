@@ -122,7 +122,7 @@ export function spiralUnitStep(c: {
   fromY: number;
   toX: number;
   toY: number;
-  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: ExternalKind, id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean) => void };
+  api: { isAirborne: (s: GameState, u: Unit) => boolean; hashPick: (s: GameState, salt: number, n: number) => number; releaseIntoMatch: (s: GameState, kind: ExternalKind, id: string, opts?: { at?: { board?: string; x: number; y: number }; by?: string | null; sourceAbility?: string }) => boolean; pushLog: (s: GameState, player: string, text: string, open?: boolean, gmOnly?: boolean) => void };
 }): void {
   const { state: s, unit } = c;
   // 飞行单位不受影响（不改高度、不计数）
@@ -156,16 +156,16 @@ export function spiralUnitStep(c: {
     /* 来源能力 = 「螺旋路」能力（深度 10）：落点被现实稳定光环覆盖时会被无效化 */
     const released = releaseUnfieldedContainment(s, c.api, at, unit.owner, SPIRAL_ROAD_ABILITY);
     if (released) {
-      c.api.pushLog(s, unit.owner, `螺旋路的异常效应把触 ${released} 卷进了这个世界`);
+      c.api.pushLog(s, unit.owner, `螺旋路的异常效应把触 ${released} 卷进了这个世界`, false, true);
     } else {
       // 触发时如果「未进场清单」已经空了（所有收容物都在场），以前是**静默**
       // 什么都不发生——玩家走满 7 格以为"效果消失了"。这里补一句，让人知道触发过。
-      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：但场上已经有全部收容物，没有可放进来的');
+      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：但场上已经有全部收容物，没有可放进来的', false, true);
     }
     const grew = expandAdjacent(s, board, c.toX, c.toY, c.api.hashPick, c.api as never);
     if (released && grew === 0) {
       // 相邻全是螺旋路 → 没格可扩；也说明一下（不然只看到"放了谁"却看不到"改格"）
-      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：四周都已是螺旋路，没能继续蔓延');
+      c.api.pushLog(s, unit.owner, '螺旋路的异常效应触发了：四周都已是螺旋路，没能继续蔓延', false, true);
     }
     return;
   }

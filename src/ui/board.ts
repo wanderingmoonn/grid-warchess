@@ -124,7 +124,7 @@ export interface BoardUi {
    * 玩家挪农民之前就能看到"去平原收 7、蹲河边多 3"——收入本来就是按格子
    * 算的，不把数字放回格子上，这个机制就只活在说明书里。
    *
-   * 存的是整张资源表而不是一个金币数：多资源扩展的单位（灵田、灵矿、粮仓）
+   * 存的是整张资源表而不是一个金币数：多资源扩展的单位（灵田、灵矿、采矿场）
    * 金币可能没变、灵石变了很多，只传数字的话这一格和前几格看着一模一样。
    * 徽标上仍只印金币（格子太小），其余资源挂在格子的原生悬停里。
    */
@@ -139,6 +139,8 @@ export interface BoardUi {
   impacts?: ReadonlyMap<string, number>;
   combat?: CombatMotion;
   volley?: VolleyMotion;
+  /** 刚施放的主动技能目标提示（供 hero-fx 精确在选定落点播放深渊低语/收割/山川等特效） */
+  skillHint?: { board: string; unitId: string; skillId: string; x?: number; y?: number };
   /**
    * 这一次动作里**真的掉了血**的单位：id → 掉血前的血量比例（0~1）。
    *

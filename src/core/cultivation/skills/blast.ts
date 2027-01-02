@@ -295,8 +295,7 @@ export const GANG_WIND_BASE = 30;
 export const GANG_WIND_PER_RANK = 9;
 /** 学它要求的最低境界：4 期（2 期就拿到会把这门法术变成本代最强 AOE） */
 export const GANG_WIND_MIN_RANK = 4;
-/** 研发要多少灵石（比默认 60 贵：强度摆在这） */
-export const GANG_WIND_RESEARCH_COST = 90;
+/* 研发要多少灵石：按统一公式 `50 + 10 × minRank` 算（不再单独定价，2027-01-01 重置） */
 
 /** 这一发打多少（面板、按钮、结算共用同一份算式） */
 export function gangWindDamage(rank: number): number {
@@ -419,10 +418,13 @@ function knockDown(c: SkillCtx, victim: Unit, notes: string[]): void {
   if (victim.hp > ground.hp) {
     const toll = ground.hp;
     c.api.killUnit(s, ground, victim, `${gName}被坠落的${vName}当场砸死`);
+    const hpBefore = victim.hp;
     c.api.hurt(s, victim, toll, {
       source: c.self,
       logText: `${vName}砸穿${gName}，自己也掉了 ${toll} 点血`,
     });
+    const fallDealt = Math.max(0, hpBefore - victim.hp);
+    if (fallDealt > 0) c.api.dealDamage?.(s, c.self, victim, fallDealt);
     notes.push(`${vName}坠落砸死${gName}`);
     return;
   }

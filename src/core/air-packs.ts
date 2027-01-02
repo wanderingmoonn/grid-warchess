@@ -30,6 +30,7 @@ import { attackBonusAgainst } from './ability-hooks.ts';
 import type { Expansion } from './expansions.ts';
 import type { GameState, PlayerId, Unit, UnitTypeDef } from './types.ts';
 import { boardIdOf } from './board.ts';
+import { ASCENDED, ASCEND_POWER } from './gods/data.ts';
 import type { AirwingOps, LaunchCtx, RecoverCtx } from './naval-carrier.ts';
 import {
   CARRIER_LAUNCH_ABILITY_ID,
@@ -120,7 +121,7 @@ const STEALTH: AbilityDef = {
 };
 
 /**
- * 空中指挥：半径 3 格内友军攻击 +15%。
+ * 空中指挥：半径 3 格内友军攻击 +25%。
  *
  * 预警机自己一发子弹都没有，价值全在"看得远 + 空中火控数据链让整支编队打得更准"。
  * 这条也解释了为什么它该被护航——打掉一架预警机，整支编队的输出都掉一档。
@@ -128,13 +129,13 @@ const STEALTH: AbilityDef = {
 const AIR_COMMAND: AbilityDef = {
   id: 'af-command',
   name: '空中指挥',
-  summary: '3 格内的友军攻击 +15%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。',
+  summary: '3 格内的友军攻击 +25%（多道攻击百分比光环取最强）。预警机的价值不在自己开火。',
   group: 'support',
-  hooks: { aura: { label: '空中指挥', allyAtkPct: 0.15, radius: 3 } },
+  hooks: { aura: { label: '空中指挥', allyAtkPct: 0.25, radius: 3 } },
 };
 
 /**
- * 电子压制：半径 3 格内敌军攻击 −18%、护甲 −3（最多叠 2 层）。
+ * 电子压制：半径 3 格内敌军攻击 −18%（取最强）、护甲 −3（可无限叠加）。
  *
  * 和「空中指挥」正好相反的一侧：一个加自己人，一个压制整片敌军火控与防线。
  * 摆在一起就是"要不要为了两支部队都带一架支援机"这个取舍。
@@ -142,9 +143,9 @@ const AIR_COMMAND: AbilityDef = {
 const JAMMING: AbilityDef = {
   id: 'af-jam',
   name: '电子压制',
-  summary: '3 格内的敌军攻击 −18%（取最强）、护甲 −3（最多叠 2 层）。',
+  summary: '3 格内的敌军攻击 −18%（取最强）、护甲 −3（可无限叠加）。',
   group: 'support',
-  hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, maxLayers: 2, radius: 3 } },
+  hooks: { aura: { label: '电子压制', foeAtkPct: 0.18, foeArmor: -3, radius: 3 } },
 };
 
 /**
@@ -619,7 +620,12 @@ const AIRWING_OPS: AirwingOps = {
       owner: carrier.owner,
       x: spot.x,
       y: spot.y,
-      hp: Math.min(def.maxHp, Math.max(1, plane.hp)),
+      hp: Math.min(def.maxHp + (plane.ascension?.maxHpBonus ?? 0), Math.max(1, plane.hp)),
+      ...(plane.ascension ? {
+        layer: 'air' as const, extraAbilities: [ASCENDED, 'fly-over'],
+        atkBonus: plane.ascension.atkBonus, maxHpBonus: plane.ascension.maxHpBonus,
+        ...(plane.ascension.faith ? { custom: { [ASCEND_POWER]: plane.ascension.faith } } : {}),
+      } : {}),
       kills: plane.kills ?? 0,
       moved: true, // 起飞始终占用移动。回收再放飞不返还已用的攻击与反击。
       acted: plane.sortie?.acted ?? false,
@@ -689,7 +695,7 @@ const AIRWING_OPS: AirwingOps = {
     // 现在残血机进甲板两回合就能再战，甲板才真的能当机库用。
     for (const p of deckOf(carrier)) {
       delete p.sortie;
-      const max = state.unitTypes[p.type]?.maxHp ?? p.hp;
+      const max = (state.unitTypes[p.type]?.maxHp ?? p.hp) + (p.ascension?.maxHpBonus ?? 0);
       p.hp = Math.min(max, p.hp + Math.ceil(max / 2));
     }
   },
