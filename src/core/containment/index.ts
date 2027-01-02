@@ -412,6 +412,13 @@ export const CONTAINMENT: Expansion = {
     '**口袋次元**：用平原 / 丘陵 / 高原组成的迷宫；里面的所有单位每回合 +2 层衰朽；随机若干回合会把口袋次元内的单位全部随机扔回地球上；**恐怖老人对口袋次元拥有完全视野**。 <!-- unlock: -->',
     '**复苏**：被杀死时在口袋次元里满血复活。 <!-- unlock: -->',
     '**回归**：在口袋次元里没有敌人的时候，回归地球任意一个陆地格子。 <!-- unlock: -->',
+    /* 否决人类：2027-01-02 C-6「奇术打击」登场，通 C-6 放出（和 CONTAINMENT_TERM_GATES 同一把尺子：五条能力已进表）。 */
+    '## 否决人类 <!-- unlock: level:containment-06-chicken -->',
+    '**产卵**：每 3 个自己方回合，否决人类在相邻的一个空格产下一枚卵。 <!-- unlock: level:containment-06-chicken -->',
+    '**孵化**：每 3 个自己方回合，卵孵化成一只满血的否决人类。 <!-- unlock: level:containment-06-chicken -->',
+    '**留卵**：否决人类死亡时，立刻原地留下一枚卵。 <!-- unlock: level:containment-06-chicken -->',
+    '**卵壳**：卵免疫负面状态（深度 1：比它更深的负面仍然贴得上）。 <!-- unlock: level:containment-06-chicken -->',
+    '**卵壳回血**：卵和否决人类在每个自己方回合开始时回复 10 点生命。 <!-- unlock: level:containment-06-chicken -->',
     '## 不灭孽蜥 <!-- unlock: -->',
     '**适应**：死亡后**血量翻倍**原地复活，并变得更加强大。 <!-- unlock: -->',
     '## 巨型海鳗 <!-- unlock: -->',

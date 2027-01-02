@@ -591,6 +591,15 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     victoryLine: '太阳落山了',
     defeatLine: '城没了。',
   },
+  'level:containment-06-chicken': {
+    levelId: 'level:containment-06-chicken',
+    theme: 'containment',
+    code: 'Site-19 密电 · C-6',
+    commander: 'O5-简报员',
+    quote: '两只否决人类在东北角扎了窝。它们会下卵，卵会孵出来，死了也会留下卵。',
+    victoryLine: '清干净了。',
+    defeatLine: '没压住。',
+  },
 };
 
 export function briefingForLevel(levelId?: string | null): CampaignBriefing | null {

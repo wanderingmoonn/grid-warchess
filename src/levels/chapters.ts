@@ -441,10 +441,17 @@ const containment: Chapter = {
      *   · C-5b 破晓之时（世界规则关）：定稿 → `level:containment-05b-dawntime`（2026-12-31）；
      * 两条岔路的第二条（C-5b）必须显式写 `requires`（分叉的岔路不写会被串成一条链）；
      * `at` 手写：同一列（col 4）竖着排，row 0 是 C-5a、row 1 是 C-5b。
-     * 之后汇合点（C-6）用 `requiresAny: ['containment-5a', 'containment-5b']`（打任意一条就能到后面）。
+     * 2027-01-02 用户改：只有通 C-5a 才能进 C-6；C-5b 是断头支线（挑战关，可打可不打）。
+     * 所以 C-6 写 `requires: ['containment-5a']`，C-5a 的 `next` 点 C-6，C-5b 的 `next: []`。
      */
-    { id: 'containment-5a', levelId: 'level:containment-05a-halving', num: 'C-5a', requires: ['containment-4'], at: { col: 4, row: 0 } },
-    { id: 'containment-5b', levelId: 'level:containment-05b-dawntime', num: 'C-5b', requires: ['containment-4'], at: { col: 4, row: 1 } },
+    { id: 'containment-5a', levelId: 'level:containment-05a-halving', num: 'C-5a', requires: ['containment-4'], next: ['containment-6'], at: { col: 4, row: 0 } },
+    /*
+     * C-5b 断头支线（2027-01-02 用户定：只有通 C-5a 才能进 C-6；C-5b 是挑战关，可打可不打）。
+     * `next: []` 必须写：不写会被自动接到下一个节点（C-6），打完 C-5b 就会冒出「下一关：奇术打击」。
+     */
+    { id: 'containment-5b', levelId: 'level:containment-05b-dawntime', num: 'C-5b', requires: ['containment-4'], next: [], at: { col: 4, row: 1 } },
+    /* C-6 奇术打击：否决人类关（`level:containment-06-chicken`）。只有打完 C-5a 才能进；`requires` 写死 `containment-5a`。 */
+    { id: 'containment-6', levelId: 'level:containment-06-chicken', num: 'C-6', requires: ['containment-5a'], at: { col: 5, row: 0 } },
   ],
 };
 

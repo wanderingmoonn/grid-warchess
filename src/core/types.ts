@@ -3613,6 +3613,12 @@ export interface GameState {
        * 每手动作结算完由规则层记一次（地球那张图）；地形只可变多也可变少，所以看峰值而不是只看结算那一刻。
        */
       terrainPeak?: Record<string, number>;
+      /**
+       * 按被击杀兵种记的「击杀者有没有魔攻」（2027-01-02，C-6「奇术打击」`magicKills` 判据用）。
+       * 规则层 `killUnit` 每次击杀时写：`bad` = 击杀者没有魔攻（魔攻 ≤ 0）的次数；`total` = 总击杀数。
+       * 放在局面里：AI 试走跑同一套 `killUnit`，放模块外面会被演练改乱。
+       */
+      magicKills?: Record<string, { bad: number; total: number }>;
     };
     /**
      * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。

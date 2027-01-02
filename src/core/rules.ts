@@ -6342,6 +6342,23 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
   for (const itemId of droppedItemIds) fireItemDropped(s, victim.x, victim.y, boardIdOf(victim), itemId);
 
   s.units = s.units.filter((u) => u.id !== victim.id);
+  /* 「奇术打击」记账（2027-01-02，C-6 用）：按被击杀兵种记谁杀的、击杀者有没有魔攻。
+   * 魔攻取兵种表那一格（`magicAtkOfDef`，经 `unitStats` 口子问，不认识具体扩展的键）；
+   * 没有凶手（毒死/烧死）按没有魔攻算。 */
+  {
+    const victimType = baseUnitType(victim.type);
+    const lv = s.config.level;
+    const wanted = lv?.challenges?.some(
+      (c) => c.check?.kind === 'magicKills' && c.check.types.some((t) => baseUnitType(t) === victimType),
+    );
+    if (wanted) {
+      const ls0 = s.levelState; const mk = ls0?.historic ?? {};
+      const cur = mk.magicKills?.[victimType] ?? { bad: 0, total: 0 };
+      const magicAtk = killer ? magicAtkOfDef(utype(s, killer.type)) : 0;
+      const next = { bad: cur.bad + (magicAtk > 0 ? 0 : 1), total: cur.total + 1 };
+      s.levelState = { ...(ls0 ?? { fired: [] }), historic: { ...mk, magicKills: { ...(mk.magicKills ?? {}), [victimType]: next } } };
+    }
+  }
   if (utype(s, victim.type).category !== 'building') {
     const losses = (s.lossTally ??= {});
     losses[victim.owner] = (losses[victim.owner] ?? 0) + 1;

@@ -277,3 +277,61 @@
 ### 9.5 来源
 
 - 用户 2027-01-02 原话要点：只有通 C-5a 才能进 C-6；C-5b 断头支线作为挑战关可打可不打；C-6 用否决人类，为了和蜡像区分，主要目的是告诉玩家有不用收容物也能解决收容物的方法；开奇想、信息化、时代兵备、空军；目标清空所有否决人类，奇想魔法真伤或高科技高伤害都能过关。
+
+---
+
+## 十、C-6「奇术打击」定稿（2027-01-02 开工）
+
+> 用户 14:10 拍板：另两颗星按倾向来 = **不损精兵（阵亡 ≤ 2）+ 二十轮内清空**；开工。
+
+### 10.1 一句话
+
+否决人类（鸡人）两只开局摆在东北；玩家西南有城、开局时代 5、送一批**时代 4 的经济单位**（农业公司）；
+**清空全部否决人类**（连带卵）即胜。开 **收容 + 奇想 + 信息化 + 时代兵备（`era-arms`）+ 空军**。
+教「不用收容物也能解决收容物」：**奇想魔法真伤**（魔攻 > 0 的兵）或 **高科技高伤害**（单发够爆卵）都行。
+
+### 10.2 机制事实（已核）
+
+- 否决人类 75/5/20×4/射 1/移 5/视 6；卵 100/40/每回合 +10/免疫负面（深度 1）；
+  鸡人每 3 个自己方回合产卵，卵每 3 个自己方回合孵鸡人，鸡人死留卵。
+- 卵吃伤害不吃负面：`魔法真伤` 与 `高攻` 都能打；魔法段 = max(0, 魔攻 − 魔抗)（鸡人魔抗 0）。
+- 鸡人认领 `@chicken-human` 席（开局事件 `spawn` 会认领）、AI 被打就追、只打视野 6 内。
+- **「奇术打击」**：新判据 `magicKills`（`level-challenges.ts` 的 `LevelChallengeCheck`）+ 规则层在 `killUnit` 记账
+  `state.levelState.history.magicKills` / `magicEggFail*`（按击杀者当前魔攻：`magicAtkOfDef` + `fantasy-core:magicAtkPlus`）。
+  **卵也按击杀者算**（用户原话：每只否决人类或者卵死亡时必须使用有魔法攻击力的单位进行攻击）。
+  任何一次被无魔攻单位打死 → 失星（显示"无魔攻击杀 N 只"）；通关时 `bad === 0` 才通过。
+- **不损精兵**：`maxLosses: 2`（我方阵亡非建筑单位 ≤ 2）。
+- **二十轮内清空**：`maxRounds: 20`。标题取「二十轮清」（5 字，或 4 字「廿轮清场」）。
+- **章节表**：C-5a `next: ['containment-6']`；C-5b `next: []`（断头支线）；C-6 `requires: ['containment-5a']`、`at {col:5,row:0}`。
+
+### 10.3 关卡骨架（`src/levels/containment-06-chicken.ts`）
+
+- 地图 **18×14**：河（`s` 浅滩两处渡口）+ 丘陵/森林/沼泽/台地/谷地；玩家城西南、鸡人东北。
+- 玩家城 **(2,11)**；鸡人 **(14,2)** / **(15,3)**（互不贴脸）；玩家兵/经济单位在城边；**时代 4 农业公司 ×3**。
+- 目标：`killTarget seat:A unitType:'chicken-human' label:'否决人类'`；`onlyGoals: true`。
+- 解锁：通 C-6 放鸡人五条能力（产卵/孵化/留卵/卵壳/卵壳回血）+ 补「## 否决人类」manualNotes；
+  `chicken-human` / `chicken-egg` 从 `HIDDEN_UNIT` 改成 `[C6]`（`HIDDEN_UNIT` 是列锁整表）。
+- 简报：`campaign-briefing.ts` 加 `level:containment-06-chicken`；BGM 同章；`level.ts` 注册 `allLevels()`。
+
+### 10.4 验收
+
+- `npm run test:rules`（新判据规则测试 + 关卡建局/通关测试）；`npm run manual` 重生成规则书；`npx tsc --noEmit`。
+
+### 10.5 落地记录（2027-01-02 晚）
+
+- **新关卡** `src/levels/containment-06-chicken.ts`（id `level:containment-06-chicken`，名「奇术打击」，版本 1，18×14）：
+  - 地形符号：`. f h ~ s w`（河两处浅滩渡口、丘陵/森林/沼泽成片，城 2×2 在西南 (2,11)）；
+  - 玩家开局：坦克 / 重机枪组 / 突击队 / 装甲车 + 农业公司 ×3（时代 4 经济单位，摆城边）；
+  - 鸡人两只由开局事件 `spawn` 放 (14,2)/(15,3)，自动认领 `@chicken-human` 席（B 是空席、无城，电脑跳过）；
+  - 三星：`c06-magic` 奇术打击（`magicKills`，types = chicken-human + chicken-egg）、`c06-losses` 不损精兵（`maxLosses: 2`）、
+    `c06-fast` 廿轮清场（`maxRounds: 20`）。
+- **新判据 `magicKills`**（`level-challenges.ts`）：规则层 `killUnit` 在击杀时写
+  `state.levelState.historic.magicKills[被击杀兵种] = { bad, total }`（击杀者 `magicAtkOfDef` ≤ 0 记 bad）；
+  通关时 bad === 0 且 total > 0 才通过；出现 bad 立刻失星。魔攻只取兵种表（`unitStats` 口子），
+  单位临时加成（圣剑觉醒）不算——核心不许写扩展键名（test-rules 闸门）。
+- **章节**：C-5a `next: ['containment-6']`；C-5b `next: []`（断头）；C-6 `requires: ['containment-5a']`、`at (5,0)`。
+- **解锁**：`manual-unlocks.ts` 鸡人/卵从 `HIDDEN_UNIT` 换成 `HIDDEN_UNIT_V6`（通 C-6）、五条能力词条 `GATE_LV6`；
+  `containment/index.ts` 补「## 否决人类」manualNotes（5 条，带 C-6 解锁标记）；规则书重生成（`npm run manual`）。
+- **验证**：`npx tsc --noEmit` 绿；`npm run test:rules` 全绿（2173 + 40 + …，含新增 4 条关卡/判据测试、1 条解锁测试）；
+  `NODE_OPTIONS=--max-old-space-size=6144 npm run test:ui` 536 项 0 失败（默认堆会在 smoke-dom 中途 OOM——不是本次改动，之前也需大堆）。
+- **未做**：实机试玩（等用户）；C-3 文档末尾「未做：C-3 解锁」那句旧话没改。

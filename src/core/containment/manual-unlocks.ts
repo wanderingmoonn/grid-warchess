@@ -44,6 +44,7 @@ import type { ManualGate, ManualUnlocks } from '../manual-lock.ts';
 import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE, STATUE_STATUS_RESIST } from './statue/data.ts';
 import { ELDER, ELDER_AURA, ELDER_DECAY, ELDER_HUNT, ELDER_PHASE, ELDER_RETURN, ELDER_REVIVE } from './elder/data.ts';
 import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
+import { CHICKEN, CHICKEN_EGG, CHICKEN_LAY, CHICKEN_HATCH, CHICKEN_LEAVE_EGG, CHICKEN_EGG_SHELL, CHICKEN_EGG_REGEN } from './chicken/data.ts';
 import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE, WAX_WARD } from './wax/data.ts';
 import { BAGUETTE_ABILITY } from './baguette/data.ts';
 import { SUPER_SENSE } from './common/abilities/super-sense.ts';
@@ -65,6 +66,8 @@ const LV4 = 'level:containment-04-pool';
 /* 第五关岔路 a「半衰期」（C-5a）；岔路 b「破晓之时」（C-5b） */
 const LV5A = 'level:containment-05a-halving';
 const LV5B = 'level:containment-05b-dawntime';
+/* 第六关「奇术打击」（C-6，否决人类关） */
+const LV6 = 'level:containment-06-chicken';
 
 /** 第一关「撤离」通关后放出来的那部分：只有凝视 */
 const GATE_LV1: ManualGate = [LV1];
@@ -78,6 +81,8 @@ const GATE_LV4: ManualGate = [LV4];
 const GATE_LV5A: ManualGate = [LV5A];
 /** 第五关 b「破晓之时」通关后放出来的那部分：破晓之时（这条世界规则 + 它的四条能力） */
 const GATE_LV5B: ManualGate = [LV5B];
+/** 第六关「奇术打击」通关后放出来的那部分：否决人类（否决人类/卵五条能力） */
+const GATE_LV6: ManualGate = [LV6];
 /** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
@@ -94,6 +99,16 @@ const STATUE_STATS: ManualGate = GATE_NEVER;
  * 以后加新规则只改 `manualNotes` 一处。
  */
 /** 整只未知的兵种（还没写对应关卡）：名称/图标/数值全黑——连"有这种收容物"都不提前说 */
+const HIDDEN_UNIT_V6: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV6,
+  图标: GATE_LV6,
+  攻: GATE_LV6,
+  甲: GATE_LV6,
+  血: GATE_LV6,
+  移: GATE_LV6,
+  射: GATE_LV6,
+  视: GATE_LV6,
+};
 const HIDDEN_UNIT: Readonly<Record<string, ManualGate>> = {
   名称: GATE_NEVER,
   图标: GATE_NEVER,
@@ -139,8 +154,9 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
    * 列表把没登场过的收容物兵种的名字和数值原样印出来（只有「特性」那一列按词条锁着）。
    * 还没写关卡的一律按「整个兵种未知」锁死（和恐怖老人 / 不灭孽蜥同一把尺子）；
    * 等对应关卡写好，再逐列改成 `[关卡id]`。 */
-  'chicken-human': HIDDEN_UNIT,
-  'chicken-egg': HIDDEN_UNIT,
+  /* 2027-01-02：C-6「奇术打击」登场，通 C-6 才放出（不用 HIDDEN_UNIT 的整表：那样永远锁） */
+  [CHICKEN]: HIDDEN_UNIT_V6,
+  [CHICKEN_EGG]: HIDDEN_UNIT_V6,
   'slender-man': HIDDEN_UNIT,
   'giant-eel': HIDDEN_UNIT,
   reaper: HIDDEN_UNIT,
@@ -205,12 +221,12 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-omnipotent-potion-cleanse`]: GATE_LV3,
   [`ab-air-candy-biofield`]: GATE_LV3,
   // 雕像「掠过」：规则书词条表里没锁（没进 manualNotes）——它是雕像自带、关卡里直接看得到，照旧显示
-  // 鸡人
-  [`ab-chicken-lay`]: GATE_NEVER,
-  [`ab-chicken-hatch`]: GATE_NEVER,
-  [`ab-chicken-leave-egg`]: GATE_NEVER,
-  [`ab-chicken-egg-shell`]: GATE_NEVER,
-  [`ab-chicken-egg-regen`]: GATE_NEVER,
+  // 鸡人（否决人类）：2027-01-02 C-6「奇术打击」登场，通 C-6 放五条
+  [`ab-${CHICKEN_LAY}`]: GATE_LV6,
+  [`ab-${CHICKEN_HATCH}`]: GATE_LV6,
+  [`ab-${CHICKEN_LEAVE_EGG}`]: GATE_LV6,
+  [`ab-${CHICKEN_EGG_SHELL}`]: GATE_LV6,
+  [`ab-${CHICKEN_EGG_REGEN}`]: GATE_LV6,
   // 瘦长鬼影
   [`ab-slender-gaze`]: GATE_NEVER,
   [`ab-slender-stride`]: GATE_NEVER,

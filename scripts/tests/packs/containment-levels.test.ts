@@ -390,6 +390,80 @@ test('cityEraCount：通关时至少 N 座时代 >= M 的我方城市才算达�
   assert.equal(st(), 'fail', '其中一座变废墟 → 不算');
 });
 
+test('C-6「奇术打击」：章节结构（C-5a→C-6、C-5b 断头）+ 关卡校验 + 目标清空否决人类 + 三星', () => {
+  const lv = levelById('level:containment-06-chicken');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const ch = CHAPTERS.find((c) => c.id === 'containment');
+  const node5a = ch.nodes.find((n) => n.id === 'containment-5a');
+  const node5b = ch.nodes.find((n) => n.id === 'containment-5b');
+  const node6 = ch.nodes.find((n) => n.id === 'containment-6');
+  assert.ok(node6 && node6.levelId === 'level:containment-06-chicken' && node6.num === 'C-6', 'C-6 挂了奇术打击');
+  assert.ok(node5a?.next?.includes('containment-6'), 'C-5a 之后去 C-6');
+  assert.deepEqual(node5b?.next ?? [], [], 'C-5b 是断头支线（next 空）');
+  assert.ok(node6.requires?.includes('containment-5a') && !(node6.requires ?? []).includes('containment-5b'), '只有通 C-5a 才能进 C-6');
+  const chals = lv.challenges ?? [];
+  assert.equal(chals.length, 3, '三颗星');
+  for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
+  assert.ok(chals.some((c) => c.check?.kind === 'magicKills' && c.check.types.includes('chicken-egg') && c.check.types.includes('chicken-human')), '一颗星：奇术打击（鸡人和卵都要魔攻击杀）');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：不损精兵');
+  assert.ok(chals.some((c) => c.check?.kind === 'maxRounds'), '一颗星：廿轮清场');
+  const req = lv.expansions?.require ?? [];
+  for (const id of ['fantasy', 'pack-contemporary', 'era-arms', 'air']) assert.ok(req.includes(id), `必开 ${id}`);
+  assert.ok(lv.goals.some((g) => g.kind === 'killTarget' && g.seat === 'A' && g.unitType === 'chicken-human'), '胜利条件 = 清空否决人类');
+});
+
+test('C-6：开局两只鸡人（认领 @chicken-human 席）、玩家有城 + 时代 4 经济单位（农业公司）', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const chickens = s.units.filter((u) => u.type === 'chicken-human');
+  assert.equal(chickens.length, 2, '开局两只鸡人');
+  for (const c of chickens) assert.equal(c.owner, '@chicken-human', '鸡人归自己的收容物席位');
+  assert.ok(s.cities.some((c) => c.owner === 'A'), '玩家有城');
+  const econ = s.units.filter((u) => u.owner === 'A' && s.unitTypes[u.type]?.category === 'economy' && s.unitTypes[u.type]?.era === 4);
+  assert.ok(econ.length > 0, '玩家开局有时代 4 的经济单位（农业公司）');
+  assert.ok(s.config.expansionIds.includes('fantasy') && s.config.expansionIds.includes('era-arms'), '四包都开了');
+});
+
+test('magicKills：被有魔攻的兵打死不算坏、被无魔攻的兵打死失星；通关后全魔攻才通过', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const mk = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c06-magic'] }, 12345);
+  const st = (s) => evaluateChallenges(s, 'A').find((e) => e.id === 'c06-magic')?.status;
+  /* 无魔攻的坦克打死鸡人 → 记坏一笔 → 失星 */
+  const bad = mk();
+  const tank = bad.units.find((u) => u.type === 'tank');
+  const chick = bad.units.find((u) => u.type === 'chicken-human');
+  tank.x = chick.x - 1; tank.y = chick.y;
+  bad.current = 'A';
+  let r = applyAction(bad, { type: 'ATTACK', unitId: tank.id, targetId: chick.id });
+  assert.ok(r.ok, '第一下打得着');
+  const t2 = r.state.units.find((u) => u.id === tank.id);
+  t2.attacksLeft = 9; t2.moved = false; t2.acted = false;
+  r.state.units.find((u) => u.id === chick.id).hp = 10;
+  refreshMemory(r.state);
+  r = applyAction(r.state, { type: 'ATTACK', unitId: tank.id, targetId: chick.id });
+  assert.ok(r.ok && !r.state.units.some((u) => u.id === chick.id), '坦克把鸡人打死了');
+  assert.equal(st(r.state), 'fail', '无魔攻击杀 → 已失星');
+  /* 有魔攻的兵打死 → 不记坏；通关（winner = A）时也没坏 → 通过 */
+  const good = mk();
+  const g0 = good.units.find((u) => u.type === 'tank');
+  const mage = structuredClone(g0);
+  mage.type = 'mage'; mage.id = 'mm1';
+  const c2 = good.units.find((u) => u.type === 'chicken-human');
+  mage.x = c2.x - 1; mage.y = c2.y; mage.attacksLeft = 9; mage.moved = false; mage.acted = false;
+  good.units.push(mage);
+  c2.hp = 5; good.current = 'A';
+  refreshMemory(good);
+  const rg = applyAction(good, { type: 'ATTACK', unitId: 'mm1', targetId: c2.id });
+  assert.ok(rg.ok && !rg.state.units.some((u) => u.id === c2.id), '法师把鸡人打死了');
+  const rec = rg.state.levelState?.historic?.magicKills?.['chicken-human'];
+  assert.ok(rec && rec.bad === 0 && rec.total >= 1, '魔攻击杀不记坏账');
+  assert.equal(st(rg.state), 'pending', '没通关 → 还没定星');
+  rg.state.winner = 'A';
+  assert.equal(st(rg.state), 'pass', '通关且没有无魔攻击杀 → 通过');
+});
+
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

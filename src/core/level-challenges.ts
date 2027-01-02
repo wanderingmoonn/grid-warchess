@@ -240,6 +240,14 @@ export type LevelChallengeCheck =
    * 对局中显示当前格数；一旦超过就算失败（不必等到结算），赢了才算拿到星。
    */
   | { kind: 'terrainMax'; terrain: string; max: number }
+  /**
+   * 指定敌方兵种（`types` 任一）的每一次死亡，击杀者都必须有魔法攻击力
+   * （2027-01-02 加，C-6「奇术打击」用：否决人类和卵被无魔攻单位打死一次就失星）。
+   *
+   * 记账由规则层 `killUnit` 写进 `state.levelState.history.magicKills[types]`（按被击杀兵种）：
+   * `bad` 记无魔攻击杀数，`monsters` 记总击杀数；关卡 `winner` 定了才算通过。
+   */
+  | { kind: 'magicKills'; types: string[] }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -869,6 +877,24 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
         id: c.id, title: c.title, desc: c.desc, status,
         progressText: `${name} ${count}/${check.max} 格（最高 ${peak}）`,
         meter: { label: `${name}格数`, value: count, goal: check.max, met: ok },
+      };
+    }
+
+    if (check.kind === 'magicKills') {
+      /* 「奇术打击」（2027-01-02）：这些兵种每次死亡，击杀者都要有魔攻——出现一次无魔攻击杀就失星 */
+      const rec = state.levelState?.historic?.magicKills ?? {};
+      let bad = 0;
+      let total = 0;
+      for (const t of check.types) {
+        const r = rec[t];
+        if (r) { bad += r.bad; total += r.total; }
+      }
+      const ok = bad === 0 && total > 0;
+      const status: ChallengeEvalStatus = bad > 0 || lost ? 'fail' : won ? (ok ? 'pass' : 'fail') : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: bad > 0 ? `无魔攻击杀 ${bad} 只` : `魔攻击杀 ${total} 只`,
+        meter: { label: '魔攻击杀', value: total - bad, goal: total, met: bad === 0 && total > 0 },
       };
     }
 
