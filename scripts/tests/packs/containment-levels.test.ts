@@ -575,10 +575,11 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.ok(goal && goal.unitType === 'c07-carrier' && goal.label === '密钥运载器', '目标是把密钥运载器送到目标区');
   const carrier = s.units.find((u) => u.type === 'c07-carrier');
   assert.ok(carrier && carrier.owner === 'A', '开局运载器在城里、归玩家');
+  assert.equal(s.unitTypes['c07-carrier']?.artId, 'armoredcar', '运载器借用车形美术（装甲车）');
   const mk2 = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
   const s2 = mk2();
   const c2 = s2.units.find((u) => u.type === 'c07-carrier')!;
-  c2.x = 3; c2.y = 0;
+  c2.x = 18; c2.y = 0;
   assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', '运载器到了目标区就赢');
   const s3 = mk2();
   s3.units = s3.units.filter((u) => u.type !== 'c07-carrier');

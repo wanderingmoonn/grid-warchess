@@ -596,7 +596,7 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'containment',
     code: 'Site-19 密电 · C-7',
     commander: 'O5-简报员',
-    quote: '把密钥运载器送到左上角的目标区。路上要贴着巨型海鳗走——别让它离开现实稳定锚的光环。',
+    quote: '把密钥运载器送到右上角的小岛。浅滩贴着巨型海鳗过——别让运载器离开现实稳定锚的光环。',
     victoryLine: '送到了。海鳗还在海里，但没拦住我们。',
     defeatLine: '运载器没送到。',
   },
