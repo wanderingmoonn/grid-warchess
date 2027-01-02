@@ -596,9 +596,9 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     theme: 'containment',
     code: 'Site-19 密电 · C-7',
     commander: 'O5-简报员',
-    quote: '海里趴着一只巨型海鳗。它每回合回满血、死了也复活——打不死它，只能躲着它。',
-    victoryLine: '守住了。海鳗还在海里，但没碰到我们。',
-    defeatLine: '没守住。',
+    quote: '把密钥运载器送到左上角的目标区。路上要贴着巨型海鳗走——别让它离开现实稳定锚的光环。',
+    victoryLine: '送到了。海鳗还在海里，但没拦住我们。',
+    defeatLine: '运载器没送到。',
   },
   'level:containment-06-chicken': {
     levelId: 'level:containment-06-chicken',

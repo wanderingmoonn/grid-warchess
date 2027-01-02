@@ -557,7 +557,7 @@ test('killTarget 多兵种：否决人类杀光但还有卵 → 不判赢；卵�
   assert.equal(r.state.winner, 'A', '鸡人和卵都没了 → 赢');
 });
 
-test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定锚归玩家；锚 90 压不住记忆修改、升到 120 才压得住', () => {
+test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定锚归玩家 + 把「密钥运载器」送到目标区才算赢；锚 90 压不住记忆修改、升到 120 才压得住', () => {
   const lv = levelById('level:containment-07-eel');
   assert.ok(lv, '关卡存在');
   const v = validateLevel(lv);
@@ -570,13 +570,28 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   const anchor = s.units.find((u) => u.type === 'reality-anchor');
   assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
   assert.equal(lv.challenges?.[0]?.check?.kind, 'maxLosses', '有「精兵少损」这颗星');
-  /* 把一只兵放到海鳗脚边（3 格内），不靠锚 → 必被记忆修改改阵营（锚能挡多少深度单独验在下方） */
+  /* 胜利目标 = 护送：运载器（关卡专属兵种）到目标区才算赢；运载器丢了自己不算赢 */
+  const goal = lv.goals.find((g) => g.kind === 'escort');
+  assert.ok(goal && goal.unitType === 'c07-carrier' && goal.label === '密钥运载器', '目标是把密钥运载器送到目标区');
+  const carrier = s.units.find((u) => u.type === 'c07-carrier');
+  assert.ok(carrier && carrier.owner === 'A', '开局运载器在城里、归玩家');
+  const mk2 = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const s2 = mk2();
+  const c2 = s2.units.find((u) => u.type === 'c07-carrier')!;
+  c2.x = 3; c2.y = 0;
+  assert.equal(applyAction(s2, { type: 'END_TURN' }).state.winner, 'A', '运载器到了目标区就赢');
+  const s3 = mk2();
+  s3.units = s3.units.filter((u) => u.type !== 'c07-carrier');
+  refreshMemory(s3);
+  assert.notEqual(applyAction(s3, { type: 'END_TURN' }).state.winner, 'A', '没有运载器（它没了）不算赢');
+  /* 把**运载器**送到海鳗脚边（离 3×3 外缘 1 格），锚放运载器旁边（1 格）——即「带着锚护送过去」：
+   * 锚只有 90 时压不住记忆修改（运载器会被改了阵营），升到 120 才护得住 */
   const run = (upgrade: boolean) => {
     let st = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
     const a = st.units.find((u) => u.type === 'reality-anchor');
     const e = st.units.find((u) => u.type === 'giant-eel');
-    const tank = st.units.find((u) => u.type === 'tank');
-    /* 兵站海鳗西边（离 3×3 外缘 1 格）；锚放兵旁边（1 格）——即「带着锚」守在这个位置 */
+    const tank = st.units.find((u) => u.type === 'c07-carrier');
+    /* 运载器站海鳗西边（离 3×3 外缘 1 格）；锚放运载器旁边（1 格）——即「带着锚」护送 */
     tank.x = 17; tank.y = 5;
     a.x = 17; a.y = 6;
     refreshMemory(st);
@@ -599,8 +614,8 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   };
   const o1 = run(false);
   const o2 = run(true);
-  assert.ok(o1 !== 'A', `锚只有 90：记忆修改 117 压不住，兵被改了阵营（实际 ${o1}）`);
-  assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，兵还是 A 的');
+  assert.ok(o1 !== 'A', `锚只有 90：记忆修改 117 压不住，运载器被改了阵营（实际 ${o1}）`);
+  assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，运载器还是 A 的');
 });
 
 run();
