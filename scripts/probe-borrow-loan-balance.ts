@@ -32,7 +32,7 @@ import {
   finalizeBattleReport,
   recordBattleStep,
 } from '../src/borrow-loan/battle.ts';
-import type { BorrowBattleReport, BorrowRun, RunLength, StatKey, TeamId } from '../src/borrow-loan/types.ts';
+import type { BorrowBattleReport, BorrowRun, StatKey, TeamId } from '../src/borrow-loan/types.ts';
 
 const engine = { aiNextAction };
 const MAX_ROUNDS = 28;
@@ -172,8 +172,9 @@ interface StageAgg {
   surviveRatioSum: number;
 }
 
-function runBatch(runLength: RunLength, runsCount: number): void {
-  const stagesAgg: StageAgg[] = Array.from({ length: runLength }, () => ({
+function runBatch(runsCount: number): void {
+  const stageCount = 4;
+  const stagesAgg: StageAgg[] = Array.from({ length: stageCount }, () => ({
     played: 0,
     won: 0,
     stalled: 0,
@@ -203,9 +204,8 @@ function runBatch(runLength: RunLength, runsCount: number): void {
   for (let rIdx = 0; rIdx < runsCount; rIdx += 1) {
     const [fA, fB] = pairs[rIdx % pairs.length]!;
     const run = createBorrowRun({
-      seed: 10001 + rIdx * 7919 + runLength * 131,
+      seed: 10001 + rIdx * 7919,
       controlMode: 'dual',
-      runLength,
       factionA: fA,
       factionB: fB,
     });
@@ -248,14 +248,14 @@ function runBatch(runLength: RunLength, runsCount: number): void {
       }
     }
 
-    pRec.stageReached += run.phase === 'victory' ? runLength : run.stageIdx + 1;
+    pRec.stageReached += run.phase === 'victory' ? stageCount : run.stageIdx + 1;
     if (run.phase === 'victory') {
       fullClears += 1;
       pRec.clears += 1;
     }
   }
 
-  console.log(`\n================ ${runLength} 战模式实战跑批（共 ${runsCount} 局，全 AI-v3 对抗） ================`);
+  console.log(`\n================ 4 战模式实战跑批（共 ${runsCount} 局，全 AI-v3 对抗） ================`);
   console.log(`整局通关率：${fullClears}/${runsCount} (${((fullClears / runsCount) * 100).toFixed(1)}%)`);
   console.log('\n各关难度曲线：');
   stagesAgg.forEach((a, i) => {
@@ -290,5 +290,4 @@ function runBatch(runLength: RunLength, runsCount: number): void {
   }
 }
 
-runBatch(4, 20);
-runBatch(3, 10);
+runBatch(20);

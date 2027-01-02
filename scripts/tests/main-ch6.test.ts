@@ -194,8 +194,8 @@ function solve6_1Hard(seed = 42) {
 /** 6-2b 静默走廊 · 困难三星全开解法（防空守城零伤 + 混编防过热 + 攻击机/电子战协同精斩双引导所） */
 function solve6_2bHard(seed = 42) {
   let s = startLevel('level:main-ch6-jamming', true, seed);
-  // R1 招募攻击机（620 金，一发 92 伤可单斩 90 血引导所），后续混编武装直升机/坦克/隐身机防过热
-  const recruitList = ['af_attack_jet', 'af_heli', 'cnt_mbt', 'af_stealth', 'cnt_atgm'];
+  // R1 招募攻击机（620 金，一发 92 伤可单斩 90 血引导所），后续混编武装直升机/察打无人机（远程收残血引导所）/坦克防过热
+  const recruitList = ['af_attack_jet', 'af_heli', 'cnt_uav', 'af_jet', 'cnt_mbt'];
   let rIdx = 0;
 
   for (let round = 1; round <= 12 && !s.winner; round++) {
@@ -219,7 +219,7 @@ function solve6_2bHard(seed = 42) {
 
       const bomber = s.units.find((x) => x.owner === 'B' && x.hp > 0 && x.type === 'af_strategic');
       const nearCityThreats = s.units
-        .filter((x) => x.owner === 'B' && x.hp > 0 && (x.type === 'af_strategic' || x.type === 'af_attack_jet' || x.type === 'cnt_mbt' || x.type === 'af_heli' || x.y >= 10))
+        .filter((x) => x.owner === 'B' && x.hp > 0 && (x.type === 'af_strategic' || x.type === 'af_attack_jet' || x.type === 'cnt_mbt' || x.type === 'af_heli' || x.type === 'cnt_uav' || x.y >= 10))
         .sort((a, b) => (a.type === 'af_strategic' ? -100 : 0) - (b.type === 'af_strategic' ? -100 : 0) || b.y - a.y);
       const spotters = s.units
         .filter((x) => x.owner === 'B' && x.hp > 0 && x.type === 'spotter_post')
@@ -231,9 +231,9 @@ function solve6_2bHard(seed = 42) {
         const mbtThreat = s.units.find((x) => x.owner === 'B' && x.hp > 0 && x.type === 'cnt_mbt' && x.y >= 5);
         const tg = bomber ?? mbtThreat ?? nearCityThreats[0] ?? eastSam ?? spotters[0];
         if (!tg) continue;
-        const prioRank = (a: Unit) => (a.type === 'af_strategic' ? 0 : a.type === 'cnt_mbt' ? 1 : a.type === 'af_attack_jet' ? 2 : a.type === 'spotter_post' ? 3 : a.type === 'cnt_sam' ? 4 : 6);
+        const prioRank = (a: Unit) => (a.type === 'af_strategic' ? 0 : a.type === 'cnt_mbt' ? 1 : a.type === 'af_attack_jet' ? 2 : a.type === 'cnt_uav' ? 3 : a.type === 'spotter_post' ? 4 : a.type === 'cnt_sam' ? 5 : 6);
         const inRange = attackableTargets(s, cur).sort((a, b) => prioRank(a) - prioRank(b) || b.y - a.y);
-        if (inRange[0] && prioRank(inRange[0]) <= 4) {
+        if (inRange[0] && prioRank(inRange[0]) <= 5) {
           s = doAct(s, { type: 'ATTACK', unitId: cur.id, targetId: inRange[0].id });
         }
         const cur2 = s.units.find((x) => x.id === cur.id && x.hp > 0);
@@ -261,7 +261,12 @@ function solve6_2bHard(seed = 42) {
           if (hit) s = doAct(s, { type: 'ATTACK', unitId: cur2.id, targetId: hit.id });
         }
       } else if (cur.type === 'af_jet') {
-        // 喷气战机主责制空（优先斩杀战略轰炸机、攻击机、武装直升机），制空完成后远程斩西引导所 D3
+        // 喷气战机主责制空：R1 在河岸中场安全待机避开步坦协同集火，R2 起猎杀轰炸机/攻击机/直升机并斩西引导所 D3
+        if (round === 1) {
+          const mv = bestMoveNear(s, cur, 9, 11, { desiredDist: 0 });
+          if (mv) s = doAct(s, { type: 'MOVE', unitId: cur.id, x: mv.x, y: mv.y });
+          continue;
+        }
         const airFoe = s.units.find((x) => x.owner === 'B' && x.hp > 0 && (x.type === 'af_strategic' || x.type === 'af_attack_jet' || x.type === 'af_heli'));
         const westSpot = spotters.find((sp) => sp.x < 10);
         const tg = airFoe ?? westSpot ?? spotters[0];
@@ -315,13 +320,13 @@ function solve6_4Hard(seed = 42) {
     const nodes = s.units.filter((u) => u.owner === 'B' && u.type === 'freq_node' && u.hp > 0);
     const westNode = nodes.find((n) => n.x < 10);
     const eastNode = nodes.find((n) => n.x >= 10);
-    // 只有当东西两座节点都已压到斩杀线（<= 105 HP），且我方东西两侧各有至少一名可攻击单位在近旁时，才开启同回合双杀！
-    const westReady = westNode && westNode.hp <= 105 && s.units.some((u) => u.owner === 'A' && u.hp > 0 && u.type !== 'af_awacs' && dist(u.x, u.y, westNode.x, westNode.y) <= (s.unitTypes[u.type]?.move ?? 3) + (s.unitTypes[u.type]?.range ?? 4));
-    const eastReady = eastNode && eastNode.hp <= 105 && s.units.some((u) => u.owner === 'A' && u.hp > 0 && u.type !== 'af_awacs' && dist(u.x, u.y, eastNode.x, eastNode.y) <= (s.unitTypes[u.type]?.move ?? 3) + (s.unitTypes[u.type]?.range ?? 4));
+    // 只有当东西两座节点都已压到斩杀线（<= 95 HP），且我方东西两侧各有至少一名可攻击单位在近旁时，才开启同回合双杀！
+    const westReady = westNode && westNode.hp <= 95 && s.units.some((u) => u.owner === 'A' && u.hp > 0 && u.type !== 'af_awacs' && dist(u.x, u.y, westNode.x, westNode.y) <= (s.unitTypes[u.type]?.move ?? 3) + (s.unitTypes[u.type]?.range ?? 4));
+    const eastReady = eastNode && eastNode.hp <= 95 && s.units.some((u) => u.owner === 'A' && u.hp > 0 && u.type !== 'af_awacs' && dist(u.x, u.y, eastNode.x, eastNode.y) <= (s.unitTypes[u.type]?.move ?? 3) + (s.unitTypes[u.type]?.range ?? 4));
     const syncKillNow = nodes.length === 2 && Boolean(westReady && eastReady);
 
     const myUnits = s.units.filter((u) => u.owner === 'A' && u.hp > 0 && s.unitTypes[u.type]?.category !== 'building');
-    // 先动电子战机和预警机，再动主力
+    // 先动电子战机和预警机，再动隐身战机/攻击机，最后地面部队补刀收割
     myUnits.sort((a, b) => {
       const r = (t: string) => (t === 'af_ew' ? 0 : t === 'af_awacs' ? 1 : t === 'af_stealth' ? 2 : t === 'af_attack_jet' ? 3 : 5);
       return r(a.type) - r(b.type);
@@ -335,8 +340,8 @@ function solve6_4Hard(seed = 42) {
       const assignedNode = (() => {
         if (westNode && eastNode) {
           if (!syncKillNow) {
-            if (westNode.hp <= 105 && eastNode.hp > 105 && ['af_stealth', 'af_attack_jet', 'af_ew', 'af_awacs'].includes(cur.type)) return eastNode;
-            if (eastNode.hp <= 105 && westNode.hp > 105 && ['af_stealth', 'af_attack_jet', 'af_ew', 'af_awacs'].includes(cur.type)) return westNode;
+            if (westNode.hp <= 95 && eastNode.hp > 95 && ['af_stealth', 'af_attack_jet', 'af_ew', 'af_awacs'].includes(cur.type)) return eastNode;
+            if (eastNode.hp <= 95 && westNode.hp > 95 && ['af_stealth', 'af_attack_jet', 'af_ew', 'af_awacs'].includes(cur.type)) return westNode;
           }
           if (cur.type === 'af_stealth') return westNode;
           if (cur.type === 'af_attack_jet') return eastNode;
@@ -346,7 +351,8 @@ function solve6_4Hard(seed = 42) {
       })();
 
       if (cur.type === 'af_awacs') {
-        const anchor = s.units.find((x) => x.owner === 'A' && x.hp > 0 && (x.type === 'af_attack_jet' || x.type === 'af_stealth' || x.type === 'cnt_mbt'));
+        const anchor = s.units.find((x) => x.owner === 'A' && x.hp > 0 && x.x < 10 && (x.type === 'cnt_mbt' || x.type === 'af_stealth'))
+          ?? s.units.find((x) => x.owner === 'A' && x.hp > 0 && (x.type === 'af_attack_jet' || x.type === 'af_stealth' || x.type === 'cnt_mbt'));
         if (anchor) {
           const mv = bestMoveNear(s, cur, anchor.x, anchor.y, { desiredDist: 2 });
           if (mv) s = doAct(s, { type: 'MOVE', unitId: cur.id, x: mv.x, y: mv.y });
@@ -355,15 +361,15 @@ function solve6_4Hard(seed = 42) {
       }
 
       if (cur.type === 'af_ew' && assignedNode) {
-        const ewTarget = syncKillNow && westNode && westNode.hp <= 20 ? westNode : assignedNode;
+        const ewTarget = syncKillNow && westNode && eastNode
+          ? (westNode.hp >= eastNode.hp ? westNode : eastNode)
+          : assignedNode;
         const mv = bestMoveNear(s, cur, ewTarget.x, ewTarget.y, { desiredDist: 3 });
         if (mv) s = doAct(s, { type: 'MOVE', unitId: cur.id, x: mv.x, y: mv.y });
-        if (syncKillNow) {
-          const e2 = s.units.find((x) => x.id === cur.id && x.hp > 0);
-          if (e2 && !e2.acted) {
-            const fn = attackableTargets(s, e2).find((f) => f.type === 'freq_node');
-            if (fn) s = doAct(s, { type: 'ATTACK', unitId: e2.id, targetId: fn.id });
-          }
+        const e2 = s.units.find((x) => x.id === cur.id && x.hp > 0);
+        if (e2 && !e2.acted) {
+          const fn = attackableTargets(s, e2).find((f) => f.type === 'freq_node' && (syncKillNow || f.hp > 85));
+          if (fn) s = doAct(s, { type: 'ATTACK', unitId: e2.id, targetId: fn.id });
         }
         continue;
       }
@@ -555,6 +561,7 @@ function playLevel(id: string, hard: boolean, maxRounds: number, opts: PlayOpts,
           if (nearForb) sc -= 1000;
         }
         if (opts.preferAttackJetKills && cur.type !== 'af_attack_jet' && f.hp <= 75) sc -= 45;
+        if (opts.preferAttackJetKills && cur.type === 'af_attack_jet' && f.hp <= 85) sc += 90;
         return { f, sc };
       });
       // 若主攻敌城且敌城已在射程内、且没有高危敌军（防空/战机/协调所），优先直接破城而不是反复清民兵牧民！
@@ -640,9 +647,10 @@ function playLevel(id: string, hard: boolean, maxRounds: number, opts: PlayOpts,
         const allies = s.units.filter((x) => x.owner === 'A' && x.hp > 0 && x.id !== cur.id && (x.type === 'af_attack_jet' || x.type === 'cnt_destroyer' || x.type === 'cnt_mbt'));
         if (allies.length > 0) {
           const lead = allies[0]!;
-          const sams = s.units.filter((x) => x.owner === 'B' && x.hp > 0 && (x.type === 'cnt_sam' || x.type === 'af_jet'));
-          const minDistFrom = opts.keepAwacsSafe ? sams.map((sm) => ({ x: sm.x, y: sm.y, d: 8 })) : [];
-          const mv = bestMoveNear(s, cur, lead.x, lead.y, { minDistFrom, desiredDist: 2 });
+          const sams = s.units.filter((x) => x.owner === 'B' && x.hp > 0 && (x.type === 'cnt_sam' || x.type === 'af_jet' || x.type === 'af_heli' || x.type === 'cnt_bunker'));
+          const minDistFrom = opts.keepAwacsSafe ? sams.map((sm) => ({ x: sm.x, y: sm.y, d: sm.type === 'cnt_bunker' ? 7 : 8 })) : [];
+          const mv = bestMoveNear(s, cur, lead.x, lead.y, { minDistFrom, desiredDist: 2 })
+            ?? bestMoveNear(s, cur, 2, 10);
           if (mv) s = doAct(s, { type: 'MOVE', unitId: cur.id, x: mv.x, y: mv.y });
         }
         continue;
@@ -662,7 +670,13 @@ function playLevel(id: string, hard: boolean, maxRounds: number, opts: PlayOpts,
       if (after1 && !after1.moved) {
         const rng = s.unitTypes[after1.type]?.range ?? 1;
         const desiredDist = Math.max(1, rng - 1);
-        const mv = bestMoveNear(s, after1, goalX, goalY, { desiredDist });
+        const minDistFrom = opts.preferAttackJetKills && after1.type === 'af_attack_jet'
+          ? s.units
+              .filter((x) => x.owner === 'B' && x.hp > 0 && x.type === 'cnt_bunker')
+              .map((b) => ({ x: b.x, y: b.y, d: 6 }))
+          : undefined;
+        const mv = bestMoveNear(s, after1, goalX, goalY, { minDistFrom, desiredDist })
+          ?? bestMoveNear(s, after1, goalX, goalY, { desiredDist });
         if (mv) s = doAct(s, { type: 'MOVE', unitId: after1.id, x: mv.x, y: mv.y });
       }
       if (!attackedBefore) tryAttack(cur);
@@ -743,7 +757,7 @@ export function runMainCh6Tests() {
   test('6-3「海空铁幕」：普通与困难三星全开（断桥 + 攻击机居首 + 盲雾护预警）均可通关', () => {
     for (const seed of [42, 7, 108]) {
       const norm = playLevel('level:main-ch6-triad', false, 12, { priorityTypes: ['af_jet', 'coord_hq', 'cnt_sam', 'cnt_bunker'], focusCity: true, keepAwacsSafe: true, recruitOrder: ['af_attack_jet', 'cnt_mbt', 'cnt_destroyer'] }, seed);
-      const hard = playLevel('level:main-ch6-triad', true, 12, { priorityTypes: ['af_jet', 'coord_hq', 'cnt_sam', 'cnt_bunker'], focusCity: true, keepAwacsSafe: true, preferAttackJetKills: true, recruitOrder: ['af_attack_jet', 'af_jet', 'cnt_destroyer'] }, seed);
+      const hard = playLevel('level:main-ch6-triad', true, 12, { priorityTypes: ['af_jet', 'coord_hq', 'cnt_sam', 'cnt_bunker'], focusCity: true, keepAwacsSafe: true, preferAttackJetKills: true, recruitOrder: ['af_attack_jet', 'af_attack_jet', 'af_jet'] }, seed);
       assert.equal(norm.s.winner, 'A', `6-3 普通难度(seed=${seed})应顺利通关`);
       assert.equal(hard.s.winner, 'A', `6-3 三星困难(seed=${seed})应能通关`);
       assert.equal(hard.earned.length, 3, `6-3 三星全开(seed=${seed})应拿满 3 星`);

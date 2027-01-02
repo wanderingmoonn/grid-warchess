@@ -836,6 +836,8 @@ export interface StrikeCtx {
     pushed: boolean;
     /** 拖拽实际走完的格数，不包括落水后退回的那一步。 */
     pulled?: number;
+    /** 开火后保留/恢复本回合移动权（如自行火炮「打完即撤」） */
+    moveBack?: boolean;
   };
 }
 

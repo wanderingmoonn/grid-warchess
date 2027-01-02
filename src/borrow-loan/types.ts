@@ -14,11 +14,9 @@ export type TeamId = 'A' | 'B';
  *   · `dual`：一人双控（默认，单人同时统帅甲乙两队，最方便体验与调配互借）
  *   · `hotseat`：双人同屏热座（甲、乙两玩家轮流操作战斗与营火）
  *   · `coop-ai`：人机搭档（玩家指挥甲方，电脑协同指挥乙方）
+ *   · `online`：联机双人协战（甲、乙两名玩家分别在线加入房间协同作战与互借）
  */
-export type ControlMode = 'dual' | 'hotseat' | 'coop-ai';
-
-/** 冒险局数：4 战完整（两轮借还 + 精英 + 首领）或 3 战快速（一轮借还 + 首领） */
-export type RunLength = 3 | 4;
+export type ControlMode = 'dual' | 'hotseat' | 'coop-ai' | 'online';
 
 /** 可跨兵种互借的招牌特性 ID */
 export type BorrowedTraitId =
@@ -125,11 +123,13 @@ export interface LoanUnit {
   typeId: string;
   /** 永久累积的属性加成（来自「借高数值」+ 营火锻造） */
   statBonus: StatBonus;
+  /** 最近一次借壳各属性的供体来源名（用于战场与侧栏可视化展示） */
+  statSources?: Partial<Record<StatKey, string>>;
   /** 当前保留的 1 个借来招牌特性（每兵最多 1 招，可替换） */
   borrowedTrait: BorrowedTraitId | null;
   /** 该借来特性的师承来源说明 */
   borrowedTraitFrom?: string;
-  /** 老兵阶级（1=新兵, 2=老兵, 3=精锐, 4=传奇） */
+  /** 老兵阶级（1=新兵, 2=老兵, 3=精锐, 4=传奇, 5=神话） */
   level: number;
   /** 累积经验（击杀 +2 / 助攻 +1 / 参战 +1，每 3 点升 1 阶） */
   exp: number;
@@ -238,14 +238,14 @@ export interface ShopOffer {
   forgeAmount?: number;
 }
 
-export type StageKind = 'skirmish' | 'exchange' | 'elite' | 'boss';
+export type StageKind = 'skirmish' | 'exchange' | 'vanguard' | 'elite' | 'siege' | 'boss';
 
 export interface StageDef {
   index: number; // 1-based
   kind: StageKind;
   title: string;
   subtitle: string;
-  mapStyle: 'pass' | 'twin-bridge' | 'bastion' | 'throne';
+  mapStyle: 'pass' | 'twin-bridge' | 'canyon' | 'bastion' | 'citadel' | 'throne';
   /** 本关结束后是否有营火（终局关无营火） */
   hasCampAfter: boolean;
 }
@@ -266,7 +266,6 @@ export interface BorrowRun {
   seed: number;
   rngState: number;
   controlMode: ControlMode;
-  runLength: RunLength;
   factionA: string;
   factionB: string;
   /** 当前所在关卡下标（0-based） */
