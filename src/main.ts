@@ -261,6 +261,15 @@ import type { LoggedAction } from './core/report.ts';
 import { battleIntel, battleMoments, type BattleMoment } from './core/battle-moments.ts';
 import { loadRecordPref } from './storage/record-detail.ts';
 import {
+  noteExpeditionEvent,
+  noteMatchSettled,
+  noteMatchStart,
+  notePlayerAction,
+  syncCollectionFromProgress,
+  type AchievementDef,
+} from './storage/collection.ts';
+import { openCollectionModal, showAchievementBanners } from './ui/collection-modal.ts';
+import {
   newTimeline,
   noteAction,
   noteDeaths,
@@ -2743,6 +2752,20 @@ function render(): void {
     if (replay === null && state.winner === me()) {
       recordChapterClear();
     }
+    if (replay === null && !watching()) {
+      const seat = me();
+      const myLosses = seat ? (state.lossTally?.[seat] ?? 0) : 0;
+      try {
+        announceAchievements(noteMatchSettled(
+          state,
+          seat,
+          myLosses,
+          readProgress(localStorage),
+          readRogueProgress(),
+          localStorage,
+        ));
+      } catch { /* 存储不可用时忽略 */ }
+    }
     /*
      * 自动弹战报卡。条件判断和置标志**放在同一个 if 里**，不提前算：
      * 提前算的话，"算出来 true 但没走到这一步"（比如以后有人在中间加了 early return）
@@ -2962,6 +2985,13 @@ function campaignMeta(): BattleCardCampaignMeta | null {
       ? (briefing ? briefingVictoryLine(briefing, state.levelState?.fired) : '漂亮的一战！阵线已稳，整备之后继续推进。')
       : (briefing?.defeatLine ?? '胜败乃兵家常事，调整阵型与兵种配比再来一战。')),
   };
+}
+
+function announceAchievements(unlocked: readonly AchievementDef[]): void {
+  if (!unlocked.length) return;
+  showAchievementBanners(unlocked, () => {
+    openCollectionModal({ host: document.body });
+  });
 }
 
 function recordChapterClear(): void {
@@ -4759,6 +4789,20 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
   if (action.type !== 'END_TURN') heatDismissTurn = state.turn;
   if (isCombatAction(action)) lastStrikerId = action.unitId;
   recordActionOutcome(before, { action, actor, feedbackBefore: visualBefore, combatDefeats: result.combatDefeats, trace });
+  if (!replay && !watching()) {
+    try {
+      announceAchievements(notePlayerAction(
+        before,
+        state,
+        action,
+        actor,
+        me(),
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   // 肉鸽：每走一步看一眼"敌人是否清空 / 撤离倒计时"
   rogueAfterAction(before, state);
   const ongoingStage = activeRogueStage();
@@ -8152,6 +8196,10 @@ function showTitle(opts: { pauseAi?: boolean } = {}): void {
       // 无法预览的旧存档仍可从原入口尝试继续。
     }
   }
+  // 首次进入首页前静默对账历史章节/远征进度到典藏系统，保证老玩家直接继承成就
+  try {
+    syncCollectionFromProgress(readProgress(localStorage), readRogueProgress(), localStorage, true);
+  } catch { /* 隐私模式忽略 */ }
   setBoardCanvasPaused(boardEl, true);
   closeTitle = openTitle(host, {
     onClose: () => {
@@ -8386,6 +8434,15 @@ function launchMatch(config: MatchConfig, seed: number, lesson?: LessonCheckpoin
   resetZoom();
   clearSelection();
   resetRecorder(!lesson);
+  try {
+    announceAchievements(noteMatchStart(
+      state,
+      me(),
+      readProgress(localStorage),
+      readRogueProgress(),
+      localStorage,
+    ));
+  } catch { /* 存储不可用时忽略 */ }
   // 详细记录只影响本机复盘，战报意愿只从玩家在结算时的选择读取。
   if (!tutorial.lessonOfGuide(config.level?.guide)) {
     persistMatch();
@@ -9213,7 +9270,18 @@ function rogueAfterAction(prev: GameState, next: GameState): void {
     cachedView = null;
   }
   announceRaidLoot(events);
-  if (events.length) playSfx('chest-open');
+  if (events.length) {
+    playSfx('chest-open');
+    try {
+      announceAchievements(noteExpeditionEvent(
+        'chest',
+        events.length,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   if (accelerated) toast('敌军残部清空，指挥部拉响警报！追兵即将抵达！');
   if (spawned.length) {
     playSfx('alert-wave');
@@ -9315,6 +9383,17 @@ function finishRogueStage(): void {
   const ownCity = state.cities.find((c) => c.owner === 'A');
   if (ownCity) rogue.run.cityHp = Math.max(1, ownCity.hp);
   let saved = ending ? archiveRun(ending) : rogueSave();
+  if (ending !== 'wiped') {
+    try {
+      announceAchievements(noteExpeditionEvent(
+        ending === 'clear' ? 'clear' : 'extract',
+        1,
+        readProgress(localStorage),
+        readRogueProgress(),
+        localStorage,
+      ));
+    } catch { /* 存储不可用时忽略 */ }
+  }
   syncRogueHud();
   openSettlePanel({
     gold: res.gold, detail: res, healPaid: heal.paid,

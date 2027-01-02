@@ -18,4 +18,6 @@
 
 @import './styles/keybindings.css';
 
+@import './styles/collection.css';
+
 @import './styles/overrides.css';
