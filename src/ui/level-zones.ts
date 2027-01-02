@@ -52,6 +52,7 @@ export function objectiveZones(s: GameState, me: PlayerId): ObjectiveZone[] {
   for (const goal of level.goals ?? []) {
     if (goal.kind !== 'escort' || goal.seat !== me) continue;
     const label = level.id === 'level:main-ch5-cross' ? '接线房'
+      : level.id === 'level:main-ch6-airlift' ? '中继站'
       : level.id === 'level:musou-lantern' ? '东港'
       : level.id === 'level:containment-01-evac' ? '撤离区'
       : level.id === 'level:fantasy-nests' ? (goal.label ?? '龙巢') + ' · 魔龙'
