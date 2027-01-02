@@ -1208,7 +1208,7 @@ function paintCthulhu(ctx: Ctx, pal: TeamClothPalette, opts: AngledUnitPaintOpts
 }
 
 /* =========================================================================
-   5. 奇美拉（deity-forge · 三相共生 · 雄狮主躯 + 盘角山羊背首 + 昂首毒蛇尾）
+   5. 奇美拉（deity-forge · 三相之力 · 雄狮主躯 + 盘角山羊背首 + 昂首毒蛇尾）
    ========================================================================= */
 function paintChimera(ctx: Ctx, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {
   const m = getGodsMat(opts.dim);

@@ -22,7 +22,6 @@ export const SEND_RADIUS = 6;
 export const SEND_CAP = 200;
 export const TREASURY_LIMIT = 4;
 export const SOLDIER_NEED = 5;
-export const CHIMERA_TURNS = 15;
 export const MIRROR_LIMIT = 1;
 export const PRAYER_RADIUS = 3;
 export const PRAYER_HEAL = 18;
@@ -87,8 +86,8 @@ export const PANTHEON = [
   { key: 'cthulhu', sign: '乱', title: '克苏鲁', power: '不可名状', faith: 8, hp: 310, atk: 73, armor: 14, move: 6, range: 5, aura: 0,
     text: `选 ${WHISPER_RANGE} 格内可见地格，使目标与相邻四格的敌我部队、产兵点混乱一轮，神与送神台除外。`,
     skills: [point(CONFUSE, '深渊低语', `选 ${WHISPER_RANGE} 格内一格。十字区内敌我各失去一轮移动、攻击、施技和生产。`, WHISPER_RANGE)] },
-  { key: 'chimera', sign: '合', title: '奇美拉', power: '三相共生', faith: 10, hp: 380, atk: 90, armor: 17, move: 7, range: 5, aura: 6,
-    text: `在场前 ${CHIMERA_TURNS} 轮，6 格内己方产兵点每回合可加开一次产线。可提前出兵或从满员据点外侧增援，照付造价。` },
+  { key: 'chimera', sign: '合', title: '奇美拉', power: '三相之力', faith: 10, hp: 380, atk: 90, armor: 17, move: 7, range: 5, aura: 5,
+    text: '攻击范围内的己方生产单位（含经济建筑）每回合生产效率翻倍，不能叠加。' },
   { key: 'nephthys', sign: '翼', title: '奈芙蒂斯', power: '覆翼', faith: 14, hp: 440, atk: 81, armor: 17, move: 7, range: 5, aura: 5,
     text: '5 格内普通友军首次阵亡时原地满血复生，不能重复获得。神、建筑和临时召唤物除外。' },
   { key: 'houtu', sign: '土', title: '后土', power: '山川', faith: 8, hp: 340, atk: 69, armor: 16, move: 6, range: 4, aura: 0,
@@ -99,7 +98,7 @@ export const PANTHEON = [
   { key: 'zonbi', sign: '魂', title: '巫毒僵尸', power: '归魂', faith: 12, hp: 400, atk: 58, armor: 17, move: 7, range: 4, aura: 6, burst: 3,
     text: '6 格内的普通部队死亡时留下魂名。可花其原价，使其在本神身边满血复活，归原主。' },
   { key: 'mirror', sign: '镜', title: '特斯卡特利波卡', power: '烟镜', faith: 13, hp: 430, atk: 0, armor: 20, move: 6, range: 0, aura: 0,
-    text: `在场时，敌方每座城市或产兵建筑每回合最多生产 ${MIRROR_LIMIT} 队。三相共生可再增加一次。` },
+    text: `在场时，敌方每座城市或产兵建筑每回合最多生产 ${MIRROR_LIMIT} 队。` },
   { key: 'proserpina', sign: '葵', title: '普罗塞庇娜', power: '冥府收割', faith: 16, hp: 480, atk: 135, armor: 19, move: 6, range: 6, aura: 0, splash: 1,
     text: `每轮可按原价拆除 ${REAP_RANGE} 格内一座可见的敌方建筑。不能拆城或受神术保护的送神台。`,
     skills: [point(RAZE, '收割', `点选 ${REAP_RANGE} 格内的敌方建筑，花费该建筑原价将其摧毁。`, REAP_RANGE)] },

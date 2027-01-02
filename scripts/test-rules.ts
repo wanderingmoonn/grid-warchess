@@ -31,7 +31,7 @@ import { buildWorld } from '../src/core/v4/world.ts';
 import { engineForAi, viewerSeatOf, aiControllerOf } from '../src/core/ai-meta.ts';
 import { readMatchRecord } from '../src/storage/match-record.ts';
 import { aiNextActionV4, resetV4, v4Snapshot } from '../src/core/v4/ai-v4.ts';
-import { describeUnit, unitStatLine } from '../src/core/info.ts';
+import { describeUnit, unitPanelNoteLines, unitStatLine } from '../src/core/info.ts';
 import {
   clearMatch, flushMatchSave, loadMatch, pruneUnknownUnits, queueMatchSave, saveMatch, setSaveSlot, suspendSaves,
 } from '../src/storage/save.ts';
@@ -359,6 +359,7 @@ import {
   crossesWater,
   effectiveRange,
   effectiveRangeAgainst,
+  extraProductionReady,
   eggSpots,
   fearPenalty,
   footprintOf,
@@ -3464,6 +3465,101 @@ test('诸神之门 AI 适配：奥丁优先狙击高血 Boss、普罗塞庇娜�
   const aNuada = aiNextActionV3(s5);
   assert.ok(aNuada && aNuada.type === 'MOVE' && aNuada.unitId === nuada.id && Math.abs(aNuada.x - 8) + Math.abs(aNuada.y - 5) <= 5,
     `努阿达应抢先飞进主力 5 格光环内，实际: ${JSON.stringify(aNuada)}`);
+});
+
+test('诸神之门：奇美拉「三相之力」使攻击范围内己方生产单位生产效率翻倍（动态射程、不叠加、顺序无关、AI 覆罩）', () => {
+  const s = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE] }, 41);
+  for (const t of s.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  s.cities = [];
+  s.units = [];
+  s.current = 'A';
+  s.turn = 3;
+
+  // 1. 攻击范围（基础 5 格）内：经济单位（农民）与经济建筑（工厂）产出翻倍，同格（距离 0）同样生效
+  const farmerZero = place2(s, 'A', 'farmer', 5, 5); // 距离 0（奇美拉悬停于其上空）
+  const chimera = place2(s, 'A', godType('chimera'), 0, 0);
+  chimera.x = 5;
+  chimera.y = 5; // 飞行单位与地面农民同格
+  chimera.bornTurn = 1;
+  const farmerIn = place2(s, 'A', 'farmer', 10, 5);  // 距离 5（刚好在攻击范围内）
+  const farmerOut = place2(s, 'A', 'farmer', 11, 5); // 距离 6（超出攻击范围）
+  const factoryIn = place2(s, 'A', 'factory', 5, 9); // 距离 4（经济建筑，在攻击范围内）
+  const enemyFarmer = place2(s, 'B', 'farmer', 6, 5); // 距离 1，但属于敌方
+
+  const baseFarmer = s.unitTypes.farmer!.incomeByTerrain!.plain!;
+  const baseFactory = s.unitTypes.factory!.incomeByTerrain!.plain!;
+  assert.equal(unitIncome(s, farmerZero), baseFarmer * 2, '奇美拉正下方的己方农民应翻倍产出');
+  assert.equal(unitIncome(s, farmerIn), baseFarmer * 2, '距离 5 格（攻击范围边缘）的己方农民应翻倍产出');
+  assert.equal(unitIncome(s, farmerOut), baseFarmer, '距离 6 格（超出攻击范围）的己方农民不应翻倍');
+  assert.equal(unitIncome(s, factoryIn), baseFactory * 2, '攻击范围内的己方经济建筑（工厂）应翻倍产出');
+  assert.equal(unitIncome(s, enemyFarmer), baseFarmer, '敌方生产单位不应享受三相之力');
+  assert.equal(unitIncomeAt(s, farmerOut, 10, 5), baseFarmer * 2, '落格收入预览应反映奇美拉攻击范围翻倍');
+
+  // 面板说明应同步反映三相之力增益与当前增益数量
+  const chimeraNotes = unitPanelNoteLines(s, s.unitTypes[chimera.type]!, 'A', chimera);
+  assert.ok(chimeraNotes.some(l => l.includes('三相之力') && l.includes('3 个')),
+    `奇美拉面板应提示当前增益 3 个生产单位，实际: ${chimeraNotes.join(' | ')}`);
+  const farmerNotes = unitPanelNoteLines(s, s.unitTypes.farmer!, 'A', farmerIn);
+  assert.ok(farmerNotes.some(l => l.includes('三相之力加成')),
+    `受增益的农民面板应提示三相之力加成，实际: ${farmerNotes.join(' | ')}`);
+
+  // 2. 两只奇美拉重叠覆盖同一生产单位时不叠加（仍为 ×2）
+  place2(s, 'A', godType('chimera'), 8, 5);
+  assert.equal(unitIncome(s, farmerIn), baseFarmer * 2, '多只奇美拉覆盖不应叠加成 ×4');
+  s.units = s.units.filter(u => u.id === chimera.id || u.id === farmerOut.id);
+
+  // 3. 跟随实际攻击范围动态变化：当奇美拉射程因高机动性变为 6 时，距离 6 格的农民也享受翻倍
+  const sRange = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE, 'high-mobility'] }, 42);
+  for (const t of sRange.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sRange.cities = [];
+  sRange.units = [];
+  const chiWide = place2(sRange, 'A', godType('chimera'), 3, 5);
+  const farRange = effectiveRange(sRange, chiWide);
+  assert.ok(farRange > 5, `高机动性下奇美拉实际射程应大于 5，实际 ${farRange}`);
+  const farmerEdge = place2(sRange, 'A', 'farmer', 3 + farRange, 5);
+  const farmerBeyond = place2(sRange, 'A', 'farmer', 3 + farRange + 1, 5);
+  assert.equal(unitIncome(sRange, farmerEdge), baseFarmer * 2, '射程延伸后，新攻击范围边缘的己方农民应翻倍');
+  assert.equal(unitIncome(sRange, farmerBeyond), baseFarmer, '超出新攻击范围 1 格的农民不应翻倍');
+
+  // 4. 多资源 + 扩展勾选顺序无关（修真灵矿邻山额外灵石一并翻倍）
+  for (const order of [[GATE, 'cultivation'], ['cultivation', GATE]] as const) {
+    const sc = fresh({ size: 12, fogOfWar: false, expansionIds: [...order] }, 43);
+    for (const t of sc.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+    sc.cities = [];
+    sc.units = [];
+    sc.tiles[5 * sc.w + 7]!.terrain = 'mountain';
+    const mine = place2(sc, 'A', 'cultivation-spirit-mine', 6, 5);
+    const before = unitYield(sc, mine)['spirit-stone'] ?? 0;
+    assert.ok(before > 0, '灵矿应有基础灵石产出');
+    place2(sc, 'A', godType('chimera'), 3, 5); // 距离 3 ≤ 5
+    const after = unitYield(sc, mine)['spirit-stone'] ?? 0;
+    assert.equal(after, before * 2, `扩展顺序 ${order.join(',')} 下灵矿总灵石产出应精确翻倍 (${before} -> ${after})`);
+  }
+
+  // 5. 旧的“加开产线”额外产兵机制已移除
+  const sProd = fresh({ size: 12, fogOfWar: false, expansionIds: [GATE] }, 44);
+  for (const t of sProd.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sProd.units = [];
+  const camp = place2(sProd, 'A', TEMPLE, 5, 5);
+  place2(sProd, 'A', godType('chimera'), 5, 6);
+  assert.equal(extraProductionReady(sProd, { kind: 'camp', camp }), false, '奇美拉不应再提供旧版加开产线');
+
+  // 6. AI 适配：奇美拉主动飞往超出射程的己方高产生产单位集群（确保落点距其 ≤ 5 格）
+  const sAi = fresh({ size: 16, fogOfWar: false, expansionIds: [GATE] }, 45);
+  for (const t of sAi.tiles) { t.terrain = 'plain'; t.cityId = undefined; }
+  sAi.cities = [];
+  sAi.units = [];
+  sAi.current = 'A';
+  sAi.turn = 4;
+  sAi.players.A.gold = 0;
+  const chiAi = place2(sAi, 'A', godType('chimera'), 1, 5);
+  chiAi.bornTurn = 1;
+  chiAi.acted = true;
+  place2(sAi, 'A', 'factory', 9, 5);
+  place2(sAi, 'A', 'factory', 9, 6);
+  const aChi = aiNextActionV3(sAi);
+  assert.ok(aChi && aChi.type === 'MOVE' && aChi.unitId === chiAi.id && Math.abs(aChi.x - 9) + Math.abs(aChi.y - 5) <= 5,
+    `奇美拉 AI 应飞近己方工厂群使其进入 5 格攻击范围，实际: ${JSON.stringify(aChi)}`);
 });
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {

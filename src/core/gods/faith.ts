@@ -4,9 +4,10 @@ import type { ExpansionHooks } from '../expansions.ts';
 import { memoByState, memoTable } from '../memo.ts';
 import { distBetweenUnits, sameTeam, underConstruction } from '../query.ts';
 import { hasOwnedUnitMatching } from '../stowed-units.ts';
+import type { ResourceCost } from '../resources.ts';
 import type { BoardUnit, GameState, PlayerId, ProduceSource, Unit, UnitTypeDef } from '../types.ts';
 import {
-  ASCENDED, CONFUSION, DIVINE, MIRROR_LIMIT, CHIMERA_TURNS, GATE, HEAVEN, PANTHEON, PRAYER, SHRINE, SOLDIER_NEED,
+  ASCENDED, CONFUSION, DIVINE, MIRROR_LIMIT, GATE, HEAVEN, PANTHEON, PRAYER, SHRINE, SOLDIER_NEED,
   SUMMON, TEMPLE, TEMPLES, TREASURY, TREASURY_LIMIT, signOf, type PatronKey,
 } from './data.ts';
 
@@ -59,7 +60,7 @@ export function ordinary(s: GameState, u: Unit): boolean {
 
 interface RecordOfTurn {
   turn: number;
-  sites: Record<string, { count: number; used: boolean }>;
+  sites: Record<string, { count: number; used?: boolean }>;
   returned?: PlayerId;
 }
 const BOOK = GATE + ':turn';
@@ -128,12 +129,52 @@ export function visibleRites(s: GameState, p: PlayerId): Record<string, unknown>
   if (s.units.some(u => u.owner === p && owns(s, u, TREASURY))) out[TRIBUTE] = { [p]: treasuryIncome(s, p) };
   return out;
 }
-export const CHIMERA_AGE = GATE + ':forge-turns';
-export function overtime(s: GameState, source: ProduceSource): boolean {
-  const site = siteOf(source);
-  if (book(s)?.sites[siteKey(source)]?.used) return false;
-  return activeGods(s).some((g) => g.owner === site.owner && owns(s, g, signOf('chimera')) &&
-    Number(g.custom?.[CHIMERA_AGE] ?? 0) < CHIMERA_TURNS && near(s, site, g, radiusOf('chimera')));
+/** 产金或产资源的生产单位（经济单位与经济建筑；不含仅靠全局钩子纳贡的金银台）。 */
+export function isProductionUnit(def: UnitTypeDef | undefined): boolean {
+  if (!def) return false;
+  if (def.category === 'economy') return true;
+  return def.category === 'building' && (!!def.incomeByTerrain || !!def.income || !!def.yield || !!def.yieldByTerrain);
+}
+export function chimeraCovers(
+  s: GameState,
+  god: Unit,
+  u: Unit,
+  inAttackRange?: (attacker: Unit, target: Unit) => boolean,
+): boolean {
+  if (god === u || god.owner !== u.owner || !functioning(god) || !owns(s, god, signOf('chimera'))) return false;
+  if (inAttackRange) return inAttackRange(god, u);
+  const r = Math.max(1, s.unitTypes[god.type]?.range ?? radiusOf('chimera'));
+  return near(s, god, u, r);
+}
+export function chimeraBoosted(
+  s: GameState,
+  u: Unit,
+  inAttackRange?: (attacker: Unit, target: Unit) => boolean,
+): boolean {
+  if (u.hp <= 0 || underConstruction(u) || !isProductionUnit(s.unitTypes[u.type])) return false;
+  return activeGods(s).some((g) => chimeraCovers(s, g, u, inAttackRange));
+}
+export function chimeraBoostCount(
+  s: GameState,
+  god: Unit,
+  inAttackRange?: (attacker: Unit, target: Unit) => boolean,
+): number {
+  let n = 0;
+  for (const u of s.units) {
+    if (u.hp <= 0 || underConstruction(u) || !isProductionUnit(s.unitTypes[u.type])) continue;
+    if (chimeraCovers(s, god, u, inAttackRange)) n++;
+  }
+  return n;
+}
+export function doubleYield(yields: ResourceCost): ResourceCost {
+  const entries = Object.entries(yields);
+  if (!entries.length) return yields;
+  const out: ResourceCost = {};
+  for (const [k, v] of entries) {
+    if (typeof v !== 'number' || v === 0) continue;
+    out[k] = v > 0 ? v * 2 : v;
+  }
+  return out;
 }
 export const productionBlocked: NonNullable<ExpansionHooks['produceBlocked']> = ({ state: s, source, target }) => {
   const owner = siteOf(source).owner;
@@ -143,7 +184,7 @@ export const productionBlocked: NonNullable<ExpansionHooks['produceBlocked']> = 
     return '混乱中，本轮无法生产';
   }
   const count = book(s)?.sites[siteKey(source)]?.count ?? 0;
-  if (count >= MIRROR_LIMIT && blockedByMirror(s, owner) && !overtime(s, source)) return '烟镜压制，本据点本轮已达产量上限';
+  if (count >= MIRROR_LIMIT && blockedByMirror(s, owner)) return '烟镜压制，本据点本轮已达产量上限';
   const need = requiredFaith(target);
   if (hasAbility(target, DIVINE)) {
     if (source.kind !== 'camp' || !owns(s, source.camp, SUMMON)) return '只能在请神台请神';
@@ -151,10 +192,9 @@ export const productionBlocked: NonNullable<ExpansionHooks['produceBlocked']> = 
   }
   return need ? threshold(s, owner, need) : null;
 };
-export const countProduction: NonNullable<ExpansionHooks['onProduced']> = ({ state: s, source, extra }) => {
+export const countProduction: NonNullable<ExpansionHooks['onProduced']> = ({ state: s, source }) => {
   const rows = book(s, true).sites;
-  const site = rows[siteKey(source)] ??= { count: 0, used: false };
-  if (extra || (site.count >= MIRROR_LIMIT && blockedByMirror(s, s.current))) site.used = true;
+  const site = rows[siteKey(source)] ??= { count: 0 };
   site.count++;
 };
 

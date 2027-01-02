@@ -2,14 +2,14 @@ import type { Expansion } from '../expansions.ts';
 import { gateGoal } from './ai.ts';
 import { forgetSouls, onUnitAction, recordFallen, recordSoul, unitActions } from './actions.ts';
 import {
-  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, ALTAR_RATE, BLESSED, CONFUSION, CHIMERA_TURNS,
+  ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, ALTAR_RATE, BLESSED, CONFUSION,
   GATE, GATE_ABILITIES, GATE_UNITS, ODIN_TRUE_PERCENT, SEND, SEND_CAP, SEND_RADIUS, SUMMON, TEMPLE, TREASURY,
   URIEL_RANGE_BONUS, ASCEND_RULE, ascensionGain, ascensionPoints, signOf,
 } from './data.ts';
 import { onTurnEnd, onTurnStart, statuses, stopRites, syncAuras, syncBalance } from './effects.ts';
 import {
-  CHIMERA_AGE, attachTemples, checkTreasury, countProduction, covers, divine, faith, ordinary,
-  overtime, owns, productionBlocked, requiredFaith, slotSummary, titleOf, treasuryIncome,
+  attachTemples, checkTreasury, chimeraBoostCount, chimeraBoosted, countProduction, covers, divine, doubleYield,
+  faith, ordinary, owns, productionBlocked, requiredFaith, slotSummary, titleOf, treasuryIncome,
 } from './faith.ts';
 import './skills.ts';
 
@@ -39,7 +39,8 @@ export const GATE_OF_THE_GODS: Expansion = {
     onRuleDisabled: stopRites,
     buildProblem: checkTreasury,
     produceBlocked: productionBlocked,
-    extraProduction: ({ state, source }) => overtime(state, source),
+    modifyYieldPost: ({ state, unit, yields, inAttackRange }) =>
+      chimeraBoosted(state, unit, inAttackRange) ? doubleYield(yields) : yields,
     onProduced: countProduction,
     unitActions, onUnitAction,
     onUnitKilled: recordSoul,
@@ -93,7 +94,8 @@ export const GATE_OF_THE_GODS: Expansion = {
       id: GATE, text: '信仰 ' + faith(state, viewer) + ' · ' + slotSummary(state, viewer),
       hint: '神像 +2，神殿 +5，祈祷牧师 +0.5。信仰只作门槛，登神时摧毁所选信仰来源。每方一个神位。',
     }],
-    getUnitPanelLines: ({ state: s, unit, viewer }) => {
+    getUnitPanelLines: ({ state: s, unit, viewer, inAttackRange }) => {
+      if (!unit) return [];
       const lines: string[] = [];
       const points = ascensionPoints(unit);
       if (points) {
@@ -102,13 +104,17 @@ export const GATE_OF_THE_GODS: Expansion = {
       }
       if (unit.custom?.[BLESSED]) lines.push('覆翼已使用');
       if (viewer !== undefined && viewer !== unit.owner) return lines;
+      if (chimeraBoosted(s, unit, inAttackRange)) lines.push('三相之力加成：生产效率翻倍（已计入收入）');
       if (owns(s, unit, SUMMON) || owns(s, unit, ASCEND) || owns(s, unit, TEMPLE)) {
         lines.push('信仰 ' + faith(s, unit.owner) + ' · ' + slotSummary(s, unit.owner) + ' · 信仰不扣除');
       }
       if (owns(s, unit, ASCEND)) lines.push('先选台上或相邻己方原兵，再选献祭对象 · 需 ' + ASCEND_NEED + ' 信仰 · ' + ASCEND_PRICE + ' 金');
       if (owns(s, unit, SEND)) lines.push(`送走 ${SEND_RADIUS} 格内可见敌神或送回己神。主动送回后下轮可换神。`);
       if (owns(s, unit, TREASURY)) lines.push('本方金银台合计每轮 +' + treasuryIncome(s, unit.owner) + ' 金，已计入收入。');
-      if (owns(s, unit, signOf('chimera'))) lines.push('三相共生剩余 ' + Math.max(0, CHIMERA_TURNS - Number(unit.custom?.[CHIMERA_AGE] ?? 0)) + ' 轮');
+      if (owns(s, unit, signOf('chimera'))) {
+        const boosted = chimeraBoostCount(s, unit, inAttackRange);
+        lines.push(boosted > 0 ? `三相之力：当前使攻击范围内 ${boosted} 个己方生产单位产出翻倍` : '三相之力：攻击范围内的己方生产单位产出翻倍');
+      }
       if (divine(s, unit)) lines.push('已占用神位。可经送神台付金送回。');
       return lines;
     },

@@ -5386,6 +5386,14 @@ function inStrikeRange(s: GameState, attacker: Unit, target: Unit): boolean {
   return true;
 }
 
+/** 纯几何攻击范围判定（含射程修正与高差；不查阵营/视野/出手次数，同格且已武装亦视作覆盖）。 */
+export function inUnitAttackRange(s: GameState, attacker: Unit, target: Unit): boolean {
+  if (attacker === target || attacker.hp <= 0 || target.hp <= 0) return false;
+  if (boardIdOf(attacker) !== boardIdOf(target)) return false;
+  if (inStrikeRange(s, attacker, target)) return true;
+  return isArmed(s, attacker) && distBetweenUnits(s, attacker, target) === 0;
+}
+
 // 棋盘点射要有可见落点。AI 还会用假想位置查询只有 ID 的攻击，此时观察者尚未移动。
 // 迷雾房间只传本席已确认的目标，客户端不必知道点亮该格的技能或私有状态。
 type AimSight = 'cell' | ReadonlySet<string>;
@@ -7068,8 +7076,12 @@ export function unitYield(s: GameState, u: Unit): ResourceCost {
   }
 
   let yields = out;
+  const inAttackRange = (attacker: Unit, target: Unit) => inUnitAttackRange(s, attacker, target);
   for (const e of activeExpansions(s)) {
-    if (e.hooks.modifyYield) yields = e.hooks.modifyYield({ state: s, unit: u, yields });
+    if (e.hooks.modifyYield) yields = e.hooks.modifyYield({ state: s, unit: u, yields, inAttackRange });
+  }
+  for (const e of activeExpansions(s)) {
+    if (e.hooks.modifyYieldPost) yields = e.hooks.modifyYieldPost({ state: s, unit: u, yields, inAttackRange });
   }
   // 旧矿区规则先结算临水和扩展，再折半，最后单独加矿金。
   if (s.config.campaignV2 && !river && yields[GOLD]) {

@@ -12,11 +12,11 @@ import { skillDeclOf } from '../skill-decl.ts';
 import type { Action, BoardUnit, GameState, Terrain, Tile, Unit, UnitTypeDef } from '../types.ts';
 import { gateUseSpent, raiseOptions } from './actions.ts';
 import {
-  ASCEND, BLESSED, CHIMERA_TURNS, CONFUSE, CONFUSION, ODIN_TRUE_PERCENT, PANTHEON,
+  ASCEND, BLESSED, CONFUSE, CONFUSION, ODIN_TRUE_PERCENT, PANTHEON,
   PRAYER_RADIUS, RAZE, RESHAPE, SEND, SUMMON, TEMPLE, TREASURY,
   signOf, type PatronKey,
 } from './data.ts';
-import { CHIMERA_AGE, divine, functioning, ordinary, owns, radiusOf } from './faith.ts';
+import { divine, functioning, isProductionUnit, ordinary, owns, radiusOf } from './faith.ts';
 
 type Plan = NonNullable<AiGoalStep['plan']>;
 type Limits = Parameters<Plan>[2];
@@ -343,26 +343,25 @@ function retreatOrEscort(c: AiGoalCtx, god: Unit, key: PatronKey, pool: Pool, li
 /** 只在覆盖收益实际变好时调动光环，优先沿用原有走位；乌尔列/努阿达优先抢在未行动友军开火前到位。 */
 function support(c: AiGoalCtx, god: Unit, key: PatronKey, pool: Pool, limits: Limits, add: Add): void {
   const { state: s, me } = c;
-  const r = radiusOf(key);
+  const r = key === 'chimera' ? Math.max(1, s.unitTypes[god.type]?.range ?? radiusOf(key)) : radiusOf(key);
   if (!r || !limits.rules.canMove(god) || god.bornTurn === s.turn) return;
   const b = boardIdOf(god);
   const reach = r + limits.rules.movePower(s, god);
-  const myGold = s.players[me]?.gold ?? 0;
   const weights: Array<{ target: BoardUnit; value: number; preAttack?: boolean }> = [];
-  if (key === 'chimera') {
-    if (Number(god.custom?.[CHIMERA_AGE] ?? 0) >= CHIMERA_TURNS) return;
-    for (const city of s.cities) {
-      if (city.owner === me && boardIdOf(city) === b && isActiveCity(city)) {
-        weights.push({ target: city, value: (myGold >= 100 ? 5 : 3) + (city.era ?? 1) });
-      }
-    }
-  }
   const visibleFoes = s.units.filter(u => boardIdOf(u) === b && u.hp > 0 && !sameTeam(s, me, u.owner) && unitInView(s, me, u));
   for (const u of s.units) {
     if (boardIdOf(u) !== b || !functioning(u) || u === god || distToUnit(s, god, u) > reach || !unitInView(s, me, u)) continue;
     const ally = sameTeam(s, me, u.owner);
     const d = s.unitTypes[u.type]!;
-    if (key === 'chimera' && u.owner === me && d.produce) weights.push({ target: u, value: myGold >= 120 ? 3 : 1 });
+    if (key === 'chimera' && u.owner === me && isProductionUnit(d)) {
+      const baseVal = Math.max(
+        d.income ?? 0,
+        ...Object.values(d.incomeByTerrain ?? {}).map(v => v ?? 0),
+        ...Object.values(d.yield ?? {}).map(v => v ?? 0),
+      );
+      weights.push({ target: u, value: Math.max(2, Math.min(10, Math.ceil((baseVal || d.cost / 6) / 10))) });
+      continue;
+    }
     if (!ordinary(s, u) || d.category !== 'combat') continue;
     let value = 0;
     let preAttack = false;
@@ -634,7 +633,7 @@ export function patronBonuses(c: AiGoalCtx, fighters: Unit[]): Partial<Record<Pa
   const heavyTitans = s.units.filter(u => !sameTeam(s, me, u.owner) && u.hp > 0 && unitInView(s, me, u) &&
     !owns(s, u, SEND) && (s.unitTypes[u.type]?.maxHp ?? 0) >= 140).length;
   const enemyCities = s.cities.filter(city => !sameTeam(s, me, city.owner) && isActiveCity(city)).length;
-  const myCities = s.cities.filter(city => city.owner === me && isActiveCity(city)).length;
+  const myProducers = s.units.filter(u => u.owner === me && functioning(u) && isProductionUnit(s.unitTypes[u.type])).length;
   const seen = new Set<string>();
   const cluster = soldiers.some(u => [u, ...neighbours(u)].some(p => {
     const id = boardIdOf(u) + ':' + p.x + ',' + p.y;
@@ -659,6 +658,6 @@ export function patronBonuses(c: AiGoalCtx, fighters: Unit[]): Partial<Record<Pa
     nephthys: wounded > 0 && c.urgent ? 165 : 0,
     vishnu: soldiers.length > fighters.length * 2 && soldiers.length > 3 ? 205 : 0,
     mirror: enemyCities >= 2 ? 95 : 0,
-    chimera: myCities >= 2 && (s.players[me]?.gold ?? 0) >= 320 ? 110 : 0,
+    chimera: myProducers >= 2 ? Math.min(190, myProducers * 42) : 0,
   };
 }
