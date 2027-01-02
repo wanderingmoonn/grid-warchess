@@ -98,6 +98,8 @@ const works = new Set([
   'quarry',
   // 收容（containment）固定结构/静止单位
   'reality-anchor',
+  'death-gate-door',
+  'death-gate-spawn',
   'chicken-egg',
   // 时代 7/8 装甲与聚变时代建筑（5 座）
   'armor_dock',

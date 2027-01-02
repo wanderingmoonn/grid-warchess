@@ -81,6 +81,8 @@ const fixedStructures = new Set([
   'cultivation-spirit-tower',
   'quarry',
   'reality-anchor',
+  'death-gate-door',
+  'death-gate-spawn',
   'slumber-site',
   'black-cocoon',
   'funerary-urn',
