@@ -132,6 +132,34 @@ export const armorWeaponMoves: JointMove[] = [
 
 const ARMOR_WEAPON_MODEL_IDS = new Set(armorWeaponMoves.map((m) => m.id));
 
+/** 诸神之门扩展（全 12 个可攻击神明与天兵的专属神术弹道 / 武器挥斩与连击动作） */
+export const godsMoves: JointMove[] = [
+  // 天兵（射程 4：金色天界神矛突刺投射）
+  { ...ranged('gate-celestial', 'qi', [10.0, -24.0], 0.34, 0.42), scale: 0.25 },
+  // 大天使乌尔列（射程 6 / 2 连击：烈阳炽焰剑气二连斩）
+  { ...ranged('deity-agni', 'qi', [10.5, -24.0], 0.3, 0.38), volley: 2, interval: 0.16, scale: 0.29 },
+  // 奥丁（射程 9 / 溅射 1：贯界之矛昆古尼尔耀金雷光穿刺）
+  { ...ranged('deity-odin', 'qi', [11.5, -28.0], 0.36, 0.44), scale: 0.34 },
+  // 克苏鲁（射程 5：深渊碧绿星芒冲击波）
+  { ...ranged('deity-eris', 'qi', [8.5, -16.0], 0.34, 0.42), scale: 0.3 },
+  // 奇美拉（射程 5：雄狮炽焰吐息冲击）
+  { ...ranged('deity-forge', 'qi', [13.0, -13.5], 0.34, 0.42), scale: 0.28 },
+  // 奈芙蒂斯（射程 5：埃及碧金神光束）
+  { ...ranged('deity-nephthys', 'qi', [8.2, -22.5], 0.34, 0.42), scale: 0.28 },
+  // 后土（射程 4：青玉地脉灵波）
+  { ...ranged('deity-houtu', 'qi', [8.6, -22.5], 0.36, 0.44), scale: 0.27 },
+  // 巫毒僵尸（射程 4 / 3 连击：幽绿魂火三连弹）
+  { ...ranged('deity-anubis', 'qi', [9.8, -11.5], 0.28, 0.36), volley: 3, interval: 0.13, scale: 0.26 },
+  // 普罗塞庇娜（射程 6 / 溅射 1：冥界绯红新月镰斩）
+  { ...ranged('deity-proserpina', 'qi', [13.5, -19.5], 0.36, 0.44), scale: 0.31 },
+  // 黄泉丑女（射程 2：幽紫鬼爪裂空疾袭）
+  { ...ranged('deity-yomi', 'qi', [11.5, -14.0], 0.28, 0.34), scale: 0.28 },
+  // 毗湿奴（射程 6：旋转妙见金轮飞掷）
+  { ...ranged('deity-vishnu', 'qi', [9.6, -23.6], 0.34, 0.42), scale: 0.3 },
+  // 努阿达（射程 5 / 2 连击：银手光之圣剑银青剑气二连发）
+  { ...ranged('deity-nuada', 'qi', [11.0, -25.0], 0.3, 0.38), volley: 2, interval: 0.15, scale: 0.29 },
+];
+
 /** 按开火模块 ID 返回对应的装甲战斗动作模型 ID（未命中时回退到素体默认动作）。 */
 export function armorWeaponModelId(weaponId: string | undefined): string | undefined {
   if (!weaponId) return undefined;

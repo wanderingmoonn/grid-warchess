@@ -22,7 +22,7 @@ import { execSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildListOf } from '../src/core/build-list.ts';
-import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints } from '../src/core/gods/data.ts';
+import { ASCEND, ASCEND_NEED, ASCEND_PREFIX, ASCEND_PRICE, GATE, GODS, ODIN_TRUE_PERCENT, PRAYER, SEND, SUMMON, TEMPLE, ascensionGain, ascensionPoints, godType } from '../src/core/gods/data.ts';
 import { faith, requiredFaith } from '../src/core/gods/faith.ts';
 import { fieldFromSeeds } from '../src/core/ai.ts';
 import { aiNextAction as aiNextActionV3, fieldFromSeeds as goalFieldFromSeeds } from '../src/core/ai-v3.ts';
@@ -3332,6 +3332,31 @@ test('诸神之门：献祭只取所选己方来源，按实际信仰落差一�
   assert.equal(god.atkBonus, gain.atk);
   assert.equal(movePower(after, god), movePower(s, knight) + gain.move);
   assert.equal(effectiveRange(after, god), effectiveRange(s, knight) + gain.range);
+});
+
+test('诸神之门：奥丁贯界之矛主命中百分比真伤无上限，溅射和反击不追加', () => {
+  const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+  flattenTerrain(s);
+  s.units = [];
+  s.fog = false;
+  s.unitTypes['test-titan'] = {
+    id: 'test-titan', name: '高血试靶', short: '靶', category: 'combat', era: 4,
+    cost: 500, maxHp: 1200, move: 2, atk: 40, armor: 10, range: 1, vision: 4, abilities: [],
+  };
+  const odin = place2(s, 'A', godType('odin'), 4, 4);
+  const titan = place2(s, 'B', 'test-titan', 4, 6);
+  const adj = place2(s, 'B', 'test-titan', 5, 6);
+  const expectedTrue = Math.floor(1200 * ODIN_TRUE_PERCENT / 100);
+  assert.ok(expectedTrue > 240, '测试目标 35% 应超过旧 240 上限');
+  const hit = previewAttack(s, odin, titan);
+  const expectedBase = Math.max(1, s.unitTypes[odin.type]!.atk - 10);
+  assert.equal(hit.toDefender, expectedBase + expectedTrue, '主命中追加完整 35% 真伤无上限');
+  const res = applyAction(s, { type: 'ATTACK', unitId: odin.id, targetId: titan.id });
+  assert.ok(res.ok);
+  const afterMain = res.state.units.find(u => u.id === titan.id)!;
+  const afterAdj = res.state.units.find(u => u.id === adj.id)!;
+  assert.equal(titan.hp - afterMain.hp, expectedBase + expectedTrue);
+  assert.ok(adj.hp - afterAdj.hp < expectedTrue, '溅射不追加百分比真伤');
 });
 
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {

@@ -3,7 +3,7 @@ import { gateGoal } from './ai.ts';
 import { forgetSouls, onUnitAction, recordFallen, recordSoul, unitActions } from './actions.ts';
 import {
   ASCEND, ASCENDED, ASCEND_NEED, ASCEND_PRICE, ALTAR_RATE, BLESSED, CONFUSION, CHIMERA_TURNS,
-  GATE, GATE_ABILITIES, GATE_UNITS, ODIN_TRUE_CAP, ODIN_TRUE_PERCENT, SEND, SEND_CAP, SEND_RADIUS, SUMMON, TEMPLE, TREASURY,
+  GATE, GATE_ABILITIES, GATE_UNITS, ODIN_TRUE_PERCENT, SEND, SEND_CAP, SEND_RADIUS, SUMMON, TEMPLE, TREASURY,
   URIEL_RANGE_BONUS, ASCEND_RULE, ascensionGain, ascensionPoints, signOf,
 } from './data.ts';
 import { onTurnEnd, onTurnStart, statuses, stopRites, syncAuras, syncBalance } from './effects.ts';
@@ -81,7 +81,7 @@ export const GATE_OF_THE_GODS: Expansion = {
       if (owns(s, defender, SEND) && divine(s, attacker)) return 0;
       if (isCounter || splash || !owns(s, attacker, signOf('odin'))) return damage;
       const hp = s.unitTypes[defender.type]?.maxHp ?? 0;
-      return damage + Math.min(ODIN_TRUE_CAP, Math.floor(hp * ODIN_TRUE_PERCENT / 100));
+      return damage + Math.floor(hp * ODIN_TRUE_PERCENT / 100);
     },
     interceptDeath: ({ state: s, victim: u }) => {
       if (!ordinary(s, u) || u.custom?.[BLESSED] || !covers(s, 'nephthys', u)) return false;

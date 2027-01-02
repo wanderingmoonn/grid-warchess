@@ -29,7 +29,6 @@ export const PRAYER_HEAL = 18;
 export const MEDICINE_HEAL = 60;
 export const URIEL_RANGE_BONUS = 2;
 export const ODIN_TRUE_PERCENT = 35;
-export const ODIN_TRUE_CAP = 240;
 export const ASCEND_PREFIX = 'gate:ascend:';
 export const ASCEND_POWER = GATE + ':ascension';
 const LIFE_PER_POINT = 120;
@@ -82,7 +81,7 @@ export const PANTHEON = [
   { key: 'uriel', sign: '火', title: '大天使乌尔列', power: '神之火', faith: 6, hp: 260, atk: 53, armor: 13, move: 8, range: 6, aura: 5, burst: 2,
     text: `5 格内能攻击的普通友军射程 +${URIEL_RANGE_BONUS}，不能叠加。自身连击两次。` },
   { key: 'odin', sign: '枪', title: '奥丁', power: '贯界之矛', faith: 18, hp: 600, atk: 185, armor: 22, move: 7, range: 9, aura: 0, splash: 1,
-    text: `单位溅射无视护甲。主命中追加目标基础生命上限 ${ODIN_TRUE_PERCENT}% 的真实伤害，最多 ${ODIN_TRUE_CAP} 点。溅射和反击不追加。` },
+    text: `单位溅射无视护甲。主命中追加目标基础生命上限 ${ODIN_TRUE_PERCENT}% 的真实伤害，无上限。溅射和反击不追加。` },
   { key: 'medicine', sign: '药', title: '药师佛', power: '琉璃净光', faith: 14, hp: 490, atk: 0, armor: 20, move: 6, range: 0, aura: 6,
     text: `己方回合开始时，医治 6 格内的普通友军，每队至多恢复 ${MEDICINE_HEAL} 点生命。` },
   { key: 'cthulhu', sign: '乱', title: '克苏鲁', power: '不可名状', faith: 8, hp: 310, atk: 73, armor: 14, move: 6, range: 5, aura: 0,

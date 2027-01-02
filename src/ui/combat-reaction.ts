@@ -111,6 +111,13 @@ const works = new Set([
   'funerary-urn',
   'imperial-stele',
   'puppet-wreck',
+  // 诸神之门（gate-of-the-gods）6 座神圣建筑
+  'gate-statue',
+  'gate-temple',
+  'gate-invoke',
+  'gate-send',
+  'gate-treasury',
+  'gate-ascend',
 ]);
 export const isEarlyStructure = (type: string) => works.has(type);
 
