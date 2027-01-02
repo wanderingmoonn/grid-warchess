@@ -567,11 +567,16 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.ok(eel, '开局有一只巨型海鳗');
   assert.equal(eel.owner, '@giant-eel', '海鳗认领自己的收容物席位');
   assert.ok(s.tiles.every((t) => !(t.x >= eel.x && t.x < eel.x + 3 && t.y >= eel.y && t.y < eel.y + 3) || t.terrain === 'water' || t.terrain === 'deep'), '海鳗 3×3 整个泡在水里');
+  assert.ok(s.cities.some((c) => c.owner === 'B'), '蓝方（B 电脑）有城');
+  assert.ok(s.units.some((u) => u.owner === 'B' && u.type === 'tank'), '蓝方开局有正规军（坦克）');
+  const poor = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c07-poor'] }, 12345);
+  assert.equal(poor.players.A.gold, 200, '囊中羞涩：开局金币固定 200');
   const anchor = s.units.find((u) => u.type === 'reality-anchor');
   assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
   assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxRounds'), '有「快速护送」这颗星');
-  assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxLosses'), '有「精兵少损」这颗星');
+  assert.ok(lv.challenges?.some((c) => typeof c.modifier?.playerGoldFlat === 'number'), '有「囊中羞涩」这条困难词条（开局金 200）');
   assert.ok(lv.challenges?.some((c) => (c.modifier?.extraPlayerUnits ?? []).length > 0), '有「蓝方哨兵」这条困难词条（开局在海鳗旁放我方单位）');
+  assert.equal(lv.challenges?.some((c) => c.check?.kind === 'maxLosses'), false, '「精兵少损」已换成「囊中羞涩」');
   assert.equal(lv.challenges?.some((c) => c.check?.kind === 'clearWithModifier' && c.modifier?.enemyHpPct), false, '没有「精锐敌军」');
   assert.equal(lv.expansions?.require?.includes('air'), false, '空军包不开');
   assert.ok(lv.expansions?.forbid?.includes('air'), '空军包禁掉');

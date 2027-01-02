@@ -18,7 +18,7 @@ import { resourceShort } from './resources.ts';
 import { ELEMENT_NAME } from './types.ts';
 import { TERRAIN_DEFS, type TerrainDef } from './terrain-defs.ts';
 import type { Element, GameState, PlayerId, Terrain, Unit, UnitTypeDef } from './types.ts';
-import { cycleOfDef, magicAtkOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
+import { magicAtkOfDef, resistOfDef, weakOfDef } from './magic-fields.ts';
 
 export interface TerrainInfo {
   name: string;
@@ -156,25 +156,7 @@ export function describeUnit(
       `抗性：${resistEntries.map(([k, v]) => `${ELEMENT_NAME[k]}属性伤害 ×${v}`).join('、')}`,
     );
   }
-  if (cycleOfDef(def).length > 0) {
-    lines.push(
-      `可切属性：${cycleOfDef(def).map((e) => ELEMENT_NAME[e]).join(' → ')}（火=点燃、水=霜缚、自然=回血 10%、暗=魔法段 ×1.5）。`,
-    );
-  }
 
-  /*
-   * ── 这里**不再复述技能的名字和说明**（2026-12-01 作者反馈）──────────
-   *
-   * 作者原话："两个技能也没用，因为上方就是这2个技能的按钮和说明，
-   * 这里又说了一次。"
-   *
-   * 面板上那块技能按钮本来就带着名字、可用状态和悬浮说明——同一个信息
-   * 在上面已经有一份，这里再铺一遍只会把说明区拉长。
-   *
-   * 冷却/充能这些**按钮上不一定看得全**的信息，由按钮自己的 `title` 负责
-   * （见 `ui/panel.ts` 的 `skillTitle`）。要查完整说明去规则书。
-   */
-  if (def.summonedOnly) lines.push('仅可通过召唤登场，无法在城市生产。');
   // 传了具体单位就按它现在的数值说（境界、custom.splashRatio 都会改这两项），
   // 只给兵种定义时退化成兵种表里的基数。修士的溅射完全由扩展给，
   // 兵种表里没有 splash，所以判断条件要看"算出来的半径"，不能只看 def.splash。
@@ -224,9 +206,6 @@ export function describeUnit(
         (sites < 0 ? '；不占回合、可连续立工地' : sites > 1 ? `；每回合能新建 ${sites} 座工地` : '') +
         '。',
     );
-  }
-  if ((def.footprint ?? 1) > 1) {
-    lines.push(`占地 ${def.footprint}×${def.footprint}，锚点在左上角。`);
   }
   if (def.garrison) {
     lines.push(

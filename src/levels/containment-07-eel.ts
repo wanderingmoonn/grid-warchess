@@ -24,9 +24,8 @@
  * 它紧贴海鳗西缘（距 3×3 外缘只有 2 格 → 在海鳗 3 格光环里）；中间是丘陵 / 森林 / 台地 / 谷地；
  * 右上角 (18,0)~(20,1) 的小岛是目标区——要从浅滩走到它，必须从海鳗头顶过去。
  *
- * ── 困难三星（第一版占位，等试玩后再定）────────────────────────
- *   ① 精兵少损（阵亡 ≤ 2）；② 精锐敌军（敌军 +25% 血 / +15% 攻）；③ 固守待援（阵亡 ≤ 3）。
- *   真正想考的两颗（锚别塌 / 把锚提够深）等有新判据再换进来。
+ * ── 三方（2027-01-02 用户）：红方（A 玩家）+ 蓝方（B 电脑，有城有正规军）+ 海鳗（@giant-eel）。
+ * ── 困难三星：快速护送（20 轮内）/ 囊中羞涩（开局金 200）/ 蓝方哨兵（海鳗旁放 4 个我方民兵）。
  */
 import type { LevelDef } from '../core/level.ts';
 
@@ -37,6 +36,9 @@ export const C07_CARRIER_NAME = '密钥运载器';
 /** 「快速护送」的回合上限 / 「蓝方哨兵」的哨兵数量 */
 export const C07_FAST_ROUNDS = 20;
 export const C07_SENTRIES = 4;
+
+/** 「囊中羞涩」的开局金币（固定值） */
+export const C07_START_GOLD = 200;
 
 /** 终点区域（右上角 2×2）：把运载器送到这里就赢。必须和 `goals`/`reveal` 写的一模一样。 */
 export const C07_DEST = { x0: 18, y0: 0, x1: 20, y1: 1 };
@@ -75,6 +77,16 @@ const PLAYER_OPEN = [
   { type: 'armoredcar', x: 5, y: 12 },
 ];
 
+/**
+ * 蓝方（B 席，电脑）开局正规军：2 坦克 / 1 重机枪组 / 1 突击队 / 1 步枪兵——在蓝方城 (4,4) 附近。
+ * 蓝方与红方互打；它的兵也会被海鳗的记忆修改/恐惧光环影响（海鳗不看阵营）。
+ */
+const BLUE_OPEN = [
+  { type: 'tank', x: 6, y: 4 },
+  { type: 'armoredcar', x: 6, y: 5 },
+  { type: 'rifleman', x: 6, y: 3 },
+];
+
 export const containment07Eel: LevelDef = {
   id: 'level:containment-07-eel',
   version: 1,
@@ -88,9 +100,10 @@ export const containment07Eel: LevelDef = {
     h: 14,
     rows: ROWS,
     citiesA: [{ x: 2, y: 11 }],
-    citiesB: [],
+    /* 2027-01-02 用户：这一关是**红方（A 玩家）+ 蓝方（B 电脑）+ 海鳗（@giant-eel）**三方 */
+    citiesB: [{ x: 4, y: 4 }],
   },
-  /* A 玩家 + B 空席（电脑，无城）——海鳗开局事件里 spawn 出来后会认领自己的 `@giant-eel` 席。 */
+  /* A 玩家（红方）+ B 蓝方（电脑，有城有兵）；海鳗 spawn 后认领自己的 `@giant-eel` 席 → 三方 */
   seats: { count: 2, ai: ['B'] },
   /* 2027-01-02 用户：**空军包禁掉**（运输机能直接把运载器空运过去，太简单了）；开时代 6 → 信息化要开 */
   expansions: {
@@ -121,6 +134,7 @@ export const containment07Eel: LevelDef = {
   },
   deploy: {
     A: PLAYER_OPEN,
+    B: BLUE_OPEN,
   },
   /* 开局把海鳗放进海里（(18,4) 起 3×3 深水）；spawn 认领 @giant-eel 席位。 */
   events: [
@@ -148,12 +162,12 @@ export const containment07Eel: LevelDef = {
     { kind: 'escort', seat: 'A', zone: C07_DEST, unitType: C07_CARRIER_ID, label: C07_CARRIER_NAME },
   ],
   /*
-   * 困难三星（2027-01-02 用户重定）：
+   * 困难三星（2027-01-02 用户两次重定）：
    *   ① 快速护送：二十轮内送达（`maxRounds` 20）；
-   *   ② 精兵少损：通关时我方阵亡单位 ≤ 2（`maxLosses` 2）；
+   *   ② 囊中羞涩：开局金币只有 200（`playerGoldFlat: 200`，固定值——原来的「精兵少损」看脸，
+   *      海鳗一暴走就翻车，换掉）；
    *   ③ 蓝方哨兵（有增难修饰）：开局在海鳗旁边放 4 个**玩家自己阵营**的兵；
    *      它们会被记忆修改改阵营、被恐惧光环吓跑 → 变成骚扰玩家、阻碍发展的敌人。
-   *   （原来那颗「精锐敌军」删了：海鳗数值太高，敌血/敌攻加成没意义。）
    */
   challenges: [
     {
@@ -163,10 +177,11 @@ export const containment07Eel: LevelDef = {
       check: { kind: 'maxRounds', max: C07_FAST_ROUNDS },
     },
     {
-      id: 'c07-losses',
-      title: '精兵少损',
-      desc: '通关时我方阵亡单位不超过 2 个',
-      check: { kind: 'maxLosses', max: 2 },
+      id: 'c07-poor',
+      title: '囊中羞涩',
+      desc: `开局金币只有 ${C07_START_GOLD}（可以拿去升锚或造兵）`,
+      hint: `开局金 ${C07_START_GOLD}`,
+      modifier: { playerGoldFlat: C07_START_GOLD },
     },
     {
       id: 'c07-sentries',

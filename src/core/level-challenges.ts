@@ -34,6 +34,11 @@ export interface LevelChallengeModifier {
   enemyGoldBonus?: number;
   /** 玩家开局金币比例（百分比，如 50 表示开局金币减半） */
   playerGoldPct?: number;
+  /**
+   * 玩家开局金币**固定为这个数**（2027-01-02 加；C-7「囊中羞涩」用：开局金币减少到 200）。
+   * 和 `playerGoldPct` 同时写时取更少的那个（% 折扣先算，再和这个数取小）。
+   */
+  playerGoldFlat?: number;
   /** 禁止玩家升级城市时代 */
   forbidUpgrade?: boolean;
   /** 强制开启战争迷雾（覆盖关卡原本的 fog: false） */
@@ -499,11 +504,13 @@ export function challengeEnemyBuffs(state: GameState): {
 /** 汇总当前激活挑战对玩家方的限制修饰 */
 export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
   goldPct: number;
+  goldFlat?: number;
   forbidUpgrade: boolean;
   forceFog: boolean;
   banUnits: string[];
 } {
   let goldPct = 100;
+  let goldFlat: number | undefined;
   let forbidUpgrade = false;
   let forceFog = false;
   const banned = new Set<string>();
@@ -511,11 +518,14 @@ export function challengePlayerLimits(state: Pick<GameState, 'config'>): {
     const m = c.modifier;
     if (!m) continue;
     if (m.playerGoldPct !== undefined) goldPct = Math.min(goldPct, m.playerGoldPct);
+    if (typeof m.playerGoldFlat === 'number' && Number.isFinite(m.playerGoldFlat)) {
+      goldFlat = goldFlat === undefined ? Math.max(0, Math.round(m.playerGoldFlat)) : Math.min(goldFlat, Math.max(0, Math.round(m.playerGoldFlat)));
+    }
     if (m.forbidUpgrade) forbidUpgrade = true;
     if (m.forceFog) forceFog = true;
     for (const id of m.banUnits ?? []) banned.add(id);
   }
-  return { goldPct, forbidUpgrade, forceFog, banUnits: [...banned] };
+  return { goldPct, ...(goldFlat !== undefined ? { goldFlat } : {}), forbidUpgrade, forceFog, banUnits: [...banned] };
 }
 
 /** 简报和建局用相同的折扣与取整规则，0 金开局也要如实显示。 */
@@ -751,6 +761,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.enemyArmorBonus) tags.push(`敌甲 +${m.enemyArmorBonus}`);
   if (m.enemyGoldBonus) tags.push(`敌金 +${m.enemyGoldBonus}`);
   if (m.playerGoldPct !== undefined && m.playerGoldPct < 100) tags.push(`开局金 ${m.playerGoldPct}%`);
+  if (typeof m.playerGoldFlat === 'number') tags.push(`开局金 ${Math.round(m.playerGoldFlat)}`);
   if (m.forbidUpgrade) tags.push('禁升时代');
   if (m.forceFog) tags.push('强制迷雾');
   if (m.banUnits?.length) tags.push(`禁造 ${m.banUnits.length} 兵种`);
@@ -1142,6 +1153,7 @@ export function validateLevelChallenges(
         ...(typeof m.enemyArmorBonus === 'number' && Number.isFinite(m.enemyArmorBonus) ? { enemyArmorBonus: m.enemyArmorBonus } : {}),
         ...(typeof m.enemyGoldBonus === 'number' && Number.isFinite(m.enemyGoldBonus) ? { enemyGoldBonus: m.enemyGoldBonus } : {}),
         ...(typeof m.playerGoldPct === 'number' && Number.isFinite(m.playerGoldPct) ? { playerGoldPct: m.playerGoldPct } : {}),
+        ...(typeof m.playerGoldFlat === 'number' && Number.isFinite(m.playerGoldFlat) ? { playerGoldFlat: Math.max(0, Math.round(m.playerGoldFlat)) } : {}),
         ...(m.forbidUpgrade === true ? { forbidUpgrade: true } : {}),
         ...(m.forceFog === true ? { forceFog: true } : {}),
         ...(Array.isArray(m.banUnits) ? { banUnits: m.banUnits.filter((x): x is string => typeof x === 'string') } : {}),

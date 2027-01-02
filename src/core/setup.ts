@@ -1314,6 +1314,15 @@ export function createMatch(
       if (want !== undefined) state.players[p].gold = want;
     }
   }
+  /* 开局金固定（困难词条 `playerGoldFlat`）：盖在 `setup.gold` 之上再夹一次（玩家席位才夹） */
+  if ((state.config.levelChallenges ?? []).length > 0) {
+    const lim = challengePlayerLimits(state);
+    if (lim.goldFlat !== undefined) {
+      for (const p of seats) {
+        if (isPlayerSeatInChallenge(state, p)) state.players[p].gold = Math.min(state.players[p].gold, lim.goldFlat);
+      }
+    }
+  }
 
   // 关卡困难模式修饰（仅当玩家勾选 1~3 项困难挑战时生效；未选则零改动）
   const activeChallenges = activeChallengesOf(state);
@@ -1324,6 +1333,10 @@ export function createMatch(
     for (const p of seats) {
       if (isPlayerSeatInChallenge(state, p)) {
         state.players[p].gold = challengeOpeningGold(state.players[p].gold, limits.goldPct);
+        /* 开局金固定（2027-01-02 加；C-7「囊中羞涩」）：在 % 折扣之后取更少的
+         * ——关卡 `setup.gold` 的强制覆盖在后面（`wantGold`），所以这里先按它算，
+         * 那边覆盖时再夹一次（见下面 `wantGold` 段） */
+        if (limits.goldFlat !== undefined) state.players[p].gold = Math.min(state.players[p].gold, limits.goldFlat);
       } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
         state.players[p].gold += enemyBuffs.goldBonus;
       }

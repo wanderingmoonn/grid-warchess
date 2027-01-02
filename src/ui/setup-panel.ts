@@ -1072,9 +1072,13 @@ export function openSetupPanel(
       const controls = config.level?.guide ? '你指挥红方，蓝方按教学步骤行动'
         : aiSeats.length ? `${aiSeats.map(p => seatLabel[p] ?? p).join('、')}由电脑操作`
         : '本地轮流操作';
-      const openingGold = (era: number) => challengeOpeningGold(
-        config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), challengePlayerLimits({ config }).goldPct,
-      );
+      const openingGold = (era: number) => {
+        const lim = challengePlayerLimits({ config });
+        const base = challengeOpeningGold(
+          config.level?.setup?.gold?.[mySeat] ?? startGoldFor(era), lim.goldPct,
+        );
+        return lim.goldFlat !== undefined ? Math.min(base, lim.goldFlat) : base;
+      };
       /*
        * 5/6 席：随机生成器现在也能摆（`generateMultiLayout` 收下了 5/6 家——城位内切圆
        * 等分一圈，见 `paintBlobsForMany` / `ringOf`），所以**不再只认手绘地图**。
