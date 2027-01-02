@@ -8,6 +8,7 @@ import type { SkillCtx } from '../skill-hooks.ts';
 import type { BoardId, GameState, Terrain, Unit } from '../types.ts';
 import { CONFUSE, CONFUSION, GATE, RAZE, RESHAPE, SEND } from './data.ts';
 import { confuseCity, divine, owns } from './faith.ts';
+import { gateSkillAiHint } from './tactics.ts';
 
 type Point = { x: number; y: number };
 type Ritual = {
@@ -38,6 +39,7 @@ function register(r: Ritual): void {
       .filter((p) => valid(state, self, board, p, skill.radius)),
     preview: ({ state, board, target }) => square(state, board, target, r.area ?? 0)
       .map((p) => idxOn(state, board, p.x, p.y)),
+    ai: ({ state, unit, skill, api }) => gateSkillAiHint(state, unit, skill.id, skill.radius ?? 0, api),
     run: (c) => {
       if (!c.target || (c.targetBoard !== undefined && c.targetBoard !== c.board) ||
           !valid(c.state, c.self, c.board, c.target, c.skill.radius)) {

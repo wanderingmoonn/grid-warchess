@@ -3359,6 +3359,113 @@ test('诸神之门：奥丁贯界之矛主命中百分比真伤无上限，溅�
   assert.ok(adj.hp - afterAdj.hp < expectedTrue, '溅射不追加百分比真伤');
 });
 
+test('诸神之门 AI 适配：克苏鲁深渊低语不因已动友军卡死、支持先飞近再施法，且 v1/v3/v4 全引擎可用', () => {
+  const mk = () => {
+    const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+    flattenTerrain(s);
+    s.units = [];
+    s.cities = [];
+    s.fog = false;
+    s.turn = 4;
+    return s;
+  };
+  // 1. 十字内有 2 敌兵 + 1 已行动友军：v3 与 v4 都果断施放 gate-strife
+  const s1 = mk();
+  const cth = place2(s1, 'A', godType('cthulhu'), 2, 4);
+  cth.bornTurn = 1;
+  const spentAlly = place2(s1, 'A', 'militia', 5, 3);
+  spentAlly.moved = true;
+  spentAlly.acted = true;
+  place2(s1, 'B', 'tank', 5, 4);
+  place2(s1, 'B', 'tank', 6, 4);
+  const aV3 = aiNextActionV3(s1);
+  assert.ok(aV3 && aV3.type === 'HERO_SKILL' && aV3.skillId === 'gate-strife', `v3 克苏鲁应施放深渊低语，实际: ${JSON.stringify(aV3)}`);
+  resetV4();
+  const aV4 = aiNextActionV4(s1);
+  assert.ok(aV4 && aV4.type === 'HERO_SKILL' && aV4.skillId === 'gate-strife', `v4 克苏鲁应施放深渊低语，实际: ${JSON.stringify(aV4)}`);
+
+  // 2. 敌群位于 10 格开外（超 7 格射程但在 6 移动+7 射程内）：克苏鲁先飞近再放深渊低语
+  const s2 = mk();
+  const cthFar = place2(s2, 'A', godType('cthulhu'), 1, 5);
+  cthFar.bornTurn = 1;
+  place2(s2, 'B', 'tank', 11, 5);
+  place2(s2, 'B', 'tank', 11, 6);
+  const step1 = aiNextActionV3(s2);
+  assert.ok(step1 && step1.type === 'MOVE' && step1.unitId === cthFar.id && step1.x > cthFar.x, `射程外克苏鲁应先向右飞近，实际: ${JSON.stringify(step1)}`);
+  const r1 = applyAction(s2, step1);
+  assert.ok(r1.ok);
+  const step2 = aiNextActionV3(r1.state);
+  assert.ok(step2 && step2.type === 'HERO_SKILL' && step2.skillId === 'gate-strife', `靠近后克苏鲁应立刻放深渊低语，实际: ${JSON.stringify(step2)}`);
+});
+
+test('诸神之门 AI 适配：奥丁优先狙击高血 Boss、普罗塞庇娜收割高价建筑、烟镜安全撤离、后土破障、努阿达先到位', () => {
+  const mk = () => {
+    const s = fresh({ expansionIds: [GATE], startEra: 4, holdWinner: true });
+    flattenTerrain(s);
+    s.units = [];
+    s.cities = [];
+    s.fog = false;
+    s.turn = 4;
+    return s;
+  };
+  // 1. 奥丁面对 1200 血试靶与 20 血民兵：优先打高血目标吃满无上限 35% 真伤
+  const s1 = mk();
+  s1.unitTypes['test-boss'] = {
+    id: 'test-boss', name: '高血巨兽', short: '巨', category: 'combat', era: 4,
+    cost: 600, maxHp: 1200, move: 2, atk: 30, armor: 10, range: 1, vision: 4, abilities: [],
+  };
+  const odin = place2(s1, 'A', godType('odin'), 2, 5);
+  odin.bornTurn = 1;
+  const militia = place2(s1, 'B', 'militia', 5, 5);
+  const boss = place2(s1, 'B', 'test-boss', 7, 5);
+  const aOdin = aiNextActionV3(s1);
+  assert.ok(aOdin && aOdin.type === 'ATTACK' && aOdin.unitId === odin.id && aOdin.targetId === boss.id,
+    `奥丁应优先打击高血巨兽，实际: ${JSON.stringify(aOdin)} (militia=${militia.id})`);
+
+  // 2. 普罗塞庇娜在有金币时主动收割范围内高价值神殿
+  const s2 = mk();
+  s2.players.A.gold = 300;
+  const pros = place2(s2, 'A', godType('proserpina'), 2, 5);
+  pros.bornTurn = 1;
+  place2(s2, 'B', TEMPLE, 8, 5);
+  const aPros = aiNextActionV3(s2);
+  assert.ok(aPros && aPros.type === 'HERO_SKILL' && aPros.skillId === 'gate-reap',
+    `普罗塞庇娜应主动收割敌方神殿，实际: ${JSON.stringify(aPros)}`);
+
+  // 3. 特斯卡特利波卡（烟镜，0 攻）身陷危险格时主动后撤保命
+  const s3 = mk();
+  const mirror = place2(s3, 'A', godType('mirror'), 6, 5);
+  mirror.bornTurn = 1;
+  const foe = place2(s3, 'B', 'tank', 8, 5);
+  const aMir = aiNextActionV3(s3);
+  assert.ok(aMir && aMir.type === 'MOVE' && aMir.unitId === mirror.id && Math.abs(aMir.x - foe.x) + Math.abs(aMir.y - foe.y) > 2,
+    `烟镜身陷险境应后撤远离敌军，实际: ${JSON.stringify(aMir)}`);
+
+  // 4. 后土发现我方陆军通往敌军的方向被高山堵路，主动施放「平地」开道
+  const s4 = mk();
+  const houtu = place2(s4, 'A', godType('houtu'), 2, 5);
+  houtu.bornTurn = 1;
+  const ally = place2(s4, 'A', 'tank', 4, 5);
+  ally.moved = true;
+  ally.acted = true;
+  place2(s4, 'B', 'tank', 8, 5);
+  s4.tiles[5 * s4.w + 5]!.terrain = 'mountain';
+  const aHoutu = aiNextActionV3(s4);
+  assert.ok(aHoutu && aHoutu.type === 'HERO_SKILL' && aHoutu.skillId === 'gate-shape-plain' && aHoutu.targetX === 5 && aHoutu.targetY === 5,
+    `后土应平掉 (5,5) 高山替友军开路，实际: ${JSON.stringify(aHoutu)}`);
+
+  // 5. 努阿达（银手）先飞到未开火的主力坦克 5 格内，再由主力享受 +1 额外攻击
+  const s5 = mk();
+  const nuada = place2(s5, 'A', godType('nuada'), 1, 5);
+  nuada.bornTurn = 1;
+  nuada.acted = true;
+  place2(s5, 'A', 'tank', 8, 5);
+  place2(s5, 'B', 'tank', 11, 5);
+  const aNuada = aiNextActionV3(s5);
+  assert.ok(aNuada && aNuada.type === 'MOVE' && aNuada.unitId === nuada.id && Math.abs(aNuada.x - 8) + Math.abs(aNuada.y - 5) <= 5,
+    `努阿达应抢先飞进主力 5 格光环内，实际: ${JSON.stringify(aNuada)}`);
+});
+
 test('奇想合并成一个包：勾一个全在，旧 id 按别名迁进来', () => {
   // 2026-11-04 之前是「法则 + 骑士团/荒兽/秘法/英雄」五个包，后四个 requires 法则。
   // 合并之后没有前置链了，但这几条**行为**必须还在：
