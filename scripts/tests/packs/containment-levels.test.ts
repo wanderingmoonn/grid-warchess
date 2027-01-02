@@ -568,20 +568,20 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.equal(eel.owner, '@giant-eel', '海鳗认领自己的收容物席位');
   assert.ok(s.tiles.every((t) => !(t.x >= eel.x && t.x < eel.x + 3 && t.y >= eel.y && t.y < eel.y + 3) || t.terrain === 'water' || t.terrain === 'deep'), '海鳗 3×3 整个泡在水里');
   assert.equal(s.cities.some((c) => c.owner === 'B'), false, '蓝方没有城');
-  assert.equal(s.units.some((u) => u.owner === 'B'), false, '不勾「蓝方哨兵」就没有蓝方军队');
+  assert.equal(s.units.some((u) => u.owner === 'B'), false, '不勾「迷失之人」就没有蓝方军队');
   const poor = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c07-poor'] }, 12345);
   assert.equal(poor.players.A.gold, 200, '囊中羞涩：开局金币固定 200');
-  /* 勾「蓝方哨兵」→ 开局刷蓝方军队（B 席，无城）；不勾就没有 */
+  /* 勾「迷失之人」→ 开局刷蓝方军队（B 席，无城）；不勾就没有 */
   const sent = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c07-sentries'] }, 12345);
   const sentBs = sent.units.filter((u) => u.owner === 'B');
-  assert.ok(sentBs.length >= 4 && sentBs.some((u) => u.type === 'tank'), '蓝方哨兵：开局在海鳗旁刷出蓝方军队');
-  assert.equal(sent.units.some((u) => u.owner === 'A' && u.type === 'militia'), false, '蓝方哨兵不再放我方民兵');
+  assert.ok(sentBs.length >= 4 && sentBs.some((u) => u.type === 'tank'), '迷失之人：开局在海鳗旁刷出蓝方军队');
+  assert.equal(sent.units.some((u) => u.owner === 'A' && u.type === 'militia'), false, '迷失之人不再放我方民兵');
   const anchor = s.units.find((u) => u.type === 'reality-anchor');
   assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
   assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxRounds'), '有「快速护送」这颗星');
   assert.ok(lv.challenges?.some((c) => typeof c.modifier?.playerGoldFlat === 'number'), '有「囊中羞涩」这条困难词条（开局金 200）');
-  assert.ok(lv.challenges?.some((c) => c.id === 'c07-sentries'), '有「蓝方哨兵」这条困难词条');
-  assert.ok(lv.events?.some((e) => e.id === 'c07-blue-sentries' && JSON.stringify(e.when).includes('c07-sentries')), '蓝方哨兵：勾了才刷蓝方军队');
+  assert.ok(lv.challenges?.some((c) => c.id === 'c07-sentries'), '有「迷失之人」这条困难词条');
+  assert.ok(lv.events?.some((e) => e.id === 'c07-blue-sentries' && JSON.stringify(e.when).includes('c07-sentries')), '迷失之人：勾了才刷蓝方军队');
   assert.equal(lv.challenges?.some((c) => c.check?.kind === 'maxLosses'), false, '「精兵少损」已换成「囊中羞涩」');
   assert.equal(lv.challenges?.some((c) => c.check?.kind === 'clearWithModifier' && c.modifier?.enemyHpPct), false, '没有「精锐敌军」');
   assert.equal(lv.expansions?.require?.includes('air'), false, '空军包不开');

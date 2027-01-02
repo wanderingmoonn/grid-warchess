@@ -1374,7 +1374,7 @@ export function createMatch(
     {
       const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
       const mySeat = seats.find((p) => isPlayerSeatInChallenge(state, p));
-      /* 额外给**玩家**摆的兵（2027-01-02 加；C-7「蓝方哨兵」用：开局放些自己阵营的兵在海鳗旁） */
+      /* 额外给**玩家**摆的兵（2027-01-02 加；C-7「迷失之人」用：开局放些自己阵营的兵在海鳗旁） */
       for (const c of activeChallenges) {
         for (const e of c.modifier?.extraPlayerUnits ?? []) {
           const def = state.unitTypes[e.type];
