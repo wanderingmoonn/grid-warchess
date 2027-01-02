@@ -13,27 +13,38 @@
  *     视野 +1、单次没打死 → 下回合攻击次数 +1、对某兵种伤害抗性每次 +25%（4 次完全免疫）……
  *     越打越强、越打越砍不动 → 这就是「变得无敌」。
  *   · AI 优先打「对它伤害账最多」的单位，一回合射程内能打就打满。
+ *   · 它砸城：攻 10 打不动时代 5 城的护甲 12（0 伤害）；攻城不走「不破防成长」的钩子
+ *     （挂在打单位的 `onStrike` 上），所以砸城不会翻倍——成长靠打兵。
  *
  * ── 胜负（2027-01-02 用户定：守 30 轮）──────────────────────────
  *   胜：守到第 `C08_SURVIVE_ROUNDS`（=30）轮（`survive`，clock:round）。
- *   负：红方城被拆、或红方全灭。
+ *   负：红方城被拆、或红方全灭（城毁 + 兵光）。
+ *   · 红方兵被打光、只剩城 → 不算败（`seats.keepStandingWithCity: ['A']`：城在就还能造兵）——
+ *     否则按默认规则「兵光=被清光」会判孽蜥赢，变成「只打败蓝方就被判输」。用户 2027-01-02：
+ *     「只要不是只打败蓝方就蜥蜴赢就行了；孽蜥打败蓝方后又打败红方最后胜利，没问题」。
+ *   · 蓝方出局本身不判孽蜥赢；红方城被毁（地狱般的孽蜥或蓝方干的）才判负。
  *
  * ── 地图（22×14）────────────────────────────────────────────────
  *   西南角是红方城 (2,11)（2×2）；东北是蓝方城 (15,2)（2×2）；
  *   两城之间 x=13~14 是一条南北向的河（`~`），渡口在 (13..14, 7..8) 浅滩（`s`）；
- *   孽蜥开局在河西岸 (10,6) 的陆地上，离蓝方城 8 格——蓝方兵会先过来打它；
+ *   孽蜥开局在**河东岸（蓝方一侧）** (18,8) 的陆地上（2027-01-02 用户：蜥蜴放到河对岸蓝方一侧）；
  *   红方城到蓝方城必须先过南边渡口再涉水。
  *
- * ── 困难三星：第一版先占位（用户：不要零损失这类，具体还没想好）────────
- *   ① 民心堡寨：我方城池全程未失守（`noCityLost`）；
+ * ── 困难三星（2027-01-02 用户改）────────────────────────────────
+ *   ① 城池不失：我方城池全程未失守（`noCityLost`）；
  *   ② 精锐敌军：敌军全员生命 +25%、攻击 +15%（`clearWithModifier`）；
- *   ③ 恶兽横行：开局在半路（渡口东岸）多刷一只不灭孽蜥（事件按 `challenge` 条件刷）。
- *   后两颗先用现成判据，等用户定了再换。
+ *   ③ 流毒无穷：勾上后要求「不灭孽蜥被击杀不到 `C08_POISON_KILLS`（5）次」——
+ *      它每死一次就翻倍复活、越打越强；被打死 5 次就算失星（「孽蜥已变得几乎无敌」）。
+ *      用 `avoidEvent` 判：重复计数事件 `c08-liz-died` + 阈值事件 `c08-liz-died-5`。
+ *      （原来的「恶兽横行：多刷一只孽蜥」太难，用户换掉。）
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C08_SURVIVE_ROUNDS = 30;
+
+/** 「流毒无穷」：孽蜥被击杀达到这个次数 → 失星（变得几乎无敌） */
+export const C08_POISON_KILLS = 5;
 
 /**
  * 22×14。`.` 平原 `f` 森林 `h` 丘陵 `~` 水 `s` 浅滩 `P` 台地 `v` 谷地 `w` 沼泽
@@ -46,10 +57,10 @@ const ROWS = [
   '.vhhh.f.f....~~....h.h', // 2   蓝方城 (15,2)~(16,3)
   '.h......hPP..~~...h..h', // 3
   '.Pf..whvh..fw~~.....f.', // 4
-  'P..........h.~~.......', // 5   孽蜥开局 (10,6) 附近
+  'P..........h.~~.......', // 5
   '..ff.f.w.f...~~..ffh..', // 6
   '...P.........ss..h.h..', // 7   渡口 (13..14, 7..8)
-  '....f......f.ss......w', // 8
+  '....f......f.ss......w', // 8   孽蜥开局 (18,8)（东岸）
   '.P..hP.......~~.ww....', // 9
   '............f~~.v.f.f.', // 10
   '......hfh.wf.~~.PP..w.', // 11  红方城 (2,11)~(3,12)
@@ -65,17 +76,12 @@ const PLAYER_OPEN = [
   { type: 'armoredcar', x: 5, y: 12 },
 ];
 
-/** 蓝方开局（B 电脑，时代 5 起步）：城边（河岸东侧）4 个正规军，离孽蜥 8~9 格、会先过来打它 */
+/** 蓝方开局（B 电脑，时代 5 起步）：城边 4 个正规军 */
 const BLUE_OPEN = [
   { type: 'tank', x: 16, y: 4 },
   { type: 'tank', x: 17, y: 4 },
   { type: 'rifleman', x: 15, y: 5 },
   { type: 'rifleman', x: 16, y: 5 },
-];
-
-/** 「恶兽横行」：困难词条勾选时，在半路（渡口东岸）多刷一只不灭孽蜥 */
-export const C08_EXTRA_LIZARDS: Array<{ type: string; x: number; y: number }> = [
-  { type: 'immortal-lizard', x: 16, y: 8 },
 ];
 
 export const containment08Lizard: LevelDef = {
@@ -94,7 +100,12 @@ export const containment08Lizard: LevelDef = {
     citiesB: [{ x: 15, y: 2 }],
   },
   /* A 玩家（红方）+ B 电脑（蓝方）：两方都有城有兵，会互相打，也会打孽蜥 */
-  seats: { count: 2, ai: ['B'] },
+  seats: {
+    count: 2,
+    ai: ['B'],
+    /* 红方兵被打光只剩城 → 不算败（还能造兵守到第 30 轮）；城被拆才算红方败 */
+    keepStandingWithCity: ['A'],
+  },
   /* 收容包本体 + 信息化（照 C-6/C-7）；四条世界规则子条目显式 forbid */
   expansions: {
     require: ['containment', 'pack-contemporary'],
@@ -106,30 +117,33 @@ export const containment08Lizard: LevelDef = {
     B: BLUE_OPEN,
   },
   events: [
-    /* 开局把不灭孽蜥放进场（河西岸 (10,6)）；spawn 后认领 @immortal-lizard 席位 */
+    /* 开局把不灭孽蜥放进场（河东岸 (18,8)，蓝方一侧）；spawn 后认领 @immortal-lizard 席位 */
     {
       id: 'c08-lizard',
       when: { kind: 'turn', at: 1 },
       do: [{
         kind: 'spawn',
         owner: 'B',
-        units: [{ type: 'immortal-lizard', x: 10, y: 6 }],
-      }],
-    },
-    /* 勾「恶兽横行」：在渡口东岸再刷一只 */
-    {
-      id: 'c08-extra-lizards',
-      when: { all: [{ kind: 'turn', at: 1 }, { kind: 'challenge', id: 'c08-beasts' }] },
-      do: [{
-        kind: 'spawn',
-        owner: 'B',
-        units: C08_EXTRA_LIZARDS,
+        units: [{ type: 'immortal-lizard', x: 18, y: 8 }],
       }],
     },
     {
       id: 'c08-hint',
       when: { kind: 'turn', at: 1 },
-      do: [{ kind: 'log', text: '蓝方城边有一只不灭孽蜥。它每死一次就翻倍复活、被打得越多越耐打——别让它一直打下去。守到第 30 轮。' }],
+      do: [{ kind: 'log', text: '河东岸蓝方那一侧有一只不灭孽蜥。它每死一次就翻倍复活、被打得越多越耐打——别让它一直打下去。守到第 30 轮。' }],
+    },
+    /* 「流毒无穷」计数：孽蜥每被击杀一次（死亡即复活、血量翻倍）计一次 */
+    {
+      id: 'c08-liz-died',
+      repeat: true,
+      when: { kind: 'unitDied', type: 'immortal-lizard' },
+      do: [{ kind: 'log', text: '不灭孽蜥倒下了——血翻倍，又站了起来。' }],
+    },
+    /* 孽蜥被击杀达到 C08_POISON_KILLS 次 → 触发阈值事件（「流毒无穷」判据看它有没有触发） */
+    {
+      id: 'c08-liz-died-5',
+      when: { kind: 'fired', id: 'c08-liz-died', times: C08_POISON_KILLS },
+      do: [{ kind: 'log', text: '不灭孽蜥已经倒下又站起好几回——它变得几乎无敌了。' }],
     },
   ],
   goals: [{ kind: 'survive', seat: 'A', untilTurn: C08_SURVIVE_ROUNDS, clock: 'round' }],
@@ -149,10 +163,11 @@ export const containment08Lizard: LevelDef = {
       check: { kind: 'clearWithModifier' },
     },
     {
-      id: 'c08-beasts',
-      title: '恶兽横行',
-      desc: '开局在渡口东岸再多一只不灭孽蜥',
-      hint: '额外 1 只不灭孽蜥',
+      id: 'c08-poison',
+      title: '流毒无穷',
+      desc: `别让不灭孽蜥被击杀 ${C08_POISON_KILLS} 次——它每死一次就翻倍复活、越打越强，被击杀 ${C08_POISON_KILLS} 次后就几乎无敌了`,
+      hint: `孽蜥被击杀满 ${C08_POISON_KILLS} 次失星`,
+      check: { kind: 'avoidEvent', eventId: 'c08-liz-died-5', progress: ['孽蜥还没变无敌', '孽蜥已几乎无敌'] },
     },
   ],
 };

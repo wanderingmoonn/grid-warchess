@@ -652,12 +652,15 @@ test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席�
   assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner ?? null, null, '第 1 轮不判赢');
   const late = { ...s, round: 30, turn: s.turn };
   assert.equal(applyAction(late, { type: 'END_TURN' }).state.winner, 'A', '守到第 30 轮 → 红方赢');
-  /* 三颗星：不能有零损失这类判据；「恶兽横行」勾了才多一只孽蜥 */
+  /* 三颗星：不能有零损失这类判据；「流毒无穷」看孽蜥被击杀次数 */
   const checks = (lv.challenges ?? []).map((c) => c.check?.kind ?? 'modifier');
   assert.equal(checks.includes('maxLosses'), false, '三颗星里没有零损失/少损');
-  assert.ok(lv.challenges?.some((c) => c.id === 'c08-beasts'), '有「恶兽横行」这条困难词条');
-  const beasts = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c08-beasts'] }, 12345);
-  assert.ok(beasts.units.filter((u) => u.type === 'immortal-lizard').length > s.units.filter((u) => u.type === 'immortal-lizard').length, '恶兽横行：勾了多一只孽蜥');
+  assert.ok(lv.challenges?.some((c) => c.id === 'c08-poison' && c.check?.kind === 'avoidEvent'), '有「流毒无穷」这条困难词条（事件计数）');
+  /* 红方兵被打光只剩城 → 不算败（城还在就能守到第 30 轮）——用户 2027-01-02 */
+  const onlyCity = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  onlyCity.cities = onlyCity.cities.filter((c) => c.owner !== 'B');
+  onlyCity.units = onlyCity.units.filter((u) => u.owner !== 'A' && u.owner !== 'B');
+  assert.equal(applyAction(onlyCity, { type: 'END_TURN' }).state.winner ?? null, null, '蓝方出局 + 红方兵光剩城：不判孽蜥赢');
 });
 
 run();

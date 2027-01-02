@@ -6852,9 +6852,14 @@ function checkWinner(s: GameState): PlayerId | null {
    */
   const hadCity = (p: PlayerId): boolean =>
     s.cities.some((c) => (c.originOwner ?? c.formerOwner) === p);
-  const stillStands = (p: PlayerId): boolean =>
-    hasOwnedUnitMatching(s, p, () => true, { includeTimeGap: true, includeAirwing: true }) &&
-    (!hadCity(p) || citiesOf(s, p).some(isActiveCity));
+  /* 关卡可点名「有城就算站得住」的席位（2027-01-02 C-8）：兵打光但城还在 → 不算出局 */
+  const keepsStandingWithCity = new Set(s.config.level?.seats?.keepStandingWithCity ?? []);
+  const stillStands = (p: PlayerId): boolean => {
+    if (hasOwnedUnitMatching(s, p, () => true, { includeTimeGap: true, includeAirwing: true })) {
+      return !hadCity(p) || citiesOf(s, p).some(isActiveCity);
+    }
+    return keepsStandingWithCity.has(p) && citiesOf(s, p).some(isActiveCity);
+  };
 
   /*
    * 困难词条「两城俱全」这类："关卡里丢了城就判负"（2026-12-15）。

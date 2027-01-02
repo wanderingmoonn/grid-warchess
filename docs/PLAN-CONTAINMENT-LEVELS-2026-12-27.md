@@ -415,10 +415,26 @@
   - 蓝方（B 电脑）：城 + 坦克 (16,4)、坦克 (17,4)、步枪兵 (15,5)、步枪兵 (16,5)（都在河岸**东**侧；一开始放 (13,4)/(14,4) 等格子其实是河，会被部署跳过，已挪到岸东）。
   - 不灭孽蜥：开局 `spawn` 事件放在 (10,6)，认领 `@immortal-lizard` 席位；**不分敌我**（红蓝都会被打）。
 - **目标**：`goals: [{ kind: 'survive', seat: 'A', untilTurn: 30, clock: 'round' }]`（`C08_SURVIVE_ROUNDS = 30`）；`onlyGoals: false`。负：红方城被拆 / 红方全灭。
-- **困难三星（第一版占位，等用户定）**：
+- **困难三星（2027-01-02 18:46 用户改：恶兽横行换「流毒无穷」）**：
   - `c08-city` 城池不失：`noCityLost`（我方城池全程未失守）；
   - `c08-elite` 精锐敌军：`enemyHpPct 25 / enemyAtkPct 15` + `clearWithModifier`；
-  - `c08-beasts` 恶兽横行：勾了在渡口东岸 (16,8) 再刷一只不灭孽蜥（事件 `c08-extra-lizards` 按 `challenge` 条件刷；无 check = clearWithModifier 语义）。
+  - `c08-poison` 流毒无穷：不灭孽蜥被击杀满 `C08_POISON_KILLS = 5` 次即失星（「孽蜥已几乎无敌」）。做法：
+    事件 `c08-liz-died`（`repeat: true`，`when: unitDied type immortal-lizard`）记死亡次数；
+    事件 `c08-liz-died-5`（`when: fired c08-liz-died times:5`）到阈值触发；
+    判据 `avoidEvent eventId: 'c08-liz-died-5'`（progress: 孽蜥还没变无敌 / 孽蜥已几乎无敌）。
+  - ~~`c08-beasts` 恶兽横行（多刷一只孽蜥）~~ 已删（用户：太难）。
+- **2027-01-02 18:46 用户又改**：
+  - 孽蜥开局从 (10,6)（河西岸）挪到 **(18,8)（河东岸，蓝方一侧）**；
+  - 「只打败蓝方就判孽蜥赢」修掉：用户说「孽蜥打败蓝方后又打败红方最后胜利没问题，只要不是只打败蓝方就蜥蜴赢」。
+    根因：`stillStands` 要求「有兵 + 有城（有城位的）」，红方兵被孽蜥打光只剩城 → 判红方出局
+    → 剩下唯一站得住的就是孽蜥 → 判孽蜥赢。修法（局部，不动全局规则）：
+    `LevelSeats.keepStandingWithCity?: PlayerId[]`（`level.ts` 类型 + `normalizeSeats` 透传 +
+    `rules.ts checkWinner` 的 `stillStands` 读它：`keepsStandingWithCity.has(p) && 有运营城`）。
+    C-8 的 `seats.keepStandingWithCity: ['A']`：红方兵光但城在 → 仍站得住（继续打）；
+    红方城毁 + 兵光 → 孽蜥（或蓝方）赢；守到 30 轮 → A 赢。
+  - **孽蜥砸城 0 伤害**：不是 AI 锁不到城（AI 会走到城边砸），是攻 10 < 时代 5 城护甲 12；
+    且砸城走 `doSiege` 不跑 `onStrike` → 不触发「不破防 → 攻击翻倍」成长（打兵才触发）。
+    用户 18:46 问「不破防攻击会增加，这里是没触发吗」→ 答：对兵触发；对城不触发（机制如此），未改。
 - **解锁**：`manual-unlocks.ts` 加 `LV8 = 'level:containment-08-lizard'`、`GATE_LV8`、`HIDDEN_UNIT_V8`；孽蜥整表（名称/图标/数值）挂 C-8、`ab-lizard-adapt` + 四条对策词条挂 C-8；`index.ts` manualNotes 的「不灭孽蜥」两条标记从 `<!-- unlock: -->` 改成 `<!-- unlock: level:containment-08-lizard -->`；`public/manual-pack-containment.html` 已重生成。
 - **简报 / BGM**：`campaign-briefing.ts` 加 `level:containment-08-lizard` 简报；`bgm.ts` 的收容 BGM 列表加 C-8。
 - **探针发现（写给数值调整用）**：
