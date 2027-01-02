@@ -22,17 +22,27 @@
   font-family: 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
 }
 
+#borrow-loan-root.bl-in-battle {
+  overflow: hidden;
+  background: var(--bg, #eeebe2);
+  color: var(--text, #24211c);
+}
+
 #borrow-loan-root * {
   box-sizing: border-box;
 }
 
-#borrow-loan-root button {
+#borrow-loan-root .bl-page button {
   font-family: inherit;
   cursor: pointer;
 }
 
 .bl-stage {
   min-height: 100%;
+}
+
+.bl-stage.bl-battle-host {
+  height: 100%;
 }
 
 .bl-page {
@@ -1128,172 +1138,258 @@
   color: var(--bl-soft);
 }
 
-/* 战斗屏布局 */
-.bl-battle-shell {
-  height: 100vh;
+/* ==========================================================================
+ * 战斗屏：直接复用主战斗界面（.app / .battle-header / .main / .board-wrap / .side-drawer / .side）
+ * 这里只补 3 件事，绝不重写战斗布局与配色：
+ *   1. 撑满高度与棋盘 inline 尺寸放行；
+ *   2. 隐藏借兵还将战场内不使用的局内金币条与待命筛选菜单；
+ *   3. 侧栏顶部两块跟随主题 token 的极简增量带（甲/乙/敌小徽章带 + 借兵战功追踪卡）。
+ * ========================================================================== */
+.bl-battle-app {
+  height: 100%;
+  background: var(--bg, #eeebe2);
+  color: var(--text, #24211c);
+  font: 14px/1.6 system-ui, 'Microsoft YaHei', sans-serif;
+}
+
+.bl-battle-app .board.bl-board {
+  width: auto;
+  max-width: none;
+  flex: 0 0 auto;
+}
+
+.bl-battle-app .topbar {
+  min-width: 0;
+}
+
+.bl-battle-app .level-goal {
+  max-width: 36ch;
+}
+
+.bl-battle-app .battle-status {
+  align-self: center;
+  margin-right: 14px;
+}
+
+.bl-battle-app .battle-status-amounts,
+.bl-battle-app .order-filter {
+  display: none;
+}
+
+.bl-battle-app .side-dot.c {
+  background: var(--team-c, #3f7a54);
+}
+
+/* 甲 / 乙 / 敌 快速小徽章带（样式与肉鸽 2.0 侧栏徽章带对齐，全部走主主题 token） */
+.bl-army-bar {
   display: flex;
   flex-direction: column;
-  background: #1b2421;
-  color: #f4f1e6;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #cec7b8);
+  border-radius: 10px;
+  background: var(--panel, #fdfcf9);
 }
 
-.bl-battle-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  background: #23332e;
-  border-bottom: 1px solid #354b44;
-  flex-wrap: wrap;
-}
-
-.bl-battle-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.bl-stage-pill {
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: #344d45;
-  color: #e2d4ad;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.bl-turn-pill {
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.bl-turn-pill.seat-a {
-  background: #9d4227;
-  color: #fff;
-}
-
-.bl-turn-pill.seat-b {
-  background: #236275;
-  color: #fff;
-}
-
-.bl-turn-pill.seat-c {
-  background: #4e4942;
-  color: #f3e8c8;
-}
-
-.bl-round-tag {
-  font-size: 12px;
-  color: #c8d2cc;
-}
-
-.bl-battle-tools {
+.bl-armygroup {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
-.bl-loan-hud {
+.bl-army-tag {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-3, #645d52);
+  white-space: nowrap;
+}
+
+.bl-army-tag b {
+  color: var(--text, #24211c);
+  font-size: var(--fs-sm, 12px);
+}
+
+.bl-army-tag i {
+  font-style: normal;
+  margin-left: 4px;
+  font-size: var(--fs-micro, 10px);
+  color: var(--a, #2f6ea8);
+  font-weight: 600;
+}
+
+.bl-army-chips {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.bl-armychip {
+  position: relative;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line-strong, #b4ab99);
+  border-radius: 7px;
+  background: var(--panel-2, #f4f1e8);
+  color: var(--text, #24211c);
+  font: inherit;
+  line-height: 1.15;
+  cursor: pointer;
+}
+
+.bl-armychip:hover {
+  background: var(--surface-hover, #fffdf6);
+}
+
+.bl-armychip b {
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+}
+
+.bl-armychip span {
+  font-size: var(--fs-micro, 10px);
+  color: var(--text-3, #645d52);
+}
+
+.bl-armychip.team-a {
+  border-color: var(--team-a, #b8433a);
+  background: var(--team-a-soft, #f6e2df);
+}
+
+.bl-armychip.team-b {
+  border-color: var(--team-b, #2f6ea8);
+  background: var(--team-b-soft, #dfeaf4);
+}
+
+.bl-armychip.foe {
+  border-color: var(--line-strong, #b4ab99);
+}
+
+.bl-armychip.sel {
+  outline: 2px solid var(--a, #2f6ea8);
+  outline-offset: 1px;
+}
+
+.bl-armychip.done {
+  opacity: 0.55;
+}
+
+.bl-armychip.part span {
+  color: var(--price, #a8761a);
+}
+
+.bl-armychip-loan {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--a-fill, #2f6ea8);
+  color: #fff;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+/* 借兵战功追踪卡（仅在有借兵时出现在侧栏顶部，完全跟随主题 token） */
+.bl-loan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #cec7b8);
+  border-radius: 10px;
+  background: var(--panel, #fdfcf9);
+}
+
+.bl-loan-title {
+  font-size: var(--fs-xs, 11px);
+  font-weight: 700;
+  color: var(--text-2, #554e44);
+  letter-spacing: 0.04em;
+}
+
+.bl-loan-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bl-loan-row {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line, #cec7b8);
+  background: var(--panel-2, #f4f1e8);
+  color: var(--text, #24211c);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bl-loan-row:hover {
+  background: var(--surface-hover, #fffdf6);
+  border-color: var(--a, #2f6ea8);
+}
+
+.bl-loan-row.solid {
+  border-color: var(--ok, #3f8a72);
+  background: var(--ok-bg, #eef2ea);
+}
+
+.bl-loan-row.great {
+  border-color: var(--warn-deep, #d8892b);
+  background: var(--surface-warm, #fbf7ea);
+}
+
+.bl-loan-row-top {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  background: #182722;
-  border-bottom: 1px solid #2e453e;
-  flex-wrap: wrap;
-}
-
-.bl-loan-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid #415c54;
-  background: #22352f;
-  color: #f4f1e6;
-  font-size: 12px;
-}
-
-.bl-loan-chip.solid {
-  border-color: #53a980;
-  background: #1d3c30;
-}
-
-.bl-loan-chip.great {
-  border-color: #e2b453;
-  background: #3a3019;
+  gap: 6px;
+  font-size: var(--fs-sm, 12px);
 }
 
 .bl-loan-route {
-  padding: 1px 6px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  font-size: 11px;
+  background: var(--track, #eae6dd);
+  color: var(--text-2, #554e44);
+  font-size: var(--fs-micro, 10px);
+  font-weight: 700;
 }
 
 .bl-loan-stat {
-  color: #c9d6cf;
+  margin-left: auto;
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-3, #645d52);
 }
 
 .bl-loan-badge {
-  color: #f6d57f;
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-2, #554e44);
+}
+
+.bl-loan-row.solid .bl-loan-badge {
+  color: var(--ok-deep, #3f7a54);
+  font-weight: 600;
+}
+
+.bl-loan-row.great .bl-loan-badge {
+  color: var(--price, #a8761a);
   font-weight: 700;
-}
-
-.bl-battle-main {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 330px;
-}
-
-.bl-board-wrap {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 45%, #243630, #151e1c);
-}
-
-.bl-board-stage {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.bl-turn-toast {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 20;
-  padding: 8px 18px;
-  border-radius: 999px;
-  background: rgba(21, 35, 31, 0.92);
-  border: 1px solid #d5b267;
-  color: #fff5d6;
-  font-size: 14px;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-.bl-battle-side {
-  background: var(--bg, #f4f0e4);
-  color: var(--ink, #1a2d29);
-  border-left: 1px solid #354b44;
-  overflow-y: auto;
-  padding: 10px;
 }
 
 @media (max-width: 960px) {
@@ -1309,10 +1405,5 @@
 
   .bl-draft-list {
     grid-template-columns: 1fr;
-  }
-
-  .bl-battle-main {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr 240px;
   }
 }

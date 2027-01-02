@@ -6,6 +6,7 @@
  *      连射史莱姆每回合 2 次攻击、高数值变体精确生效、助攻/击杀追踪准确。
  */
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { applyAction, attacksPerTurn } from '../../src/core/rules.ts';
 import { validateLevel } from '../../src/core/level.ts';
 import { baseUnitType } from '../../src/core/unit-variant.ts';
@@ -38,6 +39,7 @@ import {
   finalizeBattleReport,
   recordBattleStep,
 } from '../../src/borrow-loan/battle.ts';
+import { mountBorrowBattle } from '../../src/borrow-loan/battle-screen.ts';
 
 let passed = 0;
 let failed = 0;
@@ -312,6 +314,78 @@ test('全部 4 张关卡地图与配置均严格通过 validateLevel 校验', ()
     assert.ok(lvl, `第 ${i + 1} 关应保留关卡快照`);
     const v = validateLevel(lvl!);
     assert.ok(v.ok, `第 ${i + 1} 关校验失败: ${v.ok ? '' : v.errors.join('; ')}`);
+  }
+});
+
+test('战斗屏复用主战斗 UI 壳，选中我方单位显示红格可攻击范围且右侧栏按钮可用', () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="borrow-loan-root"><div class="bl-stage"></div></div></body></html>', {
+    url: 'http://localhost/',
+  });
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const prevNode = (globalThis as Record<string, unknown>).Node;
+  const prevEl = (globalThis as Record<string, unknown>).HTMLElement;
+  const prevMouse = (globalThis as Record<string, unknown>).MouseEvent;
+  const prevAbort = (globalThis as Record<string, unknown>).AbortController;
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    localStorage: dom.window.localStorage,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    MouseEvent: dom.window.MouseEvent,
+    AbortController: dom.window.AbortController,
+  });
+  try {
+    const run = createBorrowRun({ seed: 20270102, controlMode: 'dual' });
+    const host = dom.window.document.querySelector<HTMLElement>('.bl-stage')!;
+    const unmount = mountBorrowBattle(host, run, { onDone: () => {}, onExit: () => {} });
+
+    // 1) 必须挂载主战斗 UI 壳，而非自建绿底外壳
+    assert.ok(host.querySelector('.app.bl-battle-app > .battle-header > .topbar'), '应复用 .app > .battle-header > .topbar');
+    assert.ok(host.querySelector('.app.bl-battle-app > .battle-header > .battle-status'), '应复用 .battle-status');
+    assert.ok(host.querySelector('.app.bl-battle-app > .main > .board-wrap .board'), '应复用 .main > .board-wrap .board');
+    assert.ok(host.querySelector('.app.bl-battle-app > .main > .side-drawer > .side'), '应复用 .side-drawer > .side');
+    assert.equal(host.querySelector('.bl-battle-shell'), null, '不得残存另起炉灶的 .bl-battle-shell');
+
+    // 2) 点击甲方单位徽章后，棋盘应同时渲染蓝格可达 (.reach) 与红格可攻击范围 (.threat)
+    const firstTeamAChip = host.querySelector<HTMLButtonElement>('.bl-armychip.team-a');
+    assert.ok(firstTeamAChip, '侧栏顶部应有甲方单位快选徽章');
+    firstTeamAChip.click();
+    assert.ok(host.querySelectorAll('.board .tile.reach').length > 0, '选中待命我方单位应显示蓝色可达格');
+    assert.ok(host.querySelectorAll('.board .tile.threat').length > 0, '选中待命我方单位应显示红色可攻击范围格');
+
+    // 3) 右侧栏标准 data-act="unit-tab" 与 data-act="end-turn" 应真实响应
+    const actionTab = host.querySelector<HTMLButtonElement>('.side [data-act="unit-tab"][data-tab="action"]');
+    assert.ok(actionTab, '选中单位后右侧栏应渲染 renderPanel 的单位页签');
+    actionTab.click();
+    assert.equal(
+      host.querySelector('.side [data-act="unit-tab"][data-tab="action"]')?.getAttribute('aria-selected'),
+      'true',
+      '点击单位动作页签应切换选中态',
+    );
+    const endTurnBtn = host.querySelector<HTMLButtonElement>('.side [data-act="end-turn"]');
+    assert.ok(endTurnBtn && !endTurnBtn.disabled, '右侧栏应有可用的结束回合按钮');
+    endTurnBtn.click();
+    assert.ok(
+      host.querySelector('[data-ref="who"]')?.textContent?.includes('乙'),
+      '点击结束回合后行动方应交接给乙方',
+    );
+
+    unmount();
+    assert.ok(!dom.window.document.getElementById('borrow-loan-root')?.classList.contains('bl-in-battle'));
+  } finally {
+    Object.assign(globalThis, {
+      window: prevWin,
+      document: prevDoc,
+      localStorage: prevStorage,
+      Node: prevNode,
+      HTMLElement: prevEl,
+      MouseEvent: prevMouse,
+      AbortController: prevAbort,
+    });
+    dom.window.close();
   }
 });
 

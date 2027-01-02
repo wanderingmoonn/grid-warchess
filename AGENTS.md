@@ -38,6 +38,15 @@
   一次改动**最多加一条**能守规则的回归；能不写就不写。
 - 老测试挡住合理改动时，**顺手改成守规则**（不是删，是改成断言趋势/关系）。
 
+### 0.3 战斗 UI 能复用就复用，禁止另起炉灶重画（2027-01-02 用户定）
+
+- **所有新模式进入战棋战斗时，必须直接复用主战斗 UI 壳与组件**（参考 `src/roguelike/battle-screen.ts` 与 `src/borrow-loan/battle-screen.ts`），**严禁自己重画一套战斗壳、配色方案或右侧栏布局**：
+  1. **DOM 壳与皮肤**：必须使用主界面的 `.app > .battle-header (.topbar + .battle-status) + .main (.board-wrap + .side-drawer > .side)` 骨架，底色/字色/边框一律走 `src/styles/tokens.css` 的 `var(--bg)` / `var(--panel)` / `var(--line)` / `var(--text)`，自然兼容 `legacy`（浅色）与 `modern`（深色）双主题；战斗挂载根节点切为 `overflow: hidden` 且高度 100%。
+  2. **棋盘与红蓝战术提示**：必须复用 `ui/board.ts`、`ui/board-rotation.ts` 与 `ui/board-tactics.ts`（`createBoardTactics()`），同时传入蓝格可达 `reach`、**红格可攻击范围 `threat`** 与红框敌军目标 `targets`——**严禁写死 `threat: []`**（否则选兵后只见蓝格、看不见红色可攻击范围）。
+  3. **右侧栏与交互闭环**：必须把 `ui/panel.ts` 的 `renderPanel` 挂在 `.side-drawer > .side` 内，并配齐 `battleStatusShell` / `updateBattleStatus`、`ui/combat-feedback.ts`（攻击预览 / 行动反馈 / 受击浮字）与 `ui/settings.ts`；`renderPanel` 发出的标准 `data-act`（`unit-tab`、`end-turn`、`undo`、`surrender`、`force-move`、`force-attack`、`combat-aim`、`hero-skill`、`unit-action`、`drawer-toggle`、`focus-ready`、`settings`、`zoom-*`、`board-angle*`）和 `.card-fold` 折叠态必须接通，严禁只画面板不接事件。
+  4. **样式隔离与增量叠加**：模式自己的外围页面样式（如开局/营火/商店）必须限定在非战斗容器（例如 `.bl-page button`），**严禁写 `#mode-root button` 或覆盖主战斗壳颜色**，免得污染 `renderPanel` 内部按钮与卡片。模式独有的战内 HUD（如我军/敌军快选小徽章、借兵战功追踪卡、场外交涉卡）只允许以极简、走主主题 token 的小卡片插在 `.side` 顶部或末尾。
+  - 详细组件与主题约定见 `docs/UI-COMPONENTS-2026-11-11.md` 第七节。
+
 
 ## 一、收尾三条（默认执行，别问）
 
