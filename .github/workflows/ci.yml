@@ -48,7 +48,11 @@ jobs:
         run: npm run test:ai-optimization
 
       - name: DOM 冒烟测试
+        # smoke-dom 要整理几百个 jsdom 窗口、选关页每次重绘上万节点，默认 4G 堆贴边容易 OOM
+        # （2027-01-02 在本机与 PR #88 的 CI 上都撞到过）。给这份测试单独放宽堆上限。
         run: npm run test:ui
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: 肉鸽 2.0 玩法与界面冒烟测试
         run: npm run test:rogue
