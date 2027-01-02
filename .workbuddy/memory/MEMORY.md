@@ -13,10 +13,11 @@
 - **重构期不 push、不在 main 上做**（AGENTS.md 二·五）；一次只做一个模块，做完停下等人验收。
 - **测试只盯规则，不钉数值和文案**（AGENTS.md 二·二）：标题要能读成一句规则；钉具体数字/整句文案的测试是错的。
 
-## 分支现状（2026-12-25 更新）
+## 分支现状（2027-01-02 更新）
 
-- **当前操作分支 `Containment`**（= origin/Containment，最新 HEAD `b21ed6a3`）：含主线（v0.9.234）+ R1 地形 + R2 世界规则 + R3 物品层 + **R4 无兵种收容物（地形 / 物品 / 世界规则 / 能力 全做完，2026-12-25）**；`npm run ci` 上一轮退出码 0。
-- **下一步（新窗口）=「异空间」类收容物**（R4 新加的一类）→ 先读讨论稿 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`（§三 7 个待拍板问题）、入口 `docs/PLAN-CONTAINMENT-R4-2026-12-21.md` **§十 交接**。只讨论、未动代码。`docs/ROADMAP.md` 已指这一棒。
+- **当前分支 `Containment`**（= origin/Containment）：收容扩展线。收容关卡做到 **C-8「不灭孽蜥」**（C-1~C-8 落地；C-8 断头支线，死境之门 C-9 已占位 `containment-deathgate` 待做）。细节看 `docs/ROADMAP.md` 与 `PLAN-CONTAINMENT-LEVELS-2026-12-27.md` §九~§十二。
+- 收容 R4 四种无兵种收容物（地形 / 物品 / 世界规则 / 能力）已做完；「异空间」类讨论稿见 `docs/DESIGN-CONTAINMENT-SPACES-2026-12-25.md`。
+- C-8 机制要点：`LevelSeats.keepStandingWithCity`（兵光但城在不算出局）、`modifier.extraSurviveRounds`（困难「久守不怠」多守 10 轮）、`onSiegeStrike`（砸城不破防也触发无限适应攻翻倍）、`killTarget.unitTypes`、`magicKills`/`unitMax` 判据。
 - R4 已完成四种形式：地形（螺旋路/献祭池）、物品（9 只）、世界规则（半衰期/破晓之时/常态/死亡终结）、能力（幸运儿/勺子/渡劫者）；验收探针已清（F 步）、收尾 G 步 ci 过。E 步细节 → PLAN §九；`lucky-veto.test.ts` 9 项、`test:rules` 1977 + 搜打撤 38。
 - **幸运儿随机重抽 = 「动作后置校验」**（2026-12-25 晚定，不是候选组钩子、也不是 rng 拦截）：口子 `src/core/ai-action.ts` 的 `aiNextCheckedAction`（被否 → 不执行 + 推进 `s.seed` + 记 rejected + 重抽，上限 1000）；收容包判断 `containment/lucky/reroll.ts`（经 `veto-hook.ts` 注册）；调用方 main / 肉鸽战斗屏 / 关卡编辑器 / sim-ai / bench / diag-mechanics 都走它；网络内核 `netNextAction` 不走。
 - S1 随机数收口：`src/core/rng.ts` 唯一入口 `roll`；`hashPick`/`aiNoise`/`nextRandom` 全是薄包装；`setRollVeto` 是预留口子（现在没人用）。

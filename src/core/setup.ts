@@ -1314,6 +1314,15 @@ export function createMatch(
       if (want !== undefined) state.players[p].gold = want;
     }
   }
+  /* 开局金固定（困难词条 `playerGoldFlat`）：盖在 `setup.gold` 之上再夹一次（玩家席位才夹） */
+  if ((state.config.levelChallenges ?? []).length > 0) {
+    const lim = challengePlayerLimits(state);
+    if (lim.goldFlat !== undefined) {
+      for (const p of seats) {
+        if (isPlayerSeatInChallenge(state, p)) state.players[p].gold = Math.min(state.players[p].gold, lim.goldFlat);
+      }
+    }
+  }
 
   // 关卡困难模式修饰（仅当玩家勾选 1~3 项困难挑战时生效；未选则零改动）
   const activeChallenges = activeChallengesOf(state);
@@ -1324,6 +1333,10 @@ export function createMatch(
     for (const p of seats) {
       if (isPlayerSeatInChallenge(state, p)) {
         state.players[p].gold = challengeOpeningGold(state.players[p].gold, limits.goldPct);
+        /* 开局金固定（2027-01-02 加；C-7「囊中羞涩」）：在 % 折扣之后取更少的
+         * ——关卡 `setup.gold` 的强制覆盖在后面（`wantGold`），所以这里先按它算，
+         * 那边覆盖时再夹一次（见下面 `wantGold` 段） */
+        if (limits.goldFlat !== undefined) state.players[p].gold = Math.min(state.players[p].gold, limits.goldFlat);
       } else if (enemyBuffs.goldBonus > 0 && state.cities.some((c) => c.owner === p && !c.ruined)) {
         state.players[p].gold += enemyBuffs.goldBonus;
       }
@@ -1360,6 +1373,31 @@ export function createMatch(
      */
     {
       const foeSeat = seats.find((p) => !isPlayerSeatInChallenge(state, p));
+      const mySeat = seats.find((p) => isPlayerSeatInChallenge(state, p));
+      /* 额外给**玩家**摆的兵（2027-01-02 加；C-7「迷失之人」用：开局放些自己阵营的兵在海鳗旁） */
+      for (const c of activeChallenges) {
+        for (const e of c.modifier?.extraPlayerUnits ?? []) {
+          const def = state.unitTypes[e.type];
+          const owner = mySeat;
+          if (!def || !owner) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：额外友军「${e.type}」这一局放不上（兵种不存在或没有玩家席位）`,
+            });
+            continue;
+          }
+          if (!canStandAt(state, e.x, e.y, e.type)) {
+            state.log.push({
+              turn: 1,
+              player: firstSeat,
+              text: `困难要求：${def.name} 在 (${e.x}, ${e.y}) 站不住，已跳过`,
+            });
+            continue;
+          }
+          state.units.push(makeDeployedUnit(state, owner, def, e));
+        }
+      }
       for (const c of activeChallenges) {
         for (const e of c.modifier?.extraEnemyUnits ?? []) {
           const def = state.unitTypes[e.type];

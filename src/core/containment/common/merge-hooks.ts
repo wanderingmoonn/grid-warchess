@@ -28,6 +28,8 @@ const VOID_HOOKS = new Set<string>([
   'onTurnEnd',
   'onUnitKilled',
   'onUnitDamaged',
+  /* 真实攻城结算后的通知（2027-01-02：不灭孽蜥砸城不破防也翻倍）——无值钩子 */
+  'onSiegeStrike',
   'onDealDamage',
   'onMatchStart',
   'onUnitBuilt',

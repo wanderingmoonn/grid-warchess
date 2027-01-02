@@ -44,6 +44,7 @@ import type { ManualGate, ManualUnlocks } from '../manual-lock.ts';
 import { STATUE, STATUE_DUST_ABILITY, STATUE_GAZE, STATUE_STATUS_RESIST } from './statue/data.ts';
 import { ELDER, ELDER_AURA, ELDER_DECAY, ELDER_HUNT, ELDER_PHASE, ELDER_RETURN, ELDER_REVIVE } from './elder/data.ts';
 import { LIZARD, LIZARD_ADAPT } from './lizard/data.ts';
+import { CHICKEN, CHICKEN_EGG, CHICKEN_LAY, CHICKEN_HATCH, CHICKEN_LEAVE_EGG, CHICKEN_EGG_SHELL, CHICKEN_EGG_REGEN } from './chicken/data.ts';
 import { WAX, WAX_ASSIMILATE, WAX_MELT_ARMOR, WAX_PROLIFERATE, WAX_WARD } from './wax/data.ts';
 import { BAGUETTE_ABILITY } from './baguette/data.ts';
 import { SUPER_SENSE } from './common/abilities/super-sense.ts';
@@ -65,6 +66,8 @@ const LV4 = 'level:containment-04-pool';
 /* 第五关岔路 a「半衰期」（C-5a）；岔路 b「破晓之时」（C-5b） */
 const LV5A = 'level:containment-05a-halving';
 const LV5B = 'level:containment-05b-dawntime';
+/* 第六关「否决人类」（C-6） */
+const LV6 = 'level:containment-06-chicken';
 
 /** 第一关「撤离」通关后放出来的那部分：只有凝视 */
 const GATE_LV1: ManualGate = [LV1];
@@ -78,7 +81,17 @@ const GATE_LV4: ManualGate = [LV4];
 const GATE_LV5A: ManualGate = [LV5A];
 /** 第五关 b「破晓之时」通关后放出来的那部分：破晓之时（这条世界规则 + 它的四条能力） */
 const GATE_LV5B: ManualGate = [LV5B];
-/** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
+/** 第六关「否决人类」通关后放出来的那部分：否决人类（否决人类/卵五条能力） */
+const GATE_LV6: ManualGate = [LV6];
+/* 第七关「巨型海鳗」（C-7，现实稳定锚 vs 巨型海鳗） */
+const LV7 = 'level:containment-07-eel';
+/* 第八关「不灭孽蜥」（C-8，断头支线） */
+const LV8 = 'level:containment-08-lizard';
+/** 第七关「巨型海鳗」通关后放出来的那部分：现实稳定锚（建筑 / 可移动锚 / 单兵锚三条能力） */
+const GATE_LV7: ManualGate = [LV7];
+/** 第八关「不灭孽蜥」通关后放出来的那部分：不灭孽蜥（无限适应 + 四条对策） */
+const GATE_LV8: ManualGate = [LV8];
+/** 空数组 = 永远锁着（恐怖老人，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
 /** 雕像的数值列：第一关遇到的只有"被看见就不能动"和"打不死"，属性、粉末雨都不给看 */
@@ -94,6 +107,36 @@ const STATUE_STATS: ManualGate = GATE_NEVER;
  * 以后加新规则只改 `manualNotes` 一处。
  */
 /** 整只未知的兵种（还没写对应关卡）：名称/图标/数值全黑——连"有这种收容物"都不提前说 */
+const HIDDEN_UNIT_V6: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV6,
+  图标: GATE_LV6,
+  攻: GATE_LV6,
+  甲: GATE_LV6,
+  血: GATE_LV6,
+  移: GATE_LV6,
+  射: GATE_LV6,
+  视: GATE_LV6,
+};
+const HIDDEN_UNIT_V7: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV7,
+  图标: GATE_LV7,
+  攻: GATE_LV7,
+  甲: GATE_LV7,
+  血: GATE_LV7,
+  移: GATE_LV7,
+  射: GATE_LV7,
+  视: GATE_LV7,
+};
+const HIDDEN_UNIT_V8: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV8,
+  图标: GATE_LV8,
+  攻: GATE_LV8,
+  甲: GATE_LV8,
+  血: GATE_LV8,
+  移: GATE_LV8,
+  射: GATE_LV8,
+  视: GATE_LV8,
+};
 const HIDDEN_UNIT: Readonly<Record<string, ManualGate>> = {
   名称: GATE_NEVER,
   图标: GATE_NEVER,
@@ -132,20 +175,23 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
     射: GATE_LV2,
     视: GATE_LV2,
   },
-  // 恐怖老人 / 不灭孽蜥：整个兵种未知，名称/图标/数值/特性全黑（连"有这种收容物"都不提前说）
+  // 恐怖老人：整个兵种未知，名称/图标/数值/特性全黑（连"有这种收容物"都不提前说）
   [ELDER]: HIDDEN_UNIT,
-  [LIZARD]: HIDDEN_UNIT,
+  // 2027-01-02：C-8「不灭孽蜥」登场，通 C-8 放出（不用 HIDDEN_UNIT 整表）
+  [LIZARD]: HIDDEN_UNIT_V8,
   /* 2026-12-31 用户：「看到有别的未在关卡登场的收容物也被解锁出来了」——规则书兵种表/百科
    * 列表把没登场过的收容物兵种的名字和数值原样印出来（只有「特性」那一列按词条锁着）。
    * 还没写关卡的一律按「整个兵种未知」锁死（和恐怖老人 / 不灭孽蜥同一把尺子）；
    * 等对应关卡写好，再逐列改成 `[关卡id]`。 */
-  'chicken-human': HIDDEN_UNIT,
-  'chicken-egg': HIDDEN_UNIT,
+  /* 2027-01-02：C-6「否决人类」登场，通 C-6 才放出（不用 HIDDEN_UNIT 的整表：那样永远锁） */
+  [CHICKEN]: HIDDEN_UNIT_V6,
+  [CHICKEN_EGG]: HIDDEN_UNIT_V6,
   'slender-man': HIDDEN_UNIT,
-  'giant-eel': HIDDEN_UNIT,
+  'giant-eel': HIDDEN_UNIT_V7,
   reaper: HIDDEN_UNIT,
-  'reality-anchor': HIDDEN_UNIT,
-  'reality-anchor-cart': HIDDEN_UNIT,
+  /* 2027-01-02：C-7「巨型海鳗」登场——现实稳定锚 / 可移动锚挂在通 C-7（不用 HIDDEN_UNIT 整表） */
+  'reality-anchor': HIDDEN_UNIT_V7,
+  'reality-anchor-cart': HIDDEN_UNIT_V7,
   'bouncy-ball': HIDDEN_UNIT,
   'death-gate-door': HIDDEN_UNIT,
   'death-gate-spawn': HIDDEN_UNIT,
@@ -171,14 +217,15 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-${WAX_WARD}`]: GATE_LV2,
   /* 2026-12-27：法棍在C-2 登场（破最后一只蜡像的锁血），通这关放出来 */
   [`ab-${BAGUETTE_ABILITY}`]: GATE_LV2,
-  // 恐怖老人 / 不灭孽蜥：关卡还没写
+  // 恐怖老人：关卡还没写
   [`ab-${ELDER_PHASE}`]: GATE_NEVER,
   [`ab-${ELDER_DECAY}`]: GATE_NEVER,
   [`ab-${ELDER_HUNT}`]: GATE_NEVER,
   [`ab-${ELDER_REVIVE}`]: GATE_NEVER,
   [`ab-${ELDER_RETURN}`]: GATE_NEVER,
   [`ab-${ELDER_AURA}`]: GATE_NEVER,
-  [`ab-${LIZARD_ADAPT}`]: GATE_NEVER,
+  /* 2027-01-02：C-8「不灭孽蜥」登场，通 C-8 放出「无限适应」 */
+  [`ab-${LIZARD_ADAPT}`]: GATE_LV8,
   /* 2026-12-30：螺旋路 / 献祭池（地形型收容物）以前**没进这张表**——规则书里它们的
    * 补充规则是锁着的（`manualNotes` 行尾 `<!-- unlock: -->`），但百科的词条页/地形卡
    * 能力芯片却把正文原样印出来了（用户 2026-12-30 报「游戏里能看到规则书还锁着的机制」）。
@@ -205,12 +252,12 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-omnipotent-potion-cleanse`]: GATE_LV3,
   [`ab-air-candy-biofield`]: GATE_LV3,
   // 雕像「掠过」：规则书词条表里没锁（没进 manualNotes）——它是雕像自带、关卡里直接看得到，照旧显示
-  // 鸡人
-  [`ab-chicken-lay`]: GATE_NEVER,
-  [`ab-chicken-hatch`]: GATE_NEVER,
-  [`ab-chicken-leave-egg`]: GATE_NEVER,
-  [`ab-chicken-egg-shell`]: GATE_NEVER,
-  [`ab-chicken-egg-regen`]: GATE_NEVER,
+  // 鸡人（否决人类）：2027-01-02 C-6「否决人类」登场，通 C-6 放五条
+  [`ab-${CHICKEN_LAY}`]: GATE_LV6,
+  [`ab-${CHICKEN_HATCH}`]: GATE_LV6,
+  [`ab-${CHICKEN_LEAVE_EGG}`]: GATE_LV6,
+  [`ab-${CHICKEN_EGG_SHELL}`]: GATE_LV6,
+  [`ab-${CHICKEN_EGG_REGEN}`]: GATE_LV6,
   // 瘦长鬼影
   [`ab-slender-gaze`]: GATE_NEVER,
   [`ab-slender-stride`]: GATE_NEVER,
@@ -228,9 +275,9 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   // 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷
   [`ab-toaster-aura`]: GATE_NEVER,
   [`ab-power-armor-repulse`]: GATE_NEVER,
-  [`ab-reality-anchor-aura`]: GATE_NEVER,
-  [`ab-reality-anchor-cart-aura`]: GATE_NEVER,
-  [`ab-personal-reality-anchor-aura`]: GATE_NEVER,
+  [`ab-reality-anchor-aura`]: GATE_LV7,
+  [`ab-reality-anchor-cart-aura`]: GATE_LV7,
+  [`ab-personal-reality-anchor-aura`]: GATE_LV7,
   [`ab-bouncy-ball-holder`]: GATE_NEVER,
   [`ab-bouncy-ball-indestructible`]: GATE_NEVER,
   [`ab-bouncy-ball-swift`]: GATE_NEVER,
@@ -256,11 +303,11 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   [`ab-infinite-swallow`]: GATE_NEVER,
   [`ab-infinite-refresh`]: GATE_NEVER,
   [`ab-infinite-exit-portal`]: GATE_NEVER,
-  // 不灭孽蜥的四条抗性（规则书里没单独印、但孽蜥整只锁着 → 跟着锁）
-  [`ab-lizard-counter-debuff`]: GATE_NEVER,
-  [`ab-lizard-counter-displace`]: GATE_NEVER,
-  [`ab-lizard-resist`]: GATE_NEVER,
-  [`ab-lizard-counter-mind`]: GATE_NEVER,
+  // 不灭孽蜥的四条抗性（规则书里没单独印、但孽蜥整只锁着 → 跟着锁）；C-8 通关后放出
+  [`ab-lizard-counter-debuff`]: GATE_LV8,
+  [`ab-lizard-counter-displace`]: GATE_LV8,
+  [`ab-lizard-resist`]: GATE_LV8,
+  [`ab-lizard-counter-mind`]: GATE_LV8,
   // 世界规则四只（子条目里的能力）：已经有关卡的按关卡解锁，没写的先锁着
   [`ab-halving-decay`]: GATE_LV5A, // 通 C-5a「半衰期」放出
   // 破晓之时：通 C-5b 放四条词条（2026-12-31 定稿）

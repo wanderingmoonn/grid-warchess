@@ -41,6 +41,9 @@ import { containment03AirCandy } from '../levels/containment-03-aircandy.ts';
 import { containment04Pool } from '../levels/containment-04-pool.ts';
 import { containment05aHalving } from '../levels/containment-05a-halving.ts';
 import { containment05bDawnTime } from '../levels/containment-05b-dawntime.ts';
+import { containment06Chicken } from '../levels/containment-06-chicken.ts';
+import { containment07Eel } from '../levels/containment-07-eel.ts';
+import { containment08Lizard } from '../levels/containment-08-lizard.ts';
 import { fantasySideLevels } from '../levels/fantasy-side.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
@@ -641,7 +644,7 @@ export type LevelGoal =
    * **限制**：指定 `unitType` 时那个兵种最好是"造不出来、这一关独有"的
    * （`summonedOnly: true`）。否则对面一边死一边补同型兵，这个条件很难成立。
    */
-  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
+  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; /** 多兵种版（2027-01-02，C-6：否决人类 + 卵）：指定的种类**全部**清掉才算赢；和 unitType 同时写时并起来 */ unitTypes?: string[]; label?: string; group?: number }
   /**
    * 保护目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
    * **`seat` 自己的这个兵种死光 → 这一席输**。
@@ -793,7 +796,8 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
    * 只换这两个词，不重写整个名字：作者起的名字（"信使""守将"）要保住。
    */
   const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
-  const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
+  const kinds = goal.kind === 'killTarget' ? (goal.unitTypes ?? []) : [];
+  const raw = goal.label ?? (kinds.length ? kinds.map((t) => `「${UNIT_TYPES[t]?.name ?? t}」`).join('') : goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
   if (!me || goal.seat === me) {
     /* 站在 `seat` 这一边说 */
     if (goal.kind === 'keepTarget') return `保住${raw}`;
@@ -920,6 +924,15 @@ export interface LevelSeats {
    * 那条路和"钱不够升不起"完全同一条，AI 天天在走，不会卡住。
    */
   noUpgrade?: PlayerId[];
+  /**
+   * 这些席位「**有运营中的城就算站得住**（哪怕兵打光了）」——2027-01-02 加（C-8「不灭孽蜥」）。
+   *
+   * 默认规则（用户 2026-12-18 定）：清光一方的单位 = 把它清光 = 它不站得住 → 判另一方赢。
+   * C-8 里红方兵被孽蜥打光、只剩城时，按默认会判「白方（孽蜥）赢」——用户说这不算红方被打败
+   * （城还在，还能再造兵守到第 30 轮）。所以给这一关的 A 席开这个口子：兵光不算出局，
+   * **城被拆/被占**才算红方败。
+   */
+  keepStandingWithCity?: PlayerId[];
 }
 
 /**
@@ -2889,6 +2902,9 @@ export const LEVELS: LevelDef[] = [
   containment04Pool,
   containment05aHalving,
   containment05bDawnTime,
+  containment06Chicken,
+  containment07Eel,
+  containment08Lizard,
   ...fantasySideLevels,
 ];
 
@@ -4076,11 +4092,17 @@ function normalizeGoals(
       const seat = seatOf(g.seat, `胜利条件「${label}」的那一方`);
       if (!seat) continue;
       const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
+      /* 多兵种版（2027-01-02，只给 killTarget 用）：`unitTypes` 去空去重；和 unitType 并起来 */
+      const unitTypesRaw = kind === 'killTarget' && Array.isArray(g.unitTypes)
+        ? (g.unitTypes as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+        : [];
+      const unitTypes = [...new Set([...(unitType ? [unitType] : []), ...unitTypesRaw])];
       const unitLabel = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
       out.push({
         kind,
         seat,
         ...(unitType ? { unitType } : {}),
+        ...(unitTypes.length > 1 ? { unitTypes } : {}),
         ...(unitLabel ? { label: unitLabel } : {}),
         ...groupOf(g.group, label, errors),
       });
@@ -4762,6 +4784,21 @@ function normalizeSeats(
     seatState[seat] = st;
   }
 
+  /* 「有城就算站得住」的席位（2027-01-02 C-8）：兵打光不算出局 */
+  const keepStandingWithCity: PlayerId[] = [];
+  for (const raw of Array.isArray(obj.keepStandingWithCity) ? obj.keepStandingWithCity : []) {
+    const seat = String(raw).toUpperCase() as PlayerId;
+    if (!SEAT_ORDER.includes(seat as 'A' | 'B' | ExtraSeat)) {
+      errors.push(`keepStandingWithCity 写了「${String(raw)}」，不是有效席位（只能是 A~F）`);
+      continue;
+    }
+    if (!seated.includes(seat)) {
+      errors.push(`第 ${seat} 家被写进 keepStandingWithCity，但这一关没坐这一家`);
+      continue;
+    }
+    if (!keepStandingWithCity.includes(seat)) keepStandingWithCity.push(seat);
+  }
+
   return {
     count: count as 2 | 3 | 4,
     ...(Object.keys(cities).length > 0 ? { cities } : {}),
@@ -4770,5 +4807,6 @@ function normalizeSeats(
     ...(Object.keys(cityEra).length > 0 ? { cityEra } : {}),
     ...(noUpgrade.length > 0 ? { noUpgrade } : {}),
     ...(Object.keys(seatState).length > 0 ? { state: seatState } : {}),
+    ...(keepStandingWithCity.length > 0 ? { keepStandingWithCity } : {}),
   };
 }

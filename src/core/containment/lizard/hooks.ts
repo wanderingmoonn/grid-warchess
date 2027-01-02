@@ -2,9 +2,11 @@
  * 不灭孽蜥 · 把「无限适应」的数值成长接到扩展钩子上（2026-12-17）。
  *
  * 纯函数钩子（读 `custom['lizard:adapt']` 改数值；非不灭孽蜥一律原样返回）：
- *   modifyArmor / modifyStatAtk / modifyMove / modifyRange / modifyVision / modifyAttacks / modifySplash / modifyDamage
+ *   modifyArmor / modifyStatAtk / modifyMove / modifyRange / modifyVision / modifyAttacks / modifySplash
+ *   / modifyDamage / modifySiegeDamage（攻城也乘 atkMul，2027-01-02 加）
  * 带副作用的触发点（改 adapt 成长）：
- *   onUnitDamaged（第 2/4/5/6/9）· onStrike（第 3/7）· 第 8 条在 onTurnStart 之外稍后接
+ *   onUnitDamaged（第 2/4/5/6/9）· onStrike（第 3/7，打单位）· onSiegeStrike（打城不破防也翻倍，2027-01-02 加）
+ *   · 第 8 条在 onTurnStart 之外稍后接
  *   第 1 条死亡复活在 revive.ts（onUnitKilled）
  */
 import type { ExpansionHooks } from '../../expansions.ts';
@@ -98,6 +100,15 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
    * `modifyStatAtk` 只改面板（effectiveStats），实际的 `attackPowerNow` 不调它，
    * 所以攻击翻倍要在这里（modifyDamage，扩展级）落到真伤害上。2026-12-17。
    */
+  /*
+   * 攻城版本（2027-01-02 加）：`modifyDamage` 只在打单位时跑（`computeDamage` 里 `if (!city)`），
+   * 孽蜥的攻击翻倍对「砸城」原本一点用没有。这里补上：攻城伤害也乘 atkMul。
+   * 和 modifyDamage 同一把尺子（0 层 = 不变），所以没翻倍过的孽蜥砸城和原样一致。
+   */
+  modifySiegeDamage: ({ state, attacker, damage }) =>
+    state.unitTypes[attacker.type]?.abilities?.includes(LIZARD_ADAPT)
+      ? Math.round(damage * adaptOf(attacker).atkMul)
+      : damage,
   modifyDamage: ({ state, attacker, defender, damage }) => {
     let dmg = damage;
     if (state.unitTypes[attacker.type]?.abilities?.includes(LIZARD_ADAPT)) dmg = Math.round(dmg * adaptOf(attacker).atkMul);
@@ -178,6 +189,22 @@ export const LIZARD_HOOKS_REAL: ExpansionHooks = {
         const a = adaptOf(unit); a.visionPlus += 1;
         unit.custom = { ...(unit.custom ?? {}), 'lizard:adapt': a };
       }
+    }
+  },
+  /*
+   * 2027-01-02 用户：「让无限适应在任何一次攻击行为不破防时都会触发攻击翻倍，不论是打什么」。
+   *
+   * 「不破防 → 攻翻倍」原本只挂在 `onStrike`（打单位才跑）；砸城走 `doSiege`，不跑 onStrike，
+   * 所以攻 10 砸不动护甲 12 的城时不会成长。现在 `doSiege` 结算完多调一次 `onSiegeStrike`：
+   * 打掉的血（damage）≤ 城的护甲 → 攻翻倍；和打兵的判据同一把尺子（onStrike 里也是 dmg ≤ armor）。
+   * 不碰本刀伤害（翻转写在伤害之后，下一刀才按新攻击算——和打兵一致）。
+   */
+  onSiegeStrike: ({ state, attacker, city, damage }) => {
+    if (!state.unitTypes[attacker.type]?.abilities?.includes(LIZARD_ADAPT)) return;
+    if (damage <= city.armor) {
+      const a = adaptOf(attacker);
+      a.atkMul *= 2;
+      attacker.custom = { ...(attacker.custom ?? {}), 'lizard:adapt': a };
     }
   },
 };

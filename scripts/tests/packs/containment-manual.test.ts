@@ -211,6 +211,68 @@ export function run() {
     assert.equal((afterB.body.textContent ?? '').includes('凝胶团块'), true, '通了 C-5b 看得到破晓之时规则');
   });
 
+  test('通 C-6 放出否决人类（鸡人）五条词条 + 整表；没通 C-6 一条都不显示', () => {
+    const lv6 = 'level:containment-06-chicken';
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    const abIds = ['chicken-lay', 'chicken-hatch', 'chicken-leave-egg', 'chicken-egg-shell', 'chicken-egg-regen'];
+    for (const a of abIds) {
+      const g = terms[`ab-${a}`];
+      assert.ok(g && g.length > 0, `「${a}」有解锁条件`);
+      assert.equal(manualGateOpen(g, new Set([lv6])), true, `通 C-6 后「${a}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-6「${a}」仍锁着`);
+    }
+    /* 通关后整表放出：兵种表里那一行的黑块变少（没通时整行都是黑块、字都认不出） */
+    const doc = openManual(pageHtml, ['containment-6']);
+    const tr = [...doc.querySelectorAll('tr')].find((x) => (x.textContent ?? '').includes('否决人类'));
+    assert.ok(tr, '通 C-6 兵种表里有否决人类这一行（名称显示出来）');
+    assert.equal(tr.querySelectorAll('.m-black').length, 0, '通 C-6 这一行的名称/数值不再涂黑');
+  });
+
+  test('通 C-7 放出现实稳定锚（三条能力 + 补充规则）与巨型海鳗整表；没通 C-7 仍锁着', () => {
+    const lv7 = 'level:containment-07-eel';
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    for (const a of ['reality-anchor-aura', 'reality-anchor-cart-aura', 'personal-reality-anchor-aura']) {
+      const g = terms[`ab-${a}`];
+      assert.ok(g && g.length > 0, `「${a}」有解锁条件`);
+      assert.equal(manualGateOpen(g, new Set([lv7])), true, `通 C-7 后「${a}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-7「${a}」仍锁着`);
+    }
+    /* 兵种表整表锁：没通 C-7 海鳗那一行有黑块；通了不黑。行用 data-unit 认（m-black 藏在 <template> 里，别按 textContent 找） */
+    const blackAndName = (tr: Element | undefined) => ({
+      black: tr ? tr.querySelectorAll('.m-black').length : -1,
+      gate: tr ? tr.querySelectorAll('[data-gate="containment-7"]').length : -1,
+      text: tr ? (tr.textContent ?? '').replace(/\s/g, '') : '',
+    });
+    /* 页面按**节点 id** 认通关（`containment-7`）；黑块数在通关前后变少、data-gate 的壳解开 */
+    const before = [...openManual(pageHtml, []).querySelectorAll('tr[data-unit="giant-eel"]')][0];
+    const opened = [...openManual(pageHtml, ['containment-7']).querySelectorAll('tr[data-unit="giant-eel"]')][0];
+    assert.ok(opened, '通 C-7 兵种表里有巨型海鳗这一行');
+    const b = blackAndName(before);
+    const a = blackAndName(opened);
+    assert.ok(b.black > 0 && b.gate > 0, '没通 C-7：这一行有涂黑块、挂着 containment-7 锁');
+    assert.ok(a.black < b.black, '通 C-7 这一行的黑块变少');
+    assert.equal(a.gate, 0, '通 C-7 这一行的锁解开了');
+    assert.ok(a.text.includes('巨型海鳗'), '通 C-7 名称显示出来');
+  });
+
+  test('通 C-8 放出不灭孽蜥（无限适应 + 四条对策词条 + 补充规则）；没通 C-8 仍锁着', () => {
+    const lv8 = 'level:containment-08-lizard';
+    const terms = CONTAINMENT.manualUnlocks?.terms ?? {};
+    for (const a of ['lizard-adapt', 'lizard-counter-debuff', 'lizard-counter-displace', 'lizard-resist', 'lizard-counter-mind']) {
+      const g = terms[`ab-${a}`];
+      assert.ok(g && g.length > 0, `「${a}」有解锁条件`);
+      assert.equal(manualGateOpen(g, new Set([lv8])), true, `通 C-8 后「${a}」解开`);
+      assert.equal(manualGateOpen(g, new Set()), false, `没通 C-8「${a}」仍锁着`);
+    }
+    const before = [...openManual(pageHtml, []).querySelectorAll('tr[data-unit="immortal-lizard"]')][0];
+    const opened = [...openManual(pageHtml, ['containment-8']).querySelectorAll('tr[data-unit="immortal-lizard"]')][0];
+    assert.ok(opened, '通 C-8 兵种表里有不灭孽蜥这一行');
+    const b = { black: before ? before.querySelectorAll('.m-black').length : -1, gate: before ? before.querySelectorAll('[data-gate="containment-8"]').length : -1 };
+    const a = { black: opened.querySelectorAll('.m-black').length, gate: opened.querySelectorAll('[data-gate="containment-8"]').length };
+    assert.ok(b.black > 0 && b.gate > 0, '没通 C-8：这一行有涂黑块、挂着 containment-8 锁');
+    assert.ok(a.black < b.black && a.gate === 0, '通 C-8 这一行的锁解开');
+  });
+
   test('通 C-5b 放出破晓之时的全部词条（子条目四条能力 + 补充规则）；没通 C-5b 一条都不显示', () => {
     const lv5b = 'level:containment-05b-dawntime';
     const dawn = CONTAINMENT.subRules?.find((r) => r.id === 'dawn-time');
