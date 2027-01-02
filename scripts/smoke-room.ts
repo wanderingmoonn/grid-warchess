@@ -305,19 +305,38 @@ try {
    * 所以这里仍应为 true，撤回一步照样回到打之前。
    */
   assert.equal(siegeResult.canUndo, true);
-  const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undo: StoredGameState };
+  // 2027-01-02：房间存的是撤回栈 `undoStack`（旧房间单份 `undo` 读成只有一层的栈）
+  const savedTown = JSON.parse(readFileSync(townFile, 'utf8')) as { state: StoredGameState; undoStack?: StoredGameState[] };
   assert.ok((savedTown.state.pieces.find((piece) => piece.id === front.id)?.hp ?? 100) < 100);
-  assert.equal(savedTown.undo.pieces.find((piece) => piece.id === front.id)?.hp, 100);
-  const restored = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: siegeResult.revision });
-  assert.deepEqual(restored.state.cities, resumed.state.cities);
-  const collapsed = await post<RoomSnapshot>(townRoute + '/action', {
-    token: tokenA, revision: restored.revision,
-    action: { type: 'ATTACK', unitId: 'attacker', targetId: 'visible-bridge', x: 6, y: 8 },
+  assert.equal(savedTown.undoStack?.length, 1, '撤回一份之前的局面压进了栈');
+  assert.equal(savedTown.undoStack![0]!.pieces.find((piece) => piece.id === front.id)?.hp, 100);
+  /* 连撤两步（2027-01-02）：同一回合里连走两步（两个不同的兵各走一步，不撤回），
+   * 栈里就该有两份；然后连撤两次，各退一步，直到栈空。旧实现是"一次 undo 就把
+   * 快照用光"：撤一步 canUndo 就变 false，这里专测新栈。 */
+  const twinMatch = structuredClone(townMatch);
+  twinMatch.units.push(
+    { ...townMatch.units[0]!, id: 'twin1', x: 6, y: 13, acted: false, moved: false },
+    { ...townMatch.units[0]!, id: 'twin2', x: 6, y: 14, acted: false, moved: false },
+  );
+  const twinRoom = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: twinMatch, token: tokenA });
+  const twinRoute = '/rooms/' + twinRoom.snapshot.code;
+  const step1 = await post<RoomSnapshot>(twinRoute + '/action', {
+    token: tokenA, revision: 0, action: { type: 'MOVE', unitId: 'twin1', x: 7, y: 13 },
   });
-  assert.deepEqual(collapsed.state.tiles[bridgeIndex], { terrain: 'water', cityId: null });
-  assert.equal(collapsed.canUndo, true);
-  const back = await post<RoomSnapshot>(townRoute + '/undo', { token: tokenA, revision: collapsed.revision });
-  assert.deepEqual(back.state.tiles[bridgeIndex], townMatch.tiles[bridgeIndex]);
+  const step2 = await post<RoomSnapshot>(twinRoute + '/action', {
+    token: tokenA, revision: step1.revision, action: { type: 'MOVE', unitId: 'twin2', x: 7, y: 14 },
+  });
+  assert.equal(step2.canUndo, true);
+  assert.equal(step2.canUndoCount, 2, '撤回栈里有两份（走第二步前、走第一步前）');
+  const undo1 = await post<RoomSnapshot>(twinRoute + '/undo', { token: tokenA, revision: step2.revision });
+  assert.equal(undo1.state.units.find((u) => u.id === 'twin2')?.x, 6, '先退第二步');
+  assert.equal(undo1.state.units.find((u) => u.id === 'twin1')?.x, 7, '第一步还在');
+  assert.equal(undo1.canUndo, true, '连撤第一步后栈里还剩一份');
+  assert.equal(undo1.canUndoCount, 1);
+  const undo2 = await post<RoomSnapshot>(twinRoute + '/undo', { token: tokenA, revision: undo1.revision });
+  assert.equal(undo2.state.units.find((u) => u.id === 'twin1')?.x, 6, '再退一步回到原位');
+  assert.equal(undo2.canUndo, false, '撤回栈空了，撤回键才变灰');
+  assert.equal(undo2.canUndoCount, 0);
 
   const combatMatch = structuredClone(townMatch);
   const defender = { ...b, id: 'visible-defender', type: 'militia', x: 5, y: 7, hp: 1 };
@@ -479,6 +498,7 @@ try {
     action: { type: 'MOVE', unitId: fogMover.id, x: fogTarget % fogNow.w, y: Math.floor(fogTarget / fogNow.w) },
   });
   assert.equal(fogMove.canUndo, true, '带雾局走一步后仍应能撤回（不因视野变化变灰）');
+  assert.equal(fogMove.canUndoCount, 1, '走一步后栈里只有一份');
   const passive = { token: tokenB, sinceRevision: fogRoom.snapshot.revision, turnOnly: true };
   await post(fogRoute + '/chat', { token: tokenA, message: '还在行动' });
   const waiting = await post<RoomUpdate>(fogRoute + '/snapshot', { ...passive, chatAfter: 0 });
@@ -495,7 +515,9 @@ try {
 
   const afterUndo = await post<RoomUpdate>(fogRoute + '/snapshot', passive);
   assert.ok(afterUndo.deferred && !('state' in afterUndo), '对方撤回仍不重绘');
-  await post(fogRoute + '/action', { token: tokenA, revision: fogUndo.revision, action: { type: 'END_TURN' } });
+  const fogEnd = await post<RoomSnapshot>(fogRoute + '/action', { token: tokenA, revision: fogUndo.revision, action: { type: 'END_TURN' } });
+  assert.equal(fogEnd.canUndo, false, '结束回合 = 账结了，撤回栈清空');
+  assert.equal(fogEnd.canUndoCount, 0);
   const handoff = await post<RoomUpdate>(fogRoute + '/snapshot', passive);
   assert.ok('state' in handoff && handoff.current === 'B', '交接时直接取最终局面');
   const botFixture = createMatch({

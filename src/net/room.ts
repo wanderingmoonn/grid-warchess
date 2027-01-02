@@ -30,7 +30,13 @@ export interface RoomInfo {
 export interface RoomSnapshot extends RoomInfo {
   state: GameState;
   viewId?: string;
+  /** 还能不能撤回（= 撤回栈非空）。旧服务端只有一个 boolean 的语义，这里保持兼容。 */
   canUndo: boolean;
+  /**
+   * 还能连撤几步（2027-01-02 联机撤回改成真栈：栈里有几份就是几步）。
+   * 旧服务端没这个字段 → undefined，界面按"canUndo ? 1 : 0"兜底。
+   */
+  canUndoCount?: number;
   movePath?: Array<{ x: number; y: number }>;
   /** 只随本席提交攻击的响应返回。 */
   combatDefeats?: CombatDefeats;

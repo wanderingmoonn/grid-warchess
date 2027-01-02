@@ -1552,6 +1552,10 @@ let room: RoomSeat | null = null;
  */
 let roomRevision = -1;
 let roomCanUndo = false;
+/** 联机撤回栈还剩几步（2027-01-02：服务端改成 undoStack 后多给 canUndoCount；旧服务端没有 → 按 canUndo ? 1 : 0 兜底） */
+let roomUndoLeft = 0;
+/** 联机撤回连点排队：在途时又点了「撤回」，记几下一步，写完再依次补发（2027-01-02） */
+let onlineUndoPending = 0;
 let roomVisibility: RoomSnapshot['visibleByBoard'];
 const roomRequests = new RoomRequestGate();
 const roomPolling = createRoomPolling({
@@ -1580,11 +1584,15 @@ const roomSession = createRoomSession({
   resetRoomRevision: () => {
     roomRevision = -1;
     roomCanUndo = false;
+    roomUndoLeft = 0;
+    onlineUndoPending = 0;
   },
   clearRoom: () => {
     room = null;
     roomRevision = -1;
     roomCanUndo = false;
+    roomUndoLeft = 0;
+    onlineUndoPending = 0;
     roomVisibility = undefined;
   },
   roomRequests,
@@ -2585,6 +2593,16 @@ function render(): void {
     (seatsOf(state).length <= 2 || !isEliminated(state, statusPlayer));
   const orders = commandRoster(view);
   updateBattleStatus(battleStatusEl, state, statusPlayer, canUndo, orders);
+  /* 撤回按钮的 title 带上"还能撤几步"（2027-01-02 联机改成真栈后 roomUndoLeft 有用处了）：
+   * 本机局是 undoStack 长度，联机局是服务端 canUndoCount。按钮没亮时标题照旧。 */
+  {
+    const undoBtn = battleStatusEl.querySelector<HTMLButtonElement>('[data-ref="battle-undo"]');
+    if (undoBtn && canUndo) {
+      const left = room ? roomUndoLeft : undoStack.length;
+      const undoKey = getKeybinding('undo') ? `（${formatShortcut('undo')}）` : '';
+      undoBtn.title = left > 1 ? `撤回一步，还能撤 ${left} 步${undoKey}` : `撤回一步，仅本回合${undoKey}`;
+    }
+  }
   const campaignLabel = campaignRuleName(state.config);
   const recoverySeat = campaignLabel && !state.winner && !replay && !spectating() && !state.showAll &&
     activeBoardId === EARTH ? me() : null;
@@ -4872,9 +4890,30 @@ function dispatch(action: Action, { deferRefresh = false }: { deferRefresh?: boo
  *
  * 联机撤回由房间服务处理。
  */
+/**
+ * 发一次联机撤回，回来后如果还排着队就接着发下一次（连点「撤回」）。
+ *
+ * 每次写完 adoptOnlineSnapshot 会更新状态与 `roomCanUndo`：栈空了就停、提示没有可撤的。
+ */
+function runOnlineUndo(): void {
+  void writeOnline((seat, revision) => undoRoomAction(seat, revision)).then(() => {
+    if (onlineUndoPending <= 0) return;
+    onlineUndoPending -= 1;
+    if (room && roomCanUndo && !roomPolling.thinking) runOnlineUndo();
+    else onlineUndoPending = 0;
+  });
+}
+
 function undoLast(): void {
   if (room) {
-    if (roomSession.isWriting || roomPolling.thinking) {
+    /* 2027-01-02：撤回改成真栈后，玩家会连点「撤回」；以前第一次还没确认时
+     * `roomSession.isWriting` 为真，第二次点击被静默丢弃（看着像"只能撤一步"）。
+     * 现在连点排队：排几下一步，等本次写完再依次提交（队列上限 12）。 */
+    if (roomSession.isWriting) {
+      if (onlineUndoPending < 12) onlineUndoPending += 1;
+      return;
+    }
+    if (roomPolling.thinking) {
       toast(turnWaitMessage());
       return;
     }
@@ -4882,7 +4921,7 @@ function undoLast(): void {
       toast('当前没有可撤回的联机行动');
       return;
     }
-    void writeOnline((seat, revision) => undoRoomAction(seat, revision));
+    void runOnlineUndo();
     return;
   }
   if (state.config.commanderMode) {
@@ -12026,6 +12065,7 @@ function applyRoom(seat: RoomSeat, snapshot: RoomSnapshot): void {
   rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
+  roomUndoLeft = snapshot.canUndo ? Math.max(1, snapshot.canUndoCount ?? 1) : 0;
   roomVisibility = snapshot.visibleByBoard;
   roomSession.resetRoomWriting();
   peerSeated = seat.spectator === true ? true : peersAllSeated(snapshot, seat.seat);
@@ -12129,6 +12169,7 @@ function adoptOnlineSnapshot(snapshot: RoomSnapshot, action?: Action): void {
   rememberRoomView(seat, snapshot);
   roomRevision = snapshot.revision;
   roomCanUndo = snapshot.canUndo;
+  roomUndoLeft = snapshot.canUndo ? Math.max(1, snapshot.canUndoCount ?? 1) : 0;
   roomVisibility = snapshot.visibleByBoard;
   peerSeated = seat.spectator === true || peersAllSeated(snapshot, seat.seat);
   if (before.turn !== state.turn || before.current !== state.current || state.winner || !action) {

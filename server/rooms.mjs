@@ -29,6 +29,14 @@ const ROOM_CODE = /^[A-Z0-9]{4,12}$/;
 const SEATS = PLAYER_ORDER;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOKEN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+/**
+ * 同一回合里最多能连撤几步（2027-01-02 用户：联机撤回只能撤一步 → 改成真栈）。
+ *
+ * 跟本机对局的 `UNDO_LIMIT = 30` 和借兵房的 `UNDO_LIMIT = 12` 一样，是一个"够用就好"的
+ * 上限：真正把栈清掉的是结束回合 / 不可逆动作 / 分出胜负，不是这个数。
+ * 每份快照都是一整张 encodeGameState 的棋局，30 份太重（一份几十 KB），取 12。
+ */
+const UNDO_LIMIT = 12;
 const DRAFT_ACTIONS = new Set(['DRAFT_START', 'DRAFT_SKIP', 'DRAFT_BAN', 'DRAFT_PICK', 'DRAFT_TIMEOUT']);
 const ACTION_FIELDS = {
   MOVE: ['unitId','x','y'], REBUILD: ['unitId','cityId'], ATTACK: ['unitId','targetId','x','y','weapon'], SIEGE: ['unitId','cityId','x','y','weapon'],
@@ -77,9 +85,29 @@ function decodeRoom(record, needUndo = true, code) {
   const table = state.aiUnitClaims;
   if (table && (table.turn !== state.turn || table.current !== state.current)) delete state.aiUnitClaims;
   room.state = migrateBridges(state);
-  const undo = needUndo ? decodeGameState(room.undo) : null;
-  room.undo = undo ? migrateBridges(undo) : undefined;
+  /* 撤回栈（2027-01-02）：房间存的是 `undoStack`（旧房间还只有单份 `undo` → 读成只有一层的栈）。
+   * 逐份 decode + 过桥迁移；任何一份读不出来，就整栈作废（调用方按 `before` 数量对账，见 below）。 */
+  if (needUndo) {
+    const stored = Array.isArray(room.undoStack) ? room.undoStack : (room.undo !== undefined ? [room.undo] : []);
+    const decoded = stored.map((item) => {
+      const one = decodeGameState(item);
+      return one ? migrateBridges(one) : null;
+    });
+    // 读不出来的快照不能混进栈里（会让"还能撤几步"和实际状态对不上）：整栈丢弃，
+    // 调用方用 `before.undoStack` 的数量来判断这一次算不算"记录坏了"。
+    room.undoStack = decoded.every(Boolean) ? decoded : null;
+    delete room.undo;
+  } else {
+    delete room.undoStack;
+    delete room.undo;
+  }
   return room;
+}
+
+/** 读房间时带出来"这次解码前有几份撤回快照"，给归档/恢复那几处对账用 */
+function undoCountOf(stored) {
+  if (Array.isArray(stored?.undoStack)) return stored.undoStack.length;
+  return stored?.undo !== undefined ? 1 : 0;
 }
 
 function fromDisk(code) {
@@ -110,8 +138,9 @@ function roomHead(room) {
 }
 
 function persistRoom(room, table = TABLE) {
+  const stack = room.undoStack?.length ? room.undoStack.map((one) => encodeGameState(one)) : undefined;
   writeRow(table, {
-    ...room, state: encodeGameState(room.state), undo: room.undo ? encodeGameState(room.undo) : undefined,
+    ...room, state: encodeGameState(room.state), undo: undefined, undoStack: stack,
   }, roomHead(room));
 }
 
@@ -120,7 +149,11 @@ function snapshot(room, seat, head = info(room), base) {
   const view = state.fog && !state.winner && seat ? playerView(state, seat, false, true) : undefined;
   return attachViewBase({
     ...head, state: roomView(state, seat, room.publicSeed, view),
-    canUndo: Boolean(seat && room.undo && seat === state.current),
+    // 还能撤几层（2027-01-02：原来只有一个 boolean，撤回一步就归零，
+    // 于是"撤回只能撤一步"。现在栈里有几份就是几步；旧客户端只认识 canUndo 的
+    // 布尔语义——"还有得撤"，所以这里仍是 boolean，另外多给一个 canUndoCount。）
+    canUndo: Boolean(seat && room.undoStack?.length && seat === state.current),
+    canUndoCount: seat === state.current ? (room.undoStack?.length ?? 0) : 0,
     visibleByBoard: view?.visibleByBoard,
   }, seat, base);
 }
@@ -307,19 +340,39 @@ function actionFrom(raw) {
   return action;
 }
 
-function advance(room, state, undo) {
+/**
+ * 推进房间状态（2027-01-02：`undo` 从"单份快照"改成"撤回栈"）。
+ *
+ * `keepUndo` 省略 / true = 这次推进**不动**撤回栈（撤回本身用它：pop 完再 advance，
+ * 栈里留着更早的几步）；传 `false` = 清空栈（结束回合、不可逆动作、AI 回合、
+ * 选卡、认输、分出胜负……凡是"账已经结了"的那一类）。
+ */
+function advance(room, state, keepUndo) {
   // 选卡、胜负、换手或新回合都必须打破等待，同一方连续行动和撤销才可合并。
   const sameTurn = room.state.current === state.current && room.state.turn === state.turn &&
     !state.winner && !draftInProgress(room.state) && !draftInProgress(state);
   room.turnStart = sameTurn ? room.turnStart ?? room.revision : room.revision + 1;
-  room.undo = undo;
+  if (keepUndo === false) room.undoStack = undefined;
   room.state = state;
   room.revision += 1;
   room.updated_at = new Date().toISOString();
 }
 
-function commit(room, seat, state, undo, base) {
-  advance(room, state, undo);
+/**
+ * 把一份"这一手之前的局面"压进撤回栈。
+ *
+ * 只有 reversible 的那一类动作（同一回合同一席位、没胜负、不是不可逆）才进来；
+ * 其余 `commitRoomAction` 会把栈清空。栈满按 `UNDO_LIMIT` 从最旧的开始扔。
+ */
+function pushUndo(room, before) {
+  if (room.undoStack === null) room.undoStack = [];
+  if (!room.undoStack) room.undoStack = [];
+  room.undoStack.push(before);
+  if (room.undoStack.length > UNDO_LIMIT) room.undoStack.splice(0, room.undoStack.length - UNDO_LIMIT);
+}
+
+function commit(room, seat, state, keepUndo, base) {
+  advance(room, state, keepUndo);
   const data = snapshot(room, seat, undefined, base);
   persistRoom(room);
   return data;
@@ -376,7 +429,10 @@ function applyRoomAction(room, seat, raw, base) {
    */
   const reversible = !result.irreversible && !draft && action.type !== 'SURRENDER' &&
     result.state.turn === state.turn && result.state.current === seat && !result.state.winner;
-  const response = commit(room, seat, result.state, reversible ? state : undefined, base);
+  /* 2027-01-02：可撤 → 把这一手之前的局面压进撤回栈（栈里留着更早的几步，能连撤）；
+   * 不可撤（结束回合 / 不可逆 / 换手 / 胜负）→ 清空整栈（账结了）。 */
+  if (reversible) pushUndo(room, state);
+  const response = commit(room, seat, result.state, reversible, base);
   // 这里只回传本次交锋双方的阵亡标记。目标已按行动席的视野校验。
   if (result.combatDefeats) response.combatDefeats = result.combatDefeats;
   if (action.type === 'MOVE' && result.movePath) {
@@ -431,7 +487,8 @@ async function computeTurn(code, revision, commander) {
   if (fresh.revision !== revision || fresh.publicSeed !== current.publicSeed) fail(409, '棋局已更新，请同步');
   const next = decodeGameState(JSON.parse(encoded) /* 与房间存档共用还原入口 */);
   if (!next) fail(422, '电脑回合结果无法读取');
-  advance(fresh, migrateBridges(next));
+  // AI 走完一手 = 新的回合，原来的撤回栈作废（2027-01-02：同一个"账结了"口子）
+  advance(fresh, migrateBridges(next), false);
   persistRoom(fresh);
   return fresh;
 }
@@ -469,7 +526,8 @@ async function autoTurn(room, seat, expected, commander, background) {
     if (!choice) fail(409, '当前没有可执行的电脑选卡');
     const result = applyAction(state, { type: view.phase === 'ban' ? 'DRAFT_BAN' : 'DRAFT_PICK', unitId: choice, at: Date.now() }, nextSeat);
     if (!result.ok) fail(409, '电脑选卡等待中');
-    return commit(room, seat, result.state);
+    // 选卡不是"这一回合的操作"：清空撤回栈（2027-01-02）。
+    return commit(room, seat, result.state, false);
   }
 
   if (commander ? !(state.config.commanderMode && actor === seat) : !isAiSide(state, actor)) {
@@ -548,9 +606,11 @@ function checkedIdleRoom(table, code, cutoff) {
       !/^[0-9a-f]{64}$/i.test(stored.credentials?.[stored.owner] ?? '') ||
       !Number.isSafeInteger(stored.revision) || stored.revision < 0 || typeof stored.updated_at !== 'string' ||
       !(Date.parse(stored.updated_at) <= cutoff)) return null;
-  const hadUndo = !!stored.undo;
+  // 旧房间只有单份 `undo`、新房间是 `undoStack`：对账按"这次解码前有几份"来算
+  const hadUndo = undoCountOf(stored);
   const room = decodeRoom(stored);
-  return hadUndo && !room.undo ? null : room;
+  // 有快照却一份都读不出来（decodeRoom 把整栈置 null）= 记录坏了，当空房处理
+  return hadUndo && !room.undoStack ? null : room;
 }
 
 function retire(room) {
@@ -641,7 +701,7 @@ function ownerAccess(code, op, body) {
     if (!archived) record.updated_at = new Date().toISOString();
   }
   const room = decodeRoom({ ...record });
-  if (record.undo && !room.undo) fail(422, '撤回记录无法读取，已保留原房间');
+  if (undoCountOf(record) && !room.undoStack) fail(422, '撤回记录无法读取，已保留原房间');
   writeRow(table, record, roomHead(room));
   if (op === 'recover') {
     if (previousHost !== record.hostHash) forgetHost(previousHost, code);
@@ -662,9 +722,9 @@ function manageRoom(code, op, body) {
     fail(403, '只有原房主可以管理房间');
   }
   if (body.revision !== stored.revision || body.updatedAt !== stored.updated_at) fail(409, '房间状态有变化，请核对后重试');
-  const hadUndo = !!stored.undo;
+  const hadUndo = undoCountOf(stored);
   const room = decodeRoom(stored);
-  if (hadUndo && !room.undo) fail(422, '撤回记录无法读取，已保留原房间');
+  if (hadUndo && !room.undoStack) fail(422, '撤回记录无法读取，已保留原房间');
   if (op === 'disband') {
     if (body.confirmCode !== code) fail(400, '请输入完整房间号确认永久解散');
     retire(room);
@@ -732,7 +792,10 @@ export async function roomRequest(code, op, body) {
   if (op === 'info' || op === 'snapshot' || op === 'chat' || op === 'presence') {
     return readRequest(code, op, body);
   }
-  const room = decodeRoom(readRow(TABLE, code), op !== 'action', code);
+  /* 2027-01-02：撤回栈改成真栈后，action 这条路径也必须把 `undoStack` 解码保留 ——
+   * 以前 action 传 `needUndo = false` 会把旧的单份 `undo` 丢掉（那时 action 不需要它），
+   * 现在新 action 是往栈里"再压一份"，丢掉旧栈就永远只剩一步。 */
+  const room = decodeRoom(readRow(TABLE, code), true, code);
   if (op === 'claim') return claim(room, body);
   const seat = authorizedSeat(room, body.token);
   if (body.token && !seat) fail(403, '席位凭证无效');
@@ -740,8 +803,13 @@ export async function roomRequest(code, op, body) {
   if (body.revision !== room.revision) fail(409, '棋局已更新，请重试');
   if (op === 'action') return applyRoomAction(room, seat, body.action, body.base);
   if (op === 'undo') {
-    if (!room.undo || seat !== room.state.current || room.state.winner) fail(409, '当前没有可撤回的联机行动');
-    return commit(room, seat, room.undo, undefined, body.base);
+    // 2027-01-02：真栈 —— 每次弹出最上面那份（那一手之前的局面），栈里还留着更早的，
+    // 所以能连撤多步；弹出后 `advance(..., true)` 不动栈。
+    if (!room.undoStack?.length || seat !== room.state.current || room.state.winner) {
+      fail(409, '当前没有可撤回的联机行动');
+    }
+    const before = room.undoStack.pop();
+    return commit(room, seat, before, true, body.base);
   }
   if (op === 'auto') return autoTurn(room, seat, body.revision, body.commander === true, body.background === true);
   fail(404, '未知房间操作');
