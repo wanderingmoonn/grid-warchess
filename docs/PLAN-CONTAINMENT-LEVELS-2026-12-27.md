@@ -378,3 +378,13 @@
 - 为此核心加了 `LevelChallengeModifier.extraPlayerUnits`（和 `extraEnemyUnits` 对称：开局给玩家席位额外摆兵；
   `level-challenges.ts` 的类型 / 规范化 / 标签 + `setup.ts` 的应用处）。实测：4 个哨兵 6 轮后 1 个已被改成 C 阵营、其余被赶跑。
 - 验收：tsc 绿、test:rules 2179 绿。
+
+### 10.9 C-7 三方 + 换星（2027-01-02 16:49 用户）
+
+- **三方**：红方（A 玩家）+ **蓝方（B 电脑，有城 (4,4) + 正规军开局：tank / armoredcar / rifleman）** + 海鳗（`@giant-eel`）。
+  蓝方 AI 会造兵、会来打红方（实测蓝方开局兵 6 轮就能把没操作的红方灭掉——玩家需自己出兵应对；难度待试玩再调）。
+- **「精兵少损」换「囊中羞涩」**：开局金币固定 200（新 `LevelChallengeModifier.playerGoldFlat`，核心加字段：
+  `level-challenges.ts` 类型/规范化/标签 + `setup.ts` 夹一次（在 `setup.gold` 覆盖之后再夹）+ `setup-panel.ts` 显示）。
+- 现在三星 = **快速护送**（20 轮内）/ **囊中羞涩**（开局金 200）/ **蓝方哨兵**（开局海鳗旁放 4 个我方民兵）。
+- 用户同时改了 `src/core/info.ts`（兵种描述里删掉「可切属性」「仅可通过召唤登场」「占地 N×N」三句）——一起提交了。
+- 验证：tsc 绿；test:rules 2179 绿；测过 囊中羞涩开局金 = 200。
