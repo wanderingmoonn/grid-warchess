@@ -1486,6 +1486,12 @@ export interface AbilityHooks {
   moveCostMul?: (c: MoveCostCtx) => number;
   /** 能不能穿过敌军 */
   passThrough?: boolean;
+  /**
+   * 碾压（2027-01-02）：寻路把「当前血量不到自己最大血量一半」的敌方地面单位
+   * （含建筑、城市；桥除外）当空气——可穿过去也可停在它那一格，路径踩到就碾死。
+   * 判定在 rules.ts 的 `canCrush`（核心比深度/血量；能力只声明"我能碾"）。
+   */
+  crush?: boolean;
   /** 能不能穿过所有陆地地形（穿墙：山、河、丘陵都过，步耗另行由 moveCost 压到 1） */
   terrainPhase?: boolean;
   /**

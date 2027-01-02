@@ -1274,7 +1274,7 @@ const INDUSTRY: UnitTypeDef[] = [
     maxHp: 74,
     range: 3,
     vision: 3,
-    abilities: ['siege-master', 'era-siege-cover', 'era-bunker-buster'],
+    abilities: ['siege-master', 'era-siege-cover', 'era-bunker-buster', 'crush'],
   },
   {
     // 机枪碉堡：把 burst 装进建筑，谁靠近谁碎
@@ -1414,7 +1414,7 @@ const MODERN: UnitTypeDef[] = [
     maxHp: 106,
     range: 4,
     vision: 4,
-    abilities: ['siege-master', 'era-heavy-plate'],
+    abilities: ['siege-master', 'era-heavy-plate', 'crush'],
   },
   {
     // 自行火炮：高机动曲射炮兵，打完即撤获得 1 步转移撤离

@@ -31311,5 +31311,31 @@ test('F 步清理：旧粮/材资源与四座旧建筑已删，经济单位按�
   assert.ok(s.unitTypes['tax_collector'], '税官先留着（用户以后处理）');
 });
 
+test('碾压：半血以下的敌军寻路当空气，路径踩过才碾死；停在被碾者格上', () => {
+  const s = arena(fresh());
+  flattenTerrain(s);
+  const tank = place2(s, 'A', 'tank', 5, 5);
+  // 被碾者：当前血 < 坦克最大血一半（102 / 2 = 51）
+  const weak = place2(s, 'B', 'militia', 6, 5);
+  weak.hp = 30;
+  const reach = reachableTiles(s, tank);
+  assert.ok(reach.has(idx(s, 6, 5)), '半血的敌人所在格能当落点');
+  assert.ok(reach.has(idx(s, 7, 5)), '还能穿过它到后面');
+
+  const r = applyAction(s, { type: 'MOVE', unitId: tank.id, x: 6, y: 5 });
+  assert.ok(r.ok, r.ok ? '' : r.reason);
+  assert.ok(!r.state.units.some((u) => u.id === weak.id), '路径踩到的半血敌人被碾死');
+  assert.equal(r.state.units.find((u) => u.id === tank.id)?.x, 6, '停在它那一格');
+
+  // 对照：血量够（≥ 一半）的敌人照常挡路
+  const s2 = arena(fresh());
+  flattenTerrain(s2);
+  const tank2 = place2(s2, 'A', 'tank', 5, 5);
+  const tough = place2(s2, 'B', 'militia', 6, 5);
+  tough.hp = 60;
+  assert.equal(reachableTiles(s2, tank2).has(idx(s2, 6, 5)), false, '血够的敌人挡路');
+  assert.equal(reachableTiles(s2, tank2).has(idx(s2, 7, 5)), false, '也穿不过去');
+});
+
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);

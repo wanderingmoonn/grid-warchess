@@ -621,7 +621,7 @@ function hasAbilityOn(s: GameState, u: Unit, id: string): boolean {
   return hasAbilityIn(undefined, id, unitEffectiveAbilityIds(s, u));
 }
 /** 单位身上可能有的"标记"。兵种能力能给，状态也能临时给（见 StatusDef.grantsFlags） */
-type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear' | 'builder';
+type FlagName = 'passThrough' | 'crossesWater' | 'airLayer' | 'immuneSplash' | 'noCounter' | 'terrainPhase' | 'amphibious' | 'leapTerrain' | 'blocksVision' | 'reactionShot' | 'carryHold' | 'carryDeck' | 'carrierCapable' | 'carrierDeck' | 'terrainIncome' | 'camp' | 'placement' | 'bridge' | 'navalSurface' | 'navalUnderwater' | 'hero' | 'hatch' | 'fuse' | 'obstacle' | 'decays' | 'swordCultivator' | 'bodyCultivator' | 'bloodCultivator' | 'soulCultivator' | 'mineMountainBonus' | 'produceNear' | 'builder' | 'crush';
 
 function hasFlagOn(s: GameState, u: Unit, flag: FlagName): boolean {
   if (hasFlag(utype(s, u.type), flag, abilitiesOf(s, u))) return true;
@@ -4994,6 +4994,45 @@ function wrapMod(v: number, size: number): number {
   return ((v % size) + size) % size;
 }
 
+/**
+ * 这个单位能**碾压**它吗（2027-01-02「碾压」能力）。
+ *
+ * 三个条件，缺一不可：
+ *   1. 我有「碾压」能力（`crush` 钩子，兵种天赋 / 后天 / 临时 / 状态授予都算）；
+ *   2. 它是**敌方地面层**的单位（空中、水下层不算；同队不算）；
+ *   3. 它的**当前血量**不到**我的最大血量**的一半（`hp * 2 < 我的 maxHp`）——
+ *      注意比的是"我的"，不是它自己的。
+ *
+ * 桥是例外：桥谁都能从下面过，既不挡路也碾不掉；废墟同理（走上去是重建）。
+ * 建筑**不算例外**（除了桥）：所以「碾过一堵半血的碉堡」是成立的。
+ *
+ * 城市单列成 `canCrushCity`（同一个门槛，读城市的当前 `hp`）。
+ */
+export function canCrush(s: GameState, attacker: Unit, victim: Unit): boolean {
+  if (!hasFlagOn(s, attacker, 'crush')) return false;
+  if (victim.id === attacker.id) return false;
+  if (sameTeam(s, victim.owner, attacker.owner)) return false;
+  if (unitLayer(s, victim) !== 'ground') return false;
+  if (utype(s, victim.type).category === 'building' && isBridgeDef(utype(s, victim.type))) return false;
+  if (victim.custom?.['containment:ruined'] === true) return false;
+  const max = maxHpOf(s, attacker);
+  return victim.hp * 2 < max;
+}
+
+/**
+ * 能不能把这座**敌方城市**碾平（2027-01-02）：
+ * 同一个门槛——城当前耐久 `< 碾压者最大血量 / 2`；同队/废墟不算。
+ * 结果和攻城打空一样：`destroyCity` → 城变废墟（驻军被逐出）。
+ */
+export function canCrushCity(s: GameState, attacker: Unit, city: City): boolean {
+  if (!hasFlagOn(s, attacker, 'crush')) return false;
+  if (!isActiveCity(city)) return false;
+  if (sameTeam(s, city.owner, attacker.owner)) return false;
+  if (boardIdOf(city) !== boardIdOf(attacker)) return false;
+  const max = maxHpOf(s, attacker);
+  return city.hp * 2 < max;
+}
+
 export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number, number>): Map<number, number> {
   if (unit.stranded) return new Map();
   /*
@@ -5102,6 +5141,12 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         if (!city || !isActiveCity(city) || sameTeam(s, city.owner, unit.owner)) continue;
         return false;
       }
+      // 敌方城市：被 `blockedFor` 挡住。**碾压**（2027-01-02）——城耐久不到我最大血量
+      // 一半时，同样当空气：可以穿过、也可以停在城格上（落定时把它碾成废墟）。
+      {
+        const city = ft.cityId ? cityById(s, ft.cityId) : null;
+        if (city && canCrushCity(s, unit, city)) continue;
+      }
       // 掠水（不是空中层）曾经在这里单独放行水面——那条豁免现在在
       // `blockedFor` 里（它按兵种判地形），所以这里只剩"被挡住就是挡住"。
       return false;
@@ -5112,7 +5157,7 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
   const grid = boardOf(s0, board);
   const occupied = indexOccupants(s, board, grid);
 
-  /** 敌军挡路：任一格被同层的非桥敌军占着就不能进（除非会穿行） */
+  /** 敌军挡路：任一格被同层的非桥敌军占着就不能进（除非会穿行，或者碾压得掉） */
   const enemyBlocks = (ax: number, ay: number): boolean => {
     if (phasing) return false;
     for (const c of cellsAt(ax, ay)) {
@@ -5122,7 +5167,9 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         // 同队不挡路：能穿过去，但停不下来（见 blockedAnchor）
         if (sameTeam(s, u.owner, unit.owner)) return false;
         if (unitLayer(s, u) !== layer) return false;
-        return !bridgeSupportedBy(tileAtOn(s0, board, c.x, c.y), u);
+        if (bridgeSupportedBy(tileAtOn(s0, board, c.x, c.y), u)) return false;
+        // 碾压：半血以下的敌军当空气（能穿、也能停在它那一格——见 blockedAnchor）
+        return !canCrush(s, unit, u);
       });
       if (hit) return true;
     }
@@ -5223,6 +5270,8 @@ export function searchMovement(s0: GameState, unit: Unit, previous?: Map<number,
         if (u.custom?.['containment:ruined'] === true) return false;
         // 不同层不占位：脚底下站着敌人，头上那格照样能停
         if (unitLayer(s, u) !== layer) return false;
+        // 碾压：碾得掉的敌军可以停（停在它那一格，落定时把它碾死）
+        if (canCrush(s, unit, u)) return false;
         const d = utype(s, u.type);
         if (d.category !== 'building') return true;
         if (isBridgeDef(d)) return !bridgeSupportedBy(tileAtOn(s0, board, cx, cy), u);
@@ -9223,6 +9272,36 @@ function doMove(s: GameState, unitId: string, x: number, y: number): ActionResul
   if (unit.hp <= 0 || !s.units.includes(unit)) {
     sweepDead(s);
     return { ok: true, state: s, movePath };
+  }
+
+  /*
+   * 碾压（2027-01-02）：**站定之后**沿路径逐格碾掉能碾死的敌方单位。
+   *
+   * 为什么放这里：寻路已把它们当空气（`canCrush` → `enemyBlocks` / `blockedAnchor`），
+   * 「碾死」是真正走到那里才发生的事——只对**路径经过**的格子算，不在路径上的人没事。
+   * 放在踩雷 / 反应射击之后：那几个流程（雷、塔）是"到达这一格"的后果，先让它们炸完、
+   * 别让碾压把人碾死之后那些判定又去查一个已经不在场上的单位；停在被反应射击打死的
+   * 情况本来就早退，不会被碾压补刀。
+   *
+   * 路径是 `movePath`（含起点和终点，从近到远）；同一格叠着多个也逐个碾。
+   * 被碾者走统一的 `killUnit`：击杀记账归碾压者、战报公开、亡语/掉落照常。
+   */
+  for (const cell of movePath) {
+    const here = unitsAtOn(s, boardIdOf(unit), cell.x, cell.y).filter(
+      (u) => u.id !== unit.id && u.hp > 0 && canCrush(s, unit, u),
+    );
+    for (const victim of here) {
+      killUnit(s, victim, unit, `${unitDisplayName(s, unit)} 碾过 ${unitDisplayName(s, victim)}`);
+    }
+  }
+  /* 城市同门槛：路径踩到城格就碾成废墟（和攻城打空一样走 `destroyCity`，驻军被逐出） */
+  for (const cell of movePath) {
+    const tile = tileAtOn(s, boardIdOf(unit), cell.x, cell.y);
+    const city = tile?.cityId ? cityById(s, tile.cityId) : null;
+    if (city && canCrushCity(s, unit, city)) {
+      pushLog(s, unit.owner, `${unitDisplayName(s, unit)} 碾过 ${cityName(city)}`, true);
+      destroyCity(s, city, unit.owner, unit);
+    }
   }
 
   if (rebuilding?.ruined) {

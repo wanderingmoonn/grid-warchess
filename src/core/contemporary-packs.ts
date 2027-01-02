@@ -161,7 +161,7 @@ const CONTEMPORARY_BASE: UnitTypeDef[] = [
     maxHp: 130,
     range: 6,
     vision: 6,
-    abilities: ['shield-wall', 'siege-master'],
+    abilities: ['shield-wall', 'siege-master', 'crush'],
     bio: false,
   },
   {
@@ -339,7 +339,7 @@ export const CONTEMPORARY_WAR: UnitTypeDef[] = [
     maxHp: 158,
     range: 6,
     vision: 6,
-    abilities: ['armor-pierce', 'siege-master', 'era-reactive-armor'],
+    abilities: ['armor-pierce', 'siege-master', 'era-reactive-armor', 'crush'],
     bio: false,
   },
   {

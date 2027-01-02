@@ -1001,7 +1001,7 @@ export const UNIT_TYPES: Record<string, UnitTypeDef> = {
     maxHp: 102,
     range: 4,
     vision: 4,
-    abilities: ['shield-wall', 'siege-master'],
+    abilities: ['shield-wall', 'siege-master', 'crush'],
   },
   artillery: {
     id: 'artillery',
