@@ -8694,6 +8694,40 @@ function recordTerrainPeaks(s: GameState): void {
   }
 }
 
+/**
+ * 记下「某些兵种的历史最高在场数」（2027-01-02，C-6「种群控制」`unitMax` 判据用）。
+ *
+ * 只在勾了带 `unitMax` 判据的挑战时记（别的局一行都不跑）；数的是场上活着的单位（`hp > 0`），
+ * 按原始兵种（`baseUnitType`，关卡/肉鸽变体后缀先剥掉）。
+ */
+function recordUnitPeaks(s: GameState): void {
+  const checks = (s.config.levelChallenges ?? []).length > 0
+    ? (s.config.level?.challenges ?? []).filter((c) => c.check?.kind === 'unitMax')
+    : [];
+  if (checks.length === 0) return;
+  const want = new Set<string>();
+  for (const c of checks) {
+    const k = c.check as { kind: 'unitMax'; types: string[] };
+    if (s.config.levelChallenges!.includes(c.id)) for (const t of k.types ?? []) want.add(baseUnitType(t));
+  }
+  if (want.size === 0) return;
+  const counts: Record<string, number> = {};
+  for (const u of s.units) {
+    if (u.hp <= 0) continue;
+    const t = baseUnitType(u.type);
+    if (want.has(t)) counts[t] = (counts[t] ?? 0) + 1;
+  }
+  const ls = s.levelState ?? (s.levelState = { fired: [] });
+  const prev = ls.historic?.unitPeak ?? {};
+  const next = { ...prev };
+  for (const [t, n] of Object.entries(counts)) {
+    if (n > (next[t] ?? 0)) next[t] = n;
+  }
+  if (Object.keys(next).length > 0 && JSON.stringify(next) !== JSON.stringify(prev)) {
+    s.levelState = { ...ls, historic: { ...ls.historic, unitPeak: next } };
+  }
+}
+
 function applyActionRaw(
   s: GameState,
   action: Action,
@@ -8937,6 +8971,7 @@ function applyActionRaw(
       e.hooks.afterAction?.({ state: result.state, previous: s, action, api: abilityApi });
     }
     recordTerrainPeaks(result.state);
+    recordUnitPeaks(result.state);
   }
 
   if (trace) actionTraces.delete(next);

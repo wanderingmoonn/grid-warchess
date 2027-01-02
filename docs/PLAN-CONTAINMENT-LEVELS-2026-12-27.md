@@ -335,3 +335,12 @@
 - **验证**：`npx tsc --noEmit` 绿；`npm run test:rules` 全绿（2173 + 40 + …，含新增 4 条关卡/判据测试、1 条解锁测试）；
   `NODE_OPTIONS=--max-old-space-size=6144 npm run test:ui` 536 项 0 失败（默认堆会在 smoke-dom 中途 OOM——不是本次改动，之前也需大堆）。
 - **未做**：实机试玩（等用户）；C-3 文档末尾「未做：C-3 解锁」那句旧话没改。
+
+### 10.6 当日改（2027-01-02 14:45，用户决定）
+
+- **关名**「奇术打击」→「否决人类」（`level:containment-06-chicken` 的 `name` / 地图 `name` / 简报胜利失败语）。
+- **奇术打击**：只判**卵**（`magicKills.types = ['chicken-egg']`），否决人类本体不判（原来鸡人和卵都判）。
+- **原来的「不损精兵」换掉**（能靠「解散快死的兵」逃课）→ **种群控制**：全场否决人类数量不超过 10 个
+  （新判据 `unitMax.types = ['chicken-human'], max: 10`；规则层 `recordUnitPeaks` 每手结算后记
+  `levelState.historic.unitPeak` 历史峰值，超一次即失星，缩回去也补不回来）。
+- 三颗星 = 奇术打击 / 种群控制 / 廿轮清场。

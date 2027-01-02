@@ -597,8 +597,8 @@ const BRIEFINGS: Record<string, CampaignBriefing> = {
     code: 'Site-19 密电 · C-6',
     commander: 'O5-简报员',
     quote: '两只否决人类在东北角扎了窝。它们会下卵，卵会孵出来，死了也会留下卵。',
-    victoryLine: '清干净了。',
-    defeatLine: '没压住。',
+    victoryLine: '否决人类清干净了。',
+    defeatLine: '没压住，否决人类还在。',
   },
 };
 

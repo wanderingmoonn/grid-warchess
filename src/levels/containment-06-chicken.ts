@@ -1,5 +1,5 @@
 /**
- * 收容扩展 · 第 6 关「奇术打击」（2027-01-02 立；C-6，否决人类关）。
+ * 收容扩展 · 第 6 关「否决人类」（2027-01-02 立；C-6；关名 2027-01-02 从「奇术打击」改来）。
  *
  * ── 场景 ────────────────────────────────────────────────────────
  * 玩家（A）在西南有一座城；两只「否决人类」（俗称鸡人）开局在东北。
@@ -22,9 +22,9 @@
  *   胜：`killTarget`（消灭对方全部否决人类）——有卵就没打完（卵 3 回合必孵鸡人）。
  *   负：玩家城被攻破 / 我方全灭（普通判负，`onlyGoals` 只关「我能赢」不关「我会输」）。
  *
- * ── 困难三星（2027-01-02 用户定）────────────────────────────────
- *   ① 奇术打击：每只否决人类或者卵死亡时，击杀者必须有魔法攻击力（`magicKills` 判据）；
- *   ② 不损精兵：通关时我方阵亡非建筑单位 ≤ 2（`maxLosses`）；
+ * ── 困难三星（2027-01-02 用户定；同日改）────────────────────────
+ *   ① 奇术打击：**每只卵**死亡时，击杀者必须有魔法攻击力（`magicKills` 判据，只判 `chicken-egg`）；
+ *   ② 种群控制：全场否决人类不超过 10 个（`unitMax`；原来那颗「不损精兵」能靠解散快死的兵逃课，换掉）；
  *   ③ 廿轮清场：第 20 轮内清空（`maxRounds`）。
  */
 import type { LevelDef } from '../core/level.ts';
@@ -32,8 +32,8 @@ import type { LevelDef } from '../core/level.ts';
 /** 廿轮清场的轮数上限 */
 export const C06_ROUNDS = 20;
 
-/** 不损精兵：我方阵亡上限 */
-export const C06_MAX_LOSSES = 2;
+/** 种群控制：否决人类在场数量上限 */
+export const C06_POP_MAX = 10;
 
 /**
  * 18×14。`.` 平原 `f` 森林 `h` 丘陵 `~` 水 `s` 浅滩 `P` 台地 `v` 谷地 `w` 沼泽
@@ -71,11 +71,11 @@ const PLAYER_OPEN = [
 export const containment06Chicken: LevelDef = {
   id: 'level:containment-06-chicken',
   version: 1,
-  name: '奇术打击',
+  name: '否决人类',
   brief: '两只否决人类在东北角。清光它们——还有它们下的卵。',
   map: {
     id: 'levelmap:containment-06-chicken',
-    name: '奇术打击',
+    name: '否决人类',
     source: 'builtin',
     w: 18,
     h: 14,
@@ -128,14 +128,14 @@ export const containment06Chicken: LevelDef = {
     {
       id: 'c06-magic',
       title: '奇术打击',
-      desc: '否决人类和卵，每只都必须由有魔法攻击力的单位打死',
-      check: { kind: 'magicKills', types: ['chicken-human', 'chicken-egg'] },
+      desc: '每只卵都必须由有魔法攻击力的单位打死',
+      check: { kind: 'magicKills', types: ['chicken-egg'] },
     },
     {
-      id: 'c06-losses',
-      title: '不损精兵',
-      desc: `通关时我方阵亡单位不超过 ${C06_MAX_LOSSES} 个`,
-      check: { kind: 'maxLosses', max: C06_MAX_LOSSES },
+      id: 'c06-pop',
+      title: '种群控制',
+      desc: `全场否决人类的数量不要超过 ${C06_POP_MAX} 个`,
+      check: { kind: 'unitMax', types: ['chicken-human'], max: C06_POP_MAX },
     },
     {
       id: 'c06-fast',

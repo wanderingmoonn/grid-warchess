@@ -20,6 +20,7 @@ import { terrainNameOf } from './terrain-defs.ts';
 import { boardOf, EARTH } from './board.ts';
 import type { GameState, MatchConfig, PlayerId, Unit } from './types.ts';
 import { eraDef } from './config.ts';
+import { baseUnitType } from './unit-variant.ts';
 
 /** 困难模式生效的规则增难修饰（可选：开局与战斗实时生效） */
 export interface LevelChallengeModifier {
@@ -241,13 +242,19 @@ export type LevelChallengeCheck =
    */
   | { kind: 'terrainMax'; terrain: string; max: number }
   /**
-   * 指定敌方兵种（`types` 任一）的每一次死亡，击杀者都必须有魔法攻击力
-   * （2027-01-02 加，C-6「奇术打击」用：否决人类和卵被无魔攻单位打死一次就失星）。
+   * 指定敌方兵种（`types`）的每一次死亡，击杀者都必须有魔法攻击力
+   * （2027-01-02 加，C-6「奇术打击」用；当日改：只针对**卵**，否决人类本体不判）。
    *
    * 记账由规则层 `killUnit` 写进 `state.levelState.history.magicKills[types]`（按被击杀兵种）：
-   * `bad` 记无魔攻击杀数，`monsters` 记总击杀数；关卡 `winner` 定了才算通过。
+   * `bad` 记无魔攻击杀数，`total` 记总击杀数；关卡 `winner` 定了才算通过（有 bad 即刻失星）。
    */
   | { kind: 'magicKills'; types: string[] }
+  /**
+   * 这些兵种（`types`）在场数量**全程不超过 `max`**（2027-01-02 加，C-6「种群控制」用：
+   * 否决人类不超过 10 个）。规则层每手动作结算完记 `state.levelState.historic.unitPeak[types]`
+   * 的**历史最高**；超过一次即失星（不必等通关），通关时没超过才算通过。
+   */
+  | { kind: 'unitMax'; types: string[]; max: number }
   /** 预留扩展点：按注册表 id 调用自定义星级判定器 */
   | { kind: 'custom'; id: string };
 
@@ -895,6 +902,23 @@ export function evaluateChallenges(state: GameState, me: PlayerId): ChallengeEva
         id: c.id, title: c.title, desc: c.desc, status,
         progressText: bad > 0 ? `无魔攻击杀 ${bad} 只` : `魔攻击杀 ${total} 只`,
         meter: { label: '魔攻击杀', value: total - bad, goal: total, met: bad === 0 && total > 0 },
+      };
+    }
+
+    if (check.kind === 'unitMax') {
+      /* 「种群控制」：这些兵种在场数全程不超过 max（看历史峰值；超了立刻失星） */
+      const peaks = state.levelState?.historic?.unitPeak ?? {};
+      let peak = 0;
+      for (const t of check.types) {
+        const base = baseUnitType(t);
+        peak = Math.max(peak, peaks[t] ?? 0, peaks[base] ?? 0);
+      }
+      const ok = peak <= check.max;
+      const status: ChallengeEvalStatus = !ok || lost ? 'fail' : won ? 'pass' : 'pending';
+      return {
+        id: c.id, title: c.title, desc: c.desc, status,
+        progressText: `最高 ${peak}/${check.max} 只`,
+        meter: { label: '最高数量', value: peak, goal: check.max, met: ok },
       };
     }
 

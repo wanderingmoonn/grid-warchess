@@ -3619,6 +3619,11 @@ export interface GameState {
        * 放在局面里：AI 试走跑同一套 `killUnit`，放模块外面会被演练改乱。
        */
       magicKills?: Record<string, { bad: number; total: number }>;
+      /**
+       * 按兵种（原始兵种 id）记的「场上活着的单位数历史最高」（2027-01-02，C-6「种群控制」`unitMax` 判据用）。
+       * 规则层每手结算完由 `recordUnitPeaks` 记；超过上限又缩回去也算超。
+       */
+      unitPeak?: Record<string, number>;
     };
     /**
      * 本局记下的「关键一步」（2026-12-27）：战报卡「关键三步」的第 2 条内容。
