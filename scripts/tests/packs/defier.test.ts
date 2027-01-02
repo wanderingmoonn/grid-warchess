@@ -7,12 +7,12 @@
  *     没有该状态就贴上，层数 = 当前境界寿元长度；每回合 −1；到 0 立刻寿尽（isDoomed 走旧死亡流程）；
  *     每次晋级按「寿元增量」加层（拖延倒计时）；燃烧寿元（血祭）直接减 1 层；
  *   · 超龄惩罚 / 油尽灯枯那套旧机制删掉；面板不再印寿元 / 油尽灯枯；
- *   · 渡劫期直接获得「万邪不侵」（清除并抵抗 tier3 及以下负面状态）+ 寿元 ∞ 不再有天人之衰。
+ *   · 渡劫期直接获得「万邪不侵」（清除并抵抗所有负面状态，2027-01-02 起不再只挡 tier≤3）+ 寿元 ∞ 不再有天人之衰。
  *
  * 单独跑：`node --experimental-strip-types scripts/tests/packs/defier.test.ts`
  */
 import { test, assert, stats, fresh, place2 } from '../support.ts';
-import { applyAction, effectiveStats, refreshMemory, unitAbilityIdsOf, isImmuneToStatus } from '../../../src/core/rules.ts';
+import { abilityApi, applyAction, effectiveStats, refreshMemory, unitAbilityIdsOf, isImmuneToStatus } from '../../../src/core/rules.ts';
 import {
   addExp, getRank, isDoomed, baseLifespanOf, expForRank, setCultivationRank, MAX_RANK,
 } from '../../../src/core/cultivation/progression.ts';
@@ -20,7 +20,7 @@ import { addItem } from '../../../src/core/items.ts';
 import { useItemAction } from '../../../src/core/item-actions.ts';
 import {
   heavenlyDecayOf, hasDefier, hasWanXie, burnHeavenlyDecay, HEAVENLY_DECAY_STATUS,
-  WAN_XIE_ABILITY_ID, DEFIER_ABILITY_ID, onDefierGranted,
+  WAN_XIE_ABILITY_ID, DEFIER_ABILITY_ID, onDefierGranted, grantWanXie,
 } from '../../../src/core/cultivation/abilities/defier.ts';
 import { getCultivationPanelLines } from '../../../src/core/cultivation/panel.ts';
 import { isImmuneToStatus as isImmune } from '../../../src/core/rules.ts';
@@ -117,34 +117,97 @@ export function run() {
     assert.equal(effectiveStats(s, u).vision >= 0, true);
   });
 
-  test('渡劫（rank 9）：获得「万邪不侵」，清掉天人五衰', () => {
+  test('渡劫（rank 9）：寿元 ∞ 不再有天人之衰（清掉）；万邪不侵 7 级已获得', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10); // 1 级
     setCultivationRank(u, s, MAX_RANK); // 直接到渡劫
     assert.equal(getRank(u), MAX_RANK);
-    assert.ok(hasWanXie(u), '获得万邪不侵');
+    assert.ok(hasWanXie(u), '获得万邪不侵（7 级下放后仍在身上）');
     assert.equal(heavenlyDecayOf(u), 0, '渡劫期寿元 ∞：天人五衰清掉');
   });
 
-  test('万邪不侵：抵抗 tier3 及以下负面状态（免疫判据）', () => {
+  test('万邪不侵：抵抗所有普通负面状态（不分等级）', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10);
     setCultivationRank(u, s, MAX_RANK);
-    assert.equal(isImmune(s, u, 'heavenly-decay'), true, 'tier3 负面被抵抗');
+    assert.equal(isImmune(s, u, 'heavenly-decay'), false, '天人五衰（中性寿元倒计时）不是负面，免疫判据不认');
     assert.equal(isImmune(s, u, 'poison'), true, 'tier1 负面被抵抗（测试有没有 poison 注册都算免疫判据）');
-    assert.equal(isImmune(s, u, 'waxing'), true, 'tier2 负面被抵抗');
+    assert.equal(isImmune(s, u, 'curse-deep'), true, 'tier2 普通负面被抵抗');
   });
 
-  test('万邪不侵清除：获得时清掉身上 tier3 及以下负面（如天人五衰）', () => {
+  test('万邪不侵：贴普通负面一律贴不上，增益与中性（天人五衰）照常', () => {
+    const s = flat();
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    addExp(u, s, 10);
+    setCultivationRank(u, s, MAX_RANK);
+    assert.equal(abilityApi.putStatus(s, u, 'poison', 3), false, '一级负面贴不上');
+    assert.equal(abilityApi.putStatus(s, u, 'curse-deep', 3), false, '二级负面贴不上');
+    assert.equal(abilityApi.putStatus(s, u, 'heavenly-decay', 3), true, '中性状态（天人五衰）不是负面，照常贴得上');
+    assert.equal(u.status?.poison, undefined, '没写进去');
+    assert.equal(u.status?.['heavenly-decay'], 3, '天人五衰写进去了');
+    assert.equal(abilityApi.putStatus(s, u, 'banner', 2), true, '增益（圣旗）照常贴得上');
+    assert.equal(u.status?.banner, 2, '增益没被误挡');
+  });
+
+  test('万邪不侵清除：获得时清掉所有普通负面，但不清中性状态（天人五衰）', () => {
     const s = flat();
     const u = place2(s, 'A', 'qi-cultivator', 5, 5);
     addExp(u, s, 10); // 1 级 → 逆天者 + 天人五衰
-    u.status = { ...(u.status ?? {}), 'heavenly-decay': 30 };
+    // 直接挂上万邪不侵（`grantWanXie` 会顺手清负面）——验证它不会误清中性的天人五衰
+    u.status = { ...(u.status ?? {}), 'heavenly-decay': 30, poison: 3, banner: 2 };
     refreshMemory(s);
-    setCultivationRank(u, s, MAX_RANK); // 渡劫
-    assert.equal(heavenlyDecayOf(u), 0, '天人五衰被清掉');
+    grantWanXie(u);
+    assert.equal(heavenlyDecayOf(u), 30, '天人五衰是中性寿元倒计时，不被万邪不侵清掉');
+    assert.equal(u.status?.poison, undefined, '中毒（一级负面）被清掉');
+    assert.equal(u.status?.banner, 2, '增益没被清掉');
+  });
+
+  test('万邪不侵：每回合开始时清掉身上的普通负面，收容物负面和增益留存', () => {
+    const s = flat(['cultivation', 'containment']);
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    addExp(u, s, 10);
+    setCultivationRank(u, s, MAX_RANK);
+    // 获得「万邪不侵」之前就带在身上的普通负面（毒）＋收容物负面（腐烂，带信息深度、不随回合到期）＋增益（圣旗，回合数给足免得自己到期）
+    u.status = { ...(u.status ?? {}), poison: 3, 'possession-mask-rot': 1, banner: 9 };
+    refreshMemory(s);
+    // A 结束 → B 结束 → 回到 A 自己的回合开始（onTurnStart 能力钩子在这里跑）
+    let cur = s;
+    for (let i = 0; i < 2; i += 1) {
+      const r = applyAction(cur, { type: 'END_TURN' });
+      assert.ok(r.ok, r.ok ? '' : r.reason);
+      cur = r.state;
+    }
+    const after = cur.units.find((x) => x.id === u.id);
+    assert.ok(after, '修士还在');
+    assert.equal(after.status?.poison, undefined, '普通负面（中毒）在新回合开始时被清掉');
+    assert.ok((after.status?.['possession-mask-rot'] ?? 0) > 0, '收容物负面（腐烂，带信息深度）不被清');
+    assert.ok((after.status?.banner ?? 0) > 0, '增益（圣旗）不被清');
+  });
+
+  test('万邪不侵不管收容物负面：带信息深度的收容物负面向深照样贴得上，普通负面挡不住', () => {
+    const s = flat(['cultivation', 'containment']);
+    const u = place2(s, 'A', 'qi-cultivator', 5, 5);
+    addExp(u, s, 10);
+    setCultivationRank(u, s, MAX_RANK);
+    /* 烤面包机（深度 26）：来源能力带信息深度 → 放行走收容包的信息深度裁决。 */
+    assert.equal(
+      abilityApi.putStatus(s, u, 'toaster-im-a-toaster', 2, undefined, 'toaster-aura'),
+      true,
+      '收容物负面（来源带信息深度）不归「免疫所有负面」管，照样贴得上',
+    );
+    assert.equal(u.status?.['toaster-im-a-toaster'], 2, '烤面包机状态贴上了');
+    /* 蜡化（状态自身带深度 103）：哪怕没有来源能力，也按状态自身深度放行。 */
+    assert.equal(
+      abilityApi.putStatus(s, u, 'waxing', 3),
+      true,
+      '状态自身带信息深度的收容物负面照样贴得上',
+    );
+    assert.equal(u.status?.waxing, 3);
+    /* 对照：同一次调用里普通负面（无深度）仍被挡。 */
+    assert.equal(abilityApi.putStatus(s, u, 'poison', 3), false, '普通负面仍贴不上');
+    assert.equal(u.status?.poison, undefined);
   });
 
   test('灵体道果：化灵 → 灵体重塑，天人五衰原样继承（层数不变）', () => {

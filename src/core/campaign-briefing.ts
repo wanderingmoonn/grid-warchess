@@ -35,9 +35,7 @@ function notable(e: LogEntry, side: string) {
   if (fallen) return { priority: 5, text: `${fallen[1]} 城被攻破` };
   const wall = /命中 ([A-Z]+\d+)，城墙损失 (\d+) 点耐久/.exec(text);
   if (wall) return { priority: 4, text: `${wall[1]} 城损失 ${wall[2]} 耐久` };
-  const raised = /^城市 ([A-Z]+\d+) 升级到「([^」]+)」/.exec(text);
-  if (raised) return { priority: 3, text: `${raised[1]} 升至${raised[2]}` };
+  // 2027-01-02：时代升级、产兵不再写战报，首页摘要不再有这两类来源。
   if (text.includes('被消灭') || text.includes('被炮火波及消灭')) return { priority: 2, text };
-  if (text.includes('产出了')) return { priority: 1, text };
   return undefined;
 }

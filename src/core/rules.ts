@@ -2832,6 +2832,8 @@ import {
   dropStatusData,
   consumedByFreeShot,
   blocksDebuffsOf,
+  isDebuffStatus,
+  statusTraitDepth,
   statusGrantsHidden,
   clearStatusesGrantingHidden,
 } from './statuses.ts';
@@ -2868,7 +2870,10 @@ export function isImmuneToStatus(s: GameState, target: Unit, key: string): boole
   if (def?.polarity !== 'debuff') return false;
   const tier = def.tier;
   if (tier == null || tier <= 0) return false;
-  return immuneDebuffTierOf(utype(s, target.type), abilitiesOf(s, target)) >= tier;
+  if (immuneDebuffTierOf(utype(s, target.type), abilitiesOf(s, target)) >= tier) return true;
+  /* 免疫所有负面（`diffBlocksDebuff`，渡劫「万邪不侵」这类）：不知道施加来源时
+   * 按"来源深度 0"问——普通负面被挡；收容物负面（状态自身带深度）也放行。 */
+  return rejectsAllDebuffsOn(s, target, key);
 }
 
 
@@ -2930,6 +2935,30 @@ function statusApplyGate(
     if (verdict === false) return false;
   }
   return undefined;
+}
+
+/**
+ * 目标身上有没有能力声明「这条负面不收」（`AbilityHooks.diffBlocksDebuff`）。
+ *
+ * 2027-01-02：渡劫「万邪不侵」从「只挡 tier≤3 的负面」改成「免疫所有负面」。
+ * 和 `diffStatusEffect` 分开：那个按信息深度比大小（更深的能力能压过抵抗方），
+ * 这条是「免疫所有负面」——收容物的负面不归它管（`infoDepth > 0` 的来源 / 状态自身
+ * 有深度都算收容物），所以这里把查好的 `infoDepth` 交给钩子自己判。
+ *
+ * 只看目标身上的能力：天赋 + 后天的（和 `statusApplyGate` 同一套筛选）。
+ */
+function rejectsAllDebuffsOn(s: GameState, target: Unit, key: string, sourceAbility?: string): boolean {
+  if (!isDebuffStatus(key)) return false;
+  const ids = abilitiesOf(s, target);
+  const def = utype(s, target.type);
+  const all = [...(def?.abilities ?? []), ...(ids ?? [])].filter((id) => !(target.abilitiesOff ?? []).includes(id));
+  const infoDepth = Math.max(abilityInfoDepthOf(sourceAbility), statusTraitDepth(STATUS_REGISTRY[key]));
+  for (const id of new Set(all)) {
+    const hook = abilityById(id)?.hooks?.diffBlocksDebuff;
+    if (!hook) continue;
+    if (hook({ state: s, target, status: key, sourceAbility, infoDepth }) === true) return true;
+  }
+  return false;
 }
 
 /**
@@ -3340,6 +3369,12 @@ function putStatusOn(
    */
   const gate = statusApplyGate(s, target, key, turns, source, sourceAbility);
   if (gate === true) return false;
+  /* 免疫所有负面（渡劫「万邪不侵」这类）：走目标身上的 `diffBlocksDebuff` 能力钩子。
+   * 它管的是**普通负面**——收容物的负面（来源带信息深度 / 状态自身带深度）不归它管，
+   * 钩子拿到 `infoDepth` 自己放行（见 defier）。所以这里必须排在 `statusApplyGate`
+   * 之后、等级免疫之前：更深的收容物施加方先被 info-depth 裁决放行，
+   * 普通负面才落进这条。只对 debuff 生效，增益 / 中性不受影响。 */
+  if (rejectsAllDebuffsOn(s, target, key, sourceAbility)) return false;
   /* 扩展可以声明「这次施加跳过兵种等级免疫」（收容包：收容物负面永远走信息深度，不和 tier 比）。
    * 核心只给时机，判定规则在扩展的 `classTierBypass` 里。 */
   const bypassTier = gate !== false && activeExpansions(s).some((e) => e.hooks.classTierBypass?.({
@@ -6120,8 +6155,12 @@ export function splashTilesOf(s: GameState, attacker: Unit, defender: Unit): num
  * `open=true` 表示"对面也看得见"（战损那类：兵倒下、桥塌、城破）。
  * 默认只给自己的主人看——造了什么、走了哪、攒了多少钱，对面没理由知道。
  */
-function pushLog(s: GameState, p: PlayerId, text: string, open = false): void {
-  s.log.push({ turn: s.turn, round: s.round, player: p, text, ...(open ? { open: true } : {}) });
+function pushLog(s: GameState, p: PlayerId, text: string, open = false, gmOnly = false): void {
+  s.log.push({
+    turn: s.turn, round: s.round, player: p, text,
+    ...(open ? { open: true } : {}),
+    ...(gmOnly ? { gmOnly: true } : {}),
+  });
   // 80 → 120 → 500（2026-12-24 用户：120 条还是太少了）：每一次交火现在双方各记一条，
   // 条数翻倍而窗口不变的话，玩家回头查"我这一下是怎么挨的"时已经翻不到了。
   if (s.log.length > 500) s.log.splice(0, s.log.length - 500);
@@ -7574,7 +7613,6 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
         delete u.buildNeed;
         delete (u as unknown as { buildRate?: number }).buildRate;
         finishBuild(s, u);
-        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
       continue;
     }
@@ -7583,7 +7621,6 @@ function advanceConstruction(s: GameState, p: PlayerId): void {
     if (u.buildLeft <= 0) {
       delete u.buildLeft;
       finishBuild(s, u);
-      pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
     }
   }
 }
@@ -7609,7 +7646,6 @@ function applyBuildAuras(s: GameState, p: PlayerId): void {
         delete u.buildDone;
         delete u.buildNeed;
         finishBuild(s, u);
-        pushLog(s, p, `${unitDisplayName(s, u)} 建成`);
       }
     }
   }
@@ -9946,7 +9982,7 @@ function doLoad(s: GameState, ferryId: string, cargoId: string): ActionResult {
   ferry.cargo = [...load, { ...cargo, x: ferry.x, y: ferry.y }];
   ferry.acted = true;
 
-  pushLog(s, s.current, `${cargoDef.name} 登上了${ferryDef.name}`);
+  // 2027-01-02 用户：登船/下船不写战报。
   return { ok: true, state: s };
 }
 
@@ -10051,7 +10087,6 @@ function doUnload(
 
   ferry.cargo = load.filter((u) => u.id !== cargoId);
 
-  const cargoDef = utype(s, cargo.type);
   /**
    * 这个兵能不能吃「加强渡船」：本回合没行动过，而且这一回合还没吃过。
    *
@@ -10074,13 +10109,7 @@ function doUnload(
   s.units.push(landed);
   ferry.acted = true;
 
-  pushLog(
-    s,
-    s.current,
-    boosted
-      ? `${cargoDef.name} 在岸边下船（加强渡船：本回合仍可行动一次）`
-      : `${cargoDef.name} 在岸边下船`,
-  );
+  // 2027-01-02 用户：登船/下船不写战报。
   return { ok: true, state: s };
 }
 
@@ -10298,11 +10327,6 @@ export function buildSiteError(
  *
  * 选址里"临水""是不是全是陆地"这类条件说的都是整块地，不是锚点那一格。
  */
-/** 这一格的坐标写法，日志里到处用 */
-function cellName(x: number, y: number): string {
-  return `${String.fromCharCode(65 + x)}${y + 1}`;
-}
-
 function levelProductionBan(s: GameState, owner: PlayerId, target: UnitTypeDef): string | undefined {
   if (s.config.level?.banUnits?.includes(target.id)) return `这一关禁用「${target.name}」`;
   if (isChallengeUnitBanned(s, owner, target.id)) return `困难模式挑战禁用「${target.name}」`;
@@ -10444,13 +10468,7 @@ function doBuild(
     builder.acted = false;
   }
 
-  pushLog(
-    s,
-    s.current,
-    unfinished
-      ? `${builderDef.name} 在 ${cellName(x, y)} 开始修建 ${def.name}（已投 ${done}/${need}，此后每回合 +${power}）`
-      : `${builderDef.name} 在 ${cellName(x, y)} 修建了 ${def.name}`,
-  );
+  // 建造/开始修建不写战报（2027-01-02 用户：产兵、建造建筑、升级时代都不写战报）。
   return { ok: true, state: s };
 }
 
@@ -10577,7 +10595,7 @@ function doUpgrade(s: GameState, cityId: string): ActionResult {
 }
 
 /** 手动付费或进化联动都只记录一次升城。 */
-function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = false): void {
+function applyCityUpgrade(s: GameState, city: City, to: EraDef, _fromEvolution = false): void {
   Object.assign(city, cityDefenseAfterUpgrade(city, to));
   if (city.owner && !(s.upgradedSeats ?? []).includes(city.owner)) {
     (s.upgradedSeats ??= []).push(city.owner);
@@ -10587,11 +10605,7 @@ function applyCityUpgrade(s: GameState, city: City, to: EraDef, fromEvolution = 
     fireWorldEvent(s, 'era', city.owner);
   }
 
-  pushLog(
-    s,
-    s.current,
-    `城市 ${cityName(city)} ${fromEvolution ? '随守军进化免费升至' : '升级到'}「${to.name}」（耐久 ${city.maxHp}，护甲 ${city.armor}）`,
-  );
+  // 升级时代不写战报（2027-01-02 用户）。
 }
 
 /**
@@ -11030,7 +11044,6 @@ function doRecruit(
     e.hooks.onProduced?.({ state: s, source: priceSource, extra });
   }
 
-  pushLog(s, s.current, slotToFill ? `${label}复活了${def.name}，花费 ${quote.gold} 金` : `${label}产出了${def.name}`);
   // 困难词条：记下"玩家造出了这个兵种"（产能爬坡 +1 次 / 产能过热该兵种倍率 +1.5）。
   // 只在真的扣完钱、放出兵之后记——被拒的动作不该让价格涨。
   if (isPlayerSeatInChallenge(s, s.current)) noteChallengeProductionMade(s, s.current, def.id);
@@ -11681,7 +11694,7 @@ function castSkill(
   }
 
   // 写出战报（如果 c.result.log 被修改或覆盖，则用新的）
-  if (c.result.log) pushLog(s, u.owner, c.result.log);
+  if (c.result.log) pushLog(s, u.owner, c.result.log, false, c.result.gmOnly === true);
 
   if (chargeMax > 0) {
     // 充能型：扣一发，不动冷却。t 保留——"用完最后一发之后还要攒两回合"

@@ -703,11 +703,7 @@ function makeMineLayer(kind: string, label: string): AbilityDef {
             if (spots.length === 0) return;
             const pick = spots[(s.turn + c.self.x + c.self.y) % spots.length]!;
             addMark(s, { kind, owner: c.owner, x: pick.x, y: pick.y, charges: 1, hidden: true });
-            c.api.pushLog(
-              s,
-              c.owner,
-              `${c.api.utype(s, c.self.type).name} 在 ${String.fromCharCode(65 + pick.x)}${pick.y + 1} 埋下一枚${label.replace('布', '')}`,
-            );
+            // 2027-01-02 用户：布雷不写战报（排雷保留）。
           },
         },
       ],

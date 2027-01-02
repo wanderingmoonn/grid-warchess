@@ -17,6 +17,7 @@ import type { AbilityDef } from '../../abilities.ts';
 import type { GameState, Unit } from '../../types.ts';
 import { LUCKY_ABILITY, LUCKY_DEPTH } from './data.ts';
 import { containmentCanStrike, containmentSeesTarget } from '../common/strike-hook.ts';
+import { boardIdOf } from '../../board.ts';
 
 /**
  * 攻击者 `attacker` 视野内能攻击到的敌方单位数（`sameTeam` = 核心同队判断，由调用方传）。
@@ -44,7 +45,8 @@ export const LUCKY_ABILITY_DEF: AbilityDef = {
   id: LUCKY_ABILITY,
   name: '幸运儿',
   summary:
-    '敌人的视野里能攻击到的目标多于一个时，敌人不能选中幸运儿作为主目标（只剩幸运儿一个时照常能打；溅射和范围效果不拦）。',
+    '敌人的视野里能攻击到的目标多于一个时，敌人不能选中幸运儿作为主目标（只剩幸运儿一个时照常能打；溅射和范围效果不拦）。' +
+    '随机事件（如雷暴落雷）会伤到自己时，重抽这次随机事件直到不伤到自己（每回合最多重抽 1000 次）。',
   group: 'defense',
   infoDepth: LUCKY_DEPTH,
   hooks: {
@@ -55,6 +57,30 @@ export const LUCKY_ABILITY_DEF: AbilityDef = {
       const n = attackableEnemyCount(state, unit, same);
       if (n > 1) return `幸运儿身法飘忽：视野里还有别的目标（${n} 个），选不中幸运儿。`;
       return null;
+    },
+    /*
+     * 随机事件发生前（2027-01-02 幸运儿 × 雷暴）：这次随机事件会不会伤到我？
+     * 会 → 返回 true（核心把这次命中作废，并换一个随机数重抽）。
+     * 「会伤到我」的判据：我在事件落点上（挨主体伤害）或我在溅射半径内（挨溅射伤害），
+     * 且这一下真的能穿透我的护甲（打不动我 = 没受伤）。
+     * 只按事件本身的参数算，不去分辨"谁是主体/谁在 1 格内"这类几何——事件告诉我
+     * 落点、伤害和溅射半径就够了。
+     */
+    beforeRandomEvent: ({ state, unit, event, api }) => {
+      if (unit.hp <= 0) return false;
+      const hit = event.hit;
+      if (!hit) return false;
+      const evBoard = event.board ?? 'earth';
+      if (boardIdOf(unit) !== evBoard) return false; // 不同图：这次事件打不到我
+      const dist = Math.abs(unit.x - hit.x) + Math.abs(unit.y - hit.y);
+      const armor = api ? api.effectiveStats(state, unit).armor : 0;
+      const takesDamage = (raw: number): boolean => {
+        const dmg = Math.max(0, Math.round(raw));
+        return dmg > 0 && dmg - armor > 0;
+      };
+      if (dist === 0 && event.damage !== undefined && takesDamage(event.damage)) return true;
+      if (dist > 0 && (event.splashRadius ?? 0) >= dist && event.splashDamage !== undefined && takesDamage(event.splashDamage)) return true;
+      return false;
     },
   },
 };

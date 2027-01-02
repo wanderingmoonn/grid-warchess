@@ -96,7 +96,7 @@ export function ensureInfiniteSpace(s: GameState, hashPick: HashPick, api?: Pick
   s.boards = { ...(s.boards ?? {}), [INFINITE_BOARD]: board };
   const spot = pickSpaceCell(s, hashPick, 0x1a2b3c, null);
   if (spot) setTileTerrain(board, spot.x, spot.y, INFINITE_EXIT_TERRAIN);
-  api?.pushLog?.(s, s.current, '「无限空间」出现了：一片会吞人的地方。', true);
+  api?.pushLog?.(s, s.current, '「无限空间」出现了：一片会吞人的地方。', false, true); // 2027-01-02：只给上帝/观战看
   return true;
 }
 

@@ -100,14 +100,31 @@ export function run() {
     assert.ok(/^#[0-9a-f]{6}$/i.test(String(seat?.color)), '是个合法 hex 颜色');
   });
 
-  test('收容物负面不和「兵种等级免疫」比：渡劫万邪不侵（tier≤3）挡不住烤面包机 26', () => {
+  test('收容物负面不和「兵种等级免疫」比：只有一级免疫的兵挡不住烤面包机 26', () => {
+    const s = flat();
+    s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
+    /* 本局没开奇想包 → 兵种表里没有 unicorn-knight；借奇想能力表里的「圣洁免疫」
+       （`debuff-immune-1`：`immuneDebuffTier: 1`，只挡一级普通负面）拼一个同级兵。 */
+    s.unitTypes['test-lv1-immune'] = {
+      ...s.unitTypes.militia,
+      id: 'test-lv1-immune',
+      name: '一级免疫兵',
+      abilities: ['debuff-immune-1'],
+    };
+    const u = place2(s, 'A', 'test-lv1-immune', 6, 6);
+    assert.equal(abilityApi.putStatus(s, u, 'poison', 1), false, '前提：这个兵确实免疫一级负面');
+    nextTurn(s, 'A');
+    assert.equal(toasterStacksOf(u), 2, '一级等级免疫挡不住收容物负面（信息深度 26 走裁决）');
+  });
+
+  test('收容物负面更「高级」：渡劫万邪不侵（免疫所有负面）也挡不住烤面包机 26', () => {
     const s = flat();
     s.drops.push({ x: 6, y: 6, fromType: `item:${TOASTER}` });
     const u = place2(s, 'A', 'militia', 6, 6);
-    /* 万邪不侵 = immuneDebuffTier 3 的兵种能力（渡劫期修士） */
+    /* 万邪不侵 = 免疫所有负面，但收容物的负面不归它管（信息深度 26 走收容包裁决） */
     u.extraAbilities = ['wan-xie-bu-qin'];
     nextTurn(s, 'A');
-    assert.equal(toasterStacksOf(u), 2, '万邪不侵挡不住收容物负面（信息深度 26 走裁决）');
+    assert.equal(toasterStacksOf(u), 2, '万邪不侵挡不住收容物负面（收容物的负面更高级）');
   });
 
   test('信息深度 26：能压过普通免疫、但会被更深的抗性挡住', () => {

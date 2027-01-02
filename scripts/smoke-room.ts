@@ -78,6 +78,8 @@ try {
   });
   fixture.players.B.gold = 98765;
   fixture.log.push({ turn: 1, player: 'B', text: 'other-seat-private-log' });
+  // 2027-01-02：只给上帝/观战看的条目（召唤收容物/死境之门事件链）——玩家收不到，观众收得到。
+  fixture.log.push({ turn: 1, player: 'A', text: 'gm-only-log', gmOnly: true });
 
   const ownTile = a.y * fixture.w + a.x;
   fixture.overlays = { shadow: [ownTile, hidden] };
@@ -92,6 +94,7 @@ try {
   assert.equal(created.snapshot.state.players.B.gold, 0);
   assert.notEqual(created.snapshot.state.seed, fixture.seed);
   assert.doesNotMatch(JSON.stringify(created), /other-seat-private-log|98765/);
+  assert.equal(created.snapshot.state.log.some((e) => e.text === 'gm-only-log'), false, '带席位玩家看不到 gmOnly 日志');
   const head = await post<RoomInfo>(room + '/info', {});
   assert.equal(head.seats.A, true);
   assert.equal(head.seats.B, false);
@@ -112,6 +115,7 @@ try {
   assert.equal(watched.state.fog, true, '仍然是迷雾局');
   assert.ok(watched.state.units.some((u) => u.owner === 'B'), '观众看到全知棋盘（对方棋子也在）');
   assert.equal(watched.state.units.some((u) => u.id === b.id), true);
+  assert.equal(watched.state.log.some((e) => e.text === 'gm-only-log'), true, '观众能看到 gmOnly 日志');
   const watchedUpdate = await post<RoomSnapshot & { watchers: number }>(
     room + '/snapshot', { sinceRevision: 0, chatAfter: 0, presenceId: 'test-observer' },
   );
@@ -576,6 +580,48 @@ try {
     token: tokenA, revision, action: { type: 'PLACE_EGG', x: 7, y: 8 },
   });
   assert.ok(!reborn.state.pendingEgg && reborn.state.units.some(u => u.reborn && u.x === 7 && u.y === 8));
+  // 迷雾房间：本席看到的敌方单位字段要完整（修士的境界、修为、后天能力不能被裁成初始状态）。
+  {
+    const cultiv = createMatch({
+      ...DEFAULT_CONFIG, size: 20, aiOpponent: false, aiAlly: false, aiSeats: [],
+      expansionIds: ['tactics', 'cultivation'],
+    }, 424203);
+    cultiv.fog = true;
+    cultiv.current = 'A';
+    cultiv.cities = [];
+    cultiv.tiles = cultiv.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+    const ownUnit = cultiv.units.find(u => u.owner === 'A')!;
+    const foe = cultiv.units.find(u => u.owner === 'B')!;
+    ownUnit.x = 1; ownUnit.y = 1;
+    foe.x = 1; foe.y = 2; // 紧贴本席单位，必在视野内
+    foe.custom = { ...(foe.custom ?? {}), rank: 6, exp: 500 };
+    foe.extraAbilities = ['wan-xie-bu-qin'];
+    cultiv.units = [ownUnit, foe];
+    cultiv.memory.A.known = [];
+    cultiv.memory.B.known = [];
+    const room = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: cultiv, token: tokenA });
+    const seen = room.snapshot.state.units.find(u => u.id === foe.id)!;
+    assert.equal(seen.custom?.rank, 6, '迷雾里视野内的敌方修士：境界随单位下发');
+    assert.equal(seen.custom?.exp, 500, '迷雾里视野内的敌方修士：修为一并下发');
+    assert.ok(seen.extraAbilities?.includes('wan-xie-bu-qin'), '迷雾里视野内的敌方修士：后天能力一并下发');
+    // 雾外的敌方单位仍不下发（不得借这次修复放宽视野）。
+    const hiddenFoe = { ...foe, id: 'hidden-foe', x: 18, y: 18 };
+    const hiddenRoom = createMatch({
+      ...DEFAULT_CONFIG, size: 20, aiOpponent: false, aiAlly: false, aiSeats: [],
+      expansionIds: ['tactics', 'cultivation'],
+    }, 424204);
+    hiddenRoom.fog = true;
+    hiddenRoom.current = 'A';
+    hiddenRoom.cities = [];
+    hiddenRoom.tiles = hiddenRoom.tiles.map(() => ({ terrain: 'plain', cityId: null }));
+    const own2 = hiddenRoom.units.find(u => u.owner === 'A')!;
+    own2.x = 1; own2.y = 1;
+    hiddenRoom.units = [own2, hiddenFoe];
+    hiddenRoom.memory.A.known = [];
+    hiddenRoom.memory.B.known = [];
+    const hiddenOpened = await post<Opened>('/rooms', { hostKey: randomUUID(), mode: 'current', state: hiddenRoom, token: tokenA });
+    assert.ok(!hiddenOpened.snapshot.state.units.some(u => u.id === 'hidden-foe'), '雾外敌方单位仍不下发');
+  }
   // 正式服从本地盘建房和再读房都须保留时代、机体与模块，不能触发历史退款。
   const mech = createMatch({
     ...DEFAULT_CONFIG, size: 14, startEra: 8, aiOpponent: false, aiAlly: false, aiSeats: [],

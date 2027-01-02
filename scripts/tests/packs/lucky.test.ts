@@ -135,6 +135,62 @@ export function run() {
     assert.equal(unfieldedContainmentOf(s).some((c) => c.id === LUCKY_ABILITY), false, '进场后不再是未进场');
   });
 
+  test('幸运儿 × 雷暴：带幸运儿的单位在雷暴下不会被劈（不带幸运儿的照常会被劈）', () => {
+    // 2027-01-02：幸运儿走能力钩子 beforeRandomEvent——随机事件（雷暴）命中时会伤到自己
+    // 就让它重抽（直到不命中）。同场景摆两个单位：一个带幸运儿、一个不带，各跑多轮。
+    const stormsAt = (putLucky: boolean, rounds: number): number => {
+      let hit = 0;
+      for (let i = 0; i < rounds; i += 1) {
+        const s = fresh({ expansionIds: ['seasons', 'containment'], godMode: true, holdWinner: true });
+        for (const t of s.tiles) t.terrain = 'plain';
+        s.round = i + 1;
+        s.tiles[3 * s.w + 3].custom = { temp: 280, wet: 100 }; // 热 + 大雨 = 雷暴
+        const u = place2(s, 'B', 'militia', 3, 3);
+        if (putLucky) grantLucky(s, u);
+        const cur = applyAction(s, { type: 'END_TURN' }).state; // A 结束 → B 回合开始（结算 B 的雷暴）
+        const after = cur.units.find((x: any) => x.id === u.id);
+        if (!after || after.hp < u.hp) hit += 1; // 被劈死也算被劈
+      }
+      return hit;
+    };
+    const ROUNDS = 200;
+    const luckyHits = stormsAt(true, ROUNDS);
+    const plainHits = stormsAt(false, ROUNDS);
+    assert.equal(luckyHits, 0, `带幸运儿的单位不该被雷暴劈中（${luckyHits}/${ROUNDS}）`);
+    assert.ok(plainHits > 0, `不带幸运儿的单位照常会被劈（${plainHits}/${ROUNDS}）`);
+  });
+
+  test('幸运儿 × 雷暴：旁边 1 格有幸运儿 → 这次落雷伤到它就重抽（整次落雷作废）', () => {
+    // 落点 (3,3) 普通兵 + 幸运儿站 (3,4)（在溅射半径 1 内）。不带幸运儿时两边同时掉血；
+    // 带幸运儿时「会伤到幸运儿」→ 重抽 → 两边都不挨（落点在溅射范围里也算伤到它）。
+    const run = (putLucky: boolean, rounds: number): { lucky: number; target: number } => {
+      let lucky = 0;
+      let target = 0;
+      for (let i = 0; i < rounds; i += 1) {
+        const s = fresh({ expansionIds: ['seasons', 'containment'], godMode: true, holdWinner: true });
+        for (const t of s.tiles) t.terrain = 'plain';
+        s.round = i + 1;
+        s.tiles[3 * s.w + 3].custom = { temp: 280, wet: 100 };
+        const tg = place2(s, 'B', 'militia', 3, 3);
+        const lk = place2(s, 'B', 'militia', 3, 4);
+        if (putLucky) grantLucky(s, lk);
+        const cur = applyAction(s, { type: 'END_TURN' }).state;
+        const at = (id: string) => cur.units.find((x: any) => x.id === id);
+        const a1 = at(lk.id);
+        const a2 = at(tg.id);
+        if (!a1 || a1.hp < lk.hp) lucky += 1;
+        if (!a2 || a2.hp < tg.hp) target += 1;
+      }
+      return { lucky, target };
+    };
+    const ROUNDS = 200;
+    const withLucky = run(true, ROUNDS);
+    const without = run(false, ROUNDS);
+    assert.equal(withLucky.lucky, 0, '溅射范围内的幸运儿不会被雷暴伤到');
+    assert.equal(withLucky.target, 0, '整次落雷作废：落点的普通兵也不挨（因为会溅射到幸运儿）');
+    assert.ok(without.lucky > 0, '不带幸运儿时溅射会打到旁边的单位');
+  });
+
   test('主目标判定：多目标时直接对幸运儿下 ATTACK 会被拒，只剩它一个时能打', () => {
     const s = flat();
     const enemy = place2(s, 'A', 'archer', 2, 5);

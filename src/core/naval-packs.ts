@@ -253,11 +253,7 @@ const LAY_MINES: AbilityDef = {
             charges: 1,
             hidden: true,
           });
-          c.api.pushLog(
-            s,
-            c.owner,
-            `${c.api.utype(s, c.self.type).name} 在 ${String.fromCharCode(65 + pick.x)}${pick.y + 1} 布下一枚水雷`,
-          );
+          // 2027-01-02 用户：布雷不写战报（排雷/扫雷保留）。
         },
       },
     ],

@@ -23,6 +23,7 @@ import {
 import { playerView } from '../../../src/core/fog.ts';
 import { spiritAuraBonusOf, SPIRIT_AURA_LABEL, SPIRIT_AURA_EXP } from '../../../src/core/cultivation/abilities/spirit-aura.ts';
 import { TOWER_BURST_CHARGES, TOWER_CHARGE_COST } from '../../../src/core/cultivation/skills/spirit-tower-shot.ts';
+import { XU_KONG_FANG_ZHU_SKILL } from '../../../src/core/cultivation/skills/banish.ts';
 import { CULTIVATION_HOOKS } from '../../../src/core/cultivation/hooks.ts';
 import { addItem, itemDefOf, itemsOf, groundItemsAt } from '../../../src/core/items.ts';
 import { abilityById } from '../../../src/core/ability-registry.ts';
@@ -809,16 +810,16 @@ export function run() {
     assert.equal(after.custom?.anomaly, undefined, 'B 的回合结束，灯该灭了');
   });
 
-  test('异象：带着异象的突破战报公开，没有的只给自己看', () => {
+  // 2027-01-02 用户：修真的境界升级、领悟能力/技能不用写战报。
+  test('境界突破不写战报（0→1 与 1→2 都不写）', () => {
     const { s, qi } = anomalySetup();
+    const before = s.log.length;
 
-    addExp(qi, s, 10); // 0→1：异象是这次突破才发给它的，战报仍私有
-    const first = [...s.log].reverse().find((l) => l.text.includes('突破至'))!;
-    assert.ok(!first.open, '还没有异象的时候，突破只有自己知道');
-
-    addExp(qi, s, 20); // 1→2：身上有异象了，战报公开
-    const second = [...s.log].reverse().find((l) => l.text.includes('突破至'))!;
-    assert.equal(second.open, true, '有异象时突破是公开战报');
+    addExp(qi, s, 10); // 0→1
+    assert.equal(s.log.length, before, '0→1 突破不写战报');
+    addExp(qi, s, 20); // 1→2
+    assert.equal(s.log.length, before, '1→2 突破也不写战报');
+    assert.equal(cultivationRank(qi), 2, '境界照常升');
   });
 
   // ── 战斗历练（2026-12-14 全部重写）─────────────────────────
@@ -4749,7 +4750,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6)); // 7 期，灵力 110
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;
@@ -4779,7 +4780,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6));
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;
@@ -4817,7 +4818,7 @@ export function run() {
     const { s } = spellScene();
     const mage = place2(s, 'A', 'qi-cultivator', 6, 5);
     setCultivationExp(mage, expForRank(6));
-    teachSpell(mage, spellOf('xu-kong-fang-zhu')!);
+    mage.extraSkills = [...(mage.extraSkills ?? []), XU_KONG_FANG_ZHU_SKILL]; // 虚空放逐只能靠境界领悟（6 级）
     setMana(mage, 999);
     const foe = place2(s, 'B', 'militia', 6, 7);
     foe.hp = 500;

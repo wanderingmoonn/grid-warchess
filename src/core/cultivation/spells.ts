@@ -238,11 +238,6 @@ import {
   YI_KE_JIN_DAN_SKILL,
 } from './skills/sequence.ts';
 import {
-  XU_KONG_FANG_ZHU_COST,
-  XU_KONG_FANG_ZHU_MIN_RANK,
-  XU_KONG_FANG_ZHU_SKILL,
-} from './skills/banish.ts';
-import {
   MING_TIAN_DA_MENG_COST,
   MING_TIAN_DA_MENG_MIN_RANK,
   MING_TIAN_DA_MENG_SKILL,
@@ -472,8 +467,6 @@ export const SPELLS: readonly SpellDef[] = [
   { skill: SUO_DI_CHENG_CUN_SKILL, cost: SUO_DI_CHENG_CUN_COST, minRank: SUO_DI_CHENG_CUN_MIN_RANK },
   { skill: TIAN_WAI_FEI_XIAN_SKILL, cost: TIAN_WAI_FEI_XIAN_COST, minRank: TIAN_WAI_FEI_XIAN_MIN_RANK },
   { skill: CANG_QIANG_DENG_JIE_SKILL, cost: CANG_QIANG_DENG_JIE_COST, minRank: CANG_QIANG_DENG_JIE_MIN_RANK },
-  // 世界阴面（2026-11-14）：照太空包"新建一张图"的做法，不是隐藏单位
-  { skill: XU_KONG_FANG_ZHU_SKILL, cost: XU_KONG_FANG_ZHU_COST, minRank: XU_KONG_FANG_ZHU_MIN_RANK },
   // 冥天大梦（2026-11-14）：不是复活，是**回滚一群人**
   { skill: MING_TIAN_DA_MENG_SKILL, cost: MING_TIAN_DA_MENG_COST, minRank: MING_TIAN_DA_MENG_MIN_RANK },
   // 烂柯棋局（2026-11-15）：从盘上删掉、存快照、到期复制回来

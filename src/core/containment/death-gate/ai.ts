@@ -142,6 +142,7 @@ export const BLACK_FIGURE_AI: UnitAiProfile = {
             turn: s.turn,
             player: DEATH_GATE_SEAT,
             text: '黑色人影把心脏放在了巢穴里。',
+            gmOnly: true, // 2027-01-02：死境事件链只给上帝/观战看
           });
         }
         return { claim: { actions: [], reason: '黑色人影：把心脏放在巢穴里' } };
