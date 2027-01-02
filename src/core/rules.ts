@@ -1245,6 +1245,12 @@ function hurtUnit(
      * 例：普攻 = 兵种名、掌心雷 = 技能名、灼烧 = 状态名、献祭池 = 地形名。
      */
     sourceName?: string;
+    /**
+     * 这一下是**魔法伤害**（2027-01-02 加）：调用方按自己扩展的口径标
+     * （如邪龙王「陨卵」：暗属性魔法伤害）。核心不判谁该标——只把它记到
+     * 这次致死伤害的账上，给 `magicKills` 判据判"是不是用魔法打死的"。
+     */
+    magical?: boolean;
   } = {},
 ): { victim: Unit; amount: number; redirected: boolean } {
   const dmg = Math.max(0, Math.round(amount));
@@ -1334,6 +1340,16 @@ function hurtUnit(
     toHp -= absorb;
   }
   debitHealth(victim, toHp);
+  /* 这一下是魔法伤害的话，记在单位上（`magicHit`）：致死清场（killUnit）那一刻看它判
+   * 「是不是用魔法打死的」（`magicKills` 判据）。普通攻击的致死清场在 hurtUnit 之后马上调
+   * `killUnit`，技能走 `sweepDead`——两步之间没有别的伤害插进来，所以挂在单位上就够。
+   * 只有标了的才写；没标（普通物理）顺手把它清掉，免得旧标记影响下一次致死。 */
+  if (opts.magical === true && toHp > 0) {
+    (victim.custom ??= {})['magicHit'] = true;
+  } else if (toHp > 0) {
+    const c = victim.custom;
+    if (c && c['magicHit'] !== undefined) { const rest = { ...c }; delete rest['magicHit']; victim.custom = rest; }
+  }
 
   /*
    * 转移的战报必须写，而且默认公开。
@@ -1425,7 +1441,7 @@ export function hurtPhysical(
   s: GameState,
   target: Unit,
   amount: number,
-  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string; sourceName?: string } = {},
+  opts: { source?: Unit; logText?: string | ((dealt: number) => string); pierce?: boolean; ignoreArmor?: boolean; sourceAbility?: string; sourceName?: string; magical?: boolean } = {},
 ): number {
   const raw = Math.max(0, Math.round(amount));
   if (raw <= 0) return 0;
@@ -1442,7 +1458,7 @@ export function hurtPhysical(
     pushLog(s, target.owner, `${unitDisplayName(s, target)} 扛住了这一下（护甲 ${effective}）`, false);
     return 0;
   }
-  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility, sourceName: opts.sourceName });
+  hurtUnit(s, target, dealt, { source: opts.source, logText: opts.logText, sourceAbility: opts.sourceAbility, sourceName: opts.sourceName, magical: opts.magical });
   return dealt;
 }
 
@@ -6355,7 +6371,10 @@ function killUnit(s: GameState, victim: Unit, killer: Unit | undefined, logText?
       const ls0 = s.levelState; const mk = ls0?.historic ?? {};
       const cur = mk.magicKills?.[victimType] ?? { bad: 0, total: 0 };
       const magicAtk = killer ? magicAtkOfDef(utype(s, killer.type)) : 0;
-      const next = { bad: cur.bad + (magicAtk > 0 ? 0 : 1), total: cur.total + 1 };
+      /* 有魔攻的兵种杀的算魔法；**技能标了 `magical` 的伤害**（如邪龙王的陨卵）也算
+       * ——兵种本身没魔攻但技能写明是魔法伤害的，不该算"非魔攻击杀"（2027-01-02 用户报）。 */
+      const magicalHit = victim.custom?.['magicHit'] === true;
+      const next = { bad: cur.bad + (magicAtk > 0 || magicalHit ? 0 : 1), total: cur.total + 1 };
       s.levelState = { ...(ls0 ?? { fired: [] }), historic: { ...mk, magicKills: { ...(mk.magicKills ?? {}), [victimType]: next } } };
     }
   }

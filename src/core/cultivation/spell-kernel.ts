@@ -468,10 +468,12 @@ export function strike(
   const logText = text.hurt(victim);
   /* 来源名 = 技能名：掌心雷 / 五雷正法……渡劫者按「名字里含雷/电」判 */
   const sourceName = c.skill?.name;
+  /* 法术的伤害是魔法伤害（2027-01-02）：不标「物理」的那条分支带 `magical`，致死时
+   * `magicKills` 判据（C-6「奇术打击」）把它算「用魔法打死的」。 */
   if (opts?.physical) {
     c.api.hurtPhysical(s, victim, dmg, { source: c.self, logText, sourceName });
   } else {
-    c.api.hurt(s, victim, dmg, { source: c.self, logText, sourceName });
+    c.api.hurt(s, victim, dmg, { source: c.self, logText, sourceName, magical: true });
   }
   const dealt = Math.max(0, before - victim.hp);
   /* 法术打出的真实伤害也报一次（和普攻同一个战斗历练入口）。 */

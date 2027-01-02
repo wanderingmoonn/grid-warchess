@@ -359,3 +359,12 @@
   现在 `LevelGoal.killTarget` 多了多兵种字段 **`unitTypes`**（规则层 `killTargetTypesOf` 把 `unitType` + `unitTypes`
   并起来，指定的种类**全部**清掉才算赢）；C-6 写 `unitTypes: ['chicken-human','chicken-egg']`、`label: '否决人类和卵'`。
 - **种群控制** 从 10 改成 **7**（`C06_POP_MAX = 7`）。
+
+### 10.9 15:17 修（用户实测发现）
+
+- **技能写明魔法伤害的击杀也算「奇术打击」**：邪龙王「陨卵」兵种本身没有魔攻、伤害走技能 → 原来只认
+  「兵种魔攻 > 0」，陨卵砸死卵被判成"非魔攻击杀"。修法：`AbilityApi.hurt` / `hurtPhysical` 的选项加
+  `magical?: boolean`（由调用方按扩展自己的口径标）；`hurtUnit` 把它写在被害单位的 `custom.magicHit`；
+  `killUnit` 的 `magicKills` 记账改为「击杀者有魔攻 **或** 这一下带 `magical` 标记」才算魔攻击杀。
+  已标：陨卵（`fantasy/skills.ts`，暗属性魔法）；修真法术 `strike` 非物理分支（`cultivation/spell-kernel.ts`）。
+- **种群控制** 7 → **5**（`C06_POP_MAX = 5`）。

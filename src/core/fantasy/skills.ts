@@ -305,7 +305,8 @@ addSkillPart('dragon-egg', 'run', (c) => {
     const dmg = Math.max(0, Math.round(elementMul(raw, 'dark', weakOfDef(fd), resistOfDef(fd))));
     if (dmg <= 0) continue;
     // 扩展技能的直伤也算"敌人打过来的伤害"，走唯一出口才能被守御阵接走
-    c.api.hurt(c.state, f, dmg, { source: c.self });
+    // 陨卵是暗属性**魔法伤害**（2027-01-02）：标 magical，致死时 `magicKills` 判据才算「魔攻击杀」
+    c.api.hurt(c.state, f, dmg, { source: c.self, magical: true });
     hit += 1;
     dealt += dmg;
   }

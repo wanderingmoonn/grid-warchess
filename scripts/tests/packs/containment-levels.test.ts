@@ -408,7 +408,7 @@ test('C-6「否决人类」：章节结构（C-5a→C-6、C-5b 断头）+ 关卡
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
   assert.equal(lv.name, '否决人类', '关名 = 否决人类');
   assert.ok(chals.some((c) => c.check?.kind === 'magicKills' && c.check.types.includes('chicken-egg') && !c.check.types.includes('chicken-human')), '一颗星：奇术打击（只判卵必须魔攻击杀）');
-  assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 7), '一颗星：种群控制（否决人类不超过 7 个）');
+  assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 5), '一颗星：种群控制（否决人类不超过 5 个）');
   assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：不损精兵');
   assert.equal(chals.some((c) => c.check?.kind === 'maxRounds'), false, '没有「廿轮清场」（种群控制本身就逼早战）');
   const req = lv.expansions?.require ?? [];
@@ -481,15 +481,15 @@ test('unitMax：否决人类在场数超过上限一次就失星（看历史峰�
   const st = (s) => evaluateChallenges(s, 'A').find((e) => e.id === 'c06-pop')?.status;
   const s = mk();
   assert.equal(st(s), 'pending', '开局 2 只没超 → 还没定星');
-  /* 真走一手：把鸡人在 A 回合结束时多塞 6 只（2+6=8 > 7），触发峰值记录 */
+  /* 真走一手：把鸡人在 A 回合结束时多塞 4 只（2+4=6 > 5），触发峰值记录 */
   const chicken = s.units.find((u) => u.type === 'chicken-human');
-  for (let i = 0; i < 6; i += 1) s.units.push({ ...chicken, id: 'ck' + i, x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-human'].maxHp });
+  for (let i = 0; i < 4; i += 1) s.units.push({ ...chicken, id: 'ck' + i, x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-human'].maxHp });
   refreshMemory(s);
   let next = applyAction(s, { type: 'END_TURN' });
   assert.ok(next.ok, '结束回合成功');
   /* 现在 11 只 > 10 → 失星（即使之后杀掉） */
-  assert.ok((next.state.units.filter((u) => u.type === 'chicken-human').length) > 7, '场上否决人类超过 7 只');
-  assert.equal(st(next.state), 'fail', '超过 7 只 → 已失星');
+  assert.ok((next.state.units.filter((u) => u.type === 'chicken-human').length) > 5, '场上否决人类超过 5 只');
+  assert.equal(st(next.state), 'fail', '超过 5 只 → 已失星');
   /* 把多出来的删掉再结束一手：峰值为历史，仍失星 */
   next.state.units = next.state.units.filter((u) => u.type !== 'chicken-human' || u.id === chicken.id || u.id === 'ck1');
   refreshMemory(next.state);
@@ -518,6 +518,24 @@ test('解散也算阵亡：解散一个非建筑单位，lossTally +1（「不�
   r = applyAction(r.state, { type: 'DISBAND', unitId: b.id });
   assert.ok(r.ok, '拆碉堡成功');
   assert.equal(r.state.lossTally?.A ?? 0, beforeB, '建筑拆了不算阵亡');
+});
+
+test('magicKills：兵种没魔攻、但技能写明是魔法伤害（邪龙王「陨卵」）击杀卵 → 算魔攻击杀', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c06-magic'] }, 12345);
+  const st = (x) => evaluateChallenges(x, 'A').find((e) => e.id === 'c06-magic')?.status;
+  /* 摆一个邪龙王（无魔攻，靠技能）和一枚卵（同席位），卵残血，让陨卵砸死 */
+  const dragon = place2(s, 'A', 'evil-dragon-king', 12, 2);
+  dragon.skillCd = {};
+  const egg = { ...s.units.find((u) => u.type === 'chicken-human'), id: 'egg1', type: 'chicken-egg', x: 14, y: 2, hp: 1 };
+  s.units.push(egg);
+  refreshMemory(s);
+  s.current = 'A';
+  const r = applyAction(s, { type: 'HERO_SKILL', unitId: dragon.id, skillId: 'dragon-egg', targetX: 13, targetY: 2 });
+  assert.ok(r.ok, '陨卵放得出来');
+  assert.ok(!r.state.units.some((u) => u.id === 'egg1'), '陨卵把卵砸死了');
+  const rec = r.state.levelState?.historic?.magicKills?.['chicken-egg'];
+  assert.ok(rec && rec.total >= 1 && rec.bad === 0, '技能写明魔法伤害 → 不算非魔攻击杀');
 });
 
 test('killTarget 多兵种：否决人类杀光但还有卵 → 不判赢；卵也清光才算赢', () => {
