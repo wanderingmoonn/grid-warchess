@@ -432,9 +432,18 @@
     `rules.ts checkWinner` 的 `stillStands` 读它：`keepsStandingWithCity.has(p) && 有运营城`）。
     C-8 的 `seats.keepStandingWithCity: ['A']`：红方兵光但城在 → 仍站得住（继续打）；
     红方城毁 + 兵光 → 孽蜥（或蓝方）赢；守到 30 轮 → A 赢。
-  - **孽蜥砸城 0 伤害**：不是 AI 锁不到城（AI 会走到城边砸），是攻 10 < 时代 5 城护甲 12；
-    且砸城走 `doSiege` 不跑 `onStrike` → 不触发「不破防 → 攻击翻倍」成长（打兵才触发）。
-    用户 18:46 问「不破防攻击会增加，这里是没触发吗」→ 答：对兵触发；对城不触发（机制如此），未改。
+  - **孽蜥砸城 0 伤害 + 攻城不破防不翻倍（2027-01-02 18:59 用户定要修）**：
+    诊断：不是 AI 锁不到城（AI 会走到城边砸），是攻 10 < 时代 5 城护甲 12；且砸城走 `doSiege`，
+    原来不跑 `onStrike`，攻翻倍（atkMul）只挂在「打单位」的 modifyDamage 上。
+    修法（用户：「让无限适应在任何一次攻击行为不破防时都会触发攻击翻倍，不论是打什么」）：
+      ① 核心 `ExpansionHooks.onSiegeStrike`（2027-01-02 加，`doSiege` 结算城墙后调一次；只在真实结算里调，
+         预览/试算 `damageToCity` 不调）；`merge-hooks.ts` 的 VOID_HOOKS 同步加 `onSiegeStrike`。
+      ② 孽蜥 `hooks.ts` 的 `onSiegeStrike`：`damage <= city.armor`（打掉的血 ≤ 城甲）→ `atkMul *= 2`，
+         口径与打兵 `onStrike`（`dmg <= armor`）一致。
+      ③ 孽蜥 `modifySiegeDamage`：攻城伤害乘 `atkMul`（原来 modifyDamage 只在 `!city` 分支跑，
+         攻翻倍对砸城无效）。
+      实测：攻 10 砸城甲 12 的城 → 0 伤，翻到 atkMul 2（攻 20）→ 8 伤，再翻 4 → 28 伤，5~6 刀拆掉红方城。
+- **死境之门占位（2027-01-02 18:59 用户）**：`chapters.ts` 加 `containment-deathgate`（num C-9，`levelId: ''`，`title: '死境之门（待做）'`，`requires: ['containment-7']`，`at { col: 7, row: 1 }`）——和 C-8 并列为 C-7 之后的两条岔路；做出来后把空串换成真实关卡 id。
 - **解锁**：`manual-unlocks.ts` 加 `LV8 = 'level:containment-08-lizard'`、`GATE_LV8`、`HIDDEN_UNIT_V8`；孽蜥整表（名称/图标/数值）挂 C-8、`ab-lizard-adapt` + 四条对策词条挂 C-8；`index.ts` manualNotes 的「不灭孽蜥」两条标记从 `<!-- unlock: -->` 改成 `<!-- unlock: level:containment-08-lizard -->`；`public/manual-pack-containment.html` 已重生成。
 - **简报 / BGM**：`campaign-briefing.ts` 加 `level:containment-08-lizard` 简报；`bgm.ts` 的收容 BGM 列表加 C-8。
 - **探针发现（写给数值调整用）**：

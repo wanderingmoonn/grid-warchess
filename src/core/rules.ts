@@ -9879,6 +9879,15 @@ function doSiege(
   const dmg = debitCityWall(s, city, strikeDamage(s, attacker, city, weapon, distance), attacker, 'siege');
 
   /*
+   * 一次真实的攻城结算完了（2027-01-02 加）：通知扩展一声。
+   * 给「打了就成长」这类能力用（不灭孽蜥·无限适应：砸城不破防也要攻翻倍）。
+   * 只在真实结算里调；`damageToCity`（预览/试算）不调，不会污染预览。
+   */
+  for (const e of activeExpansions(s)) {
+    e.hooks.onSiegeStrike?.({ state: s, attacker, city, damage: dmg, api: abilityApi });
+  }
+
+  /*
    * 溅射：炮火砸在城墙上，附近挨得近的敌兵一样吃一份。
    *
    * 以前这里只扣城的耐久，于是玩家看到的是"红格把城外那圈盖住了，

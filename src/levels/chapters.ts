@@ -456,9 +456,16 @@ const containment: Chapter = {
     { id: 'containment-7', levelId: 'level:containment-07-eel', num: 'C-7', requires: ['containment-6'], next: ['containment-8'], at: { col: 6, row: 0 } },
     /*
      * C-8「不灭孽蜥」（`level:containment-08-lizard`，2027-01-02 第一版）：断头支线（挑战关，可打可不打）。
-     * 接在 C-7 后面；`next: []` 必须写——以后死境之门会另开一条能接续的主线岔路。
+     * 接在 C-7 后面；`next: []` 必须写——死境之门在另一条岔路上（见下面的占位节点）。
      */
     { id: 'containment-8', levelId: 'level:containment-08-lizard', num: 'C-8', requires: ['containment-7'], next: [], at: { col: 7, row: 0 } },
+    /*
+     * 死境之门占位（2027-01-02 用户：「这里是断头路分支，另一个分支死境之门可以先做一个占位符占住，不要后来的人忘记了」）。
+     * 它和 C-8 不灭孽蜥并列为 C-7 之后的两个岔路：C-8 是断头支线（挑战关），死境之门是**能接续后续关卡的主线**。
+     * 现在还没做关卡：`levelId: ''` = 占位节点（不能点、显示「还没做」）；做出来后把 `` 换成真实关卡 id。
+     * `requires: ['containment-7']`：和 C-8 同一入口（过了 C-7 才看得到两条岔路）。
+     */
+    { id: 'containment-deathgate', levelId: '', title: '死境之门（待做）', num: 'C-9', requires: ['containment-7'], next: [], at: { col: 7, row: 1 } },
   ],
 };
 
