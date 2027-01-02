@@ -83,6 +83,10 @@ const GATE_LV5A: ManualGate = [LV5A];
 const GATE_LV5B: ManualGate = [LV5B];
 /** 第六关「否决人类」通关后放出来的那部分：否决人类（否决人类/卵五条能力） */
 const GATE_LV6: ManualGate = [LV6];
+/* 第七关「巨型海鳗」（C-7，现实稳定锚 vs 巨型海鳗） */
+const LV7 = 'level:containment-07-eel';
+/** 第七关「巨型海鳗」通关后放出来的那部分：现实稳定锚（建筑 / 可移动锚 / 单兵锚三条能力） */
+const GATE_LV7: ManualGate = [LV7];
 /** 空数组 = 永远锁着（恐怖老人 / 不灭孽蜥，关卡还没写） */
 const GATE_NEVER: ManualGate = [];
 
@@ -108,6 +112,16 @@ const HIDDEN_UNIT_V6: Readonly<Record<string, ManualGate>> = {
   移: GATE_LV6,
   射: GATE_LV6,
   视: GATE_LV6,
+};
+const HIDDEN_UNIT_V7: Readonly<Record<string, ManualGate>> = {
+  名称: GATE_LV7,
+  图标: GATE_LV7,
+  攻: GATE_LV7,
+  甲: GATE_LV7,
+  血: GATE_LV7,
+  移: GATE_LV7,
+  射: GATE_LV7,
+  视: GATE_LV7,
 };
 const HIDDEN_UNIT: Readonly<Record<string, ManualGate>> = {
   名称: GATE_NEVER,
@@ -158,10 +172,11 @@ export const CONTAINMENT_UNIT_GATES: Readonly<Record<string, Readonly<Record<str
   [CHICKEN]: HIDDEN_UNIT_V6,
   [CHICKEN_EGG]: HIDDEN_UNIT_V6,
   'slender-man': HIDDEN_UNIT,
-  'giant-eel': HIDDEN_UNIT,
+  'giant-eel': HIDDEN_UNIT_V7,
   reaper: HIDDEN_UNIT,
-  'reality-anchor': HIDDEN_UNIT,
-  'reality-anchor-cart': HIDDEN_UNIT,
+  /* 2027-01-02：C-7「巨型海鳗」登场——现实稳定锚 / 可移动锚挂在通 C-7（不用 HIDDEN_UNIT 整表） */
+  'reality-anchor': HIDDEN_UNIT_V7,
+  'reality-anchor-cart': HIDDEN_UNIT_V7,
   'bouncy-ball': HIDDEN_UNIT,
   'death-gate-door': HIDDEN_UNIT,
   'death-gate-spawn': HIDDEN_UNIT,
@@ -244,9 +259,9 @@ export const CONTAINMENT_TERM_GATES: Readonly<Record<string, ManualGate>> = {
   // 烤面包机 / 绝对排斥动力装甲 / 现实稳定锚 / 弹力球 / 资料卷
   [`ab-toaster-aura`]: GATE_NEVER,
   [`ab-power-armor-repulse`]: GATE_NEVER,
-  [`ab-reality-anchor-aura`]: GATE_NEVER,
-  [`ab-reality-anchor-cart-aura`]: GATE_NEVER,
-  [`ab-personal-reality-anchor-aura`]: GATE_NEVER,
+  [`ab-reality-anchor-aura`]: GATE_LV7,
+  [`ab-reality-anchor-cart-aura`]: GATE_LV7,
+  [`ab-personal-reality-anchor-aura`]: GATE_LV7,
   [`ab-bouncy-ball-holder`]: GATE_NEVER,
   [`ab-bouncy-ball-indestructible`]: GATE_NEVER,
   [`ab-bouncy-ball-swift`]: GATE_NEVER,

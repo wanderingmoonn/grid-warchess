@@ -42,6 +42,7 @@ import { containment04Pool } from '../levels/containment-04-pool.ts';
 import { containment05aHalving } from '../levels/containment-05a-halving.ts';
 import { containment05bDawnTime } from '../levels/containment-05b-dawntime.ts';
 import { containment06Chicken } from '../levels/containment-06-chicken.ts';
+import { containment07Eel } from '../levels/containment-07-eel.ts';
 import { fantasySideLevels } from '../levels/fantasy-side.ts';
 /*
  * 新手教学的四张关（2026-12-05 拆过：这里只拿**数据**，建局函数在各自的 `-run.ts`）。
@@ -2892,6 +2893,7 @@ export const LEVELS: LevelDef[] = [
   containment05aHalving,
   containment05bDawnTime,
   containment06Chicken,
+  containment07Eel,
   ...fantasySideLevels,
 ];
 

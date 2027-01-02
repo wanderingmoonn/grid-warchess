@@ -557,6 +557,52 @@ test('killTarget 多兵种：否决人类杀光但还有卵 → 不判赢；卵�
   assert.equal(r.state.winner, 'A', '鸡人和卵都没了 → 赢');
 });
 
+test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定锚归玩家；锚 90 压不住记忆修改、升到 120 才压得住', () => {
+  const lv = levelById('level:containment-07-eel');
+  assert.ok(lv, '关卡存在');
+  const v = validateLevel(lv);
+  assert.equal(v.ok, true, JSON.stringify(v.ok ? '' : v.errors));
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  const eel = s.units.find((u) => u.type === 'giant-eel');
+  assert.ok(eel, '开局有一只巨型海鳗');
+  assert.equal(eel.owner, '@giant-eel', '海鳗认领自己的收容物席位');
+  assert.ok(s.tiles.every((t) => !(t.x >= eel.x && t.x < eel.x + 3 && t.y >= eel.y && t.y < eel.y + 3) || t.terrain === 'water' || t.terrain === 'deep'), '海鳗 3×3 整个泡在水里');
+  const anchor = s.units.find((u) => u.type === 'reality-anchor');
+  assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
+  assert.equal(lv.challenges?.[0]?.check?.kind, 'maxLosses', '有「精兵少损」这颗星');
+  /* 把一只兵放到海鳗脚边（3 格内），不靠锚 → 必被记忆修改改阵营（锚能挡多少深度单独验在下方） */
+  const run = (upgrade: boolean) => {
+    let st = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+    const a = st.units.find((u) => u.type === 'reality-anchor');
+    const e = st.units.find((u) => u.type === 'giant-eel');
+    const tank = st.units.find((u) => u.type === 'tank');
+    /* 兵站海鳗西边（离 3×3 外缘 1 格）；锚放兵旁边（1 格）——即「带着锚」守在这个位置 */
+    tank.x = 17; tank.y = 5;
+    a.x = 17; a.y = 6;
+    refreshMemory(st);
+    st.current = 'A';
+    if (upgrade) {
+      st.players.A.gold = 99999;
+      for (let k = 0; k < 6; k += 1) {
+        const r = applyAction(st, { type: 'UNIT_ACTION', unitId: a.id, actionId: 'anchor:upgrade' });
+        assert.ok(r.ok, '锚升一级');
+        st = r.state;
+      }
+      assert.equal(st.units.find((u) => u.id === a.id)?.custom?.['reality-anchor:depth'], 120, '六次升级后深度到 120');
+    }
+    for (let k = 0; k < 6; k += 1) {
+      const r = applyAction(st, { type: 'END_TURN' });
+      if (!r.ok) break;
+      st = r.state;
+    }
+    return st.units.find((u) => u.id === tank.id)?.owner;
+  };
+  const o1 = run(false);
+  const o2 = run(true);
+  assert.ok(o1 !== 'A', `锚只有 90：记忆修改 117 压不住，兵被改了阵营（实际 ${o1}）`);
+  assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，兵还是 A 的');
+});
+
 run();
 console.log(`\n通过 ${stats.passed} 项，失败 ${stats.failed} 项\n`);
 if (stats.failed > 0) process.exit(1);
