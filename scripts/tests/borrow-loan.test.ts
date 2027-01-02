@@ -79,9 +79,8 @@ test('营火借兵预演、高数值借壳、特性领悟抉择与 4 战完整�
   const run = createBorrowRun({
     seed: 20270102,
     controlMode: 'dual',
-    runLength: 4,
-    factionA: 'human-vanguard', // knight, crossbow, swordsman
-    factionB: 'fantasy-myths', // slime(50hp), ranger, assassin(26atk,4mv)
+    factionA: 'human-vanguard', // knight, crossbow, paladin
+    factionB: 'fantasy-myths', // slime(50hp), elf-archer(5rng), assassin(26atk,4mv)
   });
   assert.equal(run.stages.length, 4);
   assert.equal(run.phase, 'battle');
@@ -179,7 +178,6 @@ test('真实引擎战斗验证：裂殖骑士分身、余烬弩兵留蛋、连�
   const run = createBorrowRun({
     seed: 998877,
     controlMode: 'dual',
-    runLength: 3,
     factionA: 'human-vanguard',
     factionB: 'fantasy-myths',
   });
@@ -305,17 +303,15 @@ test('真实引擎战斗验证：裂殖骑士分身、余烬弩兵留蛋、连�
   assert.ok(report.metrics[slime.uid]!.damageDealt > 0);
 });
 
-test('全部 4 张关卡地图与 3 战 / 4 战配置均严格通过 validateLevel 校验', () => {
-  for (const len of [3, 4] as const) {
-    const run = createBorrowRun({ seed: 4242 + len, runLength: len });
-    for (let i = 0; i < run.stages.length; i += 1) {
-      run.stageIdx = i;
-      const bundle = buildBorrowBattle(run);
-      const lvl = bundle.state.config.level;
-      assert.ok(lvl, `第 ${i + 1} 关应保留关卡快照`);
-      const v = validateLevel(lvl!);
-      assert.ok(v.ok, `${len} 战模式第 ${i + 1} 关校验失败: ${v.ok ? '' : v.errors.join('; ')}`);
-    }
+test('全部 4 张关卡地图与配置均严格通过 validateLevel 校验', () => {
+  const run = createBorrowRun({ seed: 4246 });
+  for (let i = 0; i < run.stages.length; i += 1) {
+    run.stageIdx = i;
+    const bundle = buildBorrowBattle(run);
+    const lvl = bundle.state.config.level;
+    assert.ok(lvl, `第 ${i + 1} 关应保留关卡快照`);
+    const v = validateLevel(lvl!);
+    assert.ok(v.ok, `第 ${i + 1} 关校验失败: ${v.ok ? '' : v.errors.join('; ')}`);
   }
 });
 

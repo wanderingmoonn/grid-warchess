@@ -29,7 +29,6 @@ import type {
   LoanUnit,
   RecruitOption,
   RelicId,
-  RunLength,
   ShopOffer,
   StatBonus,
   StatKey,
@@ -152,7 +151,6 @@ export function findUnitByUid(run: BorrowRun, uid: string): LoanUnit | undefined
 export interface CreateBorrowRunOpts {
   seed?: number;
   controlMode?: ControlMode;
-  runLength?: RunLength;
   factionA?: string;
   factionB?: string;
 }
@@ -164,18 +162,17 @@ export function createBorrowRun(opts: CreateBorrowRunOpts = {}): BorrowRun {
   const factionB = opts.factionB ?? FACTION_PRESETS[1]!.id;
   const presetA = FACTION_PRESETS.find((f) => f.id === factionA) ?? FACTION_PRESETS[0]!;
   const presetB = FACTION_PRESETS.find((f) => f.id === factionB) ?? FACTION_PRESETS[1]!;
-  const runLength: RunLength = opts.runLength ?? 4;
+  const stages = buildStagePlan();
 
   const run: BorrowRun = {
     version: 1,
     seed,
     rngState: seed ^ 0x9e3779b9,
     controlMode: opts.controlMode ?? 'dual',
-    runLength,
     factionA: presetA.id,
     factionB: presetB.id,
     stageIdx: 0,
-    stages: buildStagePlan(runLength),
+    stages,
     phase: 'battle',
     squads: { A: [], B: [] },
     gold: 100,
@@ -199,7 +196,7 @@ export function createBorrowRun(opts: CreateBorrowRunOpts = {}): BorrowRun {
       totalStatPointsBorrowed: 0,
     },
     chronicle: [
-      `出征：甲方「${presetA.name}」与乙方「${presetB.name}」结成双人联军（${runLength} 战冒险）`,
+      `出征：甲方「${presetA.name}」与乙方「${presetB.name}」结成双人联军（${stages.length} 战冒险）`,
     ],
   };
 
@@ -648,12 +645,11 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
     }
   }
 
-  // 2) 结算金币奖励（3 战快速模式节奏更紧，每战额外补给 +35 金）
+  // 2) 结算金币奖励
   const baseGold = stage.kind === 'skirmish' ? 120 : stage.kind === 'exchange' ? 150 : 185;
-  const fastGold = run.runLength === 3 ? 35 : 0;
   const bonusGold = hasRelic(run, 'war-chest') ? 90 : 0;
-  run.gold += baseGold + fastGold + bonusGold;
-  run.chronicle.push(`捷报：攻克「${stage.title}」（${report.rounds} 轮，获军费 +${baseGold + fastGold + bonusGold}）`);
+  run.gold += baseGold + bonusGold;
+  run.chronicle.push(`捷报：攻克「${stage.title}」（${report.rounds} 轮，获军费 +${baseGold + bonusGold}）`);
 
   // 3) 终局战直接胜利
   if (!stage.hasCampAfter || run.stageIdx >= run.stages.length - 1) {

@@ -125,7 +125,7 @@ interface EnemySpec {
   statScale?: { atkMul: number; hpMul: number; armorPlus?: number; armorCap?: number };
 }
 
-/** 按关卡阶段与我方成长动态编组敌军（3 战与 4 战首领分档定标，确保平滑进阶） */
+/** 按关卡阶段与我方成长动态编组敌军 */
 function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
   const power = alliedPowerScore(run);
   const totalAllies = run.squads.A.length + run.squads.B.length;
@@ -153,26 +153,7 @@ function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
     return base.map((typeId) => ({ typeId }));
   }
 
-  // 终局战：3 战快速模式（1 轮借还）与 4 战完整模式（2 轮借还）分档定标，避免高甲坦克锁死低代兵
-  if (run.runLength === 3) {
-    const specs: EnemySpec[] = [
-      {
-        typeId: 'royal-guard',
-        isBoss: true,
-        bossName: '黑曜督军·首领',
-        statScale: { atkMul: 1.45, hpMul: 2.0, armorCap: 9 },
-      },
-      { typeId: 'paladin' },
-      { typeId: 'elf-archer' },
-      { typeId: 'berserker' },
-      { typeId: 'treant' },
-      { typeId: 'musketeer' },
-    ];
-    if (power > 640) specs.push({ typeId: 'vampire' });
-    return specs;
-  }
-
-  // 4 战完整终局战：铁幕督军首领（控制护甲封顶 9，既肉又有压迫感且不会把非破甲兵卡成 1 伤）
+  // 终局战：铁幕督军首领（控制护甲封顶 9，既肉又有压迫感且不会把非破甲兵卡成 1 伤）
   const specs: EnemySpec[] = [
     {
       typeId: 'tank',

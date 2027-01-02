@@ -13,7 +13,6 @@ import type {
   CampRelicDef,
   FactionPreset,
   RelicId,
-  RunLength,
   StageDef,
   StatKey,
 } from './types.ts';
@@ -470,35 +469,7 @@ export const RELIC_CATALOG: Record<RelicId, CampRelicDef> = {
 
 export const ALL_RELIC_IDS = Object.keys(RELIC_CATALOG) as RelicId[];
 
-export function buildStagePlan(runLength: RunLength): StageDef[] {
-  if (runLength === 3) {
-    return [
-      {
-        index: 1,
-        kind: 'skirmish',
-        title: '第一战 · 林间破冰',
-        subtitle: '熟悉两队战法与特性，战后招募新兵并在营火互借首名大将',
-        mapStyle: 'pass',
-        hasCampAfter: true,
-      },
-      {
-        index: 2,
-        kind: 'exchange',
-        title: '第二战 · 双桥易帅',
-        subtitle: '指挥借来的伙伴冲锋陷阵，助其建功以带回新特性与高数值',
-        mapStyle: 'twin-bridge',
-        hasCampAfter: true,
-      },
-      {
-        index: 3,
-        kind: 'boss',
-        title: '终局战 · 双王王座',
-        subtitle: '神将归队全员集结，用杂交特性与淬炼数值击溃铁幕督军',
-        mapStyle: 'throne',
-        hasCampAfter: false,
-      },
-    ];
-  }
+export function buildStagePlan(): StageDef[] {
   return [
     {
       index: 1,

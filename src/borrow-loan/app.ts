@@ -37,7 +37,6 @@ import type {
   ControlMode,
   LoanUnit,
   RecruitOption,
-  RunLength,
   TeamId,
 } from './types.ts';
 
@@ -140,12 +139,10 @@ export function bootBorrowLoan(host: HTMLElement, handlers: BorrowAppHandlers): 
   // 开局设置草稿
   const setupDraft: {
     controlMode: ControlMode;
-    runLength: RunLength;
     factionA: string;
     factionB: string;
   } = {
     controlMode: 'dual',
-    runLength: 4,
     factionA: FACTION_PRESETS[0]!.id,
     factionB: FACTION_PRESETS[1]!.id,
   };
@@ -243,11 +240,7 @@ export function bootBorrowLoan(host: HTMLElement, handlers: BorrowAppHandlers): 
             </div>
           </div>
           <div class="bl-cfg-group">
-            <label>冒险长度</label>
-            <div class="bl-seg">
-              <button type="button" class="${setupDraft.runLength === 4 ? 'active' : ''}" data-setup-len="4">4 战完整<span>2 轮借还 + 精英 + 首领</span></button>
-              <button type="button" class="${setupDraft.runLength === 3 ? 'active' : ''}" data-setup-len="3">3 战快速<span>1 轮借还 + 首领</span></button>
-            </div>
+            <span class="bl-muted">当前流程：4 战冒险（破冰 → 双桥易帅 → 黑曜精英 → 终局首领，共 2 轮营火借还与招募）</span>
           </div>
         </section>
 
@@ -830,12 +823,6 @@ export function bootBorrowLoan(host: HTMLElement, handlers: BorrowAppHandlers): 
     const ctrlBtn = el.closest<HTMLElement>('[data-setup-ctrl]');
     if (ctrlBtn) {
       setupDraft.controlMode = ctrlBtn.dataset.setupCtrl as ControlMode;
-      render();
-      return;
-    }
-    const lenBtn = el.closest<HTMLElement>('[data-setup-len]');
-    if (lenBtn) {
-      setupDraft.runLength = (Number(lenBtn.dataset.setupLen) === 3 ? 3 : 4) as RunLength;
       render();
       return;
     }

@@ -17,9 +17,6 @@ export type TeamId = 'A' | 'B';
  */
 export type ControlMode = 'dual' | 'hotseat' | 'coop-ai';
 
-/** 冒险局数：4 战完整（两轮借还 + 精英 + 首领）或 3 战快速（一轮借还 + 首领） */
-export type RunLength = 3 | 4;
-
 /** 可跨兵种互借的招牌特性 ID */
 export type BorrowedTraitId =
   | 'split'
@@ -266,7 +263,6 @@ export interface BorrowRun {
   seed: number;
   rngState: number;
   controlMode: ControlMode;
-  runLength: RunLength;
   factionA: string;
   factionB: string;
   /** 当前所在关卡下标（0-based） */
