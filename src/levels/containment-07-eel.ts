@@ -20,7 +20,7 @@
  *
  * ── 地图（22×14）───────────────────────────────────────────────
  * 左下角是玩家城 (2,11)（2×2）；右侧是海（~），岸边一条浅滩带（s）；
- * 海鳗 3×3 摆在右侧海里（(18,3) 起，9 格全是深水）；**x=16 一列的浅滩是唯一能往北走的路**，
+ * 海鳗 3×3 摆在右侧海里（(18,2) 起，9 格全是深水）；**x=16 一列的浅滩是唯一能往北走的路**，
  * 它紧贴海鳗西缘（距 3×3 外缘只有 2 格 → 在海鳗 3 格光环里）；中间是丘陵 / 森林 / 台地 / 谷地；
  * 右上角 (18,0)~(20,1) 的小岛是目标区——要从浅滩走到它，必须从海鳗头顶过去。
  *
@@ -34,12 +34,16 @@ import type { LevelDef } from '../core/level.ts';
 export const C07_CARRIER_ID = 'c07-carrier';
 export const C07_CARRIER_NAME = '密钥运载器';
 
-/** 终点区域（左上角 2×2）：把运载器送到这里就赢。必须和 `goals`/`reveal` 写的一模一样。 */
+/** 「快速护送」的回合上限 / 「蓝方哨兵」的哨兵数量 */
+export const C07_FAST_ROUNDS = 20;
+export const C07_SENTRIES = 4;
+
+/** 终点区域（右上角 2×2）：把运载器送到这里就赢。必须和 `goals`/`reveal` 写的一模一样。 */
 export const C07_DEST = { x0: 18, y0: 0, x1: 20, y1: 1 };
 
 /**
  * 22×14。`.` 平原 `f` 森林 `h` 丘陵 `~` 水 `s` 浅滩 `P` 台地 `v` 谷地 `w` 沼泽
- * 玩家城 2×2 占 (2,11)~(3,12)；海鳗 3×3 占 (18,3)~(20,5)（9 格全是 `~`）。
+ * 玩家城 2×2 占 (2,11)~(3,12)；海鳗 3×3 占 (18,2)~(20,4)（9 格全是 `~`）。
  */
 const ROWS = [
   '...ff.......hh..s.....', // 0   目标区 (18,0)~(20,1) 在右上（海里的小岛）
@@ -88,11 +92,12 @@ export const containment07Eel: LevelDef = {
   },
   /* A 玩家 + B 空席（电脑，无城）——海鳗开局事件里 spawn 出来后会认领自己的 `@giant-eel` 席。 */
   seats: { count: 2, ai: ['B'] },
+  /* 2027-01-02 用户：**空军包禁掉**（运输机能直接把运载器空运过去，太简单了）；开时代 6 → 信息化要开 */
   expansions: {
-    require: ['containment', 'air', 'pack-contemporary'],
-    forbid: ['halving', 'dawn-time', 'normal', 'death-end'],
+    require: ['containment', 'pack-contemporary'],
+    forbid: ['halving', 'dawn-time', 'normal', 'death-end', 'air'],
   },
-  setup: { startEra: 5, firstSide: 'A' },
+  setup: { startEra: 6, firstSide: 'A' },
   /* 关卡专属兵种：密钥运载器（造不出来、打不了、不还手、跑得慢——只能护着它挪） */
   units: {
     [C07_CARRIER_ID]: {
@@ -108,8 +113,9 @@ export const containment07Eel: LevelDef = {
       maxHp: 80,
       range: 0,
       vision: 3,
-      /* 借一辆车形状的美术（装甲车）：没有专属美术，先借用 */
+      /* 借一辆车形状的美术（装甲车）：没有专属美术，先借用；放大约 1.45 倍，免得和装甲车混 */
       artId: 'armoredcar',
+      artScale: 1.45,
       summonedOnly: true,
     },
   },
@@ -133,7 +139,7 @@ export const containment07Eel: LevelDef = {
       do: [{
         kind: 'spawn',
         owner: 'B',
-        units: [{ type: 'giant-eel', x: 18, y: 3 }],
+        units: [{ type: 'giant-eel', x: 18, y: 2 }],
       }],
     },
   ],
@@ -142,13 +148,20 @@ export const containment07Eel: LevelDef = {
     { kind: 'escort', seat: 'A', zone: C07_DEST, unitType: C07_CARRIER_ID, label: C07_CARRIER_NAME },
   ],
   /*
-   * 困难三星（**第一版占位**，等试玩后再定）：
-   *   ① 精兵少损：通关时我方阵亡单位 ≤ 2（`maxLosses` 2）；
-   *   ② 精锐敌军：敌军全员生命 +25%、攻击 +15%（默认 `clearWithModifier`，和 C-5b 同款）；
-   *   ③ 固守待援：阵亡 ≤ 3（`maxLosses` 3，占位）。
-   * 真正想考的两颗（锚别塌 / 把锚提够深）等有新判据再换进来。
+   * 困难三星（2027-01-02 用户重定）：
+   *   ① 快速护送：二十轮内送达（`maxRounds` 20）；
+   *   ② 精兵少损：通关时我方阵亡单位 ≤ 2（`maxLosses` 2）；
+   *   ③ 蓝方哨兵（有增难修饰）：开局在海鳗旁边放 4 个**玩家自己阵营**的兵；
+   *      它们会被记忆修改改阵营、被恐惧光环吓跑 → 变成骚扰玩家、阻碍发展的敌人。
+   *   （原来那颗「精锐敌军」删了：海鳗数值太高，敌血/敌攻加成没意义。）
    */
   challenges: [
+    {
+      id: 'c07-fast',
+      title: '快速护送',
+      desc: `在 ${C07_FAST_ROUNDS} 轮内把密钥运载器送到目标区`,
+      check: { kind: 'maxRounds', max: C07_FAST_ROUNDS },
+    },
     {
       id: 'c07-losses',
       title: '精兵少损',
@@ -156,16 +169,18 @@ export const containment07Eel: LevelDef = {
       check: { kind: 'maxLosses', max: 2 },
     },
     {
-      id: 'c07-elite',
-      title: '精锐敌军',
-      desc: '敌军全员生命 +25%、攻击 +15%',
-      modifier: { enemyHpPct: 25, enemyAtkPct: 15 },
-    },
-    {
-      id: 'c07-hold',
-      title: '固守待援',
-      desc: '通关时我方阵亡单位不超过 3 个',
-      check: { kind: 'maxLosses', max: 3 },
+      id: 'c07-sentries',
+      title: '蓝方哨兵',
+      desc: `开局在海鳗旁边有 ${C07_SENTRIES} 个我方单位——它们会被记忆修改改阵营、被恐惧光环吓跑`,
+      hint: '开局海鳗旁有我方哨兵',
+      modifier: {
+        extraPlayerUnits: [
+          { type: 'militia', x: 15, y: 2 },
+          { type: 'militia', x: 15, y: 3 },
+          { type: 'militia', x: 15, y: 4 },
+          { type: 'militia', x: 15, y: 5 },
+        ],
+      },
     },
   ],
   onlyGoals: true,

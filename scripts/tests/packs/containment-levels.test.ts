@@ -569,13 +569,19 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.ok(s.tiles.every((t) => !(t.x >= eel.x && t.x < eel.x + 3 && t.y >= eel.y && t.y < eel.y + 3) || t.terrain === 'water' || t.terrain === 'deep'), '海鳗 3×3 整个泡在水里');
   const anchor = s.units.find((u) => u.type === 'reality-anchor');
   assert.ok(anchor && anchor.owner === 'A', '现实稳定锚开局就在、归玩家');
-  assert.equal(lv.challenges?.[0]?.check?.kind, 'maxLosses', '有「精兵少损」这颗星');
+  assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxRounds'), '有「快速护送」这颗星');
+  assert.ok(lv.challenges?.some((c) => c.check?.kind === 'maxLosses'), '有「精兵少损」这颗星');
+  assert.ok(lv.challenges?.some((c) => (c.modifier?.extraPlayerUnits ?? []).length > 0), '有「蓝方哨兵」这条困难词条（开局在海鳗旁放我方单位）');
+  assert.equal(lv.challenges?.some((c) => c.check?.kind === 'clearWithModifier' && c.modifier?.enemyHpPct), false, '没有「精锐敌军」');
+  assert.equal(lv.expansions?.require?.includes('air'), false, '空军包不开');
+  assert.ok(lv.expansions?.forbid?.includes('air'), '空军包禁掉');
   /* 胜利目标 = 护送：运载器（关卡专属兵种）到目标区才算赢；运载器丢了自己不算赢 */
   const goal = lv.goals.find((g) => g.kind === 'escort');
   assert.ok(goal && goal.unitType === 'c07-carrier' && goal.label === '密钥运载器', '目标是把密钥运载器送到目标区');
   const carrier = s.units.find((u) => u.type === 'c07-carrier');
   assert.ok(carrier && carrier.owner === 'A', '开局运载器在城里、归玩家');
   assert.equal(s.unitTypes['c07-carrier']?.artId, 'armoredcar', '运载器借用车形美术（装甲车）');
+  assert.ok((s.unitTypes['c07-carrier']?.artScale ?? 1) > 1, '运载器放大，免得和装甲车混');
   const mk2 = () => createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
   const s2 = mk2();
   const c2 = s2.units.find((u) => u.type === 'c07-carrier')!;

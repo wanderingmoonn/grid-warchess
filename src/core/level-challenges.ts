@@ -72,6 +72,21 @@ export interface LevelChallengeModifier {
     aiAutonomy?: number;
   }>;
   /**
+   * 开局在地图上**额外给玩家摆几个兵**（2027-01-02 加；C-7「巨型海鳗」的困难词条
+   * 「蓝方哨兵」用：开局在海鳗附近放一些**玩家自己阵营**的兵——它们会被记忆修改改阵营、
+   * 被恐惧光环吓跑，变成骚扰玩家的人）。
+   *
+   * 语义和 `extraEnemyUnits` 对称：走 `deploy` 同款落位判定，站不住跳过并写战报；
+   * 归**玩家席位**（`isPlayerSeatInChallenge` 的那一席）。
+   */
+  extraPlayerUnits?: Array<{
+    type: string;
+    x: number;
+    y: number;
+    aiProfile?: string;
+    aiAutonomy?: number;
+  }>;
+  /**
    * 开局把**敌方某种兵整体挪一段**（2026-12-09）。
    *
    * 用来写"敌方信使初始距离更远"这类要求：不改 `deploy` 里的原坐标，
@@ -746,6 +761,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.forbidSurvive) tags.push('不能靠守赢');
   if (m.forbidSurviveOn === 'takeCity') tags.push('占城后只认占城');
   if (m.terrainBoost?.length) tags.push('路更难走');
+  if (m.extraPlayerUnits?.length) tags.push('开局多友军');
   return tags;
 }
 
@@ -1187,6 +1203,25 @@ export function validateLevelChallenges(
                   ...(typeof r.vision === 'number' && Number.isFinite(r.vision) ? { vision: Math.round(r.vision) } : {}),
                 }))
                 .filter((r) => r.range !== undefined || r.vision !== undefined),
+            }
+          : {}),
+        ...(Array.isArray(m.extraPlayerUnits)
+          ? {
+              extraPlayerUnits: (m.extraPlayerUnits as unknown[])
+                .filter((r): r is {
+                  type: string; x: number; y: number; aiProfile?: string; aiAutonomy?: number;
+                } => {
+                  const o = r as { type?: unknown; x?: unknown; y?: unknown } | null;
+                  return !!o && typeof o.type === 'string' && o.type.length > 0
+                    && typeof o.x === 'number' && typeof o.y === 'number';
+                })
+                .map((r) => ({
+                  type: r.type,
+                  x: Math.round(r.x),
+                  y: Math.round(r.y),
+                  ...(typeof r.aiProfile === 'string' && r.aiProfile ? { aiProfile: r.aiProfile } : {}),
+                  ...(typeof r.aiAutonomy === 'number' ? { aiAutonomy: r.aiAutonomy } : {}),
+                })),
             }
           : {}),
         ...(Array.isArray(m.extraEnemyUnits)
