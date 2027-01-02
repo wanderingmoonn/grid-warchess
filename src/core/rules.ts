@@ -6609,8 +6609,9 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
     if (activeChallengesOf(s).some((c) => c.modifier?.forbidSurviveOn === 'takeCity') && anyFoeCityGone(s, goal.seat)) {
       return null;
     }
-    // 还没到点
-    if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn) return null;
+    // 还没到点（困难词条「守得更久」`extraSurviveRounds` 会把截止轮数往后推 N 轮）
+    const extra = activeChallengesOf(s).reduce((n, c) => n + (c.modifier?.extraSurviveRounds ?? 0), 0);
+    if ((goal.clock === 'round' ? s.round ?? 1 : s.turn) < goal.untilTurn + extra) return null;
     // 到点了。守方要是已经出局，那就轮不到它赢（这一手之前的 checkWinner 早该判完了）
     return isEliminated(s, goal.seat) ? null : goal.seat;
   }

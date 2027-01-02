@@ -636,7 +636,7 @@ test('C-7「巨型海鳗」：海鳗泡在海里认领 @giant-eel 席 + 稳定�
   assert.equal(o2, 'A', '锚升到 120：记忆修改被压住，运载器还是 A 的');
 });
 
-test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席位 + 守到第 30 轮才算赢 + 三颗星不是零损失', () => {
+test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席位 + 守到第 30 轮才算赢 + 必开空军与时代军备 + 三颗星不是零损失', () => {
   const lv = levelById('level:containment-08-lizard');
   assert.ok(lv, '关卡存在');
   const v = validateLevel(lv);
@@ -652,10 +652,22 @@ test('C-8「不灭孽蜥」：红蓝两方各一座城 + 孽蜥认领独立席�
   assert.equal(applyAction(s, { type: 'END_TURN' }).state.winner ?? null, null, '第 1 轮不判赢');
   const late = { ...s, round: 30, turn: s.turn };
   assert.equal(applyAction(late, { type: 'END_TURN' }).state.winner, 'A', '守到第 30 轮 → 红方赢');
-  /* 三颗星：不能有零损失这类判据；「流毒无穷」看孽蜥被击杀次数 */
+  /* 三颗星：不能有零损失这类判据；「流毒无穷」看孽蜥被击杀次数；「坚守」多守 10 轮 */
   const checks = (lv.challenges ?? []).map((c) => c.check?.kind ?? 'modifier');
   assert.equal(checks.includes('maxLosses'), false, '三颗星里没有零损失/少损');
+  assert.equal(checks.includes('noCityLost'), false, '三颗星里没有「城池不失」这类全城不失判据');
   assert.ok(lv.challenges?.some((c) => c.id === 'c08-poison' && c.check?.kind === 'avoidEvent'), '有「流毒无穷」这条困难词条（事件计数）');
+  const hold = lv.challenges?.find((c) => c.id === 'c08-hold');
+  assert.ok(hold?.modifier?.extraSurviveRounds && hold.modifier.extraSurviveRounds > 0, '「坚守」：多守 N 轮才赢');
+  const holdMatch = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require, levelChallenges: ['c08-hold'] }, 12345);
+  const holdLate = { ...holdMatch, round: 30, turn: holdMatch.turn };
+  assert.equal(applyAction(holdLate, { type: 'END_TURN' }).state.winner ?? null, null, '勾了「坚守」：第 30 轮还不算赢');
+  const holdEnd = { ...holdMatch, round: 30 + (hold!.modifier!.extraSurviveRounds ?? 0), turn: holdMatch.turn };
+  assert.equal(applyAction(holdEnd, { type: 'END_TURN' }).state.winner, 'A', '勾了「坚守」：守到多的轮数 → 红方赢');
+  /* 必开空军 + 时代军备（用户 2027-01-02：多兵种对策孽蜥）；玩家开局多给时代 6 经济单位 */
+  assert.ok(lv.expansions?.require?.includes('air') && lv.expansions?.require?.includes('era-arms'), '关卡必开空军与时代军备');
+  assert.ok(s.unitTypes.af_jet && s.unitTypes.ct_tank, '开局兵种表里有空军与时代军备的兵种');
+  assert.ok(s.units.filter((u) => u.owner === 'A' && u.type === 'ct_logistics').length >= 2, '玩家开局多给时代 6 经济单位（物流中心）');
   /* 红方兵被打光只剩城 → 不算败（城还在就能守到第 30 轮）——用户 2027-01-02 */
   const onlyCity = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
   onlyCity.cities = onlyCity.cities.filter((c) => c.owner !== 'B');

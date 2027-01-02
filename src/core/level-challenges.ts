@@ -181,6 +181,12 @@ export interface LevelChallengeModifier {
    * 由 `singleGoalWinner` 的 survive 分支读。
    */
   forbidSurviveOn?: 'takeCity';
+  /**
+   * 困难词条「守得更久」：`survive` 胜利条件要**多守 N 轮**才能赢（2027-01-02 加；C-8「不灭孽蜥」用）。
+   * `singleGoalWinner` 的 survive 分支读：判定用 `untilTurn + extraSurviveRounds`。
+   * 多个词条同时写时累加。
+   */
+  extraSurviveRounds?: number;
 }
 
 /** 困难模式通关时的星级判定条件 */
@@ -771,6 +777,7 @@ export function challengeModifierTags(c: LevelChallenge): string[] {
   if (m.loseOnCityLost) tags.push('丢城即败');
   if (m.forbidSurvive) tags.push('不能靠守赢');
   if (m.forbidSurviveOn === 'takeCity') tags.push('占城后只认占城');
+  if (typeof m.extraSurviveRounds === 'number' && m.extraSurviveRounds > 0) tags.push(`多守 ${m.extraSurviveRounds} 轮`);
   if (m.terrainBoost?.length) tags.push('路更难走');
   if (m.extraPlayerUnits?.length) tags.push('开局多友军');
   return tags;
@@ -1166,6 +1173,9 @@ export function validateLevelChallenges(
         ...(m.loseOnCityLost === true ? { loseOnCityLost: true } : {}),
         ...(m.forbidSurvive === true ? { forbidSurvive: true } : {}),
         ...(m.forbidSurviveOn === 'takeCity' ? { forbidSurviveOn: 'takeCity' as const } : {}),
+        ...(typeof m.extraSurviveRounds === 'number' && Number.isFinite(m.extraSurviveRounds) && m.extraSurviveRounds > 0
+          ? { extraSurviveRounds: Math.max(1, Math.round(m.extraSurviveRounds)) }
+          : {}),
         ...(Array.isArray(m.terrainBoost)
           ? {
               terrainBoost: (m.terrainBoost as unknown[])

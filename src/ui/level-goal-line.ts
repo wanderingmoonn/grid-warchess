@@ -4,7 +4,7 @@ import { captureStep, openingObjective } from '../core/level-objective.ts';
 import { goalText, type LevelDef } from '../core/level.ts';
 import { gridLabel, gridRange } from '../core/grid-label.ts';
 import { inZone, objectiveZones, zoneStyles } from './level-zones.ts';
-import { evaluateChallenges } from '../core/level-challenges.ts';
+import { activeChallengesOf, evaluateChallenges } from '../core/level-challenges.ts';
 import { musouBonusSize, musouRecruitsLeft, musouRewardRule } from '../core/musou/rules.ts';
 import { situationWhenHolds } from '../core/rules.ts';
 import type { GameState, PlayerId } from '../core/types.ts';
@@ -389,7 +389,8 @@ export function levelGoalDisplay(s: GameState, me: PlayerId = 'A') {
   } else if (goals && goals.length > 0) {
     const parts = goals.map((g) => {
       if (g.kind === 'survive') {
-        const left = Math.max(0, g.untilTurn - (g.clock === 'round' ? s.round ?? 1 : s.turn));
+        const extraRounds = activeChallengesOf(s).reduce((n, c) => n + (c.modifier?.extraSurviveRounds ?? 0), 0);
+        const left = Math.max(0, g.untilTurn + extraRounds - (g.clock === 'round' ? s.round ?? 1 : s.turn));
         if (g.clock === 'round') return `${goalText(g, me)}（还剩 ${left} 轮）`;
         // 我要去拆的那座城，不说"守住"
         if (g.seat !== me) return `第 ${g.untilTurn} 回合前解决对方（还剩 ${left}）`;

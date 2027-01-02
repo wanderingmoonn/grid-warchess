@@ -415,14 +415,18 @@
   - 蓝方（B 电脑）：城 + 坦克 (16,4)、坦克 (17,4)、步枪兵 (15,5)、步枪兵 (16,5)（都在河岸**东**侧；一开始放 (13,4)/(14,4) 等格子其实是河，会被部署跳过，已挪到岸东）。
   - 不灭孽蜥：开局 `spawn` 事件放在 (10,6)，认领 `@immortal-lizard` 席位；**不分敌我**（红蓝都会被打）。
 - **目标**：`goals: [{ kind: 'survive', seat: 'A', untilTurn: 30, clock: 'round' }]`（`C08_SURVIVE_ROUNDS = 30`）；`onlyGoals: false`。负：红方城被拆 / 红方全灭。
-- **困难三星（2027-01-02 18:46 用户改：恶兽横行换「流毒无穷」）**：
-  - `c08-city` 城池不失：`noCityLost`（我方城池全程未失守）；
+- **困难三星（2027-01-02 19:12 用户改：城池不失 → 坚守「多守 10 轮」）**：
+  - `c08-hold` 坚守：`modifier.extraSurviveRounds = C08_EXTRA_ROUNDS（10）` → 守到第 40 轮才算赢（`survive` 判据加 extra 轮数）；标签「多守 10 轮」；
   - `c08-elite` 精锐敌军：`enemyHpPct 25 / enemyAtkPct 15` + `clearWithModifier`；
   - `c08-poison` 流毒无穷：不灭孽蜥被击杀满 `C08_POISON_KILLS = 5` 次即失星（「孽蜥已几乎无敌」）。做法：
     事件 `c08-liz-died`（`repeat: true`，`when: unitDied type immortal-lizard`）记死亡次数；
     事件 `c08-liz-died-5`（`when: fired c08-liz-died times:5`）到阈值触发；
     判据 `avoidEvent eventId: 'c08-liz-died-5'`（progress: 孽蜥还没变无敌 / 孽蜥已几乎无敌）。
   - ~~`c08-beasts` 恶兽横行（多刷一只孽蜥）~~ 已删（用户：太难）。
+  - ~~`c08-city` 城池不失（`noCityLost`）~~ 2027-01-02 19:12 用户换掉：「城池不失也有些难」。
+- **开局配置（2027-01-02 19:12 用户）**：
+  - 扩展包 `require: ['containment', 'pack-contemporary', 'air', 'era-arms']`——必开**空军**与**时代军备**，多兵种对策孽蜥（孽蜥按攻击者兵种长伤害抗性，换兵种打才有用）；
+  - 玩家开局（时代 5）多给 5 个时代 6 经济单位 `ct_logistics`（物流中心，平原产 62 金）：(2,10) (3,10) (4,10) (0,11) (1,10)。
 - **2027-01-02 18:46 用户又改**：
   - 孽蜥开局从 (10,6)（河西岸）挪到 **(18,8)（河东岸，蓝方一侧）**；
   - 「只打败蓝方就判孽蜥赢」修掉：用户说「孽蜥打败蓝方后又打败红方最后胜利没问题，只要不是只打败蓝方就蜥蜴赢」。

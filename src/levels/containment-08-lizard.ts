@@ -31,17 +31,26 @@
  *   红方城到蓝方城必须先过南边渡口再涉水。
  *
  * ── 困难三星（2027-01-02 用户改）────────────────────────────────
- *   ① 城池不失：我方城池全程未失守（`noCityLost`）；
+ *   ① 坚守：多守 `C08_EXTRA_ROUNDS`（10）轮（守到第 40 轮才算赢；`modifier.extraSurviveRounds`）。
+ *      （原「城池不失」太难，用户 2027-01-02 19:12 换成「多守 10 轮」）
  *   ② 精锐敌军：敌军全员生命 +25%、攻击 +15%（`clearWithModifier`）；
  *   ③ 流毒无穷：勾上后要求「不灭孽蜥被击杀不到 `C08_POISON_KILLS`（5）次」——
  *      它每死一次就翻倍复活、越打越强；被打死 5 次就算失星（「孽蜥已变得几乎无敌」）。
  *      用 `avoidEvent` 判：重复计数事件 `c08-liz-died` + 阈值事件 `c08-liz-died-5`。
  *      （原来的「恶兽横行：多刷一只孽蜥」太难，用户换掉。）
+ *
+ * ── 开局配置（2027-01-02 19:12 用户定）──────────────────────────
+ *   · 扩展包：收容 + 信息化 + **空军**（`air`）+ **时代军备**（`era-arms`）——多几种兵种对策孽蜥
+ *     （它按攻击者兵种长伤害抗性，换兵种打才有用）；
+ *   · 玩家开局多给时代 6 经济单位：5 个物流中心（`ct_logistics`，平原产 62 金）放在城边。
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 守到第几轮：守到第 30 轮 = 赢 */
 export const C08_SURVIVE_ROUNDS = 30;
+
+/** 「坚守」：多守这么多轮才判赢 */
+export const C08_EXTRA_ROUNDS = 10;
 
 /** 「流毒无穷」：孽蜥被击杀达到这个次数 → 失星（变得几乎无敌） */
 export const C08_POISON_KILLS = 5;
@@ -68,12 +77,18 @@ const ROWS = [
   'h.....P.fh...~~..fw.P.', // 13
 ];
 
-/** 玩家开局（红方，时代 5 起步）：车 + 步兵，摆在城边 */
+/** 玩家开局（红方，时代 5 起步，开时代军备 + 空军）：车 + 步兵，摆在城边 */
 const PLAYER_OPEN = [
   { type: 'tank', x: 4, y: 11 },
   { type: 'hmg', x: 5, y: 11 },
   { type: 'commando', x: 4, y: 12 },
   { type: 'armoredcar', x: 5, y: 12 },
+  /* 时代 6 经济单位（2027-01-02 用户：开局多放几个给玩家方）：物流中心，平原产 62 金 */
+  { type: 'ct_logistics', x: 2, y: 10 },
+  { type: 'ct_logistics', x: 3, y: 10 },
+  { type: 'ct_logistics', x: 4, y: 10 },
+  { type: 'ct_logistics', x: 0, y: 11 },
+  { type: 'ct_logistics', x: 1, y: 10 },
 ];
 
 /** 蓝方开局（B 电脑，时代 5 起步）：城边 4 个正规军 */
@@ -106,9 +121,9 @@ export const containment08Lizard: LevelDef = {
     /* 红方兵被打光只剩城 → 不算败（还能造兵守到第 30 轮）；城被拆才算红方败 */
     keepStandingWithCity: ['A'],
   },
-  /* 收容包本体 + 信息化（照 C-6/C-7）；四条世界规则子条目显式 forbid */
+  /* 收容 + 信息化 + 空军 + 时代军备（2027-01-02 用户：必开空军/时代军备，多兵种对策孽蜥）；四条世界规则子条目显式 forbid */
   expansions: {
-    require: ['containment', 'pack-contemporary'],
+    require: ['containment', 'pack-contemporary', 'air', 'era-arms'],
     forbid: ['halving', 'dawn-time', 'normal', 'death-end'],
   },
   setup: { startEra: 5, firstSide: 'A' },
@@ -150,10 +165,11 @@ export const containment08Lizard: LevelDef = {
   onlyGoals: false,
   challenges: [
     {
-      id: 'c08-city',
-      title: '城池不失',
-      desc: '守住我方城池，全程没有城池沦陷',
-      check: { kind: 'noCityLost' },
+      id: 'c08-hold',
+      title: '坚守',
+      desc: `多守 ${C08_EXTRA_ROUNDS} 轮——守到第 ${C08_SURVIVE_ROUNDS + C08_EXTRA_ROUNDS} 轮才算赢（比正常多熬 ${C08_EXTRA_ROUNDS} 轮）`,
+      modifier: { extraSurviveRounds: C08_EXTRA_ROUNDS },
+      check: { kind: 'clearWithModifier' },
     },
     {
       id: 'c08-elite',
