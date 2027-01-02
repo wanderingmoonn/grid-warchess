@@ -642,7 +642,7 @@ export type LevelGoal =
    * **限制**：指定 `unitType` 时那个兵种最好是"造不出来、这一关独有"的
    * （`summonedOnly: true`）。否则对面一边死一边补同型兵，这个条件很难成立。
    */
-  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; label?: string; group?: number }
+  | { kind: 'killTarget'; seat: PlayerId; unitType?: string; /** 多兵种版（2027-01-02，C-6：否决人类 + 卵）：指定的种类**全部**清掉才算赢；和 unitType 同时写时并起来 */ unitTypes?: string[]; label?: string; group?: number }
   /**
    * 保护目标（2026-12-18 第 2 步，原 `assassinate` 拆出来）：
    * **`seat` 自己的这个兵种死光 → 这一席输**。
@@ -794,7 +794,8 @@ export function goalText(goal: LevelGoal, me?: PlayerId): string {
    * 只换这两个词，不重写整个名字：作者起的名字（"信使""守将"）要保住。
    */
   const flip = (name: string): string => name.replace(/我方/g, '对方').replace(/敌方/g, '我方');
-  const raw = goal.label ?? (goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
+  const kinds = goal.kind === 'killTarget' ? (goal.unitTypes ?? []) : [];
+  const raw = goal.label ?? (kinds.length ? kinds.map((t) => `「${UNIT_TYPES[t]?.name ?? t}」`).join('') : goal.unitType ? `「${UNIT_TYPES[goal.unitType]?.name ?? goal.unitType}」` : '主力');
   if (!me || goal.seat === me) {
     /* 站在 `seat` 这一边说 */
     if (goal.kind === 'keepTarget') return `保住${raw}`;
@@ -4078,11 +4079,17 @@ function normalizeGoals(
       const seat = seatOf(g.seat, `胜利条件「${label}」的那一方`);
       if (!seat) continue;
       const unitType = typeof g.unitType === 'string' && g.unitType.trim() ? g.unitType.trim() : undefined;
+      /* 多兵种版（2027-01-02，只给 killTarget 用）：`unitTypes` 去空去重；和 unitType 并起来 */
+      const unitTypesRaw = kind === 'killTarget' && Array.isArray(g.unitTypes)
+        ? (g.unitTypes as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+        : [];
+      const unitTypes = [...new Set([...(unitType ? [unitType] : []), ...unitTypesRaw])];
       const unitLabel = typeof g.label === 'string' && g.label.trim() ? g.label.trim() : undefined;
       out.push({
         kind,
         seat,
         ...(unitType ? { unitType } : {}),
+        ...(unitTypes.length > 1 ? { unitTypes } : {}),
         ...(unitLabel ? { label: unitLabel } : {}),
         ...groupOf(g.group, label, errors),
       });

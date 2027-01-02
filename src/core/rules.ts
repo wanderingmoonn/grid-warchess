@@ -6573,6 +6573,11 @@ function anyFoeCityGone(s: GameState, seat: PlayerId): boolean {
   return false;
 }
 
+/** `killTarget` 要清掉的兵种列表（`unitType` + `unitTypes` 去重；空 = 对方全灭）。 */
+function killTargetTypesOf(goal: { unitType?: string; unitTypes?: string[] }): string[] {
+  return [...new Set([...(goal.unitType ? [goal.unitType] : []), ...(goal.unitTypes ?? [])])];
+}
+
 function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): PlayerId | null {
   if (goal.kind === 'survive') {
     // 困难要求「只认击杀」（`modifier.forbidSurvive`）激活时：守到第 N 轮不算胜利
@@ -6748,19 +6753,21 @@ function singleGoalWinner(s: GameState, goal: import('./level.ts').LevelGoal): P
    * "场上没有它"就恒为真，第一手直接判玩家赢——一条配置错误变成通关。
    * 宁可这条目标不成立，也不要白送一场胜利。
    */
-  if (goal.unitType && !s.unitTypes[goal.unitType]) return null;
+  /* 要清掉的兵种：`unitTypes`（多兵种，全部清掉才算赢）和 `unitType` 并起来；都空 = 对方全灭 */
+  const killTypes = killTargetTypesOf(goal);
+  if (killTypes.length > 0 && killTypes.some((t) => !s.unitTypes[t])) return null;
   /* 对手 = 除了 seat 和它队友以外的席位 */
   const foes = seatsOf(s).filter((p) => p !== goal.seat && !sameTeam(s, p, goal.seat));
   const stillThere = foes.some((p) =>
     hasOwnedUnitMatching(
       s,
       p,
-      (type) => !goal.unitType || baseUnitType(type) === goal.unitType,
+      (type) => killTypes.length === 0 || killTypes.includes(baseUnitType(type)),
       { includeTimeGap: true, includeAirwing: true },
     ),
   );
   if (stillThere) return null;
-  if (!goal.unitType && s.levelState?.musouRoster && s.cities.some((city) =>
+  if (killTypes.length === 0 && s.levelState?.musouRoster && s.cities.some((city) =>
     foes.includes(city.owner ?? '') && musouRevivalOptions(s, city).some((o) => !o.reason))) return null;
   return goal.seat;
 }

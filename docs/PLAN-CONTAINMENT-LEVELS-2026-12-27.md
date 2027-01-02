@@ -352,3 +352,10 @@
   所以「不损精兵」（阵亡 ≤ 2）不能再靠解散快死的兵逃课。
 - **去掉「廿轮清场」**：种群控制本身就逼玩家早战，不需要再给回合上限。
 - 三颗星 = 奇术打击 / 种群控制 / 不损精兵（`c06-magic` / `c06-pop` / `c06-losses`）。
+
+### 10.8 15:01 改（用户发现）
+
+- **胜利目标补上卵**：`killTarget` 原来只写 `unitType: 'chicken-human'` → 鸡人杀光就提前赢、卵还在场上。
+  现在 `LevelGoal.killTarget` 多了多兵种字段 **`unitTypes`**（规则层 `killTargetTypesOf` 把 `unitType` + `unitTypes`
+  并起来，指定的种类**全部**清掉才算赢）；C-6 写 `unitTypes: ['chicken-human','chicken-egg']`、`label: '否决人类和卵'`。
+- **种群控制** 从 10 改成 **7**（`C06_POP_MAX = 7`）。

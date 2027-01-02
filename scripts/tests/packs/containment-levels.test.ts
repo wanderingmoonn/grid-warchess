@@ -408,12 +408,14 @@ test('C-6「否决人类」：章节结构（C-5a→C-6、C-5b 断头）+ 关卡
   for (const c of chals) assert.equal([...c.title].length, 4, `挑战标题「${c.title}」应是 4 个字`);
   assert.equal(lv.name, '否决人类', '关名 = 否决人类');
   assert.ok(chals.some((c) => c.check?.kind === 'magicKills' && c.check.types.includes('chicken-egg') && !c.check.types.includes('chicken-human')), '一颗星：奇术打击（只判卵必须魔攻击杀）');
-  assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 10), '一颗星：种群控制（否决人类不超过 10 个）');
+  assert.ok(chals.some((c) => c.check?.kind === 'unitMax' && c.check.types.includes('chicken-human') && c.check.max === 7), '一颗星：种群控制（否决人类不超过 7 个）');
   assert.ok(chals.some((c) => c.check?.kind === 'maxLosses'), '一颗星：不损精兵');
   assert.equal(chals.some((c) => c.check?.kind === 'maxRounds'), false, '没有「廿轮清场」（种群控制本身就逼早战）');
   const req = lv.expansions?.require ?? [];
   for (const id of ['fantasy', 'pack-contemporary', 'era-arms', 'air']) assert.ok(req.includes(id), `必开 ${id}`);
-  assert.ok(lv.goals.some((g) => g.kind === 'killTarget' && g.seat === 'A' && g.unitType === 'chicken-human'), '胜利条件 = 清空否决人类');
+  const kg = lv.goals.find((g) => g.kind === 'killTarget' && g.seat === 'A');
+  assert.ok(kg && kg.unitType === 'chicken-human', '胜利条件 = 清空否决人类');
+  assert.ok(kg.unitTypes?.includes('chicken-human') && kg.unitTypes?.includes('chicken-egg'), '胜利条件也含卵（只杀鸡人会提前赢）');
 });
 
 test('C-6：开局两只鸡人（认领 @chicken-human 席）、玩家有城 + 时代 4 经济单位（农业公司）', () => {
@@ -479,15 +481,15 @@ test('unitMax：否决人类在场数超过上限一次就失星（看历史峰�
   const st = (s) => evaluateChallenges(s, 'A').find((e) => e.id === 'c06-pop')?.status;
   const s = mk();
   assert.equal(st(s), 'pending', '开局 2 只没超 → 还没定星');
-  /* 真走一手：把鸡人在 A 回合结束时多塞 9 只，触发峰值记录 */
+  /* 真走一手：把鸡人在 A 回合结束时多塞 6 只（2+6=8 > 7），触发峰值记录 */
   const chicken = s.units.find((u) => u.type === 'chicken-human');
-  for (let i = 0; i < 9; i += 1) s.units.push({ ...chicken, id: 'ck' + i, x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-human'].maxHp });
+  for (let i = 0; i < 6; i += 1) s.units.push({ ...chicken, id: 'ck' + i, x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-human'].maxHp });
   refreshMemory(s);
   let next = applyAction(s, { type: 'END_TURN' });
   assert.ok(next.ok, '结束回合成功');
   /* 现在 11 只 > 10 → 失星（即使之后杀掉） */
-  assert.ok((next.state.units.filter((u) => u.type === 'chicken-human').length) > 10, '场上否决人类超过 10 只');
-  assert.equal(st(next.state), 'fail', '超过 10 只 → 已失星');
+  assert.ok((next.state.units.filter((u) => u.type === 'chicken-human').length) > 7, '场上否决人类超过 7 只');
+  assert.equal(st(next.state), 'fail', '超过 7 只 → 已失星');
   /* 把多出来的删掉再结束一手：峰值为历史，仍失星 */
   next.state.units = next.state.units.filter((u) => u.type !== 'chicken-human' || u.id === chicken.id || u.id === 'ck1');
   refreshMemory(next.state);
@@ -516,6 +518,25 @@ test('解散也算阵亡：解散一个非建筑单位，lossTally +1（「不�
   r = applyAction(r.state, { type: 'DISBAND', unitId: b.id });
   assert.ok(r.ok, '拆碉堡成功');
   assert.equal(r.state.lossTally?.A ?? 0, beforeB, '建筑拆了不算阵亡');
+});
+
+test('killTarget 多兵种：否决人类杀光但还有卵 → 不判赢；卵也清光才算赢', () => {
+  const lv = levelById('level:containment-06-chicken');
+  const s = createMatch({ ...BASE, level: lv, expansionIds: lv.expansions.require }, 12345);
+  /* 把两只鸡人移走，只留一枚卵（同席位）：不该判赢 */
+  const chicken = s.units.find((u) => u.type === 'chicken-human');
+  s.units = s.units.filter((u) => u.type !== 'chicken-human');
+  s.units.push({ ...chicken, id: 'egg1', type: 'chicken-egg', x: chicken.x, y: chicken.y, hp: s.unitTypes['chicken-egg'].maxHp });
+  refreshMemory(s);
+  s.current = 'A';
+  let r = applyAction(s, { type: 'END_TURN' });
+  assert.equal(r.state.winner ?? null, null, '只剩卵：不算赢（卵会孵鸡人）');
+  /* 卵也没了 → 赢 */
+  r.state.units = r.state.units.filter((u) => u.type !== 'chicken-egg');
+  refreshMemory(r.state);
+  r.state.current = 'A';
+  r = applyAction(r.state, { type: 'END_TURN' });
+  assert.equal(r.state.winner, 'A', '鸡人和卵都没了 → 赢');
 });
 
 run();

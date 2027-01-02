@@ -19,19 +19,19 @@
  * 行军要绕；鸡人 AI 只认视野 6，渡口的位置决定它们多久能扑到玩家身上。
  *
  * ── 胜负 ─────────────────────────────────────────────────────────
- *   胜：`killTarget`（消灭对方全部否决人类）——有卵就没打完（卵 3 回合必孵鸡人）。
+ *   胜：`killTarget`（否决人类和卵**全部**清掉：`unitType` + `unitTypes: ['chicken-human','chicken-egg']`）。
  *   负：玩家城被攻破 / 我方全灭（普通判负，`onlyGoals` 只关「我能赢」不关「我会输」）。
  *
  * ── 困难三星（2027-01-02 用户定；同日改）────────────────────────
  *   ① 奇术打击：**每只卵**死亡时，击杀者必须有魔法攻击力（`magicKills` 判据，只判 `chicken-egg`）；
- *   ② 种群控制：全场否决人类不超过 10 个（`unitMax`）；
+ *   ② 种群控制：全场否决人类不超过 7 个（`unitMax`）；
  *   ③ 不损精兵：我方阵亡 ≤ 2（`maxLosses`；解散也记阵亡，不能靠解散逃课）。
  *   （2027-01-02 14:50 用户：不要「廿轮清场」——种群控制本身就逼玩家早战；「不损精兵」留着、解散算阵亡）
  */
 import type { LevelDef } from '../core/level.ts';
 
 /** 种群控制：否决人类在场数量上限 */
-export const C06_POP_MAX = 10;
+export const C06_POP_MAX = 7;
 
 /** 不损精兵：我方阵亡上限（解散也算阵亡） */
 export const C06_MAX_LOSSES = 2;
@@ -123,7 +123,8 @@ export const containment06Chicken: LevelDef = {
       }],
     },
   ],
-  goals: [{ kind: 'killTarget', seat: 'A', unitType: 'chicken-human', label: '否决人类' }],
+  /* 胜：否决人类和卵**全部**清掉（2027-01-02 用户：单写 chicken-human 会漏掉卵导致提前赢） */
+  goals: [{ kind: 'killTarget', seat: 'A', unitType: 'chicken-human', unitTypes: ['chicken-human', 'chicken-egg'], label: '否决人类和卵' }],
   onlyGoals: true,
   challenges: [
     {
