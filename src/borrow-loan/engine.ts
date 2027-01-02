@@ -475,16 +475,13 @@ function buildLoanSettlement(
     endHpRatio: unit.hpRatio,
   };
 
-  // 战功评级：只要拿到助攻、击杀或造成有效输出即可领悟特性 + 高数值；双剑合璧印直接保底大成功
+  // 战功评级：只要打出伤害、助攻、击杀或互借并肩出战即可保底达标，减少前排吃伤害暴毙的挫败感
   let grade: ContributionGrade = 'none';
   if (hasRelic(run, 'twin-echo') && mutualBonus) {
     grade = 'great';
-  } else if (m.kills >= 2 || (m.kills >= 1 && m.assists >= 1) || m.damageDealt >= 45) {
+  } else if (m.kills >= 2 || (m.kills >= 1 && m.assists >= 1) || m.damageDealt >= 38) {
     grade = 'great';
-  } else if (m.kills >= 1 || m.assists >= 1 || m.damageDealt >= 12) {
-    grade = 'solid';
-  } else if (m.survived && mutualBonus) {
-    // 互借共鸣下哪怕没抢到人头，存活出勤也能稳拿 solid 保底，减少挫败感
+  } else if (m.kills >= 1 || m.assists >= 1 || m.damageDealt >= 1 || mutualBonus) {
     grade = 'solid';
   }
 
@@ -542,8 +539,8 @@ function buildLoanSettlement(
     if (!bestMate) continue;
     const bounds = statBorrowBounds(stat, selfVal, bestVal, unit.statBonus[stat], totalMul);
     if (!bounds) continue;
-    // 攻/血/甲略高权重，移/射作为惊喜彩蛋略低权重但稳定可得
-    const weight = stat === 'move' || stat === 'range' ? 0.85 : 1.3;
+    // 移动/射程作为强策略回报赋予接近常规属性的权重，方便玩家刻意搭配供体
+    const weight = stat === 'move' || stat === 'range' ? 1.15 : 1.25;
     candidates.push({
       stat,
       min: bounds.min,
@@ -651,11 +648,12 @@ export function settleBattle(run: BorrowRun, report: BorrowBattleReport): void {
     }
   }
 
-  // 2) 结算金币奖励
-  const baseGold = stage.kind === 'skirmish' ? 115 : stage.kind === 'exchange' ? 145 : 175;
+  // 2) 结算金币奖励（3 战快速模式节奏更紧，每战额外补给 +35 金）
+  const baseGold = stage.kind === 'skirmish' ? 120 : stage.kind === 'exchange' ? 150 : 185;
+  const fastGold = run.runLength === 3 ? 35 : 0;
   const bonusGold = hasRelic(run, 'war-chest') ? 90 : 0;
-  run.gold += baseGold + bonusGold;
-  run.chronicle.push(`捷报：攻克「${stage.title}」（${report.rounds} 轮，获军费 +${baseGold + bonusGold}）`);
+  run.gold += baseGold + fastGold + bonusGold;
+  run.chronicle.push(`捷报：攻克「${stage.title}」（${report.rounds} 轮，获军费 +${baseGold + fastGold + bonusGold}）`);
 
   // 3) 终局战直接胜利
   if (!stage.hasCampAfter || run.stageIdx >= run.stages.length - 1) {

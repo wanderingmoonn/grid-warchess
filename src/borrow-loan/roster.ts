@@ -320,23 +320,23 @@ export function signatureTraitOf(typeId: string): BorrowedTraitId | null {
   return null;
 }
 
-/** 4 套开局初始流派（A/B 两队各自挑选，默选「圣殿人族 × 奇想魔灵」） */
+/** 4 套开局初始流派（A/B 两队各自挑选，默选「圣殿人族 × 奇想魔灵」；四家各含 1 名时代 3 供体核心） */
 export const FACTION_PRESETS: FactionPreset[] = [
   {
     id: 'human-vanguard',
     name: '圣殿人族',
-    tagline: '冲锋骑士 + 连射弩手 + 盾墙剑士',
+    tagline: '冲锋骑士 + 连射弩手 + 圣盾圣骑士',
     accent: '#9d4227',
-    starterUnits: ['knight', 'crossbow', 'swordsman'],
-    highlight: '出借强项：冲锋 / 连射 / 盾墙 · 稳健攻甲',
+    starterUnits: ['knight', 'crossbow', 'paladin'],
+    highlight: '出借强项：冲锋 / 连射 / 守护光环 · 7 甲 58 血圣骑供体',
   },
   {
     id: 'fantasy-myths',
     name: '奇想魔灵',
-    tagline: '裂殖史莱姆 + 穿隙游侠 + 幽影刺客',
+    tagline: '裂殖史莱姆 + 穿隙精灵弓手 + 幽影刺客',
     accent: '#1f6270',
-    starterUnits: ['slime', 'ranger', 'assassin'],
-    highlight: '出借强项：裂殖 / 穿隙 / 隐匿 · 50 高血与 4 高移供体',
+    starterUnits: ['slime', 'elf-archer', 'assassin'],
+    highlight: '出借强项：裂殖 / 穿隙 / 隐匿 · 50 高血、5 长射与 4 高移供体',
   },
   {
     id: 'wild-pack',

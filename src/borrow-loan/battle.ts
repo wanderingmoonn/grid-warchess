@@ -70,7 +70,7 @@ function stageMapRows(style: StageDef['mapStyle']): string[] {
         '.f........f.',
         '....f..f....',
         '............',
-        '~~~b~~~~b~~~',
+        '~~==~~~~==~~',
         '............',
         '..f..hh..f..',
         '............',
@@ -97,7 +97,7 @@ function stageMapRows(style: StageDef['mapStyle']): string[] {
         '.f........f.',
         '...h....h...',
         '..f..~~..f..',
-        '....b..b....',
+        '...==..==...',
         '............',
         '..f..hh..f..',
         '............',
@@ -122,10 +122,10 @@ interface EnemySpec {
   typeId: string;
   isBoss?: boolean;
   bossName?: string;
-  statScale?: { atkMul: number; hpMul: number; armorPlus: number };
+  statScale?: { atkMul: number; hpMul: number; armorPlus?: number; armorCap?: number };
 }
 
-/** 按关卡阶段与我方成长动态编组敌军 */
+/** 按关卡阶段与我方成长动态编组敌军（3 战与 4 战首领分档定标，确保平滑进阶） */
 function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
   const power = alliedPowerScore(run);
   const totalAllies = run.squads.A.length + run.squads.B.length;
@@ -140,36 +140,54 @@ function buildEnemySpecs(run: BorrowRun, stage: StageDef): EnemySpec[] {
   if (stage.kind === 'exchange') {
     // 第二战：易帅共战，特意配足软硬目标方便借兵拿到击杀与助攻
     const base: string[] = ['swordsman', 'crossbow', 'knight', 'archer', 'slime', 'musketeer'];
-    if (power > 430) base.push('berserker');
-    if (power > 560) base.push('elf-archer');
+    if (power > 500) base.push('berserker');
+    if (power > 680) base.push('elf-archer');
     return base.map((typeId) => ({ typeId }));
   }
 
   if (stage.kind === 'elite') {
-    // 第三战：黑曜要塞精英，检验首轮还将出的杂交战力
+    // 第三战：黑曜要塞精英，检验首轮还将出的杂交战力（强度介于第 2 战与首领之间）
     const base: string[] = ['paladin', 'elf-archer', 'treant', 'berserker', 'musketeer', 'royal-guard'];
     if (power > 620) base.push('vampire');
-    if (power > 760) base.push('griffin-rider');
+    if (power > 820) base.push('griffin-rider');
     return base.map((typeId) => ({ typeId }));
   }
 
-  // 终局战：双王王座（重装铁幕督军首领 + 跨流派精英亲卫）
+  // 终局战：3 战快速模式（1 轮借还）与 4 战完整模式（2 轮借还）分档定标，避免高甲坦克锁死低代兵
+  if (run.runLength === 3) {
+    const specs: EnemySpec[] = [
+      {
+        typeId: 'royal-guard',
+        isBoss: true,
+        bossName: '黑曜督军·首领',
+        statScale: { atkMul: 1.45, hpMul: 2.0, armorCap: 9 },
+      },
+      { typeId: 'paladin' },
+      { typeId: 'elf-archer' },
+      { typeId: 'berserker' },
+      { typeId: 'treant' },
+      { typeId: 'musketeer' },
+    ];
+    if (power > 640) specs.push({ typeId: 'vampire' });
+    return specs;
+  }
+
+  // 4 战完整终局战：铁幕督军首领（控制护甲封顶 9，既肉又有压迫感且不会把非破甲兵卡成 1 伤）
   const specs: EnemySpec[] = [
     {
       typeId: 'tank',
       isBoss: true,
       bossName: '铁幕督军·首领',
-      statScale: { atkMul: 1.05, hpMul: 1.55, armorPlus: 2 },
+      statScale: { atkMul: 0.85, hpMul: 1.22, armorCap: 9 },
     },
     { typeId: 'paladin' },
     { typeId: 'elf-archer' },
-    { typeId: 'hydra' },
+    { typeId: 'treant' },
     { typeId: 'berserker' },
-    { typeId: 'vampire' },
-    { typeId: 'royal-guard' },
+    { typeId: 'musketeer' },
   ];
-  if (power > 840) specs.push({ typeId: 'dragoon-rider' });
-  if (power > 1000) specs.push({ typeId: 'commando' });
+  if (power > 850) specs.push({ typeId: 'vampire' });
+  if (power > 1020) specs.push({ typeId: 'griffin-rider' });
   return specs;
 }
 
@@ -417,6 +435,10 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
     const d = state.unitTypes[u.type];
     if (!d) return;
     const bossTypeId = `rg:${u.type}@bl_boss`;
+    const bossArmor =
+      spec.statScale.armorCap !== undefined
+        ? Math.min(d.armor + (spec.statScale.armorPlus ?? 0), spec.statScale.armorCap)
+        : d.armor + (spec.statScale.armorPlus ?? 0);
     state.unitTypes[bossTypeId] = {
       ...d,
       id: bossTypeId,
@@ -424,7 +446,7 @@ export function buildBorrowBattle(run: BorrowRun): BorrowBattleBundle {
       name: spec.bossName ?? `${d.name}·首领`,
       atk: Math.round(d.atk * spec.statScale.atkMul),
       maxHp: Math.round(d.maxHp * spec.statScale.hpMul),
-      armor: d.armor + spec.statScale.armorPlus,
+      armor: bossArmor,
     };
     u.type = bossTypeId;
     u.hp = state.unitTypes[bossTypeId]!.maxHp;

@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { applyAction, attacksPerTurn } from '../../src/core/rules.ts';
+import { validateLevel } from '../../src/core/level.ts';
 import { baseUnitType } from '../../src/core/unit-variant.ts';
 import {
   FACTION_PRESETS,
@@ -302,6 +303,20 @@ test('真实引擎战斗验证：裂殖骑士分身、余烬弩兵留蛋、连�
   assert.equal(battleOutcome(killCrossbowRes.state), null);
   const report = finalizeBattleReport(tracker, killCrossbowRes.state, true);
   assert.ok(report.metrics[slime.uid]!.damageDealt > 0);
+});
+
+test('全部 4 张关卡地图与 3 战 / 4 战配置均严格通过 validateLevel 校验', () => {
+  for (const len of [3, 4] as const) {
+    const run = createBorrowRun({ seed: 4242 + len, runLength: len });
+    for (let i = 0; i < run.stages.length; i += 1) {
+      run.stageIdx = i;
+      const bundle = buildBorrowBattle(run);
+      const lvl = bundle.state.config.level;
+      assert.ok(lvl, `第 ${i + 1} 关应保留关卡快照`);
+      const v = validateLevel(lvl!);
+      assert.ok(v.ok, `${len} 战模式第 ${i + 1} 关校验失败: ${v.ok ? '' : v.errors.join('; ')}`);
+    }
+  }
 });
 
 console.log(`\n通过 ${passed} 项，失败 ${failed} 项`);
