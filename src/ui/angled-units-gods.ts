@@ -27,9 +27,9 @@ import { drawGroundShadow } from './angled-units-fantasy-era2a.ts';
 import {
   drawQuadrupedLeg,
   drawWingGust,
-  frontWingPt,
   magicGlow,
   quadrupedGait,
+  solveWing3D,
   wingStroke,
   type WingKinematics,
 } from './combat-fantasy.ts';
@@ -327,7 +327,12 @@ function drawFlame(ctx: Ctx, opts: AngledUnitPaintOpts, x: number, y: number, s 
   ctx.restore();
 }
 
-/** 通用三段关节羽翼（用于大天使乌尔列与奈芙蒂斯，和奇想天使完全同一套动力学）。 */
+/**
+ * 真实 3D 刚体三关节分层羽翼（大天使乌尔列 & 奈芙蒂斯）：
+ * - 肩→肘→腕刚体骨骼在三维空间折肘回抬、顶点弹直、前扫下拍，杜绝 2D 平面橡胶蠕动；
+ * - 6 根独立主飞羽片按深度叠加绘制（带羽轴线），上抬收拢贴合、下拍如鹰翼扇形张开；
+ * - 随 3D 翻面系数 `rig.faceLit` 实时切换受光面（下拍亮金/象牙迎阳，上抬压暗呈腹面暗影）。
+ */
 function drawFeatheredWing(
   ctx: Ctx,
   m: GodsMat,
@@ -341,53 +346,114 @@ function drawFeatheredWing(
   ridgeCol: string,
   span = 1.0,
 ): void {
-  const s = (side === -1 ? 1.0 : 0.94) * span;
-  const ox = side * 2.2;
+  const ox = side * 2.4;
   const oy = -15.8;
-  const ax = side * 8.4 * s;
-  const ay = -25.4;
-  const tx = side * 21.0 * s;
-  const ty = -26.8;
-  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 22.5 * span, 0.98);
-  const splay = w.animated ? w.spread * 1.05 : 0;
+  const rig = solveWing3D(ox, oy, side, w, {
+    humerus: 8.4,
+    forearm: 7.4,
+    count: 6,
+    primaryLen: 12.6,
+    innerChord: 7.8,
+    scale: span,
+  });
+  const [sx, sy] = rig.shoulder;
+  const [ex, ey] = rig.elbow;
+  const [wx, wy] = rig.wrist;
+  const [rbx, rby] = rig.rootBack;
+  const [ebx, eby] = rig.elbowBack;
+  const lastF = rig.feathers[rig.feathers.length - 1]!;
+  const firstF = rig.feathers[0]!;
 
-  const g0 = p(ox, oy);
-  const g1 = p(tx, ty);
-  const grad = ctx.createLinearGradient(g0[0], g0[1], g1[0], g1[1]);
-  grad.addColorStop(0, topCol);
-  grad.addColorStop(0.55, midCol);
-  grad.addColorStop(1, tipCol);
-
+  // 1. 内翼次级飞羽底膜（肩-肘-背脊之间的厚实连羽）
+  const innerGrad = ctx.createLinearGradient(sx, sy, ebx, eby);
+  innerGrad.addColorStop(0, topCol);
+  innerGrad.addColorStop(1, midCol);
   ctx.beginPath();
-  ctx.moveTo(...p(ox, oy));
-  ctx.quadraticCurveTo(...p(side * 4.4 * s, -22.2), ...p(ax, ay));
-  ctx.quadraticCurveTo(...p(side * 14.4 * s, -28.4 - Math.max(0, splay) * 0.75), ...p(tx, ty));
-  ctx.lineTo(...p(side * 18.0 * s, -22.2 + splay * 0.4));
-  ctx.lineTo(...p(side * 19.4 * s, -21.2 + splay * 0.65));
-  ctx.lineTo(...p(side * 15.2 * s, -17.6 + splay * 0.4));
-  ctx.lineTo(...p(side * 16.4 * s, -16.6 + splay * 0.55));
-  ctx.lineTo(...p(side * 11.6 * s, -13.6 + splay * 0.3));
-  ctx.lineTo(...p(side * 12.4 * s, -12.6 + splay * 0.4));
-  ctx.lineTo(...p(side * 7.2 * s, -11.0));
-  ctx.quadraticCurveTo(...p(ox + side * 2.0 * s, oy + 1.2), ...p(ox, oy + 1.8));
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.lineTo(wx, wy);
+  ctx.lineTo(lastF.trailing[0], lastF.trailing[1]);
+  ctx.quadraticCurveTo(ebx, eby, rbx, rby);
   ctx.closePath();
-  ctx.fillStyle = grad;
+  ctx.fillStyle = innerGrad;
   ctx.fill();
   ctx.strokeStyle = m.edge;
-  ctx.lineWidth = 0.5;
+  ctx.lineWidth = 0.48;
   ctx.stroke();
 
-  ctx.beginPath();
-  ctx.moveTo(...p(ox, oy - 0.2));
-  ctx.quadraticCurveTo(...p(side * 7.6 * s, -23.2), ...p(side * 15.2 * s, -24.2));
-  ctx.quadraticCurveTo(...p(side * 9.0 * s, -18.0), ...p(ox, oy + 1.2));
-  ctx.closePath();
-  ctx.fillStyle = side === -1 ? covertLit : covertShade;
-  ctx.fill();
+  // 2. 6 根独立叠层主飞羽（从最内侧叠向最外侧主羽，扇形张合 + 独立羽轴！）
+  for (let i = rig.feathers.length - 1; i >= 0; i--) {
+    const f = rig.feathers[i]!;
+    const frac = i / Math.max(1, rig.feathers.length - 1);
+    const [rx, ry] = f.root;
+    const [tx, ty] = f.tip;
+    const [bx, by] = f.trailing;
+    // 羽片前缘略微外凸，形成真实硬挺的弧形飞羽刃
+    const mx = rx * 0.48 + tx * 0.52 + (tx - bx) * 0.14;
+    const my = ry * 0.48 + ty * 0.52 + (ty - by) * 0.14;
+    const fGrad = ctx.createLinearGradient(rx, ry, tx, ty);
+    fGrad.addColorStop(0, frac > 0.5 ? midCol : topCol);
+    fGrad.addColorStop(0.62, midCol);
+    fGrad.addColorStop(1, tipCol);
 
-  const ps = p(ox + side * 0.6, oy - 0.8);
-  const pa = p(ax, ay + 0.6);
-  strokeSeg(ctx, ps[0], ps[1], pa[0], pa[1], ridgeCol, 1.0);
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.quadraticCurveTo(mx, my, tx, ty);
+    ctx.lineTo(bx, by);
+    ctx.closePath();
+    ctx.fillStyle = fGrad;
+    ctx.fill();
+    ctx.strokeStyle = m.edge;
+    ctx.lineWidth = 0.44;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // 清晰羽轴高光
+    strokeSeg(ctx, rx, ry, rx * 0.2 + tx * 0.8, ry * 0.2 + ty * 0.8, i === 0 ? ridgeCol : topCol, i === 0 ? 0.65 : 0.42);
+  }
+
+  // 3. 上层翼肩覆羽甲（紧贴刚体肩-肘-腕前缘）
+  const covMidX = ex * 0.62 + ebx * 0.38;
+  const covMidY = ey * 0.62 + eby * 0.38;
+  const covWrX = wx * 0.66 + firstF.trailing[0] * 0.34;
+  const covWrY = wy * 0.66 + firstF.trailing[1] * 0.34;
+  poly(
+    ctx,
+    [
+      [sx, sy - 0.3],
+      [ex, ey],
+      [wx, wy],
+      [covWrX, covWrY],
+      [covMidX, covMidY],
+      [sx * 0.5 + rbx * 0.5, sy * 0.5 + rby * 0.5],
+    ],
+    rig.faceLit > 0.55 ? covertLit : covertShade,
+    m.edgeSoft,
+    0.42,
+  );
+
+  // 4. 3D 翻面明暗遮罩（上抬呈暗腹面，下拍迎阳闪耀，立体感立竿见影！）
+  if (w.animated && rig.faceLit < 0.72) {
+    const shadeAlpha = (0.72 - rig.faceLit) * 0.42;
+    ctx.save();
+    ctx.globalAlpha = shadeAlpha;
+    ctx.fillStyle = '#18141e';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(ex, ey);
+    ctx.lineTo(wx, wy);
+    ctx.lineTo(firstF.tip[0], firstF.tip[1]);
+    ctx.lineTo(lastF.tip[0], lastF.tip[1]);
+    ctx.lineTo(ebx, eby);
+    ctx.lineTo(rbx, rby);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 5. 刚体前缘翼骨高光脊（肩→肘→腕清晰关节转折！）
+  strokeSeg(ctx, sx, sy, ex, ey, ridgeCol, 1.15);
+  strokeSeg(ctx, ex, ey, wx, wy, ridgeCol, 0.95);
 }
 
 /* =========================================================================
@@ -903,46 +969,53 @@ function paintMedicineBuddha(ctx: Ctx, pal: TeamClothPalette, opts: AngledUnitPa
 /* =========================================================================
    4. 克苏鲁（deity-eris · 不可名状 · 深渊巨翼 + 蠕动触须 + 旧印星芒）
    ========================================================================= */
+/**
+ * 克苏鲁真实 3D 刚体深渊蝠龙巨翼：
+ * 4 片绷紧的内凹膜翼逐片张拉在刚体 肩→肘→腕→4 根细长翼指骨之间，
+ * 上抬时腕部折肘收拢呈深紫黑暗面，下拍时指骨轰然张开并透出深渊碧绿背膜反光！
+ */
 function drawAbyssalWing(ctx: Ctx, pal: TeamClothPalette, m: GodsMat, side: -1 | 1, w: WingKinematics): void {
   const isLeft = side === -1;
   const ox = side * 2.8;
-  const oy = -15.8;
-  const ex = side * 9.8;
-  const ey = -24.4;
-  const wx = side * 16.4;
-  const wy = -31.2;
-  const tx = side * 22.8;
-  const ty = -21.8;
-  const f1x = side * 19.6;
-  const f1y = -13.6;
-  const f2x = side * 13.4;
-  const f2y = -10.8;
-  const f3x = side * 7.8;
-  const f3y = -10.2;
-  const p = (x: number, y: number): [number, number] => frontWingPt(ox, oy, x, y, side, w, 23, 0.96);
+  const oy = -15.6;
+  const rig = solveWing3D(ox, oy, side, w, {
+    humerus: 9.2,
+    forearm: 8.6,
+    count: 4,
+    primaryLen: 13.8,
+    innerChord: 8.6,
+    scale: 1.04,
+  });
+  const [sx, sy] = rig.shoulder;
+  const [ex, ey] = rig.elbow;
+  const [wx, wy] = rig.wrist;
+  const [rbx, rby] = rig.rootBack;
+  const [ebx, eby] = rig.elbowBack;
+  const tips = rig.feathers.map((f) => f.tip);
 
-  const po = p(ox, oy);
-  const pe = p(ex, ey);
-  const pw = p(wx, wy);
-  const pt = p(tx, ty);
-  const pf1 = p(f1x, f1y);
-  const pf2 = p(f2x, f2y);
-  const pf3 = p(f3x, f3y);
-
-  const grad = ctx.createLinearGradient(po[0], po[1], pt[0], pw[1]);
-  grad.addColorStop(0, isLeft ? m.jadeShade : m.obsidianMid);
-  grad.addColorStop(0.55, isLeft ? '#204a52' : '#16343d');
-  grad.addColorStop(1, '#10212b');
+  // 1. 绷紧的内凹蝠龙翼膜（由刚体肩-肘-腕与 4 根翼指张拉出 4 道尖锐弧扇）
+  const grad = ctx.createLinearGradient(sx, sy, tips[0]![0], wy);
+  const litBoost = rig.faceLit > 0.62;
+  grad.addColorStop(0, litBoost ? (isLeft ? m.jadeMid : m.jadeShade) : m.obsidianMid);
+  grad.addColorStop(0.52, isLeft ? '#1f4e56' : '#153640');
+  grad.addColorStop(1, '#0d1d26');
 
   ctx.beginPath();
-  ctx.moveTo(po[0], po[1]);
-  ctx.lineTo(pe[0], pe[1]);
-  ctx.lineTo(pw[0], pw[1]);
-  ctx.quadraticCurveTo(...p(side * 20.6, wy + 3.0), pt[0], pt[1]);
-  ctx.quadraticCurveTo(...p(side * 20.0, ty + 4.4), pf1[0], pf1[1]);
-  ctx.quadraticCurveTo(...p(side * 16.2, f1y + 1.0), pf2[0], pf2[1]);
-  ctx.quadraticCurveTo(...p(side * 10.4, f2y - 1.0), pf3[0], pf3[1]);
-  ctx.quadraticCurveTo(...p(ox + side * 2.2, oy + 3.6), ...p(ox, oy + 2.8));
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.lineTo(wx, wy);
+  ctx.lineTo(tips[0]![0], tips[0]![1]);
+  for (let i = 0; i < tips.length - 1; i++) {
+    const a = tips[i]!;
+    const b = tips[i + 1]!;
+    // 内凹弧弦（向腕关节微收），呈现绷紧皮革翼膜张力
+    const cx = (a[0] + b[0]) * 0.5 + (wx - (a[0] + b[0]) * 0.5) * 0.28;
+    const cy = (a[1] + b[1]) * 0.5 + (wy - (a[1] + b[1]) * 0.5) * 0.28;
+    ctx.quadraticCurveTo(cx, cy, b[0], b[1]);
+  }
+  const lastTip = tips[tips.length - 1]!;
+  ctx.quadraticCurveTo((lastTip[0] + ebx) * 0.5, (lastTip[1] + eby) * 0.5 - 1.2, ebx, eby);
+  ctx.quadraticCurveTo((ebx + rbx) * 0.5, (eby + rby) * 0.5 - 1.4, rbx, rby);
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
@@ -950,12 +1023,38 @@ function drawAbyssalWing(ctx: Ctx, pal: TeamClothPalette, m: GodsMat, side: -1 |
   ctx.lineWidth = 0.58;
   ctx.stroke();
 
+  // 2. 3D 翻面明暗压层（上抬收折暗沉、下拍展膜透绿光）
+  if (w.animated && rig.faceLit < 0.7) {
+    ctx.save();
+    ctx.globalAlpha = (0.7 - rig.faceLit) * 0.45;
+    ctx.fillStyle = '#091118';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. 刚体暗青骨架（粗壮肩→肘→腕主骨 + 4 根清晰放射翼指骨 + 腕部弯爪）
   const boneCol = isLeft ? m.jadeMid : m.jadeShade;
-  strokeSeg(ctx, po[0], po[1], pe[0], pe[1], boneCol, 2.0);
-  strokeSeg(ctx, pe[0], pe[1], pw[0], pw[1], boneCol, 1.7);
-  strokeSeg(ctx, pw[0], pw[1], pt[0], pt[1], isLeft ? pal.lit : pal.mid, 0.9);
-  strokeSeg(ctx, pw[0], pw[1], pf1[0], pf1[1], m.jadeLit, 0.72);
-  strokeSeg(ctx, pw[0], pw[1], pf2[0], pf2[1], boneCol, 0.72);
+  strokeSeg(ctx, sx, sy, ex, ey, m.edge, 2.7);
+  strokeSeg(ctx, sx, sy, ex, ey, boneCol, 1.85);
+  strokeSeg(ctx, ex, ey, wx, wy, m.edge, 2.3);
+  strokeSeg(ctx, ex, ey, wx, wy, boneCol, 1.55);
+  for (let i = 0; i < tips.length; i++) {
+    const t = tips[i]!;
+    const root = i < 3 ? [wx, wy] : [ex * 0.5 + wx * 0.5, ey * 0.5 + wy * 0.5];
+    strokeSeg(ctx, root[0]!, root[1]!, t[0], t[1], i === 0 ? (isLeft ? pal.lit : pal.mid) : i === 1 ? m.jadeLit : boneCol, i === 0 ? 1.05 : 0.8);
+  }
+  // 腕关节骨刺爪
+  poly(
+    ctx,
+    [
+      [wx - side * 0.5, wy + 0.4],
+      [wx + side * 1.4, wy - 3.2],
+      [wx + side * 1.8, wy + 0.8],
+    ],
+    m.clothLit,
+    m.edge,
+    0.42,
+  );
 }
 
 function paintCthulhu(ctx: Ctx, pal: TeamClothPalette, opts: AngledUnitPaintOpts): void {

@@ -1087,6 +1087,7 @@ const pendingDrops = new Map<string, number>();
 let lastStrikerId: string | null = null;
 let pendingCombat: { view: PlayerView; motion: CombatMotion } | undefined;
 let pendingVolley: { view: PlayerView; motion: VolleyMotion } | undefined;
+let pendingSkillFx: { view: PlayerView; board: string; unitId: string; skillId: string; x?: number; y?: number } | undefined;
 
 const {
   reportPanel, handleReportOptIn, sendMatchReport, copyMatchReport, downloadMatchReport, openBattleCardFlow,
@@ -2456,6 +2457,9 @@ function render(): void {
     hpDrops,
     combat: pendingCombat?.view === view && pendingCombat.motion.board === activeBoardId ? pendingCombat.motion : undefined,
     volley: pendingVolley?.view === view && pendingVolley.motion.board === activeBoardId ? pendingVolley.motion : undefined,
+    skillHint: pendingSkillFx?.view === view && pendingSkillFx.board === activeBoardId
+      ? { board: pendingSkillFx.board, unitId: pendingSkillFx.unitId, skillId: pendingSkillFx.skillId, x: pendingSkillFx.x, y: pendingSkillFx.y }
+      : undefined,
     // 地上的东西（水雷/地雷）要按"这是谁的视角"分实心/空心。
     // 上帝模式 `me()` 为 null → 占位用当前行动方（不是 'A'）
     me: me() ?? state.current,
@@ -2485,6 +2489,7 @@ function render(): void {
 
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
   const wasAngled = boardEl.classList.contains('has-board-canvas');
   renderActiveBoard(boardEl, scopedView, scopedUi, boardRotation.camera, render,
     activeBoardId === EARTH ? terrainRelief : undefined);
@@ -4446,6 +4451,14 @@ function recordActionOutcome(
   const visible = ai?.before ?? step?.feedbackBefore;
   pendingCombat = undefined;
   pendingVolley = undefined;
+  pendingSkillFx = undefined;
+  if (step?.action.type === 'HERO_SKILL' && uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
+    const view = viewNow();
+    const act = step.action;
+    const caster = before.units.find((u) => u.id === act.unitId) ?? state.units.find((u) => u.id === act.unitId);
+    const board = act.targetBoard ?? (caster ? boardIdOf(caster) : activeBoardId);
+    pendingSkillFx = { view, board, unitId: act.unitId, skillId: act.skillId, x: act.targetX, y: act.targetY };
+  }
   if (visible && step && (isCombatAction(step.action) || step.trace?.volleys?.length) &&
       uiMotionAllowed(boardEl) && boardEl.classList.contains('has-board-canvas') && !document.hidden) {
     const view = viewNow();
